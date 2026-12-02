@@ -972,6 +972,7 @@ dependencies = [
  "paddock-core",
  "paddock-dply",
  "paddock-keel",
+ "reqwest",
  "serde",
  "serde_json",
  "toml_edit",

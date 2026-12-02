@@ -9,9 +9,11 @@
 pub mod adapter;
 pub mod branchdb;
 pub mod catalog;
+pub mod changelog;
 pub mod config;
 pub mod constraint;
 pub mod device;
+pub mod custom;
 pub mod env;
 pub mod envprofile;
 pub mod error;
@@ -34,6 +36,8 @@ pub mod spec;
 pub mod spx;
 pub mod template;
 pub mod tools;
+pub mod update;
+pub mod wire;
 pub mod worktree;
 pub mod xdebug;
 

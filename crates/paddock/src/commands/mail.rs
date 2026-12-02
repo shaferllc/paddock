@@ -26,7 +26,7 @@ const MAILBOX_HEADER: &str = "x-paddock-mailbox";
 const LEGACY_MAILBOX_HEADER: &str = "x-dpl-mailbox";
 
 /// The port the daemon's sink listens on.
-fn smtp_port() -> u16 {
+pub(crate) fn smtp_port() -> u16 {
     paddock_core::env::var("PADDOCK_SMTP_PORT")
         .and_then(|s| s.parse().ok())
         .unwrap_or(1025)
