@@ -14,6 +14,7 @@ mod devserver;
 mod dumps;
 mod fastcgi;
 mod fpm;
+mod interim;
 mod jetty;
 mod launchd;
 mod mail;

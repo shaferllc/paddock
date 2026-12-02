@@ -256,14 +256,19 @@ async fn dispatch(
         Request::SetPreload { site, script } => {
             mutate(state, |r| r.set_preload(&site, script)).await
         }
-        Request::Proxy { action, name, target } => match action.as_str() {
+        Request::Proxy { action, name, target, secure, command, cwd } => match action.as_str() {
             "set" => match target {
-                Some(t) => mutate(state, |r| r.proxy_set(&name, &t)).await,
+                Some(t) => {
+                    mutate(state, |r| r.proxy_set(&name, &t, secure, command.as_deref(), cwd.as_deref())).await
+                }
                 None => Response::Error { message: "usage: dpl proxy <host> <target>".into() },
             },
             "remove" => mutate(state, |r| r.proxy_remove(&name)).await,
             other => Response::Error { message: format!("unknown proxy action: {other}") },
         },
+        Request::SetAdapter { site, adapter } => {
+            mutate(state, |r| r.set_adapter(&site, adapter.as_deref())).await
+        }
         Request::UsePhp { version, site } => {
             mutate(state, |r| r.use_php(&version, site.as_deref())).await
         }

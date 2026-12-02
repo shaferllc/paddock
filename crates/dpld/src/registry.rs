@@ -312,6 +312,7 @@ impl Registry {
                 let dev_running = self.devservers.is_running(&s.name);
                 let dev_port = self.devservers.port(&s.name);
                 SiteInfo {
+                    command: None,
                     host: s.host(),
                     url: s.url(),
                     name: s.name,
@@ -350,15 +351,18 @@ impl Registry {
         // Reverse proxies present as sites whose "path" is the target URL.
         let tld = self.config.primary_tld();
         for (name, target) in &self.config.proxies {
+            let opts = self.config.proxy_opts.get(name);
+            let secure = opts.map(|o| o.secure).unwrap_or(false);
             infos.push(SiteInfo {
+                command: opts.and_then(|o| o.command.clone()),
                 host: format!("{name}.{tld}"),
-                url: format!("http://{name}.{tld}"),
+                url: format!("{}://{name}.{tld}", if secure { "https" } else { "http" }),
                 name: name.clone(),
                 path: target.clone(),
                 docroot: target.clone(),
                 source: "proxy".into(),
                 php: None,
-                secure: false,
+                secure,
                 serving: true,
                 runtime: None,
                 watch: false,
@@ -375,8 +379,8 @@ impl Registry {
                 node_agent: None,
                 node_agent_source: None,
                 dev: None,
-                dev_running: false,
-                dev_port: None,
+                dev_running: self.devservers.is_running(name),
+                dev_port: self.devservers.port(name),
                 kind: None,
                 node_framework: None,
                 stack: None,
@@ -484,7 +488,7 @@ impl Registry {
         let mut upstreams: BTreeMap<String, u16> = BTreeMap::new();
         for (site, bin) in resolved.iter().zip(&site_bins) {
             let runtime = site.runtime.as_deref().unwrap_or("fpm");
-            if runtime != "fpm" && !runtime.is_empty() {
+            if runtime != "fpm" && !runtime.is_empty() && !is_adapter(runtime) {
                 if let Some(port) = self.appservers.ensure(&site.name, runtime, &site.path, bin, site.watch) {
                     octane_sites.insert(site.name.clone());
                     upstreams.insert(site.name.clone(), port);
@@ -501,6 +505,16 @@ impl Registry {
                 self.devservers.ensure(&site.name, script, &site.path);
                 dev_sites.insert(site.name.clone());
             }
+            // Adapter sites (Rust, Go, Python, …) and proxies with a command
+            // ride the same supervisor, but *do* affect routing: the site is
+            // served by forwarding to the port they listen on.
+            if let Some(port) = self.ensure_adapter(site) {
+                upstreams.insert(site.name.clone(), port);
+                dev_sites.insert(site.name.clone());
+            }
+        }
+        for name in self.ensure_proxy_commands() {
+            dev_sites.insert(name);
         }
         self.devservers.retain(&dev_sites);
 
@@ -577,13 +591,17 @@ impl Registry {
 
                 // Octane runtime for this site, if any.
                 let runtime = site.runtime.as_deref().unwrap_or("fpm");
-                let upstream = if runtime != "fpm" && !runtime.is_empty() {
+                let upstream = if runtime != "fpm" && !runtime.is_empty() && !is_adapter(runtime) {
                     self.appservers.ensure(&site.name, runtime, &site.path, &bin, site.watch)
                 } else {
                     None
                 };
+                let adapter_port = self.ensure_adapter(&site);
+                let upstream = upstream.or(adapter_port);
 
                 match site.dev.as_deref().filter(|s| !s.is_empty()) {
+                    // An adapter site's process is its backend, not a side-car.
+                    None if adapter_port.is_some() => {}
                     Some(script) => self.devservers.ensure(&site.name, script, &site.path),
                     // Turned off (or the site was unlinked): stop this one
                     // without disturbing every other site's dev server.
@@ -717,6 +735,15 @@ impl Registry {
             Some(n) => n.to_lowercase(),
             None => sites::name_for(&path).context("could not derive a site name from the path")?,
         };
+        // A non-PHP project that matches an adapter is only *suggested*. Adapters
+        // run the repo's own start command on first visit, so linking a cloned
+        // repo must not opt into that — the user runs `dpl adapter set`.
+        let suggestion = if sites::detect_project(&path).kind == dpl_core::sites::ProjectKind::Php {
+            None
+        } else {
+            let all = dpl_core::adapter::all(&self.config.adapters);
+            dpl_core::adapter::detect(&path, &all).map(|(n, a)| (n.to_string(), a.label.clone()))
+        };
         self.config.links.insert(
             name.clone(),
             dpl_core::config::Link {
@@ -737,7 +764,13 @@ impl Registry {
         );
         self.save()?;
         self.reconcile_site(&name);
-        Ok(format!("Linked {} → {}.test", path.display(), name))
+        Ok(match suggestion {
+            Some((n, label)) => format!(
+                "Linked {} → {}.test\nLooks like a {label} project. To run it on first visit: dpl adapter set {name} {n}",
+                path.display(), name
+            ),
+            None => format!("Linked {} → {}.test", path.display(), name),
+        })
     }
 
     /// Move a linked site to a different directory.
@@ -963,14 +996,159 @@ impl Registry {
     }
 
     /// Point a `.test` host at another local service.
-    pub fn proxy_set(&mut self, name: &str, target: &str) -> Result<String> {
+    pub fn proxy_set(
+        &mut self,
+        name: &str,
+        target: &str,
+        secure: bool,
+        command: Option<&str>,
+        cwd: Option<&str>,
+    ) -> Result<String> {
         let name = name.to_lowercase();
         let name = name.strip_suffix(&format!(".{}", self.config.primary_tld())).unwrap_or(&name).to_string();
         let target = normalize_target(target)?;
+        let command = command.map(str::trim).filter(|c| !c.is_empty());
+        if command.is_some() && dpl_core::adapter::port_of(&target).is_none() {
+            anyhow::bail!("`--command` needs a target with a port (e.g. 3000), so dpl knows when it is up");
+        }
         self.config.proxies.insert(name.clone(), target.clone());
+        if secure || command.is_some() {
+            self.config.proxy_opts.insert(
+                name.clone(),
+                dpl_core::config::ProxyOpts {
+                    secure,
+                    cwd: cwd.map(PathBuf::from),
+                    command: command.map(str::to_string),
+                    idle_timeout: None,
+                },
+            );
+        } else {
+            self.config.proxy_opts.remove(&name);
+        }
         self.save()?;
         self.reconcile();
-        Ok(format!("Proxying {name}.{} → {target}", self.config.primary_tld()))
+        let scheme = if secure { "https" } else { "http" };
+        let how = if command.is_some() { " (starts on first visit)" } else { "" };
+        Ok(format!("Proxying {scheme}://{name}.{} → {target}{how}", self.config.primary_tld()))
+    }
+
+    /// Choose (or clear) the site type of a linked site.
+    pub fn set_adapter(&mut self, site: &str, adapter: Option<&str>) -> Result<String> {
+        let site = site.to_lowercase();
+        let all = dpl_core::adapter::all(&self.config.adapters);
+        if let Some(name) = adapter {
+            if !all.contains_key(name) {
+                let have: Vec<&str> = all.keys().map(String::as_str).collect();
+                anyhow::bail!("unknown site type `{name}` (have: {})", have.join(", "));
+            }
+        }
+        let link = self
+            .config
+            .links
+            .get_mut(&site)
+            .with_context(|| format!("no linked site named `{site}`"))?;
+        match adapter {
+            Some(name) => link.runtime = Some(format!("{}{name}", dpl_core::adapter::RUNTIME_PREFIX)),
+            None => {
+                if link.runtime.as_deref().map(is_adapter).unwrap_or(false) {
+                    link.runtime = None;
+                }
+            }
+        }
+        self.save()?;
+        self.reconcile_site(&site);
+        Ok(match adapter {
+            Some(name) => format!("`{site}` is now a {name} site; it starts on the first visit."),
+            None => format!("`{site}` is back to a plain PHP/static site."),
+        })
+    }
+
+    /// Register an adapter site's process with the supervisor and return the
+    /// port the site forwards to. Lazy: nothing runs until the first visit.
+    fn ensure_adapter(&mut self, site: &ResolvedSite) -> Option<u16> {
+        let runtime = site.runtime.as_deref().filter(|r| is_adapter(r))?;
+        let all = dpl_core::adapter::all(&self.config.adapters);
+        let (name, a) = dpl_core::adapter::from_runtime(runtime, &all)?;
+        let port = a
+            .port
+            .or_else(|| self.devservers.command_port(&site.name))
+            .or_else(crate::appserver::free_port)?;
+        let spec = crate::devserver::CommandSpec {
+            label: if a.label.is_empty() { name.to_string() } else { a.label.clone() },
+            command: a.render_command(&site.name, &site.path, port),
+            env: a.render_env(&site.name, &site.path, port),
+            port,
+            ready: a.readiness(),
+            progress: a.progress_kind(),
+            idle: a.idle(),
+            lazy: true,
+        };
+        Some(self.devservers.ensure_command(&site.name, spec, &site.path))
+    }
+
+    /// Register the `--command` of every proxy. Returns their names, so the
+    /// caller keeps them out of the stale-server sweep.
+    fn ensure_proxy_commands(&mut self) -> Vec<String> {
+        let mut names = Vec::new();
+        let proxies: Vec<(String, String, dpl_core::config::ProxyOpts)> = self
+            .config
+            .proxy_opts
+            .iter()
+            .filter(|(_, o)| o.command.is_some())
+            .filter_map(|(n, o)| self.config.proxies.get(n).map(|t| (n.clone(), t.clone(), o.clone())))
+            .collect();
+        for (name, target, opts) in proxies {
+            let (Some(port), Some(command)) = (dpl_core::adapter::port_of(&target), opts.command.as_deref()) else {
+                continue;
+            };
+            let project = opts
+                .cwd
+                .clone()
+                .filter(|p| p.is_dir())
+                .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+                .unwrap_or_else(|| PathBuf::from("/"));
+            let idle = opts.idle_timeout.unwrap_or(dpl_core::adapter::DEFAULT_IDLE_SECS);
+            let mut env = BTreeMap::new();
+            env.insert("PORT".to_string(), port.to_string());
+            let spec = crate::devserver::CommandSpec {
+                label: name.clone(),
+                command: command.replace("{port}", &port.to_string()),
+                env,
+                port,
+                ready: dpl_core::adapter::Ready::Tcp,
+                progress: dpl_core::adapter::Progress::None,
+                idle: (idle > 0).then(|| std::time::Duration::from_secs(idle)),
+                lazy: true,
+            };
+            self.devservers.ensure_command(&name, spec, &project);
+            names.push(name);
+        }
+        names
+    }
+
+    /// Whether a proxy asks for HTTPS.
+    pub fn proxy_secure(&self, site_name: &str) -> bool {
+        self.config.proxy_opts.get(site_name).map(|o| o.secure).unwrap_or(false)
+    }
+
+    /// Called per request for a site that has a process of its own. Records the
+    /// visit (starting the process on the first one) and returns the interim
+    /// page to show while it isn't taking traffic yet — `None` means forward.
+    pub fn gate(&mut self, site_name: &str) -> Option<crate::interim::Interim> {
+        if !self.devservers.is_command(site_name) {
+            return None;
+        }
+        self.devservers.touch(site_name);
+        let phase = self.devservers.phase(site_name)?;
+        if matches!(phase, crate::devserver::Phase::Ready) {
+            return None;
+        }
+        let (label, progress) = self.devservers.display(site_name)?;
+        let hint = self.config.links.get(site_name).and_then(|l| l.runtime.as_deref()).and_then(|rt| {
+            let all = dpl_core::adapter::all(&self.config.adapters);
+            dpl_core::adapter::from_runtime(rt, &all).and_then(|(_, a)| a.install.clone())
+        });
+        Some(crate::interim::Interim { site: site_name.to_string(), label, progress, phase, hint })
     }
 
     pub fn proxy_remove(&mut self, name: &str) -> Result<String> {
@@ -979,7 +1157,10 @@ impl Registry {
         if self.config.proxies.remove(&name).is_none() {
             return Ok(format!("No proxy named {name}."));
         }
+        self.config.proxy_opts.remove(&name);
         self.save()?;
+        // Stops its on-demand process, if it had one.
+        self.reconcile_site(&name);
         Ok(format!("Removed proxy {name}."))
     }
 
@@ -1650,14 +1831,11 @@ impl Registry {
 
 /// Normalize a proxy target: add `http://` if no scheme; validate it parses.
 fn normalize_target(target: &str) -> Result<String> {
-    let t = target.trim();
-    let t = if t.contains("://") { t.to_string() } else { format!("http://{t}") };
-    // Basic sanity: must have a host after the scheme.
-    if t.split("://").nth(1).map(|h| !h.is_empty()).unwrap_or(false) {
-        Ok(t.trim_end_matches('/').to_string())
-    } else {
-        anyhow::bail!("invalid proxy target: {target}")
-    }
+    dpl_core::adapter::normalize_target(target).map_err(|e| anyhow::anyhow!(e))
+}
+
+fn is_adapter(runtime: &str) -> bool {
+    runtime.starts_with(dpl_core::adapter::RUNTIME_PREFIX)
 }
 
 /// Normalize a TLD: strip a leading dot, lowercase, validate it's a simple

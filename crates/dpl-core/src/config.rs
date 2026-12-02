@@ -86,6 +86,14 @@ pub struct LocalConfig {
     /// `http://localhost:3000`). Requests to `<name>.<tld>` are forwarded to
     /// the target instead of being served from disk.
     pub proxies: BTreeMap<String, String>,
+    /// Per-proxy options (HTTPS, a command to start on first visit), keyed like
+    /// `proxies`. Absent = a plain always-on proxy.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub proxy_opts: BTreeMap<String, ProxyOpts>,
+    /// User-defined site types (`[adapters.<name>]`), layered over the built-in
+    /// presets. See `dpl_core::adapter`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub adapters: BTreeMap<String, crate::adapter::Adapter>,
     /// Default PHP version applied to sites with no explicit override
     /// (e.g. `"8.4"`). `None` means "use whatever `php` is on PATH".
     pub default_php: Option<String>,
@@ -198,6 +206,24 @@ impl ServicesConfig {
         let body = toml::to_string_pretty(self)?;
         atomic_write(path, body.as_bytes())
     }
+}
+
+/// Options for one reverse proxy.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProxyOpts {
+    /// Serve the proxy's host over HTTPS.
+    pub secure: bool,
+    /// Directory the command runs in (the `dpl proxy` caller's cwd).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
+    /// Shell command to start on the first visit, stopped again after
+    /// `idle_timeout` seconds without traffic.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// Seconds idle before the command is stopped. `None` = the default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_timeout: Option<u64>,
 }
 
 /// A single linked project.
