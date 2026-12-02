@@ -174,6 +174,10 @@ fn scan_sql(sql: &str) -> Result<SqlScan> {
                 after_semi = true;
                 i += 1;
             }
+            '\\' => {
+                // psql/mysql treat a backslash as a client meta-command (\! runs a shell).
+                bail!("backslashes aren't allowed in read-only mode (use --write)");
+            }
             '$' => {
                 // Dollar quoting hides arbitrary text from this scanner.
                 bail!("`$` quoting isn't allowed in read-only mode (use --write)");

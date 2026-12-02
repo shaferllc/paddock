@@ -291,6 +291,11 @@ impl Services {
         if !port_open(port) {
             bail!("nothing is listening on {engine} port {port} - start it first.");
         }
+        // Enforce read-only here, at the trust boundary: any IPC client reaches this,
+        // not just the CLI whose own guard is only a convenience.
+        if !write {
+            read_only_check(sql)?;
+        }
         let mut cmd;
         let mut input = String::new();
         match e.sql {
@@ -305,6 +310,8 @@ impl Services {
                     opts.push_str(" -c default_transaction_read_only=on");
                 }
                 cmd.env("PGOPTIONS", opts);
+                // -c sends one query string; psql never parses it for \meta-commands (stdin would).
+                cmd.arg("-c").arg(sql);
             }
             Some(Sql::Mysql) => {
                 cmd = std::process::Command::new(client(e, "mysql")?);
@@ -318,8 +325,10 @@ impl Services {
             }
             None => bail!("this service has no SQL databases"),
         }
-        input.push_str(sql);
-        input.push('\n');
+        if !matches!(e.sql, Some(Sql::Postgres)) {
+            input.push_str(sql);
+            input.push('\n');
+        }
         let mut child = cmd
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -335,6 +344,59 @@ impl Services {
             bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+}
+
+/// Conservative gate for read-only queries. Rejects anything that could reach a
+/// client meta-command, a second statement, a session-setting change, or a
+/// server-side file/process primitive. False positives are fine (use --write).
+fn read_only_check(sql: &str) -> Result<()> {
+    const START: [&str; 8] = ["select", "show", "explain", "describe", "desc", "with", "table", "values"];
+    const DENY: [&str; 18] = [
+        "set_config", "pg_read_file", "pg_read_binary_file", "pg_ls_dir", "pg_stat_file", "lo_import", "lo_export",
+        "lo_get", "pg_terminate_backend", "pg_cancel_backend", "pg_reload_conf", "dblink", "copy ", "into outfile",
+        "into dumpfile", "load_file", "sys_exec", "sys_eval",
+    ];
+    let t = sql.trim();
+    if t.contains('\\') {
+        bail!("backslashes aren't allowed in read-only queries");
+    }
+    if t.trim_end_matches(';').contains(';') {
+        bail!("read-only queries must be a single statement");
+    }
+    let lower = t.to_ascii_lowercase();
+    let first = lower.split(|c: char| !c.is_ascii_alphabetic()).find(|w| !w.is_empty()).unwrap_or("");
+    if !START.contains(&first) {
+        bail!("read-only queries must start with SELECT, SHOW, EXPLAIN, DESCRIBE, WITH, TABLE or VALUES");
+    }
+    if lower.starts_with("--") || lower.starts_with("/*") {
+        bail!("leading comments aren't allowed in read-only queries");
+    }
+    if let Some(d) = DENY.iter().find(|d| lower.contains(*d)) {
+        bail!("`{}` isn't allowed in read-only queries", d.trim());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod read_only_tests {
+    use super::read_only_check as ok;
+    #[test]
+    fn allows_plain_reads() {
+        assert!(ok("SELECT * FROM users LIMIT 5;").is_ok());
+        assert!(ok("  with a as (select 1) select * from a").is_ok());
+        assert!(ok("show tables").is_ok());
+    }
+    #[test]
+    fn blocks_escapes_and_writes() {
+        for q in [
+            "\\! id", "select 1; \\! id", "select 1\n\\! id", "system id", "delete from t", "select 1; drop table t",
+            "select set_config('default_transaction_read_only','off',false)", "select pg_read_file('/etc/passwd')",
+            "select lo_import('/etc/passwd')", "select load_file('/etc/passwd')", "select 1 into outfile '/tmp/x'",
+            "/* x */ select 1", "copy t to program 'id'",
+        ] {
+            assert!(ok(q).is_err(), "should reject: {q}");
+        }
     }
 }
 
