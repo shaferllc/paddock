@@ -125,6 +125,19 @@ async fn dpl_run(args: Vec<String>) -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// Does this `dpl` build have the subcommand? (The UI hides features the CLI lacks, e.g. `import`.)
+#[tauri::command]
+async fn dpl_has(name: String) -> bool {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return false;
+        }
+        run_raw(&[name, "--help".into()]).is_ok()
+    })
+    .await
+    .unwrap_or(false)
+}
+
 /// Apply a doctor fix. Only plain `dpl ...` commands run here; sudo, placeholder
 /// and non-dpl fixes are refused so the UI can copy them instead.
 #[tauri::command]
@@ -178,7 +191,7 @@ fn show_main(app: &tauri::AppHandle) {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![dpl_json, dpl_run, run_fix, dumps_snapshot])
+        .invoke_handler(tauri::generate_handler![dpl_json, dpl_run, run_fix, dpl_has, dumps_snapshot])
         .setup(|app| {
             let show = MenuItem::with_id(app, "show", "Show dply local", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
