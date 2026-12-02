@@ -552,6 +552,14 @@ pub fn remove(
                 } else {
                     let plan = db_plan(&p, &branch)
                         .map_err(|e| anyhow::anyhow!("not dropping `{db}`: {e}"))?;
+                    // Auto-snapshot hook (`paddock snapshot auto on`): data is about to be lost.
+                    super::backup::auto_snapshot_before_drop(
+                        home,
+                        &p.site.name,
+                        plan.engine,
+                        plan.port,
+                        &db,
+                    )?;
                     say(db_req(home, "drop", &plan, &db, None)?)?;
                 }
             } else {

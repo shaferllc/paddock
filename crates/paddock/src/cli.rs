@@ -237,6 +237,37 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<McpCmd>,
     },
+    /// Per-site backups: database + .env snapshots you can list, restore and prune.
+    Snapshot {
+        #[command(subcommand)]
+        command: SnapshotCmd,
+    },
+    /// Starter templates saved from a site (for `paddock new --template`).
+    Template {
+        #[command(subcommand)]
+        command: TemplateCmd,
+    },
+    /// Write a portable, secret-free `paddock-setup.toml` of this machine's setup.
+    Export {
+        /// Write to this file (default: stdout). A `.json` name writes JSON.
+        #[arg(long)]
+        out: Option<String>,
+        /// Include proxy/adapter start commands (best-effort secret redaction).
+        /// Default: commands are omitted.
+        #[arg(long)]
+        include_commands: bool,
+    },
+    /// Recreate a setup from `paddock export` (dry run unless --apply).
+    #[command(name = "import-setup")]
+    ImportSetup {
+        file: String,
+        /// Actually apply the plan (default: only print it).
+        #[arg(long)]
+        apply: bool,
+        /// Print the plan and change nothing (the default; accepted for clarity).
+        #[arg(long, conflicts_with = "apply")]
+        dry_run: bool,
+    },
     /// Serve each git worktree of a site on its own `<branch>.<site>.test`.
     Worktree {
         #[command(subcommand)]
@@ -1424,5 +1455,70 @@ pub enum WorktreeCmd {
         /// Also drop the database `--db copy|fresh` created.
         #[arg(long)]
         drop_db: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum SnapshotCmd {
+    /// Snapshot a site's database and .env (site defaults to the current directory's).
+    Create {
+        site: Option<String>,
+        #[arg(long)]
+        label: Option<String>,
+        /// Also record a listing (names and sizes only) of storage/app.
+        #[arg(long)]
+        storage: bool,
+    },
+    /// List snapshots (all sites, or one).
+    List { site: Option<String> },
+    /// Restore a snapshot (default: the latest). Takes a `pre-restore` snapshot first.
+    Restore {
+        site: String,
+        /// Snapshot id, an unambiguous prefix, or `latest`.
+        id: Option<String>,
+        /// Restore only the database.
+        #[arg(long, conflicts_with = "env_only")]
+        db_only: bool,
+        /// Restore only the .env.
+        #[arg(long)]
+        env_only: bool,
+        /// Go ahead even if the pre-restore snapshot can't be taken.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Delete one snapshot.
+    Delete { site: String, id: String },
+    /// Keep the newest N snapshots and stay under a total size cap.
+    Prune {
+        site: Option<String>,
+        #[arg(long)]
+        keep: Option<usize>,
+        /// Total size cap per site, MB (0 = no cap).
+        #[arg(long)]
+        max_mb: Option<u64>,
+    },
+    /// Snapshot automatically before destructive worktree operations.
+    Auto {
+        /// on | off
+        mode: String,
+        site: Option<String>,
+    },
+    /// Daily scheduled snapshots by the daemon (off by default). daily | off
+    Schedule { mode: String },
+}
+
+#[derive(Subcommand)]
+pub enum TemplateCmd {
+    /// Save a site as a template (no vendor, node_modules, .git, logs, real .env).
+    Save {
+        site: String,
+        name: String,
+        /// Replace an existing template of that name.
+        #[arg(long)]
+        force: bool,
+    },
+    List,
+    Delete {
+        name: String,
     },
 }

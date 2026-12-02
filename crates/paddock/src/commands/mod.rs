@@ -1,6 +1,7 @@
 //! Command handlers, split by family: `local` drives the daemon's `.test`
 //! sites; `dply` is the platform subtree.
 
+pub mod backup;
 pub mod daemon;
 pub mod dbbrowse;
 pub mod dev;

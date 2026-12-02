@@ -13,6 +13,12 @@
 //!   one). Without `gzip` on PATH files are stored raw and the manifest says so.
 //! * SHA-256 is implemented here for the same reason (`ring` is only in the
 //!   daemon's tree). Checksums are of the *stored* bytes.
+//! * Restore stages decompressed files in a fresh 0700 `.restore-<random>` directory
+//!   inside the snapshot store, and refuses to write through symlinks in the project.
+//! * Auto-snapshot hook points: implemented in `paddock worktree remove --drop-db`
+//!   (data is lost there). `worktree add` and the branch-DB swap only clone/rename
+//!   databases (nothing is destroyed), so they are *not* hooked; to add one, call
+//!   [`create`] with a `DbOps` before the rename in `paddockd::services::pg_branch_switch`.
 //! * The `.env` holds secrets: it is stored mode 0600 in a 0700 directory, and its
 //!   contents are never printed, logged, or put in the manifest.
 
@@ -437,6 +443,19 @@ fn format_ts(unix: i64) -> String {
         .unwrap_or_default()
         .format("%Y%m%dT%H%M%SZ")
         .to_string()
+}
+
+pub fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+pub fn rfc3339(unix: i64) -> String {
+    chrono::DateTime::from_timestamp(unix, 0)
+        .unwrap_or_default()
+        .to_rfc3339()
 }
 
 pub fn site_dir(root: &Path, site: &str) -> PathBuf {

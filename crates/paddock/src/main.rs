@@ -230,6 +230,19 @@ fn run() -> Result<()> {
                 Some(McpCmd::Status { client }) => commands::mcp::status(home, client, args.json),
             }
         }
+        Command::Snapshot { command } => {
+            commands::backup::snapshot(home.as_deref(), command, args.json)
+        }
+        Command::Template { command } => {
+            commands::backup::template(home.as_deref(), command, args.json)
+        }
+        Command::Export {
+            out,
+            include_commands,
+        } => commands::backup::export(home.as_deref(), out, include_commands, args.json),
+        Command::ImportSetup { file, apply, .. } => {
+            commands::backup::import_setup(home.as_deref(), &file, apply, args.json)
+        }
         Command::Worktree { command } => {
             use cli::WorktreeCmd;
             let home = home.as_deref();
