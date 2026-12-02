@@ -64,9 +64,13 @@ pub trait PlatformOps: Send + Sync {
     fn service_start(&self) -> PlatformResult<String>;
     fn service_stop(&self) -> PlatformResult<String>;
     fn service_restart(&self) -> PlatformResult<String> {
-        let _ = self.service_stop();
+        let stopped = self.service_stop().ok();
         std::thread::sleep(std::time::Duration::from_millis(400));
-        self.service_start()
+        let started = self.service_start()?;
+        Ok(match stopped {
+            Some(s) => format!("{s}\n{started}"),
+            None => started,
+        })
     }
     fn service_status(&self) -> PlatformResult<String>;
 
