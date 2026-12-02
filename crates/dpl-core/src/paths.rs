@@ -75,6 +75,12 @@ pub fn services_dir(override_home: Option<&str>) -> Result<PathBuf> {
     Ok(dpl_dir(override_home)?.join("services"))
 }
 
+/// `~/.dpl/engines` — engine binaries `dpl service install` downloads, laid
+/// out as `<engine>/<version>/bin/<server>`.
+pub fn engines_dir(override_home: Option<&str>) -> Result<PathBuf> {
+    Ok(dpl_dir(override_home)?.join("engines"))
+}
+
 /// `~/.dpl/services.toml` — the service-instance registry.
 pub fn services_config(override_home: Option<&str>) -> Result<PathBuf> {
     Ok(dpl_dir(override_home)?.join("services.toml"))

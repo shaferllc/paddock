@@ -7,6 +7,7 @@
 //! rest of the workspace speaks.
 
 pub mod branchdb;
+pub mod catalog;
 pub mod config;
 pub mod error;
 pub mod ipc;
