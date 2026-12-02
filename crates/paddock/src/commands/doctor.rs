@@ -27,6 +27,7 @@ const CATEGORIES: [&str; 9] = [
     "Sites",
     "Dependencies",
     "Services",
+    "Workflows",
     "Tooling",
 ];
 
@@ -64,6 +65,9 @@ pub fn build(home: Option<&str>) -> Report {
     check_sites(&mut c, home, sites.as_ref().map(|(s, _, _)| s.as_slice()));
     check_dependencies(&mut c, home);
     check_services(&mut c, home);
+    if let Some((sites, _, _)) = sites.as_ref() {
+        crate::commands::workflow::doctor_checks(&mut c, home, sites);
+    }
     check_tooling(&mut c);
 
     Report::new("paddock doctor", None, &CATEGORIES, c.0)

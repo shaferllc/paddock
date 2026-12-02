@@ -487,6 +487,12 @@ pub enum Command {
         /// One of: install, uninstall, start, stop, restart, status.
         action: String,
     },
+    /// Durable Workflow sites: status, queue worker plan, .env plan, Waterline,
+    /// and the standalone server. `paddock workflow` alone shows status.
+    Workflow {
+        #[command(subcommand)]
+        cmd: Option<WorkflowCmd>,
+    },
     /// Import sites from an existing Laravel Valet install.
     Valet {
         #[command(subcommand)]
@@ -1738,5 +1744,44 @@ pub enum TemplateCmd {
     List,
     Delete {
         name: String,
+    },
+}
+
+/// Durable Workflow (`durable-workflow/workflow`) operations.
+#[derive(Subcommand)]
+pub enum WorkflowCmd {
+    /// Detection and health: package, queue, worker, tables, Waterline.
+    Status {
+        /// Site name (default: current directory's site).
+        site: Option<String>,
+        /// Skip `php artisan migrate:status` (it boots the app).
+        #[arg(long)]
+        no_probe: bool,
+    },
+    /// Show (or run) the queue worker command the docs call for.
+    Up {
+        site: Option<String>,
+        /// Run the worker in the foreground.
+        #[arg(long)]
+        run: bool,
+        /// Also write the suggested QUEUE_CONNECTION change to .env.
+        #[arg(long)]
+        apply_env: bool,
+    },
+    /// Plan .env changes for durable queues (diff only unless --write).
+    Env {
+        site: Option<String>,
+        #[arg(long)]
+        write: bool,
+    },
+    /// Open Waterline (/waterline), or print how to install it.
+    Open { site: Option<String> },
+    /// The standalone server (Docker-only): start steps and a `.test` proxy.
+    ServerUrl {
+        /// `.test` host to proxy to the server.
+        #[arg(long, default_value = "workflow-server")]
+        name: String,
+        #[arg(long, default_value_t = 8080)]
+        port: u16,
     },
 }

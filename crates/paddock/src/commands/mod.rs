@@ -33,6 +33,7 @@ pub mod tags;
 pub mod update;
 pub mod valet;
 pub mod wire;
+pub mod workflow;
 pub mod worktree;
 pub mod xdebug;
 
