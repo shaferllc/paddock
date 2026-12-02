@@ -543,6 +543,19 @@ pub struct SiteInfo {
     /// Which git branch's data is live in `database`.
     #[serde(default)]
     pub db_branch: Option<String>,
+    /// The site type in use (an adapter name such as `laravel-go`), when the
+    /// site runs a process of its own.
+    #[serde(default)]
+    pub site_type: Option<String>,
+    #[serde(default)]
+    pub site_type_label: Option<String>,
+    /// A site type detected in the project but not enabled. Enabling is a
+    /// deliberate act (`dpl adapter set <site> <type>`): adapters run the
+    /// repo's own commands.
+    #[serde(default)]
+    pub suggested_type: Option<String>,
+    #[serde(default)]
+    pub suggested_label: Option<String>,
 }
 
 /// One local database/cache service.

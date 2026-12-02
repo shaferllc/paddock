@@ -624,7 +624,15 @@ fn path_with_toolchains() -> String {
     let mut parts: Vec<PathBuf> = Vec::new();
     if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
         let home = PathBuf::from(home);
-        for rel in [".cargo/bin", ".bun/bin", "go/bin", ".local/bin"] {
+        // `~/.laravel/bin` first: Herd and the old Composer installer also put
+        // a `laravel` on PATH, and the Laravel Go/Rust CLI must win.
+        for rel in [
+            ".laravel/bin",
+            ".cargo/bin",
+            ".bun/bin",
+            "go/bin",
+            ".local/bin",
+        ] {
             parts.push(home.join(rel));
         }
     }

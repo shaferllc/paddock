@@ -7,7 +7,7 @@
 //! the compiler's own diagnostics where you are already looking, rather than in
 //! a log file you have to know to open.
 
-use dpl_core::adapter::{cargo_progress, Progress};
+use dpl_core::adapter::{cargo_progress, go_progress, Progress};
 
 use crate::devserver::Phase;
 
@@ -74,6 +74,27 @@ fn starting_body(i: &Interim, output: &str) -> String {
             out.push_str(&tail_block(output));
             out
         }
+        Progress::Go => {
+            let p = go_progress(output);
+            let mut out = String::new();
+            if p.downloading > 0 || p.current.is_some() {
+                out.push_str(&format!(
+                    "<p>Building — {} module(s) downloaded{}.</p>",
+                    p.downloading,
+                    p.current
+                        .as_deref()
+                        .map(|c| format!(", now <code>{}</code>", esc(c)))
+                        .unwrap_or_default()
+                ));
+            } else {
+                out.push_str("<p>Waiting for the build to begin…</p>");
+            }
+            if !p.errors.is_empty() {
+                out.push_str(&errors_block(&p.errors));
+            }
+            out.push_str(&tail_block(output));
+            out
+        }
         Progress::None => format!(
             "<p>Waiting for the app to listen…</p>{}",
             tail_block(output)
@@ -83,11 +104,18 @@ fn starting_body(i: &Interim, output: &str) -> String {
 
 fn failed_body(i: &Interim, detail: &str, output: &str) -> String {
     let mut out = format!("<p>{}</p>", esc(detail));
-    if i.progress == Progress::Cargo {
-        let p = cargo_progress(output);
-        if !p.errors.is_empty() {
-            out.push_str(&errors_block(&p.errors));
-        }
+    let errors = match i.progress {
+        Progress::Cargo => cargo_progress(output).errors,
+        Progress::Go => go_progress(output).errors,
+        Progress::None => Vec::new(),
+    };
+    if !errors.is_empty() {
+        out.push_str(&errors_block(&errors));
+    }
+    // Goravel (and Laravel Go) refuse to boot without an application key and
+    // say so in plain text; point at the fix instead of leaving it in the tail.
+    if output.contains("APP_KEY") {
+        out.push_str("<p>The app has no valid <code>APP_KEY</code>. Generate one with <code>dpl goravel artisan key:generate</code> (Goravel) or <code>laravel key:generate</code>.</p>");
     }
     if let Some(hint) = &i.hint {
         let missing = output.contains("not found") || detail.contains("could not start");
@@ -173,6 +201,36 @@ mod tests {
         assert!(html.contains("mismatched &lt;types&gt;"));
         assert!(html.contains("src/main.rs:3:5"));
         assert!(!html.contains("<types>"));
+    }
+
+    #[test]
+    fn go_build_errors_surface() {
+        let output = "go: downloading github.com/x/y v1.0.0\n# app/h\nh/a.go:3:1: undefined: foo\n";
+        let (status, html) = page(
+            Phase::Failed {
+                detail: "exited".into(),
+                output: output.into(),
+            },
+            Progress::Go,
+        );
+        assert_eq!(status, 502);
+        assert!(html.contains("Compiler errors"));
+        assert!(html.contains("h/a.go:3:1: undefined: foo"));
+        let (_, starting) = page(
+            Phase::Starting {
+                output: output.into(),
+            },
+            Progress::Go,
+        );
+        assert!(starting.contains("1 module(s) downloaded"));
+        let (_, key) = page(
+            Phase::Failed {
+                detail: "exited".into(),
+                output: "Please initialize APP_KEY first.\n".into(),
+            },
+            Progress::Go,
+        );
+        assert!(key.contains("key:generate"));
     }
 
     #[test]

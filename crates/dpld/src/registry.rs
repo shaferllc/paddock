@@ -72,6 +72,65 @@ struct SiteMeta {
     /// and may read package.json, which is exactly the per-site file work this
     /// cache exists to keep off the `dpl sites` path.
     agent: Option<dpl_core::node::AgentChoice>,
+    /// A site type detected in the project (`name`, `label`). Only ever shown
+    /// as a suggestion: adapters run repo commands, so choosing one is the
+    /// user's act (`dpl adapter set`).
+    suggestion: Option<(String, String)>,
+}
+
+/// Database variables pointing a site at a running local service of the
+/// adapter's engine (a managed instance first, else the engine's default port),
+/// unless the project's `.env` already chose a database. Empty when there is
+/// nothing to wire: no `db_env` style, a database of the user's own, or no
+/// service running.
+fn adapter_db_env(
+    a: &dpl_core::adapter::Adapter,
+    site: &str,
+    project: &std::path::Path,
+) -> BTreeMap<String, String> {
+    let engine = a.db.as_deref().unwrap_or("postgres");
+    if !dpl_core::adapter::wants_db_env(&a.db_env, project) {
+        return BTreeMap::new();
+    }
+    let managed = dpl_core::paths::services_config(None)
+        .ok()
+        .and_then(|p| dpl_core::config::ServicesConfig::load(&p).ok())
+        .and_then(|c| {
+            c.instances
+                .into_iter()
+                .find(|i| i.engine == engine && crate::services::port_open(i.port))
+                .map(|i| (i.engine, i.port))
+        });
+    let found = managed.or_else(|| {
+        dpl_core::catalog::find(engine)
+            .filter(|d| crate::services::port_open(d.default_port))
+            .map(|d| (engine.to_string(), d.default_port))
+    });
+    match found {
+        Some((eng, port)) => {
+            dpl_core::adapter::db_env_vars(&a.db_env, &eng, port, &site.replace('-', "_"))
+        }
+        None => BTreeMap::new(),
+    }
+}
+
+/// The adapter a non-PHP project looks like, if any.
+fn suggest_adapter(
+    all: &BTreeMap<String, dpl_core::adapter::Adapter>,
+    path: &std::path::Path,
+    project: &dpl_core::sites::ProjectMeta,
+) -> Option<(String, String)> {
+    if project.kind == dpl_core::sites::ProjectKind::Php {
+        return None;
+    }
+    dpl_core::adapter::detect(path, all).map(|(n, a)| {
+        let label = if a.label.is_empty() {
+            n.to_string()
+        } else {
+            a.label.clone()
+        };
+        (n.to_string(), label)
+    })
 }
 
 /// Normalise a single tag, rejecting input that normalises to nothing — `dpl
@@ -330,6 +389,17 @@ impl Registry {
                 let (database, db_branch) = link
                     .map(|l| (l.database.clone(), l.db_branch.clone()))
                     .unwrap_or((None, None));
+                let adapters_all = dpl_core::adapter::all(&self.config.adapters);
+                let active = s
+                    .runtime
+                    .as_deref()
+                    .and_then(|r| dpl_core::adapter::from_runtime(r, &adapters_all))
+                    .map(|(n, a)| (n.to_string(), a.label.clone()));
+                let suggested = if active.is_some() {
+                    None
+                } else {
+                    meta.and_then(|m| m.suggestion.clone())
+                };
                 // Read before the struct literal moves `s.name`.
                 let dev_running = self.devservers.is_running(&s.name);
                 let dev_port = self.devservers.port(&s.name);
@@ -366,6 +436,10 @@ impl Registry {
                     dev_port,
                     database,
                     db_branch,
+                    site_type: active.as_ref().map(|a| a.0.clone()),
+                    site_type_label: active.map(|a| a.1),
+                    suggested_type: suggested.as_ref().map(|a| a.0.clone()),
+                    suggested_label: suggested.map(|a| a.1),
                 }
             })
             .collect();
@@ -409,6 +483,10 @@ impl Registry {
                 tags: Vec::new(),
                 database: None,
                 db_branch: None,
+                site_type: None,
+                site_type_label: None,
+                suggested_type: None,
+                suggested_label: None,
             });
         }
         infos.sort_by(|a, b| a.name.cmp(&b.name));
@@ -510,18 +588,21 @@ impl Registry {
         // so the read-only `site_infos()` never re-reads composer.json or the
         // node files on the hot `dpl sites` path. Same rationale as the caches
         // above; refreshed here on every mutation.
+        let all_adapters = dpl_core::adapter::all(&self.config.adapters);
         self.site_meta = resolved
             .iter()
             .map(|s| {
                 let project = sites::detect_project(&s.path);
                 let node = dpl_core::node::read_pin(&s.path);
                 let agent = detect_site_agent(&s.path);
+                let suggestion = suggest_adapter(&all_adapters, &s.path, &project);
                 (
                     s.name.clone(),
                     SiteMeta {
                         project,
                         node,
                         agent,
+                        suggestion,
                     },
                 )
             })
@@ -675,12 +756,19 @@ impl Registry {
                     }
                 }
 
+                let project = sites::detect_project(&site.path);
+                let suggestion = suggest_adapter(
+                    &dpl_core::adapter::all(&self.config.adapters),
+                    &site.path,
+                    &project,
+                );
                 self.site_meta.insert(
                     name.clone(),
                     SiteMeta {
-                        project: sites::detect_project(&site.path),
+                        project,
                         node: dpl_core::node::read_pin(&site.path),
                         agent: detect_site_agent(&site.path),
+                        suggestion,
                     },
                 );
                 self.routes.insert(
@@ -816,12 +904,11 @@ impl Registry {
         // A non-PHP project that matches an adapter is only *suggested*. Adapters
         // run the repo's own start command on first visit, so linking a cloned
         // repo must not opt into that — the user runs `dpl adapter set`.
-        let suggestion = if sites::detect_project(&path).kind == dpl_core::sites::ProjectKind::Php {
-            None
-        } else {
-            let all = dpl_core::adapter::all(&self.config.adapters);
-            dpl_core::adapter::detect(&path, &all).map(|(n, a)| (n.to_string(), a.label.clone()))
-        };
+        let suggestion = suggest_adapter(
+            &dpl_core::adapter::all(&self.config.adapters),
+            &path,
+            &sites::detect_project(&path),
+        );
         self.config.links.insert(
             name.clone(),
             dpl_core::config::Link {
@@ -1202,6 +1289,10 @@ impl Registry {
             .port
             .or_else(|| self.devservers.command_port(&site.name))
             .or_else(crate::appserver::free_port)?;
+        let mut env = a.render_env(&site.name, &site.path, port);
+        for (k, v) in adapter_db_env(a, &site.name, &site.path) {
+            env.entry(k).or_insert(v);
+        }
         let spec = crate::devserver::CommandSpec {
             label: if a.label.is_empty() {
                 name.to_string()
@@ -1209,7 +1300,7 @@ impl Registry {
                 a.label.clone()
             },
             command: a.render_command(&site.name, &site.path, port),
-            env: a.render_env(&site.name, &site.path, port),
+            env,
             port,
             ready: a.readiness(),
             progress: a.progress_kind(),

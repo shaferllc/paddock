@@ -134,10 +134,25 @@ pub enum Command {
         #[command(subcommand)]
         cmd: AdapterCmd,
     },
-    /// Manage the Rust toolchain used by Laravel-for-Rust sites.
+    /// The Rust toolchain and Rust framework helpers (Laravel Rust, Ruskit, Renox).
     Rust {
         #[command(subcommand)]
         cmd: RustCmd,
+    },
+    /// The Go toolchain helpers (Laravel Go, Goravel).
+    Go {
+        #[command(subcommand)]
+        cmd: GoCmd,
+    },
+    /// Goravel helpers.
+    Goravel {
+        #[command(subcommand)]
+        cmd: GoravelCmd,
+    },
+    /// The official Laravel Go/Rust CLI: install it, create apps, run their console.
+    Laravel {
+        #[command(subcommand)]
+        cmd: LaravelCmd,
     },
     /// List installed PHP versions, or manage them (install/uninstall/repair).
     Php {
@@ -960,20 +975,90 @@ pub enum AdapterCmd {
 
 #[derive(Subcommand)]
 pub enum RustCmd {
-    /// Install rustup, a toolchain, and the Laravel CLI.
+    /// Install rustup and a toolchain (and a community framework's CLI).
     Install {
         /// Toolchain channel.
         #[arg(long, default_value = "stable")]
         toolchain: String,
-        /// The crate that provides the `laravel` binary.
-        #[arg(long = "crate", default_value = "laravel")]
-        laravel_crate: String,
-        /// Install only rustup and the toolchain.
+        /// Also install a community framework CLI: ruskit or renox. (The
+        /// official `laravel` CLI has its own installer: `dpl laravel install`.)
         #[arg(long)]
-        no_cli: bool,
+        with: Option<String>,
     },
     /// Show which Rust tools are installed.
     Status,
+    /// Run `cargo kit <args>` (Ruskit) in a site's directory.
+    Kit {
+        /// Linked site name (default: the current directory).
+        #[arg(long)]
+        site: Option<String>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Run `rnx <args>` (Renox) in a site's directory.
+    Rnx {
+        /// Linked site name (default: the current directory).
+        #[arg(long)]
+        site: Option<String>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum GoCmd {
+    /// Check the Go toolchain and install `air` (hot reload) with `go install`.
+    Install {
+        /// Skip installing air.
+        #[arg(long)]
+        no_air: bool,
+    },
+    /// Show which Go tools are installed.
+    Status,
+}
+
+#[derive(Subcommand)]
+pub enum GoravelCmd {
+    /// Run Goravel's artisan (`go run . artisan <args>`) in a site's directory.
+    Artisan {
+        /// Linked site name (default: the current directory).
+        #[arg(long)]
+        site: Option<String>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum LaravelCmd {
+    /// Install the official Laravel CLI (shows the installer command first).
+    Install {
+        /// Run the installer without asking.
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Create an app with `laravel new <name> --go|--rust`.
+    New {
+        name: String,
+        #[arg(long)]
+        go: bool,
+        #[arg(long)]
+        rust: bool,
+        /// Extra arguments passed to `laravel new`.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        extra: Vec<String>,
+    },
+    /// Where `laravel` resolves, and whether Herd/Composer shadows it.
+    Status,
+    /// Run the app's console (`route:list`, `migrate`, ...) in a site's directory.
+    #[command(alias = "artisan")]
+    Console {
+        /// Linked site name (default: the current directory).
+        #[arg(long)]
+        site: Option<String>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
 
 /// PHP version-manager operations (Homebrew-backed). `dpl php` with no

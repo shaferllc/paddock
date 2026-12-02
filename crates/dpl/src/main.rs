@@ -67,12 +67,44 @@ fn run() -> Result<()> {
             }
         },
         Command::Rust { cmd } => match cmd {
-            cli::RustCmd::Install {
-                toolchain,
-                laravel_crate,
-                no_cli,
-            } => commands::site_types::rust_install(&toolchain, &laravel_crate, no_cli),
+            cli::RustCmd::Install { toolchain, with } => {
+                commands::site_types::rust_install(&toolchain, with.as_deref())
+            }
             cli::RustCmd::Status => commands::site_types::rust_status(),
+            cli::RustCmd::Kit { site, args } => commands::site_types::console(
+                home.as_deref(),
+                Some("ruskit"),
+                site.as_deref(),
+                args,
+            ),
+            cli::RustCmd::Rnx { site, args } => {
+                commands::site_types::console(home.as_deref(), Some("renox"), site.as_deref(), args)
+            }
+        },
+        Command::Go { cmd } => match cmd {
+            cli::GoCmd::Install { no_air } => commands::site_types::go_install(no_air),
+            cli::GoCmd::Status => commands::site_types::go_status(),
+        },
+        Command::Goravel { cmd } => match cmd {
+            cli::GoravelCmd::Artisan { site, args } => commands::site_types::console(
+                home.as_deref(),
+                Some("goravel"),
+                site.as_deref(),
+                args,
+            ),
+        },
+        Command::Laravel { cmd } => match cmd {
+            cli::LaravelCmd::Install { yes } => commands::site_types::laravel_install(yes),
+            cli::LaravelCmd::New {
+                name,
+                go,
+                rust,
+                extra,
+            } => commands::site_types::laravel_new(&name, go, rust, &extra),
+            cli::LaravelCmd::Status => commands::site_types::laravel_status(),
+            cli::LaravelCmd::Console { site, args } => {
+                commands::site_types::console(home.as_deref(), None, site.as_deref(), args)
+            }
         },
         Command::Unproxy { name } => commands::local::proxy_remove(home.as_deref(), name),
         Command::Proxies => commands::local::proxies(home.as_deref(), args.json),

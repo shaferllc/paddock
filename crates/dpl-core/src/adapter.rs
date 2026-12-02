@@ -568,7 +568,11 @@ pub struct Step {
 /// compiler. `cli_crate` is a community framework's CLI crate (`ruskit`,
 /// `renox-cli`); the official `laravel` CLI is not a crate, see
 /// [`LARAVEL_INSTALL_SH`].
-pub fn rust_install_steps(have_rustup: bool, toolchain: &str, cli_crate: Option<&str>) -> Vec<Step> {
+pub fn rust_install_steps(
+    have_rustup: bool,
+    toolchain: &str,
+    cli_crate: Option<&str>,
+) -> Vec<Step> {
     let mut steps = Vec::new();
     if !have_rustup {
         steps.push(Step {
@@ -629,10 +633,7 @@ pub fn go_install_steps(want_air: bool) -> Vec<Step> {
         steps.push(Step {
             label: "Install air (hot reload)".into(),
             program: "go".into(),
-            args: vec![
-                "install".into(),
-                "github.com/air-verse/air@latest".into(),
-            ],
+            args: vec!["install".into(), "github.com/air-verse/air@latest".into()],
         });
     }
     steps
@@ -641,15 +642,13 @@ pub fn go_install_steps(want_air: bool) -> Vec<Step> {
 /// A `major.minor` out of `go version go1.27.1 darwin/arm64` or
 /// `rustc 1.99.0 (...)`.
 pub fn parse_version(out: &str) -> Option<(u32, u32)> {
-    let tok = out
-        .split_whitespace()
-        .find_map(|t| {
-            let t = t.strip_prefix("go").unwrap_or(t);
-            let mut it = t.split('.');
-            let a = it.next()?.parse::<u32>().ok()?;
-            let b = it.next()?.parse::<u32>().ok()?;
-            Some((a, b))
-        })?;
+    let tok = out.split_whitespace().find_map(|t| {
+        let t = t.strip_prefix("go").unwrap_or(t);
+        let mut it = t.split('.');
+        let a = it.next()?.parse::<u32>().ok()?;
+        let b = it.next()?.parse::<u32>().ok()?;
+        Some((a, b))
+    })?;
     Some(tok)
 }
 
@@ -824,7 +823,10 @@ pub fn go_progress(output: &str) -> GoProgress {
             heading = Some(h.trim().to_string());
             p.current = heading.clone();
         } else if is_diag(t) || t.starts_with("go: ") && t.contains("error") {
-            let h = heading.clone().map(|h| format!("# {h}\n")).unwrap_or_default();
+            let h = heading
+                .clone()
+                .map(|h| format!("# {h}\n"))
+                .unwrap_or_default();
             match block.as_mut() {
                 Some(b) => {
                     b.push('\n');
@@ -956,10 +958,7 @@ mod tests {
             Some("laravel-rust")
         );
         // The crate without src/app.rs is not a Laravel app skeleton.
-        assert_eq!(
-            detected(&[("Cargo.toml", cargo)]).as_deref(),
-            Some("rust")
-        );
+        assert_eq!(detected(&[("Cargo.toml", cargo)]).as_deref(), Some("rust"));
         assert_eq!(
             detected(&[("Cargo.toml", "[dependencies]\naxum=\"0.7\"\n")]).as_deref(),
             Some("rust")
@@ -971,7 +970,10 @@ mod tests {
     fn community_frameworks_are_detected_by_dependency() {
         assert_eq!(
             detected(&[
-                ("go.mod", "module x\nrequire github.com/goravel/framework v1.18.1\n"),
+                (
+                    "go.mod",
+                    "module x\nrequire github.com/goravel/framework v1.18.1\n"
+                ),
                 ("main.go", "package main")
             ])
             .as_deref(),
@@ -1179,10 +1181,19 @@ error: could not compile `app` (bin \"app\") due to 1 previous error\n";
     #[test]
     fn go_install_and_versions() {
         let s = go_install_steps(true);
-        assert_eq!(s[0].args, vec!["install", "github.com/air-verse/air@latest"]);
+        assert_eq!(
+            s[0].args,
+            vec!["install", "github.com/air-verse/air@latest"]
+        );
         assert!(go_install_steps(false).is_empty());
-        assert_eq!(parse_version("go version go1.27.1 darwin/arm64"), Some((1, 27)));
-        assert_eq!(parse_version("rustc 1.99.0 (abc 2026-01-01)"), Some((1, 99)));
+        assert_eq!(
+            parse_version("go version go1.27.1 darwin/arm64"),
+            Some((1, 27))
+        );
+        assert_eq!(
+            parse_version("rustc 1.99.0 (abc 2026-01-01)"),
+            Some((1, 99))
+        );
         assert_eq!(parse_version("nothing"), None);
         assert_eq!(min_toolchain("laravel-go"), Some(("Go", (1, 27))));
         assert_eq!(min_toolchain("go"), None);
@@ -1196,15 +1207,30 @@ error: could not compile `app` (bin \"app\") due to 1 previous error\n";
     fn console_commands_per_framework() {
         let cli = Path::new("/h/.laravel/bin/laravel");
         let s = console_step("laravel-go", Some(cli), &args(&["route:list"])).unwrap();
-        assert_eq!((s.program.as_str(), s.args.clone()), ("/h/.laravel/bin/laravel", args(&["route:list"])));
+        assert_eq!(
+            (s.program.as_str(), s.args.clone()),
+            ("/h/.laravel/bin/laravel", args(&["route:list"]))
+        );
         let s = console_step("laravel-go", None, &args(&["route:list"])).unwrap();
-        assert_eq!((s.program.as_str(), s.args), ("go", args(&["run", ".", "route:list"])));
+        assert_eq!(
+            (s.program.as_str(), s.args),
+            ("go", args(&["run", ".", "route:list"]))
+        );
         let s = console_step("laravel-rust", None, &args(&["migrate"])).unwrap();
-        assert_eq!((s.program.as_str(), s.args), ("cargo", args(&["run", "--", "migrate"])));
+        assert_eq!(
+            (s.program.as_str(), s.args),
+            ("cargo", args(&["run", "--", "migrate"]))
+        );
         let s = console_step("goravel", None, &args(&["make:controller", "Demo"])).unwrap();
-        assert_eq!(s.args, args(&["run", ".", "artisan", "make:controller", "Demo"]));
+        assert_eq!(
+            s.args,
+            args(&["run", ".", "artisan", "make:controller", "Demo"])
+        );
         let s = console_step("ruskit", None, &args(&["migrate"])).unwrap();
-        assert_eq!((s.program.as_str(), s.args), ("cargo", args(&["kit", "migrate"])));
+        assert_eq!(
+            (s.program.as_str(), s.args),
+            ("cargo", args(&["kit", "migrate"]))
+        );
         let s = console_step("renox", None, &args(&["route:list"])).unwrap();
         assert_eq!((s.program.as_str(), s.args), ("rnx", args(&["route:list"])));
         assert!(console_step("django", None, &[]).is_none());
@@ -1218,7 +1244,10 @@ error: could not compile `app` (bin \"app\") due to 1 previous error\n";
     fn db_env_respects_the_projects_own_choice() {
         let none = project(&[]);
         assert!(wants_db_env("url", &none));
-        let default = project(&[(".env", "DATABASE_URL=postgres://postgres@127.0.0.1/laravel\n")]);
+        let default = project(&[(
+            ".env",
+            "DATABASE_URL=postgres://postgres@127.0.0.1/laravel\n",
+        )]);
         assert!(wants_db_env("url+conn", &default));
         let sqlite = project(&[(".env", "DATABASE_URL=\"sqlite:storage/database.sqlite\"\n")]);
         assert!(!wants_db_env("url", &sqlite));
@@ -1227,7 +1256,10 @@ error: could not compile `app` (bin \"app\") due to 1 previous error\n";
         let set = project(&[(".env", "# c\nDB_HOST=db.internal\n")]);
         assert!(!wants_db_env("dotenv", &set));
         assert!(!wants_db_env("", &none));
-        assert_eq!(dotenv_get(&sqlite, "DATABASE_URL").as_deref(), Some("sqlite:storage/database.sqlite"));
+        assert_eq!(
+            dotenv_get(&sqlite, "DATABASE_URL").as_deref(),
+            Some("sqlite:storage/database.sqlite")
+        );
         for d in [none, default, sqlite, blank, set] {
             let _ = std::fs::remove_dir_all(d);
         }

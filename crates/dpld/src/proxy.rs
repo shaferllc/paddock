@@ -855,7 +855,11 @@ mod tests {
         let root = Docroot::new("trailing-slash");
         root.file("index.php");
         match resolve_target(&root.0, "/projects/abc/") {
-            Target::Php { script_name, path_info, .. } => {
+            Target::Php {
+                script_name,
+                path_info,
+                ..
+            } => {
                 assert_eq!(script_name, "/index.php");
                 assert_eq!(path_info, "/projects/abc/");
             }
