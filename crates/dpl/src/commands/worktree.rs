@@ -217,8 +217,20 @@ fn write_env(root: &Path, dest: &Path, edits: &[EnvEdit]) -> Result<()> {
         return Ok(());
     };
     let text = std::fs::read_to_string(&source).with_context(|| format!("reading {}", source.display()))?;
-    std::fs::write(&target, worktree::rewrite_env(&text, edits))
-        .with_context(|| format!("writing {}", target.display()))?;
+    // create_new: never follow a pre-planted file/symlink; start 0600, then match the source's mode.
+    {
+        use std::io::Write;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        let mut f = opts.open(&target).with_context(|| format!("creating {}", target.display()))?;
+        if let Ok(m) = std::fs::metadata(&source) {
+            let _ = f.set_permissions(m.permissions());
+        }
+        f.write_all(worktree::rewrite_env(&text, edits).as_bytes())
+            .with_context(|| format!("writing {}", target.display()))?;
+    }
     println!("Wrote {} (from {})", target.display(), source.file_name().and_then(|n| n.to_str()).unwrap_or(".env"));
     Ok(())
 }
@@ -292,7 +304,12 @@ fn provision_db(home: Option<&str>, plan: &DbPlan, mode: DbMode) -> Result<()> {
         DbMode::Shared => Ok(()),
         DbMode::Fresh => say(db_req(home, "create", plan, &plan.new_name, None)?),
         DbMode::Copy => {
-            let dump = std::env::temp_dir().join(format!("dpl-worktree-{}-{}.sql", std::process::id(), plan.new_name));
+            // Private 0700 dir under ~/.dpl, not the world-writable system temp dir.
+            let tmp_dir = dpl_core::paths::dpl_dir(None)?.join("tmp");
+            std::fs::create_dir_all(&tmp_dir)?;
+            #[cfg(unix)]
+            std::fs::set_permissions(&tmp_dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+            let dump = tmp_dir.join(format!("worktree-{}-{}.sql", std::process::id(), plan.new_name));
             let dump_s = dump.to_string_lossy().into_owned();
             let result = (|| {
                 say(db_req(home, "backup", plan, &plan.base, Some(dump_s.clone()))?)?;
