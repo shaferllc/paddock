@@ -138,6 +138,7 @@ fn install_portmap(_http: &str, _https: &str) -> Result<String, String> {
 }
 
 fn remove_portmap() -> Result<String, String> {
+    remove_legacy_sudoers();
     remove_socketd()?;
     plat().low_ports_remove_legacy().map_err(|e| e.to_string())
 }
@@ -146,6 +147,10 @@ fn remove_portmap() -> Result<String, String> {
 
 const HOSTS_BEGIN: &str = "# >>> paddock managed (do not edit) >>>";
 const HOSTS_END: &str = "# <<< paddock managed <<<";
+/// Pre-rename markers. A block written by an old `dpl` is dropped on the next
+/// sync, so entries are never duplicated across the rename.
+const LEGACY_HOSTS_BEGIN: &str = "# >>> dpl managed (do not edit) >>>";
+const LEGACY_HOSTS_END: &str = "# <<< dpl managed <<<";
 const HOSTS_PATH: &str = "/etc/hosts";
 
 /// A hostname safe to write into /etc/hosts (letters/digits/dot/hyphen only).
@@ -162,6 +167,25 @@ fn valid_hostname(h: &str) -> Result<(), String> {
     }
 }
 
+/// `current` with every managed block (new or pre-rename markers) removed and
+/// everything else kept verbatim.
+fn strip_managed_blocks(current: &str) -> String {
+    let mut out = String::new();
+    let mut in_block = false;
+    for line in current.lines() {
+        match line.trim() {
+            HOSTS_BEGIN | LEGACY_HOSTS_BEGIN => in_block = true,
+            HOSTS_END | LEGACY_HOSTS_END => in_block = false,
+            _ if !in_block => {
+                out.push_str(line);
+                out.push('\n');
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// Rewrite the paddock-managed block of /etc/hosts to map exactly `hosts` →
 /// 127.0.0.1 (IPv4 only, so the browser reaches paddockd's IPv4 listener). An empty
 /// list clears the block. Everything outside the markers is preserved verbatim.
@@ -173,19 +197,7 @@ fn sync_hosts(hosts: &[String]) -> Result<String, String> {
         std::fs::read_to_string(HOSTS_PATH).map_err(|e| format!("reading {HOSTS_PATH}: {e}"))?;
 
     // Drop any existing managed block, keep the rest.
-    let mut out = String::new();
-    let mut in_block = false;
-    for line in current.lines() {
-        match line.trim() {
-            HOSTS_BEGIN => in_block = true,
-            HOSTS_END => in_block = false,
-            _ if !in_block => {
-                out.push_str(line);
-                out.push('\n');
-            }
-            _ => {}
-        }
-    }
+    let out = strip_managed_blocks(&current);
     let mut out = out.trim_end().to_string();
     out.push('\n');
     if !hosts.is_empty() {
@@ -257,12 +269,21 @@ fn install_sudoers(user: &str, helper: &str) -> Result<String, String> {
         }
     }
     std::fs::rename(tmp, dst).map_err(|e| format!("installing {dst}: {e}"))?;
+    remove_legacy_sudoers();
     Ok(format!(
         "Installed {dst} — paddock can update /etc/hosts without a password."
     ))
 }
 
+/// The pre-rename sudoers entry names the old helper path. It would be a stale
+/// NOPASSWD grant for a binary that may no longer exist (or be replaced), so it
+/// goes whenever sudoers are installed or removed, and on `unsetup`.
+fn remove_legacy_sudoers() {
+    let _ = std::fs::remove_file("/etc/sudoers.d/dpl");
+}
+
 fn remove_sudoers() -> Result<String, String> {
+    remove_legacy_sudoers();
     let _ = std::fs::remove_file("/etc/sudoers.d/paddock");
     Ok("Removed /etc/sudoers.d/paddock.".into())
 }
@@ -281,5 +302,20 @@ fn run(program: &str, args: &[&str]) -> Result<(), String> {
             "{program} failed: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_both_new_and_legacy_managed_blocks() {
+        let hosts = format!(
+            "127.0.0.1 localhost\n{LEGACY_HOSTS_BEGIN}\n127.0.0.1\told.test\n{LEGACY_HOSTS_END}\n\
+             10.0.0.1 keep.me\n{HOSTS_BEGIN}\n127.0.0.1\tnew.test\n{HOSTS_END}\n"
+        );
+        let out = strip_managed_blocks(&hosts);
+        assert_eq!(out, "127.0.0.1 localhost\n10.0.0.1 keep.me\n");
     }
 }

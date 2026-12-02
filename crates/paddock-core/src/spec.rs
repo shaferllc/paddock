@@ -19,6 +19,21 @@ use serde::{Deserialize, Serialize};
 
 pub const FILE_NAME: &str = "paddock.toml";
 
+/// The pre-rename name. Still read (with a deprecation note) when no
+/// `paddock.toml` exists; never written.
+pub const LEGACY_FILE_NAME: &str = "dpl.toml";
+
+/// The spec file in `dir`: `paddock.toml`, else the legacy `dpl.toml`.
+/// The flag says the legacy name was used.
+pub fn locate(dir: &std::path::Path) -> Option<(std::path::PathBuf, bool)> {
+    let new = dir.join(FILE_NAME);
+    if new.is_file() {
+        return Some((new, false));
+    }
+    let old = dir.join(LEGACY_FILE_NAME);
+    old.is_file().then_some((old, true))
+}
+
 /// Everything `paddock up` applies. Field names are the file's keys.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -104,6 +119,19 @@ mod tests {
         };
         let text = spec.to_toml();
         assert_eq!(SiteSpec::from_toml(&text).unwrap(), spec);
+    }
+
+    #[test]
+    fn locate_prefers_the_new_name_and_falls_back_to_the_legacy_one() {
+        let dir = std::env::temp_dir().join(format!("paddock-spec-locate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(locate(&dir), None);
+        std::fs::write(dir.join(LEGACY_FILE_NAME), "php = \"8.3\"\n").unwrap();
+        assert_eq!(locate(&dir), Some((dir.join(LEGACY_FILE_NAME), true)));
+        std::fs::write(dir.join(FILE_NAME), "php = \"8.4\"\n").unwrap();
+        assert_eq!(locate(&dir), Some((dir.join(FILE_NAME), false)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

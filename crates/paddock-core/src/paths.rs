@@ -1,5 +1,6 @@
 //! Where the toolchain keeps its files. Local-dev state lives under
-//! `~/.paddock` (on Windows `%LOCALAPPDATA%\paddock`); the runtime socket prefers `$XDG_RUNTIME_DIR` and falls back
+//! `~/.paddock` (on Windows `%LOCALAPPDATA%\paddock`; formerly `~/.dpl`, see
+//! [`crate::migrate`]); the runtime socket prefers `$XDG_RUNTIME_DIR` and falls back
 //! to `~/.paddock/run`. The dply auth store deliberately points at
 //! `~/.dply/config.json` so we share a login with the existing `dply` CLI.
 
@@ -33,6 +34,32 @@ pub fn paddock_dir(override_home: Option<&str>) -> Result<PathBuf> {
         }
     }
     Ok(home(override_home)?.join(".paddock"))
+}
+
+/// The pre-rename data directory: `~/.dpl` (on Windows `%LOCALAPPDATA%\dpl`).
+/// Only the migration and `doctor` look here; see [`crate::migrate`].
+pub fn legacy_dir(override_home: Option<&str>) -> Result<PathBuf> {
+    #[cfg(windows)]
+    if override_home.map_or(true, str::is_empty) {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            return Ok(PathBuf::from(local).join("dpl"));
+        }
+    }
+    Ok(home(override_home)?.join(".dpl"))
+}
+
+/// Where a pre-rename `dpld` kept its control socket (as reachable *after* the
+/// data directory moved): used to ask a still-running old daemon to shut down.
+#[cfg(not(windows))]
+pub fn legacy_daemon_sockets(override_home: Option<&str>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+        out.push(PathBuf::from(xdg).join("dpl").join("dpld.sock"));
+    }
+    if let Ok(d) = paddock_dir(override_home) {
+        out.push(d.join("run").join("dpld.sock"));
+    }
+    out
 }
 
 /// `~/.paddock/config.toml` — parked dirs, linked sites, per-site settings.

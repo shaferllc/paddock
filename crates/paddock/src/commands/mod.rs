@@ -13,6 +13,7 @@ pub mod keel;
 pub mod local;
 pub mod mail;
 pub mod mcp;
+pub mod migrate;
 pub mod node;
 pub mod octane;
 #[cfg(feature = "dply")]

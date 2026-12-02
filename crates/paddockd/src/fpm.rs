@@ -197,7 +197,15 @@ impl FpmManager {
     pub fn kill_orphans() {
         // Match only our own pool configs under ~/.paddock/php/ — never Valet's or
         // the user's other php-fpm instances.
-        if let Ok(dir) = paddock_core::paths::paddock_dir(None) {
+        // A pre-rename daemon's masters still carry `~/.dpl/php/...` in their
+        // command line, so sweep that prefix too.
+        for dir in [
+            paddock_core::paths::paddock_dir(None),
+            paddock_core::paths::legacy_dir(None),
+        ]
+        .into_iter()
+        .flatten()
+        {
             let pattern = dir.join("php").display().to_string();
             let _ = std::process::Command::new("pkill")
                 .arg("-f")

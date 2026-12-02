@@ -10,6 +10,16 @@ description = "Local PHP dev environment + dply client (CLI)."
 name = "paddock"
 path = "src/main.rs"
 
+# Deprecated pre-rename name: execs `paddock`, noting the rename on stderr.
+[[bin]]
+name = "dpl"
+path = "src/bin/dpl.rs"
+
+# Short alias: execs `paddock` silently.
+[[bin]]
+name = "pdk"
+path = "src/bin/pdk.rs"
+
 [features]
 default = ["dply"]
 # The dply.io platform client: `paddock login/logout/whoami`, `paddock dply ...` and

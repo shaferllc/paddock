@@ -36,8 +36,7 @@ static SEQ: AtomicU64 = AtomicU64::new(0);
 pub const MAILBOX_HEADER: &str = "X-Paddock-Mailbox";
 
 pub fn port() -> u16 {
-    std::env::var("PADDOCK_SMTP_PORT")
-        .ok()
+    paddock_core::env::var("PADDOCK_SMTP_PORT")
         .and_then(|s| s.parse().ok())
         .unwrap_or(1025)
 }

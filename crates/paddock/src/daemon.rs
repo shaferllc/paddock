@@ -55,6 +55,30 @@ pub fn call(request: Request, home_override: Option<&str>) -> anyhow::Result<Res
     Ok(env.payload)
 }
 
+/// Ask a still-running pre-rename `dpld` (which listens on `dpld.sock`, not
+/// `paddockd.sock`) to shut down. Returns whether one answered. Speaks the same
+/// wire protocol, so no version check: a Shutdown is all we want from it.
+#[cfg(unix)]
+pub fn shutdown_legacy_daemon(home_override: Option<&str>) -> bool {
+    let mut any = false;
+    for socket in paddock_core::paths::legacy_daemon_sockets(home_override) {
+        if !socket.exists() {
+            continue;
+        }
+        let ask = |request: Request| -> anyhow::Result<()> {
+            let mut stream = connect(&socket)?;
+            write_frame(&mut stream, &Envelope::new(request))?;
+            let _: Envelope<Response> = read_frame(&mut stream)?;
+            Ok(())
+        };
+        if ask(Request::Ping).is_ok() {
+            any = true;
+            let _ = ask(Request::Shutdown);
+        }
+    }
+    any
+}
+
 fn write_frame<T: serde::Serialize>(stream: &mut impl Write, value: &T) -> anyhow::Result<()> {
     let bytes = serde_json::to_vec(value).context("encoding request")?;
     let len = u32::try_from(bytes.len()).context("request too large")?;

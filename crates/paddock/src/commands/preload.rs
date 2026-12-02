@@ -14,6 +14,9 @@ use crate::daemon;
 
 /// The default scaffold filename, also the default `paddock preload on` script.
 const SCRIPT_NAME: &str = "paddock-preload.php";
+/// What `paddock preload generate` wrote before the rename. Projects have it
+/// committed, so `preload on` falls back to it when it is the only one present.
+const LEGACY_SCRIPT_NAME: &str = "dpl-preload.php";
 
 /// `paddock preload` / `paddock preload status` — one row per site.
 pub fn status(home: Option<&str>, json: bool) -> Result<()> {
@@ -85,6 +88,13 @@ pub fn generate(home: Option<&str>, site: Option<String>) -> Result<()> {
 
 /// `paddock preload on|off <site>`.
 pub fn set(home: Option<&str>, site: String, script: Option<String>) -> Result<()> {
+    let script = match script {
+        Some(s) if s == SCRIPT_NAME => {
+            let dir = project_dir(home, Some(site.clone()))?;
+            Some(default_script(&dir))
+        }
+        other => other,
+    };
     send(
         home,
         Request::SetPreload {
@@ -92,6 +102,16 @@ pub fn set(home: Option<&str>, site: String, script: Option<String>) -> Result<(
             script,
         },
     )
+}
+
+/// The default script for a project: `paddock-preload.php`, unless only the
+/// pre-rename `dpl-preload.php` exists there.
+fn default_script(dir: &std::path::Path) -> String {
+    if !dir.join(SCRIPT_NAME).exists() && dir.join(LEGACY_SCRIPT_NAME).exists() {
+        LEGACY_SCRIPT_NAME.to_string()
+    } else {
+        SCRIPT_NAME.to_string()
+    }
 }
 
 fn list_sites(home: Option<&str>) -> Result<Vec<SiteInfo>> {
@@ -178,3 +198,21 @@ $compile($root . '/vendor');
 // until the master restarts. Off by default — uncomment only if you accept that.
 // $compile($root . '/app');
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_script_falls_back_to_the_legacy_file_only_when_alone() {
+        let dir = std::env::temp_dir().join(format!("paddock-preload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(default_script(&dir), SCRIPT_NAME);
+        std::fs::write(dir.join(LEGACY_SCRIPT_NAME), "<?php").unwrap();
+        assert_eq!(default_script(&dir), LEGACY_SCRIPT_NAME);
+        std::fs::write(dir.join(SCRIPT_NAME), "<?php").unwrap();
+        assert_eq!(default_script(&dir), SCRIPT_NAME);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

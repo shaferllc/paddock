@@ -17,8 +17,7 @@ use tokio::net::UdpSocket;
 pub const DEFAULT_PORT: u16 = paddock_core::platform::DNS_PORT;
 
 pub fn port() -> u16 {
-    std::env::var("PADDOCK_DNS_PORT")
-        .ok()
+    paddock_core::env::var("PADDOCK_DNS_PORT")
         .and_then(|s| s.parse().ok())
         .unwrap_or(DEFAULT_PORT)
 }

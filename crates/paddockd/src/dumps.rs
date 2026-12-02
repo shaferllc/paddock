@@ -41,8 +41,7 @@ pub const DEFAULT_PORT: u16 = 9912;
 
 /// Receiver port; php-fpm is told the same via env injection.
 pub fn port() -> u16 {
-    std::env::var("PADDOCK_DUMPS_PORT")
-        .ok()
+    paddock_core::env::var("PADDOCK_DUMPS_PORT")
         .and_then(|s| s.parse().ok())
         .unwrap_or(DEFAULT_PORT)
 }

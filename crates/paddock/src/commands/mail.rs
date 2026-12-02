@@ -22,11 +22,12 @@ use mail_parser::{MessageParser, MimeHeaders, PartType};
 pub const UNATTRIBUTED: &str = "-";
 
 const MAILBOX_HEADER: &str = "x-paddock-mailbox";
+/// Messages captured before the rename carry this header; still honoured.
+const LEGACY_MAILBOX_HEADER: &str = "x-dpl-mailbox";
 
 /// The port the daemon's sink listens on.
 fn smtp_port() -> u16 {
-    std::env::var("PADDOCK_SMTP_PORT")
-        .ok()
+    paddock_core::env::var("PADDOCK_SMTP_PORT")
         .and_then(|s| s.parse().ok())
         .unwrap_or(1025)
 }
@@ -129,7 +130,10 @@ pub fn parse(path: &Path) -> Result<Message> {
 
     let mailbox = headers
         .iter()
-        .find(|(n, _)| n.to_lowercase() == MAILBOX_HEADER)
+        .find(|(n, _)| {
+            let n = n.to_lowercase();
+            n == MAILBOX_HEADER || n == LEGACY_MAILBOX_HEADER
+        })
         .map(|(_, v)| v.clone())
         .unwrap_or_else(|| UNATTRIBUTED.to_string());
 
@@ -939,6 +943,9 @@ mod tests {
         assert_eq!(m.mailbox, UNATTRIBUTED);
         let m = parse_str("X-Paddock-Mailbox: blog\nFrom: a@b.test\nSubject: x\n\nhi\n");
         assert_eq!(m.mailbox, "blog");
+        // Mail captured before the rename keeps its mailbox.
+        let m = parse_str("X-Dpl-Mailbox: shop\nFrom: a@b.test\nSubject: x\n\nhi\n");
+        assert_eq!(m.mailbox, "shop");
     }
 
     #[test]

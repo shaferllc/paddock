@@ -105,10 +105,26 @@ mod transport {
 /// A second instance must therefore find this out and bail *before* it touches
 /// anything, not when it finally gets around to binding the socket.
 pub async fn instance_already_running() -> bool {
-    match paddock_core::paths::daemon_socket(None) {
+    let current = match paddock_core::paths::daemon_socket(None) {
         Ok(path) => (cfg!(windows) || path.exists()) && probe_alive(&path).await,
         Err(_) => false,
+    };
+    if current {
+        return true;
     }
+    // A pre-rename `dpld` still answering on its old socket name holds the
+    // same ports and php-fpm pools; starting beside it would fight it.
+    #[cfg(unix)]
+    for path in paddock_core::paths::legacy_daemon_sockets(None) {
+        if path.exists() && probe_alive(&path).await {
+            tracing::error!(
+                "a pre-rename dpld is still running ({}); run `paddock setup` (or `paddock daemon install`) to replace it",
+                path.display()
+            );
+            return true;
+        }
+    }
+    false
 }
 
 /// Bind the socket and serve until a `Shutdown` request (or SIGINT/SIGTERM)

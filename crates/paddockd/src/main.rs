@@ -42,7 +42,7 @@ use tokio::sync::Mutex;
 fn redirect_logs() {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
-    if std::env::var_os("PADDOCKD_SELF_LOG").is_none() {
+    if paddock_core::env::var_os("PADDOCKD_SELF_LOG").is_none() {
         return;
     }
     let Ok(dir) = paddock_core::paths::logs_dir(None) else {
@@ -76,16 +76,29 @@ fn windows_startup() {
 }
 
 fn main() -> anyhow::Result<()> {
+    // First, before anything creates ~/.paddock (the log redirect below does):
+    // move a pre-rename ~/.dpl into place. Failures are reported, not fatal —
+    // the daemon then runs on a fresh ~/.paddock and the old data stays put.
+    let migration = paddock_core::migrate::migrate_home(None);
     #[cfg(unix)]
     redirect_logs();
     #[cfg(windows)]
     windows_startup();
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("PADDOCKD_LOG")
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+            paddock_core::env::var("PADDOCKD_LOG")
+                .and_then(|v| tracing_subscriber::EnvFilter::try_new(v).ok())
+                .unwrap_or_else(|| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
+    match &migration {
+        Ok(out) => {
+            if let Some(m) = out.message() {
+                tracing::info!("{m}");
+            }
+        }
+        Err(e) => tracing::error!("could not migrate the old data directory: {e}"),
+    }
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

@@ -1321,6 +1321,13 @@ pub fn up(home: Option<&str>, path: Option<String>, save: bool) -> Result<()> {
             Response::Message { text } => {
                 std::fs::write(&file, &text)
                     .with_context(|| format!("writing {}", file.display()))?;
+                if dir.join(paddock_core::spec::LEGACY_FILE_NAME).is_file() {
+                    eprintln!(
+                        "note: {} still exists next to it; {} takes precedence — delete the old file.",
+                        paddock_core::spec::LEGACY_FILE_NAME,
+                        paddock_core::spec::FILE_NAME
+                    );
+                }
                 println!(
                     "Wrote {} — commit it; a teammate runs `paddock up` to match.",
                     file.display()
@@ -1331,13 +1338,24 @@ pub fn up(home: Option<&str>, path: Option<String>, save: bool) -> Result<()> {
         };
     }
 
-    let text = std::fs::read_to_string(&file).with_context(|| {
+    let (file, legacy) = paddock_core::spec::locate(&dir).with_context(|| {
         format!(
             "no {} in {} — create one with `paddock up --save`",
             paddock_core::spec::FILE_NAME,
             dir.display()
         )
     })?;
+    if legacy {
+        eprintln!(
+            "note: {} is deprecated; rename it to {} (`git mv {} {}`).",
+            paddock_core::spec::LEGACY_FILE_NAME,
+            paddock_core::spec::FILE_NAME,
+            paddock_core::spec::LEGACY_FILE_NAME,
+            paddock_core::spec::FILE_NAME
+        );
+    }
+    let text =
+        std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
     let spec = paddock_core::spec::SiteSpec::from_toml(&text)
         .map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))?;
     let request = Request::ApplySpec {
@@ -1431,6 +1449,9 @@ pub fn setup(home: Option<&str>, ports: bool, as_user: Option<&str>) -> Result<(
     #[cfg(not(unix))]
     let resolved_home: Option<String> = None;
     let home = home.or(resolved_home.as_deref());
+
+    // Pin the move to the *target* user's home (as root, `$HOME` is /var/root).
+    crate::commands::migrate::ensure(home);
 
     let helper = helper_path()?;
     let ca = paddock_core::paths::certs_dir(home)?.join("ca.pem");
@@ -1580,24 +1601,38 @@ fn home_of(user: &str) -> Result<String> {
 /// over the control socket, which works no matter how the process was born.
 #[cfg(target_os = "macos")]
 fn stop_launch_agent(user: &str, uid: u32) {
-    let target = format!("gui/{uid}/dev.paddock.paddockd.agent");
-    // As root we must re-enter the user's domain; as the user, `launchctl` is enough.
-    // Ask the kernel rather than inferring from SUDO_USER — the GUI's authorization
-    // prompt makes us root without ever setting it.
-    let booted_out = if running_as_root() {
-        std::process::Command::new("sudo")
-            .args(["-u", user, "launchctl", "bootout", &target])
-            .status()
-    } else {
-        std::process::Command::new("launchctl")
-            .args(["bootout", &target])
-            .status()
-    };
-    if matches!(booted_out, Ok(s) if s.success()) {
-        println!("  Stopped the per-user LaunchAgent — the LaunchDaemon supersedes it.");
+    // Both the current agent and the pre-rename one (`com.tomshafer.dpld`): either
+    // would hold the control socket and the php-fpm pools.
+    for label in [
+        "dev.paddock.paddockd.agent",
+        paddock_core::platform::macos::LEGACY_AGENT_LABEL,
+    ] {
+        let target = format!("gui/{uid}/{label}");
+        // As root we must re-enter the user's domain; as the user, `launchctl` is enough.
+        // Ask the kernel rather than inferring from SUDO_USER — the GUI's authorization
+        // prompt makes us root without ever setting it.
+        let booted_out = if running_as_root() {
+            std::process::Command::new("sudo")
+                .args(["-u", user, "launchctl", "bootout", &target])
+                .status()
+        } else {
+            std::process::Command::new("launchctl")
+                .args(["bootout", &target])
+                .status()
+        };
+        if matches!(booted_out, Ok(s) if s.success()) {
+            println!(
+                "  Stopped the per-user LaunchAgent {label} — the LaunchDaemon supersedes it."
+            );
+        }
     }
     if let Some(agent) = launch_agent_path(user) {
         let _ = std::fs::remove_file(&agent);
+    }
+    if let Ok(home) = home_of(user) {
+        let _ = std::fs::remove_file(paddock_core::platform::macos::legacy_agent_plist(
+            std::path::Path::new(&home),
+        ));
     }
     shutdown_running_daemon(user);
 }
@@ -1611,6 +1646,11 @@ fn shutdown_running_daemon(user: &str) {
     if crate::daemon::call(paddock_core::ipc::Request::Ping, home.as_deref()).is_ok() {
         let _ = crate::daemon::call(paddock_core::ipc::Request::Shutdown, home.as_deref());
         println!("  Asked the running paddockd to shut down.");
+        std::thread::sleep(std::time::Duration::from_millis(700));
+    }
+    // A pre-rename `dpld` listens on its own socket name.
+    if crate::daemon::shutdown_legacy_daemon(home.as_deref()) {
+        println!("  Asked the running (pre-rename) dpld to shut down.");
         std::thread::sleep(std::time::Duration::from_millis(700));
     }
 }
@@ -1636,7 +1676,13 @@ fn install_privileged_ports(helper: &std::path::Path, as_user: Option<&str>) -> 
 /// Disable the per-user `paddockd.service` and make sure the process is gone.
 #[cfg(target_os = "linux")]
 fn stop_user_unit(user: &str, uid: u32) {
-    let args = ["--user", "disable", "--now", "paddockd.service"];
+    let args = [
+        "--user",
+        "disable",
+        "--now",
+        "paddockd.service",
+        "dpld.service",
+    ];
     // As root we must reach the *user's* manager; as the user, `systemctl` is enough.
     let disabled = if running_as_root() {
         std::process::Command::new("sudo")
@@ -2008,6 +2054,10 @@ pub fn untakeover(home: Option<&str>) -> Result<()> {
 
 /// Undo `paddock setup`.
 pub fn unsetup(home: Option<&str>) -> Result<()> {
+    // The CA to untrust lives in the new data dir; make sure an un-migrated
+    // install is moved first so it is found. (`remove-portmap` below removes
+    // both the new and the pre-rename LaunchDaemon / systemd units.)
+    crate::commands::migrate::ensure(home);
     let helper = helper_path()?;
     let ca = paddock_core::paths::certs_dir(home)?.join("ca.pem");
     sudo(&helper, &["remove-portmap"])?;

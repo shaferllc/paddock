@@ -21,6 +21,13 @@ use crate::daemon;
 
 /// The name our entry is registered under in every client's config.
 const SERVER_NAME: &str = "paddock";
+/// The server key before the rename. Only an entry that runs `<cmd> mcp` is
+/// treated as ours; a same-named server someone else configured is left alone.
+const LEGACY_SERVER_NAME: &str = "dpl";
+
+fn is_ours_json(e: &Value) -> bool {
+    e.get("args") == Some(&json!(["mcp"]))
+}
 const LATEST_PROTOCOL: &str = "2025-06-18";
 const KNOWN_PROTOCOLS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 /// Cap on any one tool's text, so a chatty log can't flood the model's context.
@@ -462,8 +469,7 @@ fn read_dumps(limit: usize) -> Result<String> {
     use std::net::{SocketAddr, TcpStream};
     use std::time::{Duration, Instant};
 
-    let port = std::env::var("PADDOCK_DUMPS_PORT")
-        .ok()
+    let port = paddock_core::env::var("PADDOCK_DUMPS_PORT")
         .and_then(|s| s.parse().ok())
         .unwrap_or(9912u16);
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
@@ -637,6 +643,9 @@ fn json_install(existing: Option<&str>, key: &str, entry: Value) -> Result<Strin
         bail!("`{key}` in the config isn't an object; not touching it");
     };
     servers.insert(SERVER_NAME.into(), entry);
+    if servers.get(LEGACY_SERVER_NAME).is_some_and(is_ours_json) {
+        servers.remove(LEGACY_SERVER_NAME);
+    }
     Ok(serde_json::to_string_pretty(&root)? + "\n")
 }
 
@@ -646,7 +655,14 @@ fn json_uninstall(existing: &str, key: &str) -> Result<Option<String>> {
     let removed = root
         .get_mut(key)
         .and_then(Value::as_object_mut)
-        .map(|s| s.remove(SERVER_NAME).is_some())
+        .map(|s| {
+            let legacy = s
+                .get(LEGACY_SERVER_NAME)
+                .is_some_and(is_ours_json)
+                .then(|| s.remove(LEGACY_SERVER_NAME))
+                .is_some();
+            s.remove(SERVER_NAME).is_some() | legacy
+        })
         .unwrap_or(false);
     if !removed {
         return Ok(None);
@@ -682,6 +698,12 @@ fn parse_json_object(existing: Option<&str>) -> Result<Value> {
     }
 }
 
+fn is_ours_toml(e: &toml_edit::Item) -> bool {
+    e.get("args")
+        .and_then(|a| a.as_array())
+        .is_some_and(|a| a.len() == 1 && a.get(0).and_then(|v| v.as_str()) == Some("mcp"))
+}
+
 fn toml_install(existing: Option<&str>, command: &str) -> Result<String> {
     use toml_edit::{value, Array, DocumentMut, Item, Table};
     let mut doc: DocumentMut = existing
@@ -702,6 +724,9 @@ fn toml_install(existing: Option<&str>, command: &str) -> Result<String> {
     args.push("mcp");
     entry.insert("args", value(args));
     servers.insert(SERVER_NAME, Item::Table(entry));
+    if servers.get(LEGACY_SERVER_NAME).is_some_and(is_ours_toml) {
+        servers.remove(LEGACY_SERVER_NAME);
+    }
     Ok(doc.to_string())
 }
 
@@ -711,7 +736,14 @@ fn toml_uninstall(existing: &str) -> Result<Option<String>> {
     let removed = doc
         .get_mut("mcp_servers")
         .and_then(|s| s.as_table_mut())
-        .map(|t| t.remove(SERVER_NAME).is_some())
+        .map(|t| {
+            let legacy = t
+                .get(LEGACY_SERVER_NAME)
+                .is_some_and(is_ours_toml)
+                .then(|| t.remove(LEGACY_SERVER_NAME))
+                .is_some();
+            t.remove(SERVER_NAME).is_some() | legacy
+        })
         .unwrap_or(false);
     Ok(removed.then(|| doc.to_string()))
 }
@@ -1038,6 +1070,50 @@ mod tests {
         assert_eq!(v["mcpServers"]["other"]["command"], "x");
         assert!(json_uninstall(&out, "mcpServers").unwrap().is_none());
         assert_eq!(json_state(&out, "mcpServers").unwrap(), State::Absent);
+    }
+
+    #[test]
+    fn install_replaces_a_legacy_dpl_entry_and_uninstall_removes_both() {
+        let existing = r#"{"mcpServers":{"dpl":{"command":"/old/dpl","args":["mcp"]},"other":{"command":"x"}}}"#;
+        let out = json_install(
+            Some(existing),
+            "mcpServers",
+            json!({"command":"/new/paddock","args":["mcp"]}),
+        )
+        .unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert!(v["mcpServers"].get("dpl").is_none());
+        assert_eq!(v["mcpServers"]["paddock"]["command"], "/new/paddock");
+        assert_eq!(v["mcpServers"]["other"]["command"], "x");
+
+        // Uninstall with only the legacy entry present.
+        let out = json_uninstall(existing, "mcpServers").unwrap().unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert!(v["mcpServers"].get("dpl").is_none());
+        assert_eq!(v["mcpServers"]["other"]["command"], "x");
+
+        // A different tool's server that happens to be called `dpl` is not ours.
+        let foreign = r#"{"mcpServers":{"dpl":{"command":"x","args":["serve"]}}}"#;
+        assert!(json_uninstall(foreign, "mcpServers").unwrap().is_none());
+        let out = json_install(
+            Some(foreign),
+            "mcpServers",
+            json!({"command":"p","args":["mcp"]}),
+        )
+        .unwrap();
+        assert!(serde_json::from_str::<Value>(&out).unwrap()["mcpServers"]
+            .get("dpl")
+            .is_some());
+    }
+
+    #[test]
+    fn toml_legacy_entry_is_replaced_and_removed() {
+        let existing = "[mcp_servers.dpl]\ncommand = \"/old/dpl\"\nargs = [\"mcp\"]\n";
+        let out = toml_install(Some(existing), "/bin/paddock").unwrap();
+        assert!(!out.contains("mcp_servers.dpl"), "{out}");
+        assert!(out.contains("[mcp_servers.paddock]"));
+        let gone = toml_uninstall(existing).unwrap().unwrap();
+        assert!(!gone.contains("dpl"), "{gone}");
     }
 
     #[test]

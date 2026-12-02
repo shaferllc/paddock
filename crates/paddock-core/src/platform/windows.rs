@@ -54,6 +54,10 @@ const TASK: &str = "paddockd";
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 /// Comment stamped on the NRPT rule so we only ever remove our own.
 const NRPT_COMMENT: &str = "paddock local DNS";
+/// Pre-rename names, removed on install/uninstall.
+const LEGACY_TASK: &str = "dpld";
+const LEGACY_RUN_VALUE: &str = "dpld";
+const LEGACY_NRPT_COMMENT: &str = "dpl local DNS";
 /// `CREATE_NO_WINDOW`.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -135,9 +139,10 @@ pub(crate) fn task_script(paddockd: &str, user: &str) -> String {
 pub(crate) fn nrpt_install_script(tld: &str) -> String {
     let ns = ps_quote(&format!(".{tld}"));
     let c = ps_quote(NRPT_COMMENT);
+    let old = ps_quote(LEGACY_NRPT_COMMENT);
     format!(
         "$ErrorActionPreference = 'Stop'\n\
-         Get-DnsClientNrptRule | Where-Object {{ $_.Comment -eq {c} -and $_.Namespace -contains {ns} }} \
+         Get-DnsClientNrptRule | Where-Object {{ ($_.Comment -eq {c} -or $_.Comment -eq {old}) -and $_.Namespace -contains {ns} }} \
          | Remove-DnsClientNrptRule -Force\n\
          Add-DnsClientNrptRule -Namespace {ns} -NameServers '127.0.0.1' -Comment {c}\n\
          Clear-DnsClientCache\n"
@@ -147,9 +152,10 @@ pub(crate) fn nrpt_install_script(tld: &str) -> String {
 pub(crate) fn nrpt_remove_script(tld: &str) -> String {
     let ns = ps_quote(&format!(".{tld}"));
     let c = ps_quote(NRPT_COMMENT);
+    let old = ps_quote(LEGACY_NRPT_COMMENT);
     format!(
         "$ErrorActionPreference = 'Stop'\n\
-         Get-DnsClientNrptRule | Where-Object {{ $_.Comment -eq {c} -and $_.Namespace -contains {ns} }} \
+         Get-DnsClientNrptRule | Where-Object {{ ($_.Comment -eq {c} -or $_.Comment -eq {old}) -and $_.Namespace -contains {ns} }} \
          | Remove-DnsClientNrptRule -Force\n\
          Clear-DnsClientCache\n"
     )
@@ -333,6 +339,7 @@ impl PlatformOps for Windows {
                 "paddockd path must be absolute: {paddockd_s}"
             )));
         }
+        let _ = self.legacy_remove_user(Path::new(""));
         match ps(&task_script(&paddockd_s, "")) {
             Ok(_) => {
                 // A leftover Run entry from an earlier fallback would start a second copy.
@@ -365,7 +372,23 @@ impl PlatformOps for Windows {
         }
     }
 
+    fn legacy_remove_user(&self, _home: &Path) -> PlatformResult<String> {
+        // The old per-user task / Run entry would start a second daemon at logon.
+        let _ = ps(&format!(
+            "Unregister-ScheduledTask -TaskName {} -Confirm:$false -ErrorAction SilentlyContinue",
+            ps_quote(LEGACY_TASK)
+        ));
+        let _ = command("reg.exe")
+            .args(["delete", RUN_KEY, "/v", LEGACY_RUN_VALUE, "/f"])
+            .output();
+        let _ = command("taskkill.exe")
+            .args(["/im", "dpld.exe", "/f", "/t"])
+            .output();
+        Ok(String::new())
+    }
+
     fn service_uninstall(&self) -> PlatformResult<String> {
+        let _ = self.legacy_remove_user(Path::new(""));
         let _ = self.service_stop();
         let _ = ps(&format!(
             "Unregister-ScheduledTask -TaskName {} -Confirm:$false -ErrorAction SilentlyContinue",

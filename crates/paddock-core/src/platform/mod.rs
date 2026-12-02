@@ -48,6 +48,14 @@ pub enum PlatformError {
     Failed(String),
 }
 
+/// A service definition from before the rename (`dpld`) still on this machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyArtifact {
+    /// What it is, for a person: "LaunchDaemon com.dply.dpld".
+    pub what: &'static str,
+    pub path: PathBuf,
+}
+
 pub trait PlatformOps: Send + Sync {
     /// `"macos"`, `"linux"` or `"windows"`.
     fn os(&self) -> &'static str;
@@ -82,6 +90,22 @@ pub trait PlatformOps: Send + Sync {
         })
     }
     fn service_status(&self) -> PlatformResult<String>;
+
+    // ---- pre-rename (`dpld`) service definitions ----
+    /// Old service definitions still installed for `home`'s user. No privilege.
+    fn legacy_artifacts(&self, _home: &Path) -> Vec<LegacyArtifact> {
+        Vec::new()
+    }
+    /// Stop and remove the old *per-user* service (agent / user unit). No
+    /// privilege. Returns a message, empty if there was nothing to do.
+    fn legacy_remove_user(&self, _home: &Path) -> PlatformResult<String> {
+        Ok(String::new())
+    }
+    /// *Privileged.* Stop and remove the old *system* service. Empty message if
+    /// there was nothing to do.
+    fn legacy_remove_system(&self) -> PlatformResult<String> {
+        Ok(String::new())
+    }
 
     // ---- :80/:443 without running the daemon as root ----
     /// Whether this OS has a way to hand :80/:443 to the daemon.

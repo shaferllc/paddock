@@ -304,6 +304,9 @@ pub enum Command {
     Untakeover,
     /// Undo `paddock setup`.
     Unsetup,
+    /// Move a pre-rename (`dpl`) install onto Paddock: ~/.dpl -> ~/.paddock.
+    /// Reports old services; `paddock setup` replaces them.
+    Migrate,
     /// Trust the local HTTPS CA in the system keychain (needs sudo).
     Trust,
     /// Remove the local CA from the system keychain (needs sudo).

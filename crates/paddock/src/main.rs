@@ -31,7 +31,14 @@ fn run() -> Result<()> {
     let host = args.host.as_deref();
     let home = args.config_dir.clone();
 
+    // Before anything creates ~/.paddock: move a pre-rename ~/.dpl into place.
+    // (`migrate` runs it itself so it can report.)
+    if !matches!(args.command, Command::Migrate) {
+        commands::migrate::ensure(home.as_deref());
+    }
+
     match args.command {
+        Command::Migrate => commands::migrate::run(home.as_deref()),
         Command::Ping => daemon_ping(home.as_deref()),
         Command::Status => daemon_status(home.as_deref()),
 

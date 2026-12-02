@@ -30,7 +30,8 @@ fn exe_name() -> &'static str {
 /// build (dev checkouts) -> `paddock` on PATH.
 fn resolve_binary() -> Result<PathBuf, String> {
     let mut tried = vec![];
-    if let Ok(p) = std::env::var("PADDOCK_BIN") {
+    // `DPL_BIN` is the pre-rename name; still honoured.
+    if let Ok(p) = std::env::var("PADDOCK_BIN").or_else(|_| std::env::var("DPL_BIN")) {
         let p = PathBuf::from(p);
         if usable(&p) {
             return Ok(p);
@@ -149,6 +150,26 @@ fn paddock_path() -> Result<String, String> {
     resolve_binary().map(|p| p.display().to_string())
 }
 
+// Pre-rename IPC command names. The web frontend (app/src) still invokes
+// `dpl_json`/`dpl_run`/`dpl_has`/`dpl_path`; keep them as thin aliases of the
+// `paddock_*` commands until it is switched over.
+#[tauri::command]
+async fn dpl_json(args: Vec<String>) -> Result<Value, String> {
+    paddock_json(args).await
+}
+#[tauri::command]
+async fn dpl_run(args: Vec<String>) -> Result<String, String> {
+    paddock_run(args).await
+}
+#[tauri::command]
+async fn dpl_has(name: String) -> bool {
+    paddock_has(name).await
+}
+#[tauri::command]
+fn dpl_path() -> Result<String, String> {
+    paddock_path()
+}
+
 /// Apply a doctor fix. Only plain `paddock ...` commands run here; sudo, placeholder
 /// and non-paddock fixes are refused so the UI can copy them instead.
 #[tauri::command]
@@ -157,7 +178,8 @@ async fn run_fix(command: String, sudo: bool, placeholder: bool) -> Result<Strin
     if sudo || placeholder || command.contains('<') {
         return Err("This fix needs a terminal or editing first; copy it instead.".into());
     }
-    if parts.first().map(String::as_str) != Some("paddock") {
+    // `dpl` is what an un-upgraded CLI still prints in its fix commands.
+    if !matches!(parts.first().map(String::as_str), Some("paddock" | "dpl")) {
         return Err("Only paddock fixes run in-app; copy this one to a terminal.".into());
     }
     paddock_run(parts[1..].to_vec()).await
@@ -202,7 +224,10 @@ fn show_main(app: &tauri::AppHandle) {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![paddock_json, paddock_run, run_fix, paddock_has, paddock_path, dumps_snapshot])
+        .invoke_handler(tauri::generate_handler![
+            paddock_json, paddock_run, run_fix, paddock_has, paddock_path, dumps_snapshot,
+            dpl_json, dpl_run, dpl_has, dpl_path
+        ])
         .setup(|app| {
             let show = MenuItem::with_id(app, "show", "Show Paddock", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;

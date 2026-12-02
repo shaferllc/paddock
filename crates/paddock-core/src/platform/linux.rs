@@ -32,6 +32,39 @@ const SYSTEM_UNIT_DIR: &str = "/etc/systemd/system";
 const RESOLVED_DROPIN_DIR: &str = "/etc/systemd/resolved.conf.d";
 const NSS_NICKNAME: &str = "paddock local CA";
 
+// Pre-rename names, removed on install/uninstall so the old and new units never race.
+const LEGACY_UNIT: &str = "dpld.service";
+const LEGACY_HTTP_SOCKET: &str = "dpld-http.socket";
+const LEGACY_HTTPS_SOCKET: &str = "dpld-https.socket";
+const LEGACY_NSS_NICKNAME: &str = "dpl local CA";
+
+/// The pre-rename CA anchor file name for a layout (`dpl-ca.crt` / `dpl-ca.pem`).
+fn legacy_ca_file(layout: &CaLayout) -> String {
+    layout.file.replacen("paddock-ca", "dpl-ca", 1)
+}
+
+/// Pre-rename units that exist under the given roots (testable on any OS).
+pub fn legacy_artifacts_in(home: &Path, system_dir: &Path) -> Vec<super::LegacyArtifact> {
+    let mut out = Vec::new();
+    let user = home.join(".config/systemd/user").join(LEGACY_UNIT);
+    if user.exists() {
+        out.push(super::LegacyArtifact {
+            what: "systemd user unit dpld.service",
+            path: user,
+        });
+    }
+    for name in [LEGACY_HTTP_SOCKET, LEGACY_HTTPS_SOCKET, LEGACY_UNIT] {
+        let p = system_dir.join(name);
+        if p.exists() {
+            out.push(super::LegacyArtifact {
+                what: "systemd system unit (dpld)",
+                path: p,
+            });
+        }
+    }
+    out
+}
+
 fn user_unit_path() -> PlatformResult<PathBuf> {
     let home = crate::paths::home(None).map_err(|e| PlatformError::Failed(e.to_string()))?;
     Ok(home.join(".config/systemd/user").join(UNIT))
@@ -241,6 +274,9 @@ impl PlatformOps for Linux {
     // ---- service manager ----
 
     fn service_install(&self, paddockd: &Path) -> PlatformResult<String> {
+        if let Ok(home) = crate::paths::home(None) {
+            let _ = self.legacy_remove_user(&home);
+        }
         let path = user_unit_path()?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).ok();
@@ -256,6 +292,9 @@ impl PlatformOps for Linux {
         let _ = run("systemctl", &["--user", "disable", "--now", UNIT]);
         let _ = std::fs::remove_file(user_unit_path()?);
         let _ = run("systemctl", &["--user", "daemon-reload"]);
+        if let Ok(home) = crate::paths::home(None) {
+            let _ = self.legacy_remove_user(&home);
+        }
         Ok("✓ Removed the paddockd systemd user unit.".into())
     }
 
@@ -303,6 +342,8 @@ impl PlatformOps for Linux {
 
     fn low_ports_install(&self, user: &str, home: &str, paddockd: &str) -> PlatformResult<String> {
         validate_service_args(user, home, paddockd)?;
+        // The old sockets hold :80/:443; release them before the new ones bind.
+        let _ = self.legacy_remove_system();
         let write = |name: &str, body: String| -> PlatformResult<()> {
             let p = system_unit(name);
             std::fs::write(&p, body)
@@ -334,7 +375,45 @@ impl PlatformOps for Linux {
             let _ = std::fs::remove_file(system_unit(name));
         }
         let _ = run("systemctl", &["daemon-reload"]);
+        let _ = self.legacy_remove_system();
         Ok("Removed the :80/:443 systemd units. Sites fall back to :8080/:8443.".into())
+    }
+
+    fn legacy_artifacts(&self, home: &Path) -> Vec<super::LegacyArtifact> {
+        legacy_artifacts_in(home, Path::new(SYSTEM_UNIT_DIR))
+    }
+
+    fn legacy_remove_user(&self, home: &Path) -> PlatformResult<String> {
+        let unit = home.join(".config/systemd/user").join(LEGACY_UNIT);
+        if !unit.exists() {
+            return Ok(String::new());
+        }
+        let _ = run("systemctl", &["--user", "disable", "--now", LEGACY_UNIT]);
+        let _ = std::fs::remove_file(&unit);
+        let _ = run("systemctl", &["--user", "daemon-reload"]);
+        Ok("Removed the old dpld systemd user unit.".into())
+    }
+
+    fn legacy_remove_system(&self) -> PlatformResult<String> {
+        let names = [LEGACY_HTTP_SOCKET, LEGACY_HTTPS_SOCKET, LEGACY_UNIT];
+        if !names.iter().any(|n| system_unit(n).exists()) {
+            return Ok(String::new());
+        }
+        let _ = run(
+            "systemctl",
+            &[
+                "disable",
+                "--now",
+                LEGACY_HTTP_SOCKET,
+                LEGACY_HTTPS_SOCKET,
+                LEGACY_UNIT,
+            ],
+        );
+        for name in names {
+            let _ = std::fs::remove_file(system_unit(name));
+        }
+        let _ = run("systemctl", &["daemon-reload"]);
+        Ok("Replaced the old dpld systemd units.".into())
     }
 
     // ---- resolver ----
@@ -352,6 +431,8 @@ impl PlatformOps for Linux {
             .expect("linux always has a drop-in path");
         std::fs::create_dir_all(RESOLVED_DROPIN_DIR)
             .map_err(|e| PlatformError::Failed(format!("mkdir {RESOLVED_DROPIN_DIR}: {e}")))?;
+        let _ =
+            std::fs::remove_file(Path::new(RESOLVED_DROPIN_DIR).join(format!("dpl-{tld}.conf")));
         std::fs::write(&path, render_resolved_dropin(tld, port))
             .map_err(|e| PlatformError::Failed(format!("writing {}: {e}", path.display())))?;
         run("systemctl", &["restart", "systemd-resolved"])?;
@@ -366,7 +447,9 @@ impl PlatformOps for Linux {
         let path = self
             .resolver_location(tld)
             .expect("linux always has a drop-in path");
-        let existed = std::fs::remove_file(&path).is_ok();
+        let existed = std::fs::remove_file(&path).is_ok()
+            | std::fs::remove_file(Path::new(RESOLVED_DROPIN_DIR).join(format!("dpl-{tld}.conf")))
+                .is_ok();
         if existed {
             let _ = run("systemctl", &["restart", "systemd-resolved"]);
         }
@@ -382,6 +465,8 @@ impl PlatformOps for Linux {
     fn ca_trust_install(&self, pem: &Path) -> PlatformResult<String> {
         let layout = ca_layout()?;
         let dst = Path::new(layout.dir).join(layout.file);
+        // The same CA may already be anchored under its pre-rename file name.
+        let _ = std::fs::remove_file(Path::new(layout.dir).join(legacy_ca_file(&layout)));
         std::fs::copy(pem, &dst)
             .map_err(|e| PlatformError::Failed(format!("copying CA to {}: {e}", dst.display())))?;
         run(layout.update, layout.update_args)?;
@@ -391,6 +476,7 @@ impl PlatformOps for Linux {
     fn ca_trust_remove(&self, _pem: &Path) -> PlatformResult<String> {
         let layout = ca_layout()?;
         let _ = std::fs::remove_file(Path::new(layout.dir).join(layout.file));
+        let _ = std::fs::remove_file(Path::new(layout.dir).join(legacy_ca_file(&layout)));
         run(layout.update, layout.remove_args)?;
         Ok("Local CA removed from the system trust store.".into())
     }
@@ -418,6 +504,7 @@ impl PlatformOps for Linux {
             let dir = format!("sql:{}", db.display());
             // Replace rather than stack duplicates when the CA was regenerated.
             let _ = run("certutil", &["-D", "-n", NSS_NICKNAME, "-d", &dir]);
+            let _ = run("certutil", &["-D", "-n", LEGACY_NSS_NICKNAME, "-d", &dir]);
             if run(
                 "certutil",
                 &[
@@ -447,16 +534,12 @@ impl PlatformOps for Linux {
             return Ok(String::new());
         }
         for db in nss_dirs(home) {
-            let _ = run(
-                "certutil",
-                &[
-                    "-D",
-                    "-n",
-                    NSS_NICKNAME,
-                    "-d",
-                    &format!("sql:{}", db.display()),
-                ],
-            );
+            for nick in [NSS_NICKNAME, LEGACY_NSS_NICKNAME] {
+                let _ = run(
+                    "certutil",
+                    &["-D", "-n", nick, "-d", &format!("sql:{}", db.display())],
+                );
+            }
         }
         Ok("Local CA removed from the browser trust stores.".into())
     }
@@ -472,6 +555,32 @@ impl PlatformOps for Linux {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_artifacts_are_found_by_the_old_names_only() {
+        let root =
+            std::env::temp_dir().join(format!("paddock-linux-legacy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, sys) = (root.join("home"), root.join("system"));
+        std::fs::create_dir_all(home.join(".config/systemd/user")).unwrap();
+        std::fs::create_dir_all(&sys).unwrap();
+        assert!(legacy_artifacts_in(&home, &sys).is_empty());
+        std::fs::write(sys.join("paddockd.service"), "x").unwrap();
+        assert!(legacy_artifacts_in(&home, &sys).is_empty());
+        std::fs::write(sys.join("dpld-http.socket"), "x").unwrap();
+        std::fs::write(home.join(".config/systemd/user/dpld.service"), "x").unwrap();
+        assert_eq!(legacy_artifacts_in(&home, &sys).len(), 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn legacy_ca_file_name_mirrors_the_layout() {
+        for l in CA_LAYOUTS {
+            let old = legacy_ca_file(&l);
+            assert!(old.starts_with("dpl-ca."), "{old}");
+            assert_eq!(old.rsplit('.').next(), l.file.rsplit('.').next());
+        }
+    }
 
     #[test]
     fn listen_fds_names_the_descriptors() {

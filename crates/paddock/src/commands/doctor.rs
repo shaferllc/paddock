@@ -55,6 +55,7 @@ pub fn build(home: Option<&str>) -> Report {
     };
 
     check_system(&mut c, home);
+    crate::commands::migrate::check_legacy(&mut c, home);
     check_daemon(&mut c, home, sites.is_some());
     check_networking(&mut c, home, sites.as_ref().map(|(_, p, _)| *p));
     check_tls(&mut c, home);
@@ -490,7 +491,7 @@ fn check_networking(c: &mut Checks, home: Option<&str>, http_port: Option<u16>) 
             "hosts-file (iCloud Private Relay keeps working)",
         );
         let hosts = std::fs::read_to_string("/etc/hosts").unwrap_or_default();
-        if hosts.contains("# >>> paddock managed") {
+        if hosts.contains("# >>> paddock managed") || hosts.contains("# >>> dpl managed") {
             c.add(
                 "net.hosts",
                 cat,

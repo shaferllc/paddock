@@ -15,6 +15,10 @@ const LABEL: &str = "dev.paddock.paddockd.agent";
 /// The system LaunchDaemon `paddock setup` installs; launchd binds :80/:443 for it.
 const SOCKETD_LABEL: &str = "dev.paddock.paddockd";
 const SOCKETD_PLIST: &str = "/Library/LaunchDaemons/dev.paddock.paddockd.plist";
+/// Pre-rename labels: the system LaunchDaemon and the per-user LaunchAgent.
+pub const LEGACY_DAEMON_LABEL: &str = "com.dply.dpld";
+pub const LEGACY_AGENT_LABEL: &str = "com.tomshafer.dpld";
+const LEGACY_DAEMON_PLIST_DIR: &str = "/Library/LaunchDaemons";
 const KEYCHAIN: &str = "/Library/Keychains/System.keychain";
 
 fn agent_plist_path() -> PlatformResult<PathBuf> {
@@ -22,6 +26,38 @@ fn agent_plist_path() -> PlatformResult<PathBuf> {
     Ok(home
         .join("Library/LaunchAgents")
         .join(format!("{LABEL}.plist")))
+}
+
+/// The pre-rename agent plist for `home`'s user.
+pub fn legacy_agent_plist(home: &Path) -> PathBuf {
+    home.join("Library/LaunchAgents")
+        .join(format!("{LEGACY_AGENT_LABEL}.plist"))
+}
+
+/// The pre-rename LaunchDaemon plist under `daemons_dir`.
+pub fn legacy_daemon_plist(daemons_dir: &Path) -> PathBuf {
+    daemons_dir.join(format!("{LEGACY_DAEMON_LABEL}.plist"))
+}
+
+/// Which pre-rename plists exist. Takes the directories so tests can point at
+/// a temp dir instead of the real `/Library`.
+pub fn legacy_artifacts_in(home: &Path, daemons_dir: &Path) -> Vec<super::LegacyArtifact> {
+    let mut out = Vec::new();
+    let daemon = legacy_daemon_plist(daemons_dir);
+    if daemon.exists() {
+        out.push(super::LegacyArtifact {
+            what: "LaunchDaemon com.dply.dpld",
+            path: daemon,
+        });
+    }
+    let agent = legacy_agent_plist(home);
+    if agent.exists() {
+        out.push(super::LegacyArtifact {
+            what: "LaunchAgent com.tomshafer.dpld",
+            path: agent,
+        });
+    }
+    out
 }
 
 fn socketd_installed() -> bool {
@@ -54,6 +90,10 @@ impl PlatformOps for MacOs {
         let logs =
             crate::paths::logs_dir(None).map_err(|e| PlatformError::Failed(e.to_string()))?;
         std::fs::create_dir_all(&logs).ok();
+        // Two agents would fight over the control socket and the ports.
+        if let Ok(home) = crate::paths::home(None) {
+            let _ = self.legacy_remove_user(&home);
+        }
         let path = agent_plist_path()?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).ok();
@@ -99,6 +139,9 @@ impl PlatformOps for MacOs {
         let path = agent_plist_path()?;
         let _ = run("launchctl", &["unload", &path.to_string_lossy()]);
         let _ = std::fs::remove_file(&path);
+        if let Ok(home) = crate::paths::home(None) {
+            let _ = self.legacy_remove_user(&home);
+        }
         Ok("✓ Removed the paddockd LaunchAgent.".into())
     }
 
@@ -115,9 +158,14 @@ impl PlatformOps for MacOs {
         }
         let path = agent_plist_path()?;
         if !path.exists() {
-            return Err(PlatformError::Failed(
-                "paddockd isn't installed — run `sudo paddock setup` (or `paddock daemon install` for :8080 only)".into(),
-            ));
+            let old = crate::paths::home(None)
+                .map(|h| !self.legacy_artifacts(&h).is_empty())
+                .unwrap_or(false);
+            return Err(PlatformError::Failed(if old {
+                "paddockd isn't installed, but the old dpld service is — run `sudo paddock setup` (or `paddock daemon install` for :8080 only) to replace it".into()
+            } else {
+                "paddockd isn't installed — run `sudo paddock setup` (or `paddock daemon install` for :8080 only)".into()
+            }));
         }
         // Load the agent (KeepAlive + RunAtLoad start it); if it's already loaded,
         // kick it with `start`.
@@ -174,6 +222,10 @@ impl PlatformOps for MacOs {
     /// pf anchor from an older paddock is cleaned up here.
     fn low_ports_install(&self, user: &str, home: &str, paddockd: &str) -> PlatformResult<String> {
         validate_service_args(user, home, paddockd)?;
+
+        // The old daemon holds 127.0.0.1:80/:443 through its own launchd sockets;
+        // the new bootstrap would fail while it is loaded. Take it down first.
+        let replaced = self.legacy_remove_system().unwrap_or_default();
 
         let plist = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -242,8 +294,13 @@ impl PlatformOps for MacOs {
         let _ = run("launchctl", &["enable", &target]);
 
         let pf = remove_portmap_files();
+        let replaced = if replaced.is_empty() {
+            String::new()
+        } else {
+            format!(" {replaced}")
+        };
         Ok(format!(
-            ":80 and :443 are now bound by launchd and handed to paddockd as {user}.{pf} \
+            ":80 and :443 are now bound by launchd and handed to paddockd as {user}.{pf}{replaced} \
              Sites are reachable at http://<name>.test with no port."
         ))
     }
@@ -253,7 +310,55 @@ impl PlatformOps for MacOs {
         let _ = run("launchctl", &["bootout", &target]);
         let _ = run("launchctl", &["unload", "-w", SOCKETD_PLIST]);
         let _ = std::fs::remove_file(SOCKETD_PLIST);
-        Ok("Removed the :80/:443 LaunchDaemon. Sites fall back to :8080/:8443.".into())
+        // `unsetup` removes both generations of the daemon.
+        let legacy = self.legacy_remove_system().unwrap_or_default();
+        Ok(format!(
+            "Removed the :80/:443 LaunchDaemon. Sites fall back to :8080/:8443.{}",
+            if legacy.is_empty() {
+                String::new()
+            } else {
+                format!(" {legacy}")
+            }
+        ))
+    }
+
+    fn legacy_artifacts(&self, home: &Path) -> Vec<super::LegacyArtifact> {
+        legacy_artifacts_in(home, Path::new(LEGACY_DAEMON_PLIST_DIR))
+    }
+
+    fn legacy_remove_user(&self, home: &Path) -> PlatformResult<String> {
+        let plist = legacy_agent_plist(home);
+        let existed = plist.exists();
+        // `bootout` needs the user's gui domain; `unload` covers older launchd.
+        if let Some(uid) = capture("id", &["-u"]).map(|u| u.trim().to_string()) {
+            let _ = run(
+                "launchctl",
+                &["bootout", &format!("gui/{uid}/{LEGACY_AGENT_LABEL}")],
+            );
+        }
+        if existed {
+            let _ = run("launchctl", &["unload", &plist.to_string_lossy()]);
+            let _ = std::fs::remove_file(&plist);
+            return Ok(format!("Removed the old {LEGACY_AGENT_LABEL} LaunchAgent."));
+        }
+        Ok(String::new())
+    }
+
+    fn legacy_remove_system(&self) -> PlatformResult<String> {
+        let plist = legacy_daemon_plist(Path::new(LEGACY_DAEMON_PLIST_DIR));
+        let existed = plist.exists();
+        let _ = run(
+            "launchctl",
+            &["bootout", &format!("system/{LEGACY_DAEMON_LABEL}")],
+        );
+        if existed {
+            let _ = run("launchctl", &["unload", "-w", &plist.to_string_lossy()]);
+            let _ = std::fs::remove_file(&plist);
+            return Ok(format!(
+                "Replaced the old {LEGACY_DAEMON_LABEL} LaunchDaemon."
+            ));
+        }
+        Ok(String::new())
     }
 
     fn low_ports_remove_legacy(&self) -> PlatformResult<String> {
@@ -353,4 +458,51 @@ fn remove_portmap_files() -> String {
         ""
     }
     .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("paddock-macos-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn new_labels_differ_from_the_legacy_ones() {
+        assert_eq!(SOCKETD_LABEL, "dev.paddock.paddockd");
+        assert_eq!(LABEL, "dev.paddock.paddockd.agent");
+        assert_eq!(LEGACY_DAEMON_LABEL, "com.dply.dpld");
+        assert_eq!(LEGACY_AGENT_LABEL, "com.tomshafer.dpld");
+        // The agent check `launchctl list | contains(LABEL)` must not match the daemon label.
+        assert_ne!(LABEL, SOCKETD_LABEL);
+    }
+
+    #[test]
+    fn finds_legacy_plists_in_the_given_dirs_only() {
+        let root = tmp("legacy");
+        let home = root.join("home");
+        let daemons = root.join("LaunchDaemons");
+        std::fs::create_dir_all(home.join("Library/LaunchAgents")).unwrap();
+        std::fs::create_dir_all(&daemons).unwrap();
+        assert!(legacy_artifacts_in(&home, &daemons).is_empty());
+
+        std::fs::write(legacy_daemon_plist(&daemons), "x").unwrap();
+        std::fs::write(legacy_agent_plist(&home), "x").unwrap();
+        // The *new* plists are not legacy.
+        std::fs::write(daemons.join("dev.paddock.paddockd.plist"), "x").unwrap();
+        let found = legacy_artifacts_in(&home, &daemons);
+        let whats: Vec<_> = found.iter().map(|a| a.what).collect();
+        assert_eq!(
+            whats,
+            [
+                "LaunchDaemon com.dply.dpld",
+                "LaunchAgent com.tomshafer.dpld"
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

@@ -48,8 +48,7 @@ pub async fn bind_preferred() -> Result<(TcpListener, u16)> {
 }
 
 fn preferred_port() -> u16 {
-    std::env::var("PADDOCK_HTTP_PORT")
-        .ok()
+    paddock_core::env::var("PADDOCK_HTTP_PORT")
         .and_then(|s| s.parse().ok())
         .unwrap_or(80)
 }

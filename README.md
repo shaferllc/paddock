@@ -1,4 +1,4 @@
-# paddock (`paddock`)
+# Paddock (`paddock`, alias `pdk`)
 
 A **local development platform**: serve `.test` sites over HTTP/HTTPS, run
 multiple PHP versions, run Go/Rust/Node/Python/Ruby apps next to them, and manage
@@ -8,6 +8,27 @@ to the [dply](https://dply.app) deployment platform** so you can push and manage
 a local project from the same cockpit.
 
 Rootless for daily use; elevates once at setup. macOS + Linux.
+
+## Upgrading from `dpl` / dply local
+
+Paddock is the new name of the project formerly called `dpl` / "dply local".
+
+| Before | Now |
+|---|---|
+| `dpl`, `dpld`, `dpl-helper` | `paddock` (alias `pdk`), `paddockd`, `paddock-helper` |
+| `~/.dpl` | `~/.paddock` |
+| `DPL_*`, `DPLD_*` env vars | `PADDOCK_*`, `PADDOCKD_*` (the old names still work, with a note) |
+| `dpl.toml` | `paddock.toml` (`dpl.toml` is still read, with a note) |
+| LaunchDaemon `com.dply.dpld`, LaunchAgent `com.tomshafer.dpld` | `dev.paddock.paddockd`, `dev.paddock.paddockd.agent` |
+
+The first `paddock` / `paddockd` run moves `~/.dpl` to `~/.paddock` (one atomic
+rename, nothing is copied or deleted) and leaves a `~/.dpl` symlink so old
+absolute paths keep working. If both directories exist and hold data, nothing is
+touched and `paddock doctor` / `paddock migrate` report it. `paddock migrate` runs
+the move on demand and lists old services still installed; `sudo paddock setup`
+(or `paddock daemon install`) replaces the old LaunchDaemon / LaunchAgent, and
+`sudo paddock unsetup` removes both generations. A deprecated `dpl` shim execs
+`paddock`; `dpld` is not shimmed because its launchd label changed.
 
 ## Workspace layout
 

@@ -398,7 +398,7 @@ impl Services {
                     "-p",
                 ])
                 .arg(port.to_string())
-                .args(["-U", if write { "postgres" } else { "paddock_ro" }])
+                .args(["-U", if write { "postgres" } else { "dpl_ro" }])
                 .arg(format!("--dbname={database}"));
                 if !write {
                     ensure_ro_role(e, port)?;
@@ -421,7 +421,7 @@ impl Services {
                     "-P",
                 ])
                 .arg(port.to_string())
-                .args(["-u", if write { "root" } else { "paddock_ro" }])
+                .args(["-u", if write { "root" } else { "dpl_ro" }])
                 .arg(format!("--database={database}"));
                 if !write {
                     ensure_ro_role(e, port)?;
@@ -457,7 +457,8 @@ impl Services {
     }
 }
 
-/// Read-only queries run as `paddock_ro`: no superuser, no FILE, no
+/// Read-only queries run as `dpl_ro` (the role name predates the Paddock rename and is
+/// kept so existing data directories keep working): no superuser, no FILE, no
 /// pg_read_server_files / pg_execute_server_program, only read grants. That is
 /// the actual boundary; `read_only_check` is defence in depth, not the fence.
 fn ensure_ro_role(e: Engine, port: u16) -> Result<()> {
@@ -476,16 +477,16 @@ fn ensure_ro_role(e: Engine, port: u16) -> Result<()> {
             let mut c = std::process::Command::new(client(e, "psql")?);
             c.args(["-X", "-q", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-p"]).arg(port.to_string())
                 .args(["-U", "postgres", "-d", "postgres", "-c"])
-                .arg("DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='paddock_ro') THEN \
-                      CREATE ROLE paddock_ro LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION; END IF; END $$; \
-                      GRANT pg_read_all_data TO paddock_ro;");
+                .arg("DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='dpl_ro') THEN \
+                      CREATE ROLE dpl_ro LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION; END IF; END $$; \
+                      GRANT pg_read_all_data TO dpl_ro;");
             run(c)
         }
         Some(Sql::Mysql) => {
             let mut c = std::process::Command::new(client(e, "mysql")?);
             c.args(["--batch", "-h", "127.0.0.1", "-P"]).arg(port.to_string()).args(["-uroot", "-e"]).arg(
-                "CREATE USER IF NOT EXISTS 'paddock_ro'@'127.0.0.1'; CREATE USER IF NOT EXISTS 'paddock_ro'@'localhost'; \
-                 GRANT SELECT, SHOW VIEW ON *.* TO 'paddock_ro'@'127.0.0.1'; GRANT SELECT, SHOW VIEW ON *.* TO 'paddock_ro'@'localhost';",
+                "CREATE USER IF NOT EXISTS 'dpl_ro'@'127.0.0.1'; CREATE USER IF NOT EXISTS 'dpl_ro'@'localhost'; \
+                 GRANT SELECT, SHOW VIEW ON *.* TO 'dpl_ro'@'127.0.0.1'; GRANT SELECT, SHOW VIEW ON *.* TO 'dpl_ro'@'localhost';",
             );
             run(c)
         }
@@ -690,7 +691,8 @@ fn source_of(bin_dir: &Path) -> &'static str {
     let p = bin_dir.to_string_lossy();
     if p.contains("/DBngin/") {
         "dbngin"
-    } else if p.contains("/.paddock/engines/") {
+    } else if p.contains("/.paddock/engines/") || p.contains("/.dpl/engines/") {
+        // `~/.dpl/engines` is where services.toml may still point after migration.
         "paddock"
     } else {
         "homebrew"
