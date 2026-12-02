@@ -1030,6 +1030,56 @@ pub fn service(
 
 /// `paddock services create-db <service> <name>`: create a database on a
 /// PostgreSQL/MySQL/MariaDB instance, found by its instance name.
+/// `paddock services custom`: the user-defined services, with validation.
+pub fn services_custom(home: Option<&str>, json: bool) -> Result<()> {
+    use paddock_core::custom;
+    let path = paddock_core::paths::local_config(home)?;
+    let cfg = paddock_core::config::LocalConfig::load(&path)?;
+    let list = &cfg.services.custom;
+    let errors = custom::validate_all(list);
+    if json {
+        let arr: Vec<_> = list
+            .iter()
+            .map(|c| {
+                serde_json::json!({
+                    "name": c.name, "versions": c.versions, "port": c.port,
+                    "start": c.start, "health": c.health.as_deref().unwrap_or("tcp"),
+                    "env": c.env_vars(c.port), "errors": c.validate(),
+                })
+            })
+            .collect();
+        let out = serde_json::json!({ "custom": arr, "errors": errors, "supervised": false });
+        println!("{}", serde_json::to_string_pretty(&out)?);
+    } else if list.is_empty() {
+        println!(
+            "No custom services. Add a [[services.custom]] table to {} (see docs/site-types.md).",
+            path.display()
+        );
+    } else {
+        for c in list {
+            println!(
+                "{:<14} port {:<6} versions {}  health {}",
+                c.name,
+                c.port,
+                c.versions.join(","),
+                c.health.as_deref().unwrap_or("tcp")
+            );
+            println!("  start: {}", c.start.join(" "));
+            for (k, v) in c.env_vars(c.port) {
+                println!("  {k}={v}");
+            }
+        }
+        println!("note: the daemon does not supervise custom services yet; start them yourself. `paddock wire <site> <name>` writes their env keys.");
+    }
+    if !errors.is_empty() {
+        for e in &errors {
+            eprintln!("invalid: {e}");
+        }
+        anyhow::bail!("{} problem(s) in [[services.custom]]", errors.len());
+    }
+    Ok(())
+}
+
 pub fn services_create_db(home: Option<&str>, service: &str, name: &str) -> Result<()> {
     let req = Request::Service {
         action: "list".into(),

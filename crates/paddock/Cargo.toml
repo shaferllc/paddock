@@ -21,16 +21,20 @@ name = "pdk"
 path = "src/bin/pdk.rs"
 
 [features]
-default = ["dply"]
+default = ["dply", "update-check"]
 # The dply.io platform client: `paddock login/logout/whoami`, `paddock dply ...` and
 # `paddock parity`. Everything else works with no account, so build with
 # `--no-default-features` for a purely local tool.
 dply = ["dep:paddock-dply"]
+# `paddock update check`: a blocking HTTPS call to the GitHub Releases API (reqwest +
+# rustls). Without it the command explains that this build cannot check.
+update-check = ["dep:reqwest"]
 
 [dependencies]
 paddock-core = { workspace = true }
 paddock-dply = { workspace = true, optional = true }
 paddock-keel = { workspace = true }
+reqwest = { workspace = true, optional = true }
 clap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

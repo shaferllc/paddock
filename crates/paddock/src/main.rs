@@ -408,6 +408,27 @@ fn run() -> Result<()> {
         Command::Unsetup => commands::local::unsetup(home.as_deref()),
         Command::Trust => commands::local::trust(home.as_deref(), true),
         Command::Untrust => commands::local::trust(home.as_deref(), false),
+        Command::Wire {
+            site,
+            target,
+            dry_run: _,
+            apply,
+        } => commands::wire::run(home.as_deref(), &site, &target, apply, args.json),
+        Command::Changelog { since } => commands::update::changelog(since.as_deref(), args.json),
+        Command::Update { cmd } => match cmd {
+            None | Some(cli::UpdateCmd::Check) => {
+                commands::update::check(home.as_deref(), args.json)
+            }
+            Some(cli::UpdateCmd::Channel { channel: None }) => {
+                commands::update::channel_show(home.as_deref(), args.json)
+            }
+            Some(cli::UpdateCmd::Channel { channel: Some(c) }) => {
+                commands::update::channel_set(home.as_deref(), &c, args.json)
+            }
+        },
+        Command::Services {
+            cmd: Some(cli::ServicesCmd::Custom),
+        } => commands::local::services_custom(home.as_deref(), args.json),
         Command::Services { cmd: None } => commands::local::services(home.as_deref(), args.json),
         Command::Services {
             cmd: Some(cli::ServicesCmd::CreateDb { service, name }),

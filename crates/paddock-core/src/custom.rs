@@ -118,7 +118,10 @@ impl CustomService {
             errs.push(who("port must be 1-65535".into()));
         }
         if self.start.is_empty() || self.start[0].trim().is_empty() {
-            errs.push(who("start must be a non-empty command, e.g. [\"mybin\", \"--port\", \"{port}\"]".into()));
+            errs.push(who(
+                "start must be a non-empty command, e.g. [\"mybin\", \"--port\", \"{port}\"]"
+                    .into(),
+            ));
         }
         if let Err(e) = self.health_check() {
             errs.push(who(e));
@@ -186,7 +189,11 @@ mod tests {
             name: "mailpit".into(),
             versions: vec!["1.21".into()],
             port: 8025,
-            start: vec!["mailpit".into(), "--listen".into(), "127.0.0.1:{port}".into()],
+            start: vec![
+                "mailpit".into(),
+                "--listen".into(),
+                "127.0.0.1:{port}".into(),
+            ],
             health: Some("http:/livez".into()),
             env: BTreeMap::from([("MAILPIT_URL".into(), "http://{host}:{port}".into())]),
         }
@@ -196,7 +203,10 @@ mod tests {
     fn valid_definition_passes_and_substitutes() {
         let s = good();
         assert!(s.validate().is_empty(), "{:?}", s.validate());
-        assert_eq!(s.health_check().unwrap(), CustomHealth::Http("/livez".into()));
+        assert_eq!(
+            s.health_check().unwrap(),
+            CustomHealth::Http("/livez".into())
+        );
         assert_eq!(s.env_vars(9000)["MAILPIT_URL"], "http://127.0.0.1:9000");
         assert_eq!(s.start_args("/d", 9000, "1.21")[2], "127.0.0.1:9000");
     }
@@ -211,7 +221,14 @@ mod tests {
         s.health = Some("ping".into());
         s.env.insert("lower".into(), "x".into());
         let errs = s.validate().join("\n");
-        for needle in ["name `Bad Name`", "versions", "port", "start", "health", "env key `lower`"] {
+        for needle in [
+            "name `Bad Name`",
+            "versions",
+            "port",
+            "start",
+            "health",
+            "env key `lower`",
+        ] {
             assert!(errs.contains(needle), "missing {needle} in {errs}");
         }
     }
@@ -264,5 +281,38 @@ start = ["ollama", "serve"]
         let out = toml::to_string_pretty(&cfg).unwrap();
         let back: LocalConfig = toml::from_str(&out).unwrap();
         assert_eq!(back.services, cfg.services);
+    }
+
+    /// Every ```toml block in docs/site-types.md must parse and validate, so the
+    /// copy-paste examples cannot rot.
+    #[test]
+    fn docs_examples_are_valid() {
+        let md = include_str!("../../../docs/site-types.md");
+        let mut blocks = Vec::new();
+        let mut cur: Option<String> = None;
+        for line in md.lines() {
+            match (&mut cur, line.trim_end()) {
+                (None, "```toml") => cur = Some(String::new()),
+                (Some(_), "```") => blocks.push(cur.take().unwrap()),
+                (Some(b), l) => {
+                    b.push_str(l);
+                    b.push('\n');
+                }
+                _ => {}
+            }
+        }
+        assert!(blocks.len() >= 5, "found {} toml blocks", blocks.len());
+        let (mut adapters, mut customs) = (0, 0);
+        for b in blocks {
+            let cfg: LocalConfig = toml::from_str(&b).unwrap_or_else(|e| panic!("{e}\n{b}"));
+            for (name, a) in &cfg.adapters {
+                a.validate(name).unwrap();
+                assert!(!a.detect.files.is_empty() || !a.detect.any.is_empty());
+                adapters += 1;
+            }
+            assert!(validate_all(&cfg.services.custom).is_empty());
+            customs += cfg.services.custom.len();
+        }
+        assert_eq!((adapters, customs), (4, 1));
     }
 }

@@ -433,7 +433,9 @@ fn pick<'a>(
         }
         None => {
             if stopped.is_empty() {
-                notes.push(format!("{what}: no such service is set up (see `paddock service create`)"));
+                notes.push(format!(
+                    "{what}: no such service is set up (see `paddock service create`)"
+                ));
             } else {
                 let names: Vec<_> = stopped.iter().map(|s| s.name.as_str()).collect();
                 notes.push(format!(
@@ -693,7 +695,13 @@ mod tests {
 
     #[test]
     fn round_trips_untouched() {
-        for s in [FIXTURE, "A=1\r\nB=2\r\n", "A=1", "", "\n\n# only comments\n"] {
+        for s in [
+            FIXTURE,
+            "A=1\r\nB=2\r\n",
+            "A=1",
+            "",
+            "\n\n# only comments\n",
+        ] {
             assert_eq!(EnvFile::parse(s).render(), s);
         }
     }
@@ -733,7 +741,10 @@ mod tests {
         let mut e = EnvFile::parse("A=1\r\n# c\r\nB=2");
         e.set("C", "3");
         e.set("D", "has space");
-        assert_eq!(e.render(), "A=1\r\n# c\r\nB=2\r\nC=3\r\nD=\"has space\"\r\n");
+        assert_eq!(
+            e.render(),
+            "A=1\r\n# c\r\nB=2\r\nC=3\r\nD=\"has space\"\r\n"
+        );
         let mut e = EnvFile::parse("A=1\r\n");
         e.set("A", "9");
         assert_eq!(e.render(), "A=9\r\n");
@@ -842,19 +853,34 @@ mod tests {
             let p = build_plan(
                 "api",
                 fw,
-                &[Target::Database, Target::Redis, Target::Mail, Target::Search, Target::Cache],
+                &[
+                    Target::Database,
+                    Target::Redis,
+                    Target::Mail,
+                    Target::Search,
+                    Target::Cache,
+                ],
                 &services,
                 1025,
                 &EnvFile::default(),
                 &[],
             );
-            let keys: Vec<_> = p.keys.iter().map(|k| (k.1.as_str(), k.2.as_str())).collect();
+            let keys: Vec<_> = p
+                .keys
+                .iter()
+                .map(|k| (k.1.as_str(), k.2.as_str()))
+                .collect();
             assert!(keys.contains(&("DATABASE_URL", "postgres://postgres@127.0.0.1:5432/api")));
             assert!(keys.contains(&("REDIS_URL", "redis://127.0.0.1:6379")));
             assert!(keys.contains(&("CACHE_STORE", "redis")));
-            assert!(!keys.iter().any(|k| k.0.starts_with("MAIL_") || k.0.starts_with("REDIS_HOST")));
+            assert!(!keys
+                .iter()
+                .any(|k| k.0.starts_with("MAIL_") || k.0.starts_with("REDIS_HOST")));
             assert!(p.notes.iter().any(|n| n.contains("no built-in SMTP")));
-            assert_eq!(keys.iter().any(|k| k.0 == "QUEUE_CONNECTION"), fw == Framework::LaravelGo);
+            assert_eq!(
+                keys.iter().any(|k| k.0 == "QUEUE_CONNECTION"),
+                fw == Framework::LaravelGo
+            );
         }
     }
 
@@ -888,7 +914,9 @@ mod tests {
             &[],
         );
         assert!(p.keys.is_empty());
-        assert!(p.wp_constants.contains(&("DB_HOST".into(), "127.0.0.1:3307".into())));
+        assert!(p
+            .wp_constants
+            .contains(&("DB_HOST".into(), "127.0.0.1:3307".into())));
         assert!(p.wp_constants.contains(&("DB_NAME".into(), "wp".into())));
     }
 
@@ -903,7 +931,15 @@ mod tests {
             env: BTreeMap::from([("MAILPIT_URL".into(), "http://{host}:{port}".into())]),
         };
         let t = parse_target("mailpit", std::slice::from_ref(&c)).unwrap();
-        let p = build_plan("x", Framework::Other, &t, &[], 1025, &EnvFile::default(), &[c]);
+        let p = build_plan(
+            "x",
+            Framework::Other,
+            &t,
+            &[],
+            1025,
+            &EnvFile::default(),
+            &[c],
+        );
         assert_eq!(p.keys[0].2, "http://127.0.0.1:8025");
         assert!(parse_target("nope", &[]).is_err());
     }
@@ -912,7 +948,11 @@ mod tests {
     fn diff_and_apply_preserve_unrelated_content() {
         let mut env = EnvFile::parse(FIXTURE);
         let keys = vec![
-            ("mail".to_string(), "MAIL_MAILER".to_string(), "smtp".to_string()),
+            (
+                "mail".to_string(),
+                "MAIL_MAILER".to_string(),
+                "smtp".to_string(),
+            ),
             ("mail".into(), "MAIL_HOST".into(), "mailhog".into()),
             ("database".into(), "DB_PASSWORD".into(), "newpass".into()),
             ("mail".into(), "MAIL_PORT".into(), "1025".into()),
@@ -946,10 +986,18 @@ mod tests {
         std::fs::write(d.join("go.mod"), "module x\nrequire go.laravel.com v0\n").unwrap();
         assert_eq!(detect_framework(&d), Framework::LaravelGo);
         std::fs::remove_file(d.join("go.mod")).unwrap();
-        std::fs::write(d.join("Cargo.toml"), "[dependencies]\nlaravel-rust = \"0.1\"\n").unwrap();
+        std::fs::write(
+            d.join("Cargo.toml"),
+            "[dependencies]\nlaravel-rust = \"0.1\"\n",
+        )
+        .unwrap();
         assert_eq!(detect_framework(&d), Framework::LaravelRust);
         std::fs::remove_file(d.join("Cargo.toml")).unwrap();
-        std::fs::write(d.join("composer.json"), r#"{"require":{"laravel/framework":"^12"}}"#).unwrap();
+        std::fs::write(
+            d.join("composer.json"),
+            r#"{"require":{"laravel/framework":"^12"}}"#,
+        )
+        .unwrap();
         assert_eq!(detect_framework(&d), Framework::LaravelPhp);
         std::fs::remove_file(d.join("composer.json")).unwrap();
         std::fs::write(d.join("wp-config.php"), "<?php").unwrap();

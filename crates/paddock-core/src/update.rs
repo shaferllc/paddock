@@ -173,11 +173,9 @@ pub fn parse_releases(json: &str) -> Result<Vec<ReleaseInfo>, String> {
         serde_json::from_str(json).map_err(|e| format!("not valid JSON: {e}"))?;
     match v {
         serde_json::Value::Array(_) => serde_json::from_value(v).map_err(|e| e.to_string()),
-        serde_json::Value::Object(ref o) if o.contains_key("tag_name") => {
-            serde_json::from_value(v)
-                .map(|r| vec![r])
-                .map_err(|e| e.to_string())
-        }
+        serde_json::Value::Object(ref o) if o.contains_key("tag_name") => serde_json::from_value(v)
+            .map(|r| vec![r])
+            .map_err(|e| e.to_string()),
         serde_json::Value::Object(o) => Err(o
             .get("message")
             .and_then(|m| m.as_str())
@@ -288,7 +286,10 @@ mod tests {
 
     #[test]
     fn version_parsing_is_lenient() {
-        assert_eq!(Version::parse("v1").unwrap(), Version::parse("1.0.0").unwrap());
+        assert_eq!(
+            Version::parse("v1").unwrap(),
+            Version::parse("1.0.0").unwrap()
+        );
         assert!(Version::parse("1.2.3.4").is_none());
         assert!(Version::parse("abc").is_none());
     }

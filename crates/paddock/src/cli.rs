@@ -318,6 +318,36 @@ pub enum Command {
         #[command(subcommand)]
         cmd: Option<ServicesCmd>,
     },
+    /// Point a site's .env at the running services and the mail catcher.
+    ///
+    /// Shows a diff (secrets masked) and changes nothing unless you pass
+    /// --apply, which backs .env up to .env.paddock.bak first.
+    Wire {
+        /// Site name.
+        site: String,
+        /// mail | s3 | redis | cache | search | database | all (default), or the
+        /// name of a `[[services.custom]]` service. `all` leaves out `cache`.
+        #[arg(default_value = "all")]
+        target: String,
+        /// Show what would change and write nothing (the default).
+        #[arg(long, conflicts_with = "apply")]
+        dry_run: bool,
+        /// Write the changes (after backing up .env).
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Print the changelog (embedded, works offline).
+    Changelog {
+        /// Only versions newer than this one (Unreleased is always shown).
+        #[arg(long)]
+        since: Option<String>,
+    },
+    /// Check for a newer release, or choose the update channel. Never downloads
+    /// or installs anything.
+    Update {
+        #[command(subcommand)]
+        cmd: Option<UpdateCmd>,
+    },
     /// Manage services and multi-version instances.
     Service {
         /// list | versions | install | create | start | stop | restart | delete | info.
@@ -491,6 +521,19 @@ pub enum ServicesCmd {
         service: String,
         /// Database name.
         name: String,
+    },
+    /// List the `[[services.custom]]` services from config.toml, validated.
+    Custom,
+}
+
+#[derive(Subcommand)]
+pub enum UpdateCmd {
+    /// Ask GitHub Releases whether a newer version exists (the default).
+    Check,
+    /// Show or set the update channel: `stable` (default) or `beta`.
+    Channel {
+        /// `stable` or `beta`; omit to show the current channel.
+        channel: Option<String>,
     },
 }
 
