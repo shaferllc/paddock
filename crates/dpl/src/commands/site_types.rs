@@ -40,7 +40,7 @@ pub fn list(home: Option<&str>, json: bool) -> Result<()> {
         let origin = if user.contains_key(name) { "custom" } else { "built-in" };
         println!("{:<w$}  {:<9} {}  ({})", name, origin, a.command, if a.label.is_empty() { name } else { &a.label }, w = w);
     }
-    println!("\nLink a project and it is detected automatically; or `dpl adapter set <site> <type>`.");
+    println!("\nLinking a matching project suggests a type; choose it with `dpl adapter set <site> <type>`.");
     Ok(())
 }
 
