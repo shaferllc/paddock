@@ -134,7 +134,7 @@ fn cmp_pre(a: &str, b: &str) -> Ordering {
 }
 
 /// One release from the GitHub Releases API (only the fields we use).
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct ReleaseInfo {
     pub tag_name: String,
@@ -144,20 +144,6 @@ pub struct ReleaseInfo {
     pub prerelease: bool,
     pub draft: bool,
     pub published_at: Option<String>,
-}
-
-impl Default for ReleaseInfo {
-    fn default() -> Self {
-        ReleaseInfo {
-            tag_name: String::new(),
-            name: None,
-            body: None,
-            html_url: String::new(),
-            prerelease: false,
-            draft: false,
-            published_at: None,
-        }
-    }
 }
 
 impl ReleaseInfo {

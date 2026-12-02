@@ -180,7 +180,7 @@ when you ask for it).
 | --- | --- |
 | Laravel (PHP) | `MAIL_MAILER/HOST/PORT/USERNAME/PASSWORD` (username = the site name, which files mail under that site in `paddock mail`), `FILESYSTEM_DISK=s3` + `AWS_*` with `AWS_USE_PATH_STYLE_ENDPOINT=true`, `REDIS_HOST/PORT/PASSWORD`, `DB_*`, `SCOUT_DRIVER` + Meilisearch/Typesense keys, `CACHE_STORE`/`QUEUE_CONNECTION` |
 | Laravel Go | `DATABASE_URL`, `REDIS_URL`, `FILESYSTEM_DISK` + `AWS_*`, `CACHE_STORE`, `QUEUE_CONNECTION` (names from laravel.com/go/docs/configuration and /filesystem). No SMTP transport exists, so mail is left alone. |
-| Laravel Rust | `DATABASE_URL`, `REDIS_URL`, `FILESYSTEM_DISK` + `AWS_*` (enable the `s3` cargo feature), `CACHE_STORE` (names from laravel.com/rust/docs/configuration and /filesystem). No SMTP transport exists, so mail is left alone. |
+| Laravel Rust | `DATABASE_URL`, `REDIS_URL`, `DB_CONNECTION`, `FILESYSTEM_DISK` + `AWS_*` (enable the `s3` cargo feature; `REDIS_URL` needs the `redis` feature), `CACHE_STORE` (names from laravel.com/rust/docs/configuration and /filesystem). No SMTP transport exists, so mail is left alone. |
 | WordPress | Report only: prints `wp-config.php` constants (`DB_HOST`, `DB_NAME`, ...) and never edits files. `--apply` is refused. |
 
 Only **running** services are used; stopped or missing ones become notes.

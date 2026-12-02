@@ -185,8 +185,7 @@ impl EnvFile {
         self.lines
             .iter()
             .filter_map(|l| span(&l.text))
-            .filter(|s| s.key == key)
-            .next_back()
+            .rfind(|s| s.key == key)
             .map(|s| s.value)
     }
 
@@ -398,10 +397,7 @@ pub struct Plan {
     pub wp_constants: Vec<(String, String)>,
 }
 
-fn running_with<'a>(
-    services: &'a [Svc],
-    pred: impl Fn(Conn) -> bool,
-) -> (Vec<&'a Svc>, Vec<&'a Svc>) {
+fn running_with(services: &[Svc], pred: impl Fn(Conn) -> bool) -> (Vec<&Svc>, Vec<&Svc>) {
     let matching: Vec<&Svc> = services
         .iter()
         .filter(|s| catalog::find(&s.engine).is_some_and(|d| pred(d.conn)))
@@ -524,6 +520,9 @@ pub fn build_plan(
                 } else if let Some(s) = pick(services, "redis", |c| c == Conn::Redis, &mut notes) {
                     if go_or_rust {
                         add(&mut plan, t, "REDIS_URL", format!("redis://127.0.0.1:{}", s.port));
+                        if fw == Framework::LaravelRust {
+                            notes.push("redis: Laravel Rust needs the `redis` cargo feature enabled".into());
+                        }
                     } else if let Some(def) = catalog::find(&s.engine) {
                         for (k, v) in catalog::env_vars(def, s.port, None) {
                             add(&mut plan, t, &k, v);
@@ -571,16 +570,12 @@ pub fn build_plan(
                     if let Some(def) = catalog::find(&s.engine) {
                         let vars = catalog::env_vars(def, s.port, Some(&db));
                         if go_or_rust {
-                            let (scheme, user) = match def.conn {
-                                Conn::Pgsql => ("postgres", "postgres"),
-                                _ => ("mysql", "root"),
-                            };
-                            add(
-                                &mut plan,
-                                t,
-                                "DATABASE_URL",
-                                format!("{scheme}://{user}@127.0.0.1:{}/{db}", s.port),
-                            );
+                            // Same keys the daemon gives adapter sites: Laravel Go
+                            // reads DATABASE_URL; Laravel Rust also DB_CONNECTION.
+                            let style = if fw == Framework::LaravelGo { "url" } else { "url+conn" };
+                            for (k, v) in crate::adapter::db_env_vars(style, def.name, s.port, &db) {
+                                add(&mut plan, t, &k, v);
+                            }
                         } else if matches!(fw, Framework::WordPress) {
                             plan.wp_constants.push(("DB_HOST".into(), format!("127.0.0.1:{}", s.port)));
                             plan.wp_constants.push(("DB_NAME".into(), db.clone()));
@@ -871,6 +866,11 @@ mod tests {
                 .map(|k| (k.1.as_str(), k.2.as_str()))
                 .collect();
             assert!(keys.contains(&("DATABASE_URL", "postgres://postgres@127.0.0.1:5432/api")));
+            // Laravel Rust's preset also sets DB_CONNECTION; Go's does not.
+            assert_eq!(
+                keys.iter().any(|k| k.0 == "DB_CONNECTION"),
+                fw == Framework::LaravelRust
+            );
             assert!(keys.contains(&("REDIS_URL", "redis://127.0.0.1:6379")));
             assert!(keys.contains(&("CACHE_STORE", "redis")));
             assert!(!keys

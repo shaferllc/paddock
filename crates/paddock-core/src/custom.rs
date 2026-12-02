@@ -39,6 +39,11 @@ impl ServicesSection {
     }
 }
 
+/// `paddock wire` target names; a custom service with one could never be wired.
+const RESERVED: &[&str] = &[
+    "all", "mail", "s3", "redis", "cache", "search", "database", "db",
+];
+
 /// How a custom service is health-checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CustomHealth {
@@ -98,6 +103,11 @@ impl CustomService {
             if !ok {
                 errs.push(format!(
                     "name `{n}` must be lowercase letters, digits and `-`"
+                ));
+            }
+            if RESERVED.contains(&n.as_str()) {
+                errs.push(format!(
+                    "name `{n}` is reserved (it is a `paddock wire` target)"
                 ));
             }
             if catalog::find(n).is_some() {
@@ -239,6 +249,15 @@ mod tests {
             let mut s = good();
             s.name = n.into();
             assert!(s.validate().iter().any(|e| e.contains("built-in")), "{n}");
+        }
+    }
+
+    #[test]
+    fn wire_target_names_are_reserved() {
+        for n in ["all", "mail", "s3", "cache", "search", "database", "db"] {
+            let mut s = good();
+            s.name = n.into();
+            assert!(s.validate().iter().any(|e| e.contains("reserved")), "{n}");
         }
     }
 

@@ -12,8 +12,15 @@ pub struct Entry {
     /// `Unreleased` or a version like `0.5.3`.
     pub version: String,
     pub date: Option<String>,
-    /// `(Added | Changed | Fixed | ..., bullet items)` in file order.
-    pub sections: Vec<(String, Vec<String>)>,
+    /// `Added`, `Changed`, `Fixed`, ... in file order.
+    pub sections: Vec<Section>,
+}
+
+/// One `### Heading` and its bullets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Section {
+    pub name: String,
+    pub items: Vec<String>,
 }
 
 impl Entry {
@@ -47,17 +54,20 @@ pub fn parse(md: &str) -> Vec<Entry> {
             });
         } else if let Some(name) = line.strip_prefix("### ") {
             if let Some(e) = out.last_mut() {
-                e.sections.push((name.trim().to_string(), Vec::new()));
+                e.sections.push(Section {
+                    name: name.trim().to_string(),
+                    items: Vec::new(),
+                });
             }
         } else if let Some(item) = line.strip_prefix("- ") {
-            if let Some((_, items)) = out.last_mut().and_then(|e| e.sections.last_mut()) {
-                items.push(item.trim().to_string());
+            if let Some(sec) = out.last_mut().and_then(|e| e.sections.last_mut()) {
+                sec.items.push(item.trim().to_string());
             }
         } else if line.starts_with("  ") && !line.trim().is_empty() {
             if let Some(last) = out
                 .last_mut()
                 .and_then(|e| e.sections.last_mut())
-                .and_then(|(_, i)| i.last_mut())
+                .and_then(|sec| sec.items.last_mut())
             {
                 last.push(' ');
                 last.push_str(line.trim());
@@ -88,9 +98,9 @@ pub fn render(entries: &[Entry]) -> String {
             Some(d) => s.push_str(&format!("{} ({d})\n", e.version)),
             None => s.push_str(&format!("{}\n", e.version)),
         }
-        for (name, items) in &e.sections {
-            s.push_str(&format!("  {name}\n"));
-            for i in items {
+        for sec in &e.sections {
+            s.push_str(&format!("  {}\n", sec.name));
+            for i in &sec.items {
                 s.push_str(&format!("    - {i}\n"));
             }
         }
@@ -110,7 +120,7 @@ mod tests {
         let e = parse(MD);
         assert_eq!(e.len(), 3);
         assert!(e[0].is_unreleased());
-        assert_eq!(e[0].sections[0].1, vec!["new thing continued here"]);
+        assert_eq!(e[0].sections[0].items, vec!["new thing continued here"]);
         assert_eq!(e[1].version, "0.6.0");
         assert_eq!(e[1].date.as_deref(), Some("2026-11-20"));
     }

@@ -47,19 +47,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.5.3] - 2026-08-08
 
-### Fixed
-
-- Repaired the GUI Share button and made `doctor` findings actionable.
-
 ### Added
 
 - `share` runs the Jetty CLI through `cpx` when none is installed.
 
 ## [0.5.2] - 2026-08-08
 
-### Changed
+### Fixed
 
-- Release maintenance build.
+- Repaired the GUI Share button and made `doctor` findings actionable.
 
 ## [0.5.1] - 2026-08-08
 
@@ -73,30 +69,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Octane servers are supervised and reloaded on change.
+- Package-manager fan-out across sites (filterable by tag and project type), supervised dev servers (with followable logs in the terminal and the app), and tags with rename and delete across the fleet.
+- Richer detection: the Laravel stack (Filament, Inertia, Livewire, Nova), not just the framework.
+- Sparkle self-updates in the macOS app (EdDSA signed).
+- Keel Cloud integration in the CLI and app.
+- Related sites and related packages on each site in the app.
+- The dev-server script can be carried in the committed team config.
+
+### Changed
+
+- The daemon reconciles incrementally, so single-site changes no longer cost a whole-fleet pass.
+- Relicensed to proprietary terms, distributed through Chandlery (2026-07-23); superseded by the dual MIT/Apache-2.0 license listed under Unreleased.
+- The app ships the CLI, daemon and helper inside the bundle and is signed accordingly; release verification checks the bundle that ships.
 
 ### Fixed
 
 - php-fpm workers no longer leak when a master is retired.
-- Release verification checks the bundle that ships, not the one that was signed.
 
 ## [0.4.1] - 2026-07-15
 
 ### Added
 
 - Committable team config (`dpl.toml`, now `paddock.toml`) and `up`.
-- Sparkle self-updates in the macOS app (EdDSA signed).
-- Keel Cloud integration in the CLI and app.
-- Related sites and related packages on each site in the app.
-
-### Changed
-
-- The daemon reconciles incrementally, so single-site changes no longer cost a whole-fleet pass.
 
 ### Fixed
 
 - App search-index expression split to avoid a type-checker timeout in CI.
 
-## [0.4.0] - 2026-07-14
+## [0.4.0] - 2026-07-15
 
 ### Added
 
@@ -129,11 +129,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `tinker`: a Laravel REPL on a site's pinned PHP.
-- Per-project Node versions via fnm/nvm; package-manager fan-out, supervised dev servers and tags.
+- Per-project Node versions via fnm/nvm.
 - Built-in SPX flame-graph profiler, one click per site.
 - `.localhost` as a native TLD (no resolver, no sudo).
 - Live request traffic log and a System panel in the app.
-- Detection of the Laravel stack (Filament, Inertia, Livewire, Nova).
+- Per-site Xdebug modes, per-site mailboxes for the mail catcher (MIME parsing, HTML preview with remote content blocked, attachments), proxy runtimes, a PHP and extension manager, `doctor`, `parity` and Valet import.
 
 ### Fixed
 
