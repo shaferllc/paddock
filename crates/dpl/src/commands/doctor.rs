@@ -336,13 +336,13 @@ fn check_networking(c: &mut Checks, home: Option<&str>, http_port: Option<u16>) 
     // Ask dpl's own DNS responder to resolve a name — the end-to-end proof that
     // the resolver, not just its config file, works.
     let probe = format!("dpl-doctor.{}", cfg.primary_tld());
-    match dns_probe(5333, &probe) {
+    match dns_probe(dpl_core::platform::DNS_PORT, &probe) {
         Some(ip) if ip == Ipv4Addr::LOCALHOST => {
-            c.add("net.dns", cat, "DNS responder", Status::Pass, format!("*.{} → 127.0.0.1 (:5333)", cfg.primary_tld()))
+            c.add("net.dns", cat, "DNS responder", Status::Pass, format!("*.{} → 127.0.0.1 (:{})", cfg.primary_tld(), dpl_core::platform::DNS_PORT))
         }
         Some(ip) => c.add("net.dns", cat, "DNS responder", Status::Warn, format!("answered {ip}, expected 127.0.0.1")),
         None => {
-            c.add("net.dns", cat, "DNS responder", Status::Warn, "no answer on :5333");
+            c.add("net.dns", cat, "DNS responder", Status::Warn, format!("no answer on :{}", dpl_core::platform::DNS_PORT));
             if !cfg.uses_hosts() {
                 c.hint("In resolver mode, .test lookups go here — sites won't resolve while it's silent.");
                 c.fix("Restart the daemon", "dpl restart");

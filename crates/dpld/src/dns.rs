@@ -14,7 +14,7 @@ use anyhow::{Context, Result};
 use tokio::net::UdpSocket;
 
 /// Default port; matches what the helper writes into `/etc/resolver/test`.
-pub const DEFAULT_PORT: u16 = 5333;
+pub const DEFAULT_PORT: u16 = dpl_core::platform::DNS_PORT;
 
 pub fn port() -> u16 {
     std::env::var("DPL_DNS_PORT").ok().and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_PORT)
