@@ -272,7 +272,6 @@ pub static CATALOG: &[ServiceDef] = &[
         args: &[
             "--data-dir", "{data}", "--api-key", "xyz", "--api-address", "127.0.0.1",
             "--api-port", "{port}", "--peering-address", "127.0.0.1", "--peering-port", "{aux}",
-            "--enable-cors",
         ],
         env: &[],
         health: Health::Http("/health"),
