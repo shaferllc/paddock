@@ -196,6 +196,16 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<ShareCmd>,
     },
+    /// Run an MCP server for AI assistants, or wire it into their configs.
+    Mcp {
+        #[command(subcommand)]
+        command: Option<McpCmd>,
+    },
+    /// Serve each git worktree of a site on its own `<branch>.<site>.test`.
+    Worktree {
+        #[command(subcommand)]
+        command: WorktreeCmd,
+    },
     /// php-fpm pools: how loaded they are, and reloading or restarting them.
     Fpm {
         #[command(subcommand)]
@@ -1161,5 +1171,78 @@ pub enum DplyCommand {
     OperatorReadme {
         #[arg(long)]
         raw: bool,
+    },
+}
+
+/// `dpl mcp` with no subcommand runs the server on stdio (what a client
+/// launches); the subcommands manage the clients' config files.
+#[derive(Subcommand)]
+pub enum McpCmd {
+    /// Register `dpl mcp` with an AI client.
+    Install {
+        /// claude-code | cursor | vscode | windsurf | codex | all
+        #[arg(long, value_enum, default_value = "all")]
+        client: crate::commands::mcp::ClientArg,
+        /// Command the client should run (default: this `dpl` binary's full path).
+        #[arg(long)]
+        command: Option<String>,
+    },
+    /// Remove the `dpl` entry from an AI client's config.
+    Uninstall {
+        #[arg(long, value_enum, default_value = "all")]
+        client: crate::commands::mcp::ClientArg,
+    },
+    /// Show which clients have `dpl` registered.
+    Status {
+        #[arg(long, value_enum, default_value = "all")]
+        client: crate::commands::mcp::ClientArg,
+    },
+}
+
+/// Git worktrees of a linked site, each served as `<branch>.<site>.test`.
+#[derive(Subcommand)]
+pub enum WorktreeCmd {
+    /// Create a worktree for a branch and serve it.
+    Add {
+        /// Branch to check out (created from --base if it doesn't exist).
+        branch: String,
+        /// Site to attach to (default: the site for the current repo).
+        #[arg(long)]
+        site: Option<String>,
+        /// Start point for a new branch (default: HEAD).
+        #[arg(long)]
+        base: Option<String>,
+        /// Where to put the worktree (default: ~/.dpl/worktrees/<site>/<branch>).
+        #[arg(long)]
+        path: Option<String>,
+        /// Database: shared (parent's), copy (clone it), or fresh (empty).
+        #[arg(long, value_enum, default_value = "shared")]
+        db: crate::commands::worktree::DbMode,
+        /// Open the new site in the browser.
+        #[arg(long)]
+        open: bool,
+    },
+    /// List a site's worktrees and the URL each is served on.
+    List {
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Open a worktree's site in the browser.
+    Open {
+        branch: String,
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Remove a worktree and unlink its site.
+    Remove {
+        branch: String,
+        #[arg(long)]
+        site: Option<String>,
+        /// Remove even with uncommitted changes.
+        #[arg(long)]
+        force: bool,
+        /// Also drop the database `--db copy|fresh` created.
+        #[arg(long)]
+        drop_db: bool,
     },
 }

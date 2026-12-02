@@ -1,0 +1,907 @@
+//! `dpl mcp` — a Model Context Protocol server over stdio, so an AI coding
+//! assistant can see what your local environment is doing: the `.test` sites,
+//! their logs, `dumps()` output, captured mail, installed PHP versions and the
+//! database/cache services (and start or stop those).
+//!
+//! The server is hand-rolled newline-delimited JSON-RPC 2.0. **stdout carries
+//! protocol messages only** — nothing in this module's serving path may
+//! `println!`; diagnostics go to stderr.
+//!
+//! `dpl mcp install|uninstall|status` writes (or removes, or reports) the entry
+//! that makes each client launch `dpl mcp`.
+
+use std::io::{BufRead, Read, Write};
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use dpl_core::ipc::{Request, Response};
+use serde_json::{json, Value};
+
+use crate::daemon;
+
+/// The name our entry is registered under in every client's config.
+const SERVER_NAME: &str = "dpl";
+const LATEST_PROTOCOL: &str = "2025-06-18";
+const KNOWN_PROTOCOLS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+/// Cap on any one tool's text, so a chatty log can't flood the model's context.
+const MAX_TEXT: usize = 60_000;
+
+// ============================================================ JSON-RPC server
+
+/// Serve MCP on stdin/stdout until the client closes the pipe.
+pub fn serve(home: Option<&str>) -> Result<()> {
+    let tools = Tools { home: home.map(str::to_string) };
+    let stdin = std::io::stdin();
+    let mut out = std::io::stdout().lock();
+    for line in stdin.lock().lines() {
+        let line = line.context("reading stdin")?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(reply) = handle_line(&line, &|name, args| tools.call(name, args)) {
+            writeln!(out, "{reply}")?;
+            out.flush()?;
+        }
+    }
+    Ok(())
+}
+
+/// One inbound line → the line to send back, if any.
+fn handle_line(line: &str, call: &dyn Fn(&str, &Value) -> Result<String>) -> Option<String> {
+    let msg: Value = match serde_json::from_str(line) {
+        Ok(v) => v,
+        Err(e) => return Some(error_reply(&Value::Null, -32700, &format!("parse error: {e}")).to_string()),
+    };
+    let reply = match msg {
+        Value::Array(batch) => {
+            let replies: Vec<Value> = batch.iter().filter_map(|m| handle(m, call)).collect();
+            (!replies.is_empty()).then(|| Value::Array(replies))
+        }
+        single => handle(&single, call),
+    };
+    reply.map(|v| v.to_string())
+}
+
+/// One JSON-RPC message → its reply. `None` for notifications (no `id`).
+fn handle(msg: &Value, call: &dyn Fn(&str, &Value) -> Result<String>) -> Option<Value> {
+    let id = msg.get("id").cloned();
+    let method = msg.get("method").and_then(Value::as_str);
+    // A message without a method is a response to us; we never send requests.
+    let method = method?;
+    let id = match id {
+        Some(id) => id,
+        None => return None, // notification (e.g. notifications/initialized)
+    };
+    let params = msg.get("params").cloned().unwrap_or(Value::Null);
+
+    Some(match method {
+        "initialize" => {
+            let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or("");
+            let version = KNOWN_PROTOCOLS.iter().find(|v| **v == asked).copied().unwrap_or(LATEST_PROTOCOL);
+            ok_reply(
+                &id,
+                json!({
+                    "protocolVersion": version,
+                    "capabilities": { "tools": { "listChanged": false } },
+                    "serverInfo": { "name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
+                    "instructions": "Inspect and control the user's local dpl dev environment: .test sites, logs, dumps, mail, PHP versions and database/cache services.",
+                }),
+            )
+        }
+        "ping" => ok_reply(&id, json!({})),
+        "tools/list" => ok_reply(&id, json!({ "tools": tool_definitions() })),
+        "tools/call" => {
+            let Some(name) = params.get("name").and_then(Value::as_str) else {
+                return Some(error_reply(&id, -32602, "tools/call needs a tool `name`"));
+            };
+            if !tool_definitions().iter().any(|t| t["name"] == name) {
+                return Some(error_reply(&id, -32602, &format!("unknown tool `{name}`")));
+            }
+            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            // A failing tool is a *result* with isError, so the model sees why.
+            let (text, is_error) = match call(name, &args) {
+                Ok(t) => (t, false),
+                Err(e) => (format!("{e:#}"), true),
+            };
+            ok_reply(&id, json!({ "content": [{ "type": "text", "text": clip(text) }], "isError": is_error }))
+        }
+        other => error_reply(&id, -32601, &format!("method not found: {other}")),
+    })
+}
+
+fn ok_reply(id: &Value, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+fn error_reply(id: &Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+fn clip(mut text: String) -> String {
+    if text.len() > MAX_TEXT {
+        let mut cut = MAX_TEXT;
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        text.truncate(cut);
+        text.push_str("\n… (truncated)");
+    }
+    text
+}
+
+fn tool(name: &str, description: &str, props: Value, required: &[&str], read_only: bool) -> Value {
+    json!({
+        "name": name,
+        "description": description,
+        "inputSchema": { "type": "object", "properties": props, "required": required },
+        "annotations": { "readOnlyHint": read_only },
+    })
+}
+
+fn tool_definitions() -> Vec<Value> {
+    let site = json!({ "type": "string", "description": "Site name, e.g. `myapp` (see list_sites)" });
+    let svc = json!({ "type": "string", "description": "Service instance name (see list_services)" });
+    vec![
+        tool("list_sites", "List the local .test sites: URL, path, PHP version, framework, whether it is being served.", json!({}), &[], true),
+        tool(
+            "read_logs",
+            "Read the tail of a site's log.",
+            json!({ "site": site, "lines": { "type": "integer", "description": "How many trailing lines (default 100, max 1000)" } }),
+            &["site"],
+            true,
+        ),
+        tool(
+            "read_dumps",
+            "Recent dumps() / dump output captured from the user's PHP sites by the dpl debug bridge.",
+            json!({ "limit": { "type": "integer", "description": "Most recent N dumps (default 20, max 200)" } }),
+            &[],
+            true,
+        ),
+        tool(
+            "list_mail",
+            "List captured local mail, newest first.",
+            json!({
+                "mailbox": { "type": "string", "description": "Only this mailbox (a site name; `-` for mail with no username)" },
+                "search": { "type": "string", "description": "Match subject, sender, recipient, body" },
+                "limit": { "type": "integer", "description": "Max messages (default 20, max 100)" },
+            }),
+            &[],
+            true,
+        ),
+        tool(
+            "read_mail",
+            "Read one captured message (from list_mail), including the links in it.",
+            json!({
+                "id": { "type": "string", "description": "Message id from list_mail" },
+                "part": { "type": "string", "enum": ["text", "html", "headers"], "description": "Which representation (default text)" },
+            }),
+            &["id"],
+            true,
+        ),
+        tool("list_php", "List installed PHP versions and which is the default.", json!({}), &[], true),
+        tool("list_services", "List database/cache services (Postgres, MySQL, Redis…) and whether they are running.", json!({}), &[], true),
+        tool("start_service", "Start a database/cache service.", json!({ "name": svc }), &["name"], false),
+        tool("stop_service", "Stop a database/cache service.", json!({ "name": svc }), &["name"], false),
+        tool("restart_service", "Restart a database/cache service.", json!({ "name": svc }), &["name"], false),
+    ]
+}
+
+// ===================================================================== tools
+
+struct Tools {
+    home: Option<String>,
+}
+
+fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+fn int_arg(args: &Value, key: &str, default: usize, max: usize) -> usize {
+    args.get(key).and_then(Value::as_u64).map(|n| n as usize).unwrap_or(default).clamp(1, max)
+}
+
+/// A site/mail id becomes part of a file name; refuse anything path-like.
+fn safe_component(s: &str) -> Result<&str> {
+    if s.is_empty() || s.contains(['/', '\\']) || s.contains("..") {
+        bail!("`{s}` isn't a valid name");
+    }
+    Ok(s)
+}
+
+impl Tools {
+    fn home(&self) -> Option<&str> {
+        self.home.as_deref()
+    }
+
+    fn call(&self, name: &str, args: &Value) -> Result<String> {
+        match name {
+            "list_sites" => self.list_sites(),
+            "read_logs" => self.read_logs(args),
+            "read_dumps" => read_dumps(int_arg(args, "limit", 20, 200)),
+            "list_mail" => self.list_mail(args),
+            "read_mail" => self.read_mail(args),
+            "list_php" => self.list_php(),
+            "list_services" => self.list_services(),
+            "start_service" | "stop_service" | "restart_service" => {
+                let action = name.trim_end_matches("_service");
+                let svc = str_arg(args, "name").context("`name` is required")?;
+                self.service_action(action, svc)
+            }
+            other => bail!("unknown tool `{other}`"),
+        }
+    }
+
+    fn list_sites(&self) -> Result<String> {
+        match daemon::call(Request::ListSites, self.home())? {
+            Response::Sites { sites, http_port, tld } => {
+                let rows: Vec<Value> = sites
+                    .iter()
+                    .map(|s| {
+                        json!({
+                            "name": s.name, "url": s.url, "path": s.path, "source": s.source,
+                            "php": s.php, "framework": s.framework, "secure": s.secure,
+                            "serving": s.serving, "runtime": s.runtime, "tags": s.tags,
+                            "database": s.database, "db_branch": s.db_branch,
+                        })
+                    })
+                    .collect();
+                Ok(serde_json::to_string_pretty(&json!({ "tld": tld, "http_port": http_port, "sites": rows }))?)
+            }
+            Response::Error { message } => bail!("{message}"),
+            other => bail!("unexpected daemon response: {other:?}"),
+        }
+    }
+
+    fn read_logs(&self, args: &Value) -> Result<String> {
+        let site = safe_component(str_arg(args, "site").context("`site` is required")?)?.to_lowercase();
+        let lines = int_arg(args, "lines", 100, 1000);
+        let path = dpl_core::paths::logs_dir(self.home())?.join(format!("{site}.log"));
+        if !path.exists() {
+            bail!("no log for `{site}` yet — is the site being served? (list_sites)");
+        }
+        tail_lines(&path, lines)
+    }
+
+    fn list_mail(&self, args: &Value) -> Result<String> {
+        let dir = dpl_core::paths::mail_dir(self.home())?;
+        let limit = int_arg(args, "limit", 20, 100);
+        let all = super::mail::load_all(&dir, str_arg(args, "mailbox"), str_arg(args, "search"))?;
+        let rows: Vec<Value> = all
+            .iter()
+            .take(limit)
+            .map(|m| {
+                let preview: String = m.text.clone().unwrap_or_default().chars().take(160).collect();
+                json!({
+                    "id": m.id, "mailbox": m.mailbox, "from": m.from, "to": m.to,
+                    "subject": m.subject, "date": m.date, "preview": preview,
+                    "has_html": m.html.is_some(),
+                    "attachments": m.attachments.iter().filter(|a| !a.inline).count(),
+                })
+            })
+            .collect();
+        Ok(serde_json::to_string_pretty(&json!({ "total": all.len(), "messages": rows }))?)
+    }
+
+    fn read_mail(&self, args: &Value) -> Result<String> {
+        let id = safe_component(str_arg(args, "id").context("`id` is required")?)?;
+        let path = dpl_core::paths::mail_dir(self.home())?.join(format!("{id}.eml"));
+        if !path.is_file() {
+            bail!("no message `{id}` (list_mail)");
+        }
+        let m = super::mail::parse(&path)?;
+        let body = match str_arg(args, "part").unwrap_or("text") {
+            "text" => m.text.clone().unwrap_or_else(|| "(no text part)".into()),
+            "html" => m.html.clone().unwrap_or_else(|| "(no html part)".into()),
+            "headers" => m.headers.iter().map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join("\n"),
+            other => bail!("unknown part `{other}` (text|html|headers)"),
+        };
+        Ok(format!(
+            "From: {}\nTo: {}\nSubject: {}\nLinks: {}\n\n{body}",
+            m.from,
+            m.to,
+            m.subject,
+            if m.links.is_empty() { "(none)".to_string() } else { m.links.join(" ") }
+        ))
+    }
+
+    fn list_php(&self) -> Result<String> {
+        let versions = dpl_core::php::detect();
+        let default = super::local::current_default_php(self.home(), &versions);
+        let rows: Vec<Value> = versions
+            .iter()
+            .map(|v| json!({ "version": v.version, "binary": v.binary, "source": v.source, "default": Some(&v.version) == default.as_ref() }))
+            .collect();
+        Ok(serde_json::to_string_pretty(&json!({ "default": default, "versions": rows }))?)
+    }
+
+    fn list_services(&self) -> Result<String> {
+        let req = Request::Service { action: "list".into(), name: None, engine: None, version: None, port: None };
+        match daemon::call(req, self.home())? {
+            Response::ServiceList { services } => {
+                let rows: Vec<Value> = services
+                    .iter()
+                    .map(|s| json!({
+                        "name": s.name, "engine": s.engine, "port": s.port, "version": s.version,
+                        "installed": s.installed, "running": s.running, "external": s.external,
+                    }))
+                    .collect();
+                Ok(serde_json::to_string_pretty(&rows)?)
+            }
+            Response::Error { message } => bail!("{message}"),
+            other => bail!("unexpected daemon response: {other:?}"),
+        }
+    }
+
+    fn service_action(&self, action: &str, name: &str) -> Result<String> {
+        let req = Request::Service {
+            action: action.into(),
+            name: Some(name.to_string()),
+            engine: None,
+            version: None,
+            port: None,
+        };
+        match daemon::call(req, self.home())? {
+            Response::Message { text } => Ok(text),
+            Response::Ok => Ok(format!("{action} {name}: done")),
+            Response::Error { message } => bail!("{message}"),
+            other => bail!("unexpected daemon response: {other:?}"),
+        }
+    }
+}
+
+/// The last `n` lines of a file, reading only its tail.
+fn tail_lines(path: &Path, n: usize) -> Result<String> {
+    use std::io::{Seek, SeekFrom};
+    const WINDOW: u64 = 512 * 1024;
+    let mut f = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let len = f.metadata()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(WINDOW)))?;
+    let mut bytes = Vec::new();
+    f.read_to_end(&mut bytes)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let all: Vec<&str> = text.lines().collect();
+    // When we started mid-file, the first line is probably partial.
+    let skip_first = len > WINDOW && !all.is_empty();
+    let usable = &all[usize::from(skip_first)..];
+    let start = usable.len().saturating_sub(n);
+    let out = usable[start..].join("\n");
+    Ok(if out.is_empty() { "(log is empty)".to_string() } else { out })
+}
+
+/// Recent dumps from the receiver's NDJSON stream. The stream backfills the
+/// ring and then tails live forever, so read for a moment and stop.
+fn read_dumps(limit: usize) -> Result<String> {
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::{Duration, Instant};
+
+    let port = std::env::var("DPL_DUMPS_PORT").ok().and_then(|s| s.parse().ok()).unwrap_or(9912u16);
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(500))
+        .with_context(|| format!("the dumps receiver isn't listening on :{port} — is dpld running?"))?;
+    stream.set_read_timeout(Some(Duration::from_millis(250)))?;
+    // HTTP/1.0 so the body isn't chunk-framed.
+    stream.write_all(b"GET /dumps/stream HTTP/1.0\r\nHost: localhost\r\nAccept: application/x-ndjson\r\n\r\n")?;
+
+    let deadline = Instant::now() + Duration::from_millis(800);
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 16 * 1024];
+    while Instant::now() < deadline && raw.len() < 4 * 1024 * 1024 {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => raw.extend_from_slice(&buf[..n]),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => break,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let dumps = parse_ndjson_body(&raw);
+    if dumps.is_empty() {
+        return Ok("No dumps captured yet. Call dumps($value) in a served .test site.".into());
+    }
+    let start = dumps.len().saturating_sub(limit);
+    Ok(serde_json::to_string_pretty(&dumps[start..])?)
+}
+
+/// The JSON objects in an HTTP response body, ignoring the headers and any line
+/// that isn't a JSON object (a cut-off final line, chunk-size lines).
+fn parse_ndjson_body(raw: &[u8]) -> Vec<Value> {
+    let text = String::from_utf8_lossy(raw);
+    let body = text.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
+    body.lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with('{'))
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .collect()
+}
+
+// ================================================================== installer
+
+/// An MCP client dpl knows how to configure.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, clap::ValueEnum)]
+pub enum ClientArg {
+    ClaudeCode,
+    Cursor,
+    Vscode,
+    Windsurf,
+    Codex,
+    /// Every client above.
+    All,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Client {
+    ClaudeCode,
+    Cursor,
+    Vscode,
+    Windsurf,
+    Codex,
+}
+
+/// How a client stores its servers.
+enum Format {
+    /// JSON object holding servers under `key`.
+    Json { key: &'static str },
+    /// TOML `[mcp_servers.<name>]` tables.
+    Toml,
+}
+
+impl ClientArg {
+    fn clients(self) -> Vec<Client> {
+        match self {
+            ClientArg::ClaudeCode => vec![Client::ClaudeCode],
+            ClientArg::Cursor => vec![Client::Cursor],
+            ClientArg::Vscode => vec![Client::Vscode],
+            ClientArg::Windsurf => vec![Client::Windsurf],
+            ClientArg::Codex => vec![Client::Codex],
+            ClientArg::All => vec![Client::ClaudeCode, Client::Cursor, Client::Vscode, Client::Windsurf, Client::Codex],
+        }
+    }
+}
+
+impl Client {
+    fn label(self) -> &'static str {
+        match self {
+            Client::ClaudeCode => "claude-code",
+            Client::Cursor => "cursor",
+            Client::Vscode => "vscode",
+            Client::Windsurf => "windsurf",
+            Client::Codex => "codex",
+        }
+    }
+
+    /// Every client's config location and shape, in one place.
+    fn config(self, home: &Path) -> (PathBuf, Format) {
+        match self {
+            // User-scope servers live in the top-level `mcpServers` of ~/.claude.json.
+            Client::ClaudeCode => (home.join(".claude.json"), Format::Json { key: "mcpServers" }),
+            Client::Cursor => (home.join(".cursor/mcp.json"), Format::Json { key: "mcpServers" }),
+            Client::Windsurf => (home.join(".codeium/windsurf/mcp_config.json"), Format::Json { key: "mcpServers" }),
+            // VS Code's user-level mcp.json uses `servers`.
+            Client::Vscode => {
+                let dir = if cfg!(target_os = "macos") {
+                    home.join("Library/Application Support/Code/User")
+                } else {
+                    home.join(".config/Code/User")
+                };
+                (dir.join("mcp.json"), Format::Json { key: "servers" })
+            }
+            Client::Codex => (home.join(".codex/config.toml"), Format::Toml),
+        }
+    }
+
+    /// The server entry this client expects.
+    fn entry(self, command: &str) -> Value {
+        match self {
+            Client::ClaudeCode | Client::Vscode => json!({ "type": "stdio", "command": command, "args": ["mcp"] }),
+            _ => json!({ "command": command, "args": ["mcp"] }),
+        }
+    }
+}
+
+/// What a client's config says about us.
+#[derive(Debug, PartialEq, Eq)]
+enum State {
+    Installed { command: String },
+    Absent,
+}
+
+/// Insert our entry under `key`, keeping every other key in the file. Fails on
+/// content that isn't a JSON object (VS Code's mcp.json may be JSONC with
+/// comments — better to stop than to rewrite it lossily).
+fn json_install(existing: Option<&str>, key: &str, entry: Value) -> Result<String> {
+    let mut root = parse_json_object(existing)?;
+    let servers = root
+        .as_object_mut()
+        .expect("checked object")
+        .entry(key)
+        .or_insert_with(|| json!({}));
+    let Some(servers) = servers.as_object_mut() else {
+        bail!("`{key}` in the config isn't an object; not touching it");
+    };
+    servers.insert(SERVER_NAME.into(), entry);
+    Ok(serde_json::to_string_pretty(&root)? + "\n")
+}
+
+/// Remove our entry. `None` when there was nothing to remove.
+fn json_uninstall(existing: &str, key: &str) -> Result<Option<String>> {
+    let mut root = parse_json_object(Some(existing))?;
+    let removed = root
+        .get_mut(key)
+        .and_then(Value::as_object_mut)
+        .map(|s| s.remove(SERVER_NAME).is_some())
+        .unwrap_or(false);
+    if !removed {
+        return Ok(None);
+    }
+    Ok(Some(serde_json::to_string_pretty(&root)? + "\n"))
+}
+
+fn json_state(existing: &str, key: &str) -> Result<State> {
+    let root = parse_json_object(Some(existing))?;
+    Ok(match root.get(key).and_then(|s| s.get(SERVER_NAME)) {
+        Some(e) => State::Installed { command: e.get("command").and_then(Value::as_str).unwrap_or("?").to_string() },
+        None => State::Absent,
+    })
+}
+
+fn parse_json_object(existing: Option<&str>) -> Result<Value> {
+    match existing.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(json!({})),
+        Some(text) => {
+            let v: Value = serde_json::from_str(text)
+                .context("the config isn't plain JSON (comments?); edit it by hand rather than have dpl rewrite it")?;
+            if !v.is_object() {
+                bail!("the config's top level isn't a JSON object");
+            }
+            Ok(v)
+        }
+    }
+}
+
+fn toml_install(existing: Option<&str>, command: &str) -> Result<String> {
+    use toml_edit::{value, Array, DocumentMut, Item, Table};
+    let mut doc: DocumentMut = existing.unwrap_or("").parse().context("the config isn't valid TOML")?;
+    let servers = doc.entry("mcp_servers").or_insert_with(|| {
+        let mut t = Table::new();
+        t.set_implicit(true);
+        Item::Table(t)
+    });
+    let Some(servers) = servers.as_table_mut() else {
+        bail!("`mcp_servers` in the config isn't a table; not touching it");
+    };
+    let mut entry = Table::new();
+    entry.insert("command", value(command));
+    let mut args = Array::new();
+    args.push("mcp");
+    entry.insert("args", value(args));
+    servers.insert(SERVER_NAME, Item::Table(entry));
+    Ok(doc.to_string())
+}
+
+fn toml_uninstall(existing: &str) -> Result<Option<String>> {
+    let mut doc: toml_edit::DocumentMut = existing.parse().context("the config isn't valid TOML")?;
+    let removed = doc
+        .get_mut("mcp_servers")
+        .and_then(|s| s.as_table_mut())
+        .map(|t| t.remove(SERVER_NAME).is_some())
+        .unwrap_or(false);
+    Ok(removed.then(|| doc.to_string()))
+}
+
+fn toml_state(existing: &str) -> Result<State> {
+    let doc: toml_edit::DocumentMut = existing.parse().context("the config isn't valid TOML")?;
+    Ok(match doc.get("mcp_servers").and_then(|s| s.get(SERVER_NAME)) {
+        Some(e) => State::Installed { command: e.get("command").and_then(|c| c.as_str()).unwrap_or("?").to_string() },
+        None => State::Absent,
+    })
+}
+
+/// Write via a temp file in the same directory, keeping the original's
+/// permissions (`~/.claude.json` is 0600).
+fn write_atomic(path: &Path, content: &str) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    let tmp = path.with_extension("dpl-tmp");
+    std::fs::write(&tmp, content).with_context(|| format!("writing {}", tmp.display()))?;
+    if let Ok(meta) = std::fs::metadata(path) {
+        let _ = std::fs::set_permissions(&tmp, meta.permissions());
+    }
+    std::fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))
+}
+
+fn read_existing(path: &Path) -> Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+    }
+}
+
+fn user_home(home: Option<&str>) -> Result<PathBuf> {
+    Ok(dpl_core::paths::home(home)?)
+}
+
+pub fn install(home: Option<&str>, client: ClientArg, command: Option<String>) -> Result<()> {
+    let h = user_home(home)?;
+    let command = match command {
+        Some(c) => c,
+        // GUI clients don't inherit the shell's PATH, so name the binary outright.
+        None => std::env::current_exe()
+            .ok()
+            .and_then(|p| p.canonicalize().ok())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "dpl".into()),
+    };
+    let mut failed = 0;
+    for c in client.clients() {
+        let (path, fmt) = c.config(&h);
+        let result = (|| -> Result<()> {
+            let existing = read_existing(&path)?;
+            let out = match &fmt {
+                Format::Json { key } => json_install(existing.as_deref(), key, c.entry(&command))?,
+                Format::Toml => toml_install(existing.as_deref(), &command)?,
+            };
+            write_atomic(&path, &out)
+        })();
+        match result {
+            Ok(()) => println!("{:<12} installed  {}", c.label(), path.display()),
+            Err(e) => {
+                failed += 1;
+                println!("{:<12} FAILED     {}: {e:#}", c.label(), path.display());
+            }
+        }
+    }
+    println!("Restart the client to pick up the `{SERVER_NAME}` server (it runs `{command} mcp`).");
+    if failed > 0 {
+        bail!("{failed} client(s) could not be configured");
+    }
+    Ok(())
+}
+
+pub fn uninstall(home: Option<&str>, client: ClientArg) -> Result<()> {
+    let h = user_home(home)?;
+    let mut failed = 0;
+    for c in client.clients() {
+        let (path, fmt) = c.config(&h);
+        let result = (|| -> Result<bool> {
+            let Some(existing) = read_existing(&path)? else { return Ok(false) };
+            let out = match &fmt {
+                Format::Json { key } => json_uninstall(&existing, key)?,
+                Format::Toml => toml_uninstall(&existing)?,
+            };
+            match out {
+                Some(text) => write_atomic(&path, &text).map(|_| true),
+                None => Ok(false),
+            }
+        })();
+        match result {
+            Ok(true) => println!("{:<12} removed    {}", c.label(), path.display()),
+            Ok(false) => println!("{:<12} not installed", c.label()),
+            Err(e) => {
+                failed += 1;
+                println!("{:<12} FAILED     {}: {e:#}", c.label(), path.display());
+            }
+        }
+    }
+    if failed > 0 {
+        bail!("{failed} client(s) could not be updated");
+    }
+    Ok(())
+}
+
+pub fn status(home: Option<&str>, client: ClientArg, json: bool) -> Result<()> {
+    let h = user_home(home)?;
+    let mut rows = Vec::new();
+    for c in client.clients() {
+        let (path, fmt) = c.config(&h);
+        let state = (|| -> Result<State> {
+            let Some(text) = read_existing(&path)? else { return Ok(State::Absent) };
+            match &fmt {
+                Format::Json { key } => json_state(&text, key),
+                Format::Toml => toml_state(&text),
+            }
+        })();
+        rows.push((c, path, state));
+    }
+    if json {
+        let arr: Vec<Value> = rows
+            .iter()
+            .map(|(c, p, s)| match s {
+                Ok(State::Installed { command }) => json!({ "client": c.label(), "config": p, "installed": true, "command": command }),
+                Ok(State::Absent) => json!({ "client": c.label(), "config": p, "installed": false }),
+                Err(e) => json!({ "client": c.label(), "config": p, "installed": false, "error": format!("{e:#}") }),
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&arr)?);
+        return Ok(());
+    }
+    for (c, p, s) in rows {
+        match s {
+            Ok(State::Installed { command }) => println!("{:<12} installed      {} ({command})", c.label(), p.display()),
+            Ok(State::Absent) => println!("{:<12} not installed  {}", c.label(), p.display()),
+            Err(e) => println!("{:<12} unreadable     {}: {e:#}", c.label(), p.display()),
+        }
+    }
+    Ok(())
+}
+
+// ====================================================================== tests
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(line: &str) -> Value {
+        let call = |name: &str, args: &Value| -> Result<String> {
+            match name {
+                "list_php" => Ok("php!".into()),
+                "read_logs" => bail!("no log for {}", args["site"]),
+                _ => Ok("ok".into()),
+            }
+        };
+        serde_json::from_str(&handle_line(line, &call).expect("a reply")).unwrap()
+    }
+
+    #[test]
+    fn initialize_negotiates_version() {
+        let r = run(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#);
+        assert_eq!(r["id"], 1);
+        assert_eq!(r["result"]["protocolVersion"], "2025-03-26");
+        assert_eq!(r["result"]["serverInfo"]["name"], "dpl");
+        let r = run(r#"{"jsonrpc":"2.0","id":"a","method":"initialize","params":{"protocolVersion":"1999-01-01"}}"#);
+        assert_eq!(r["id"], "a");
+        assert_eq!(r["result"]["protocolVersion"], LATEST_PROTOCOL);
+    }
+
+    #[test]
+    fn notifications_get_no_reply() {
+        let call = |_: &str, _: &Value| -> Result<String> { Ok(String::new()) };
+        assert!(handle_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, &call).is_none());
+    }
+
+    #[test]
+    fn lists_tools_with_schemas() {
+        let r = run(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
+        let tools = r["result"]["tools"].as_array().unwrap();
+        let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        for want in ["list_sites", "read_logs", "read_dumps", "list_mail", "read_mail", "list_php", "start_service", "stop_service"] {
+            assert!(names.contains(&want), "missing {want}");
+        }
+        assert!(tools.iter().all(|t| t["inputSchema"]["type"] == "object"));
+    }
+
+    #[test]
+    fn tool_call_success_and_failure() {
+        let r = run(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_php","arguments":{}}}"#);
+        assert_eq!(r["result"]["content"][0]["text"], "php!");
+        assert_eq!(r["result"]["isError"], false);
+        // A tool failure is a result, not a JSON-RPC error.
+        let r = run(r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"read_logs","arguments":{"site":"x"}}}"#);
+        assert_eq!(r["result"]["isError"], true);
+        assert!(r.get("error").is_none());
+    }
+
+    #[test]
+    fn protocol_errors() {
+        let r = run(r#"{"jsonrpc":"2.0","id":5,"method":"nope"}"#);
+        assert_eq!(r["error"]["code"], -32601);
+        let r = run(r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"bogus"}}"#);
+        assert_eq!(r["error"]["code"], -32602);
+        let r = run("not json");
+        assert_eq!(r["error"]["code"], -32700);
+        assert_eq!(r["id"], Value::Null);
+        assert_eq!(run(r#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#)["result"], json!({}));
+    }
+
+    #[test]
+    fn path_like_names_are_refused() {
+        assert!(safe_component("../etc/passwd").is_err());
+        assert!(safe_component("a/b").is_err());
+        assert!(safe_component("").is_err());
+        assert!(safe_component("1700000000000-abc").is_ok());
+    }
+
+    #[test]
+    fn dumps_body_parsing_skips_headers_and_noise() {
+        let raw = b"HTTP/1.0 200 OK\r\ncontent-type: application/x-ndjson\r\n\r\n{\"id\":1}\n{\"id\":2}\nnot json\n{\"id\":3";
+        let d = parse_ndjson_body(raw);
+        assert_eq!(d.len(), 2);
+        assert_eq!(d[1]["id"], 2);
+        assert!(parse_ndjson_body(b"").is_empty());
+    }
+
+    #[test]
+    fn json_install_keeps_other_servers_and_is_idempotent() {
+        let existing = r#"{"theme":"dark","mcpServers":{"other":{"command":"x"}}}"#;
+        let entry = Client::Cursor.entry("/bin/dpl");
+        let once = json_install(Some(existing), "mcpServers", entry.clone()).unwrap();
+        let twice = json_install(Some(&once), "mcpServers", entry).unwrap();
+        assert_eq!(once, twice);
+        let v: Value = serde_json::from_str(&once).unwrap();
+        assert_eq!(v["theme"], "dark");
+        assert_eq!(v["mcpServers"]["other"]["command"], "x");
+        assert_eq!(v["mcpServers"]["dpl"]["args"], json!(["mcp"]));
+        assert_eq!(json_state(&once, "mcpServers").unwrap(), State::Installed { command: "/bin/dpl".into() });
+    }
+
+    #[test]
+    fn json_install_creates_from_nothing_and_uses_client_shape() {
+        let out = json_install(None, "servers", Client::Vscode.entry("dpl")).unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["servers"]["dpl"]["type"], "stdio");
+        let out = json_install(Some("  "), "mcpServers", Client::Windsurf.entry("dpl")).unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert!(v["mcpServers"]["dpl"].get("type").is_none());
+    }
+
+    #[test]
+    fn json_install_refuses_what_it_cannot_round_trip() {
+        assert!(json_install(Some("{ // comment\n}"), "servers", json!({})).is_err());
+        assert!(json_install(Some("[1]"), "servers", json!({})).is_err());
+        assert!(json_install(Some(r#"{"servers": 3}"#), "servers", json!({})).is_err());
+    }
+
+    #[test]
+    fn json_uninstall_removes_only_ours() {
+        let existing = r#"{"mcpServers":{"dpl":{"command":"d"},"other":{"command":"x"}}}"#;
+        let out = json_uninstall(existing, "mcpServers").unwrap().unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert!(v["mcpServers"].get("dpl").is_none());
+        assert_eq!(v["mcpServers"]["other"]["command"], "x");
+        assert!(json_uninstall(&out, "mcpServers").unwrap().is_none());
+        assert_eq!(json_state(&out, "mcpServers").unwrap(), State::Absent);
+    }
+
+    #[test]
+    fn toml_install_preserves_comments_and_other_tables() {
+        let existing = "# my codex config\nmodel = \"x\"\n\n[mcp_servers.other]\ncommand = \"npx\"\n";
+        let out = toml_install(Some(existing), "/bin/dpl").unwrap();
+        assert!(out.contains("# my codex config"));
+        assert!(out.contains("[mcp_servers.other]"));
+        assert!(out.contains("[mcp_servers.dpl]"));
+        assert!(out.contains("command = \"/bin/dpl\""));
+        assert!(out.contains("args = [\"mcp\"]"));
+        assert_eq!(toml_install(Some(&out), "/bin/dpl").unwrap(), out, "idempotent");
+        assert_eq!(toml_state(&out).unwrap(), State::Installed { command: "/bin/dpl".into() });
+
+        let back = toml_uninstall(&out).unwrap().unwrap();
+        assert!(!back.contains("dpl]"));
+        assert!(back.contains("[mcp_servers.other]") && back.contains("# my codex config"));
+        assert!(toml_uninstall(&back).unwrap().is_none());
+    }
+
+    #[test]
+    fn toml_install_from_empty_has_no_stray_header() {
+        let out = toml_install(None, "dpl").unwrap();
+        assert!(out.contains("[mcp_servers.dpl]"));
+        assert!(!out.contains("[mcp_servers]\n"));
+    }
+
+    #[test]
+    fn install_status_uninstall_round_trip_on_disk() {
+        let home = std::env::temp_dir().join(format!("dpl-mcp-home-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let h = home.to_string_lossy().into_owned();
+        // A pre-existing 0600-style config with unrelated content must survive.
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join(".claude.json"), r#"{"projects":{"a":1}}"#).unwrap();
+
+        install(Some(&h), ClientArg::All, Some("/x/dpl".into())).unwrap();
+        for c in ClientArg::All.clients() {
+            let (path, fmt) = c.config(&home);
+            let text = std::fs::read_to_string(&path).unwrap();
+            let state = match fmt {
+                Format::Json { key } => json_state(&text, key).unwrap(),
+                Format::Toml => toml_state(&text).unwrap(),
+            };
+            assert_eq!(state, State::Installed { command: "/x/dpl".into() }, "{}", c.label());
+        }
+        let claude: Value = serde_json::from_str(&std::fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap();
+        assert_eq!(claude["projects"]["a"], 1);
+
+        uninstall(Some(&h), ClientArg::All).unwrap();
+        let claude: Value = serde_json::from_str(&std::fs::read_to_string(home.join(".claude.json")).unwrap()).unwrap();
+        assert!(claude["mcpServers"].get("dpl").is_none());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}

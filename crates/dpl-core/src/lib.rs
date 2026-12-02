@@ -18,6 +18,7 @@ pub mod node;
 pub mod sites;
 pub mod spx;
 pub mod tools;
+pub mod worktree;
 pub mod xdebug;
 
 pub use error::{CoreError, Result};

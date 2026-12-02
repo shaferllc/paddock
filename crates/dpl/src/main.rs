@@ -113,6 +113,30 @@ fn run() -> Result<()> {
                 commands::share::logs(home.as_deref(), &site, lines, follow)
             }
         },
+        Command::Mcp { command } => {
+            use cli::McpCmd;
+            let home = home.as_deref();
+            match command {
+                None => commands::mcp::serve(home),
+                Some(McpCmd::Install { client, command }) => commands::mcp::install(home, client, command),
+                Some(McpCmd::Uninstall { client }) => commands::mcp::uninstall(home, client),
+                Some(McpCmd::Status { client }) => commands::mcp::status(home, client, args.json),
+            }
+        }
+        Command::Worktree { command } => {
+            use cli::WorktreeCmd;
+            let home = home.as_deref();
+            match command {
+                WorktreeCmd::Add { branch, site, base, path, db, open } => {
+                    commands::worktree::add(home, branch, site, base, path, db, open)
+                }
+                WorktreeCmd::List { site } => commands::worktree::list(home, site, args.json),
+                WorktreeCmd::Open { branch, site } => commands::worktree::open(home, branch, site),
+                WorktreeCmd::Remove { branch, site, force, drop_db } => {
+                    commands::worktree::remove(home, branch, site, force, drop_db)
+                }
+            }
+        }
         Command::Fpm { command } => match command {
             None | Some(cli::FpmCmd::Status) => commands::fpm::status(home.as_deref(), args.json),
             Some(cli::FpmCmd::Reload) => commands::fpm::reload(home.as_deref()),
