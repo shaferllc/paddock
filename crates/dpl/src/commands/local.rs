@@ -1084,10 +1084,10 @@ pub fn setup(home: Option<&str>, ports: bool, as_user: Option<&str>) -> Result<(
     // Run as root on someone's behalf (the GUI's authorization prompt), `$HOME` is
     // /var/root — so the CA, the TLD list and the control socket would all resolve
     // to the wrong place. Pin every path to the target user's home instead.
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     let resolved_home: Option<String> =
         if home.is_none() { as_user.map(home_of).transpose()? } else { None };
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(unix))]
     let resolved_home: Option<String> = None;
     let home = home.or(resolved_home.as_deref());
 
@@ -1108,9 +1108,13 @@ pub fn setup(home: Option<&str>, ports: bool, as_user: Option<&str>) -> Result<(
         sudo(&helper, &["install-resolver", tld, "5333"])?;
     }
     sudo(&helper, &["trust-ca", &ca.to_string_lossy()])?;
+    trust_in_user_stores(home, &ca, true);
     if ports {
         install_privileged_ports(&helper, as_user)?;
-        println!("\n✓ Setup complete. launchd owns :80/:443 and hands them to dpld.");
+        println!(
+            "\n✓ Setup complete. {} owns :80/:443 and hands them to dpld.",
+            dpl_core::platform::current().service_manager()
+        );
         println!("  Browse to http://<name>.test (and https://<name>.test) — no port needed.");
     } else {
         println!("\n✓ Setup complete (no privileged ports). Sites are at http://<name>.test:8080 and https://<name>.test:8443.");
@@ -1149,7 +1153,7 @@ fn install_privileged_ports(helper: &std::path::Path, as_user: Option<&str>) -> 
 /// `USER`/`HOME` describe root in that case, and baking `UserName=root` into the
 /// plist would run dpld — and every php-fpm pool — as root, salting `~/.dpl` with
 /// root-owned files.
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn target_user(as_user: Option<&str>) -> Result<(String, u32)> {
     // `--as-user` first: the GUI's authorization prompt runs us as root outright,
     // so neither USER nor SUDO_USER names a human there.
@@ -1173,7 +1177,7 @@ fn target_user(as_user: Option<&str>) -> Result<(String, u32)> {
 
 /// Whether this process is already root (via `sudo`, or the GUI's authorization
 /// prompt, which grants root without setting any `SUDO_*` variables).
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn running_as_root() -> bool {
     std::process::Command::new("id")
         .arg("-u")
@@ -1183,10 +1187,26 @@ fn running_as_root() -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn uid_of(user: &str) -> Option<u32> {
     let out = std::process::Command::new("id").args(["-u", user]).output().ok()?;
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+}
+
+/// The user's real home, not whatever `HOME` says after `sudo`.
+#[cfg(target_os = "linux")]
+fn home_of(user: &str) -> Result<String> {
+    let out = std::process::Command::new("getent")
+        .args(["passwd", user])
+        .output()
+        .context("reading the user's home directory")?;
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .split(':')
+        .nth(5)
+        .filter(|h| h.starts_with('/'))
+        .map(str::to_string)
+        .context("could not resolve the user's home directory")
 }
 
 /// The user's real home, not whatever `HOME` says after `sudo`.
@@ -1228,7 +1248,12 @@ fn stop_launch_agent(user: &str, uid: u32) {
     if let Some(agent) = launch_agent_path(user) {
         let _ = std::fs::remove_file(&agent);
     }
+    shutdown_running_daemon(user);
+}
 
+/// If a daemon is still answering on the user's control socket, ask it to stop.
+#[cfg(unix)]
+fn shutdown_running_daemon(user: &str) {
     // Still answering? Ask it to shut down. The socket lives under the *user's*
     // home — as root, `None` here would probe /var/root and find nothing.
     let home = home_of(user).ok();
@@ -1239,10 +1264,44 @@ fn stop_launch_agent(user: &str, uid: u32) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-fn install_privileged_ports(helper: &std::path::Path) -> Result<()> {
-    sudo(helper, &["install-portmap", "8080", "8443"])?;
-    println!("    Restart the daemon with DPL_HTTP_PORT=8080 DPL_HTTPS_PORT=8443.");
+/// Hand :80/:443 to the daemon: system socket units bind them as root and pass
+/// them to `dpld.service`, which runs as the user. The per-user systemd unit has
+/// to go first — two daemons would race for the control socket and the pools.
+#[cfg(target_os = "linux")]
+fn install_privileged_ports(helper: &std::path::Path, as_user: Option<&str>) -> Result<()> {
+    let (user, uid) = target_user(as_user)?;
+    let home = home_of(&user)?;
+    let dpld = dpld_path()?;
+
+    let _ = sudo(helper, &["remove-socketd"]);
+    stop_user_unit(&user, uid);
+    sudo(helper, &["install-socketd", &user, &home, &dpld.to_string_lossy()])?;
+    Ok(())
+}
+
+/// Disable the per-user `dpld.service` and make sure the process is gone.
+#[cfg(target_os = "linux")]
+fn stop_user_unit(user: &str, uid: u32) {
+    let args = ["--user", "disable", "--now", "dpld.service"];
+    // As root we must reach the *user's* manager; as the user, `systemctl` is enough.
+    let disabled = if running_as_root() {
+        std::process::Command::new("sudo")
+            .args(["-u", user, "env", &format!("XDG_RUNTIME_DIR=/run/user/{uid}"), "systemctl"])
+            .args(args)
+            .status()
+    } else {
+        std::process::Command::new("systemctl").args(args).status()
+    };
+    if matches!(disabled, Ok(s) if s.success()) {
+        println!("  Stopped the per-user systemd unit — the system service supersedes it.");
+    }
+    shutdown_running_daemon(user);
+}
+
+/// No :80/:443 mechanism on this OS yet — surface the platform's own error.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn install_privileged_ports(_helper: &std::path::Path, _as_user: Option<&str>) -> Result<()> {
+    dpl_core::platform::current().low_ports_install("", "", "")?;
     Ok(())
 }
 
@@ -1255,7 +1314,7 @@ fn launch_agent_path(user: &str) -> Option<std::path::PathBuf> {
 }
 
 /// The `dpld` sitting next to this `dpl`, which is what the LaunchDaemon runs.
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn dpld_path() -> Result<std::path::PathBuf> {
     let exe = std::env::current_exe().context("locating the dpl binary")?;
     let dpld = exe.with_file_name("dpld");
@@ -1512,6 +1571,7 @@ pub fn unsetup(home: Option<&str>) -> Result<()> {
     }
     if ca.exists() {
         sudo(&helper, &["untrust-ca", &ca.to_string_lossy()])?;
+        trust_in_user_stores(home, &ca, false);
     }
     println!("\n✓ Reverted setup.");
     Ok(())
@@ -1532,7 +1592,29 @@ pub fn trust(home: Option<&str>, add: bool) -> Result<()> {
     }
     let op = if add { "trust-ca" } else { "untrust-ca" };
     sudo(&helper, &[op, &ca.to_string_lossy()])?;
+    trust_in_user_stores(home, &ca, add);
     Ok(())
+}
+
+/// Trust stores that belong to the user rather than the system — the browsers'
+/// NSS databases on Linux. These must be written as the user (root-owned files
+/// in `~/.pki` break Chrome), so when we're already root we only say so.
+fn trust_in_user_stores(home: Option<&str>, ca: &std::path::Path, add: bool) {
+    let plat = dpl_core::platform::current();
+    #[cfg(unix)]
+    if running_as_root() {
+        if plat.os() == "linux" {
+            println!("  Run `dpl trust` as your own user to also trust the CA in Chrome and Firefox.");
+        }
+        return;
+    }
+    let Ok(home) = dpl_core::paths::home(home) else { return };
+    let result = if add { plat.ca_trust_install_user(ca, &home) } else { plat.ca_trust_remove_user(ca, &home) };
+    match result {
+        Ok(msg) if !msg.is_empty() => println!("  {msg}"),
+        Ok(_) => {}
+        Err(e) => println!("  ! browser trust stores: {e}"),
+    }
 }
 
 /// Run the helper under sudo, inheriting the terminal for the password prompt.

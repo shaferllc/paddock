@@ -1,0 +1,302 @@
+//! macOS: launchd (a per-user LaunchAgent, or a system LaunchDaemon that owns
+//! :80/:443), `/etc/resolver/<tld>`, and the System keychain.
+
+use std::path::{Path, PathBuf};
+
+use super::{
+    capture, run, run_interactive, valid_tld, validate_service_args, PlatformError, PlatformOps,
+    PlatformResult,
+};
+
+pub struct MacOs;
+
+/// The per-user LaunchAgent (no root; dpld on the fallback ports).
+const LABEL: &str = "com.tomshafer.dpld";
+/// The system LaunchDaemon `dpl setup` installs; launchd binds :80/:443 for it.
+const SOCKETD_LABEL: &str = "com.dply.dpld";
+const SOCKETD_PLIST: &str = "/Library/LaunchDaemons/com.dply.dpld.plist";
+const KEYCHAIN: &str = "/Library/Keychains/System.keychain";
+
+fn agent_plist_path() -> PlatformResult<PathBuf> {
+    let home = crate::paths::home(None).map_err(|e| PlatformError::Failed(e.to_string()))?;
+    Ok(home.join("Library/LaunchAgents").join(format!("{LABEL}.plist")))
+}
+
+fn socketd_installed() -> bool {
+    Path::new(SOCKETD_PLIST).exists()
+}
+
+/// Escape the five XML metacharacters so a path can't close a tag and inject keys.
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+impl PlatformOps for MacOs {
+    fn os(&self) -> &'static str {
+        "macos"
+    }
+    fn service_manager(&self) -> &'static str {
+        "launchd"
+    }
+    fn trust_store(&self) -> &'static str {
+        "the system keychain"
+    }
+
+    // ---- service manager ----
+
+    fn service_install(&self, dpld: &Path) -> PlatformResult<String> {
+        let logs = crate::paths::logs_dir(None).map_err(|e| PlatformError::Failed(e.to_string()))?;
+        std::fs::create_dir_all(&logs).ok();
+        let path = agent_plist_path()?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).ok();
+        }
+        // Redirect :80/:443 requires the pf setup from `dpl setup`; the agent runs
+        // dpld on the fallback ports which that redirect targets.
+        let plist = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>{LABEL}</string>
+    <key>ProgramArguments</key>
+    <array><string>{dpld}</string></array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>DPL_HTTP_PORT</key><string>8080</string>
+        <key>DPL_HTTPS_PORT</key><string>8443</string>
+        <!-- launchd hands us a minimal PATH; add Homebrew so php/php-fpm and
+             the database engines are discoverable. -->
+        <key>PATH</key><string>/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>StandardOutPath</key><string>{out}</string>
+    <key>StandardErrorPath</key><string>{err}</string>
+</dict>
+</plist>
+"#,
+            dpld = dpld.display(),
+            out = logs.join("dpld.out.log").display(),
+            err = logs.join("dpld.err.log").display(),
+        );
+        std::fs::write(&path, plist)
+            .map_err(|e| PlatformError::Failed(format!("writing {}: {e}", path.display())))?;
+        // (Re)load the agent.
+        let _ = run("launchctl", &["unload", &path.to_string_lossy()]);
+        run("launchctl", &["load", &path.to_string_lossy()])?;
+        Ok("✓ Installed and started the dpld LaunchAgent — it now runs on login.\n  Ports: http 8080 / https 8443 (pair with `dpl setup` for clean :80/:443).".into())
+    }
+
+    fn service_uninstall(&self) -> PlatformResult<String> {
+        let path = agent_plist_path()?;
+        let _ = run("launchctl", &["unload", &path.to_string_lossy()]);
+        let _ = std::fs::remove_file(&path);
+        Ok("✓ Removed the dpld LaunchAgent.".into())
+    }
+
+    fn service_start(&self) -> PlatformResult<String> {
+        if socketd_installed() {
+            let target = format!("system/{SOCKETD_LABEL}");
+            // Already bootstrapped? Then kickstart it instead of erroring.
+            if run_interactive("sudo", &["launchctl", "bootstrap", "system", SOCKETD_PLIST]).is_err() {
+                run_interactive("sudo", &["launchctl", "kickstart", &target])?;
+            }
+            return Ok("✓ Started dpld (LaunchDaemon, owns :80/:443).".into());
+        }
+        let path = agent_plist_path()?;
+        // Load the agent (KeepAlive + RunAtLoad start it); if it's already loaded,
+        // kick it with `start`.
+        if run("launchctl", &["load", &path.to_string_lossy()]).is_err() {
+            let _ = run("launchctl", &["start", LABEL]);
+        }
+        Ok("✓ Started dpld.".into())
+    }
+
+    fn service_stop(&self) -> PlatformResult<String> {
+        if socketd_installed() {
+            // KeepAlive is on, so `stop` would just respawn it — boot it out of the
+            // system domain to actually stop it. It comes back on reboot or `start`.
+            run_interactive("sudo", &["launchctl", "bootout", &format!("system/{SOCKETD_LABEL}")])?;
+            return Ok("✓ Stopped dpld (LaunchDaemon).".into());
+        }
+        // The agent sets KeepAlive, so `launchctl stop` just triggers a respawn —
+        // unload the agent to actually stop it (it reloads on next login / `start`).
+        let path = agent_plist_path()?;
+        run("launchctl", &["unload", &path.to_string_lossy()])?;
+        Ok("✓ Stopped dpld.".into())
+    }
+
+    fn service_status(&self) -> PlatformResult<String> {
+        if socketd_installed() {
+            // `launchctl list` only shows the caller's own domain, so a user can't see
+            // a system job here. Report what we can check without sudo, and point at
+            // the command that actually probes the running daemon.
+            return Ok("dpld LaunchDaemon: installed (owns :80/:443)\n  Run `dpl status` to see whether it's up.".into());
+        }
+        let text = capture("launchctl", &["list"])
+            .ok_or_else(|| PlatformError::Failed("launchctl list failed".into()))?;
+        let listed = text.lines().any(|l| l.contains(LABEL));
+        Ok(format!("dpld LaunchAgent: {}", if listed { "loaded" } else { "not installed" }))
+    }
+
+    // ---- :80/:443 ----
+
+    fn low_ports_installed(&self) -> bool {
+        socketd_installed()
+    }
+
+    /// launchd binds both sockets as root at boot, then spawns `dpld` as `user` and
+    /// hands over the descriptors. The daemon never runs as root, and there is no
+    /// system state left behind that another tool can flush — which is exactly what
+    /// went wrong with the pf `rdr` anchor this replaces (any `pfctl -f /etc/pf.conf`
+    /// from Docker, a VPN, or a reboot silently dropped the redirect). Any leftover
+    /// pf anchor from an older dpl is cleaned up here.
+    fn low_ports_install(&self, user: &str, home: &str, dpld: &str) -> PlatformResult<String> {
+        validate_service_args(user, home, dpld)?;
+
+        let plist = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>{label}</string>
+    <key>ProgramArguments</key>
+    <array><string>{dpld}</string></array>
+    <!-- launchd (root) binds the sockets, then drops to this user to run dpld. -->
+    <key>UserName</key><string>{user}</string>
+    <key>Sockets</key>
+    <dict>
+        <key>http</key>
+        <dict>
+            <key>SockNodeName</key><string>127.0.0.1</string>
+            <key>SockServiceName</key><string>80</string>
+            <key>SockType</key><string>stream</string>
+            <key>SockFamily</key><string>IPv4</string>
+        </dict>
+        <key>https</key>
+        <dict>
+            <key>SockNodeName</key><string>127.0.0.1</string>
+            <key>SockServiceName</key><string>443</string>
+            <key>SockType</key><string>stream</string>
+            <key>SockFamily</key><string>IPv4</string>
+        </dict>
+    </dict>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key><string>{home}</string>
+        <!-- launchd hands us a minimal PATH; add Homebrew so php/php-fpm and
+             the database engines are discoverable. -->
+        <key>PATH</key><string>/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <!-- Without this a background job is CPU-throttled; it serves web requests. -->
+    <key>ProcessType</key><string>Interactive</string>
+    <key>StandardOutPath</key><string>{home}/.dpl/logs/dpld.out.log</string>
+    <key>StandardErrorPath</key><string>{home}/.dpl/logs/dpld.err.log</string>
+</dict>
+</plist>
+"#,
+            label = SOCKETD_LABEL,
+            dpld = xml_escape(dpld),
+            user = xml_escape(user),
+            home = xml_escape(home),
+        );
+
+        std::fs::write(SOCKETD_PLIST, plist)
+            .map_err(|e| PlatformError::Failed(format!("writing {SOCKETD_PLIST}: {e}")))?;
+        // launchd refuses a plist that is group- or world-writable.
+        let _ = run("chown", &["root:wheel", SOCKETD_PLIST]);
+        let _ = run("chmod", &["0644", SOCKETD_PLIST]);
+
+        // Replace any running copy, then start it. `bootstrap` is the modern spelling;
+        // fall back to `load -w` on older systems.
+        let target = format!("system/{SOCKETD_LABEL}");
+        let _ = run("launchctl", &["bootout", &target]);
+        run("launchctl", &["bootstrap", "system", SOCKETD_PLIST])
+            .or_else(|_| run("launchctl", &["load", "-w", SOCKETD_PLIST]))?;
+        let _ = run("launchctl", &["enable", &target]);
+
+        let pf = remove_portmap_files();
+        Ok(format!(
+            ":80 and :443 are now bound by launchd and handed to dpld as {user}.{pf} \
+             Sites are reachable at http://<name>.test with no port."
+        ))
+    }
+
+    fn low_ports_remove(&self) -> PlatformResult<String> {
+        let target = format!("system/{SOCKETD_LABEL}");
+        let _ = run("launchctl", &["bootout", &target]);
+        let _ = run("launchctl", &["unload", "-w", SOCKETD_PLIST]);
+        let _ = std::fs::remove_file(SOCKETD_PLIST);
+        Ok("Removed the :80/:443 LaunchDaemon. Sites fall back to :8080/:8443.".into())
+    }
+
+    fn low_ports_remove_legacy(&self) -> PlatformResult<String> {
+        remove_portmap_files();
+        Ok("Port redirect removed.".into())
+    }
+
+    // ---- resolver ----
+
+    fn resolver_install(&self, tld: &str, port: u16) -> PlatformResult<String> {
+        valid_tld(tld)?;
+        std::fs::create_dir_all("/etc/resolver")
+            .map_err(|e| PlatformError::Failed(format!("mkdir /etc/resolver: {e}")))?;
+        let path = format!("/etc/resolver/{tld}");
+        std::fs::write(&path, format!("nameserver 127.0.0.1\nport {port}\n"))
+            .map_err(|e| PlatformError::Failed(format!("writing {path}: {e}")))?;
+        Ok(format!("Installed {path} — *.{tld} now resolves to 127.0.0.1."))
+    }
+
+    fn resolver_remove(&self, tld: &str) -> PlatformResult<String> {
+        valid_tld(tld)?;
+        let path = format!("/etc/resolver/{tld}");
+        let _ = std::fs::remove_file(&path);
+        Ok(format!("Removed {path}."))
+    }
+
+    fn resolver_location(&self, tld: &str) -> Option<PathBuf> {
+        Some(PathBuf::from(format!("/etc/resolver/{tld}")))
+    }
+
+    // ---- CA trust ----
+
+    fn ca_trust_install(&self, pem: &Path) -> PlatformResult<String> {
+        run(
+            "security",
+            &[
+                "add-trusted-cert", "-d", "-r", "trustRoot",
+                "-k", KEYCHAIN, &pem.to_string_lossy(),
+            ],
+        )?;
+        Ok("Local CA added to the System keychain — browsers now trust https://*.test.".into())
+    }
+
+    fn ca_trust_remove(&self, pem: &Path) -> PlatformResult<String> {
+        run("security", &["remove-trusted-cert", "-d", &pem.to_string_lossy()])?;
+        Ok("Local CA removed from the System keychain.".into())
+    }
+
+    fn ca_trusted(&self, pem: &Path) -> Option<bool> {
+        let printed = capture("openssl", &["x509", "-in", &pem.to_string_lossy(), "-noout", "-fingerprint", "-sha1"])?;
+        let fingerprint = printed.split('=').nth(1)?.trim().replace(':', "").to_uppercase();
+        let keychain = capture("security", &["find-certificate", "-a", "-Z", KEYCHAIN])?;
+        Some(keychain.to_uppercase().contains(&fingerprint))
+    }
+}
+
+/// Tear down the pf redirect a pre-launchd dpl may have left behind. Reported so
+/// an upgrading user can see the old mechanism go away.
+fn remove_portmap_files() -> String {
+    let had_anchor = Path::new("/etc/pf.anchors/dpl").exists();
+    let _ = std::fs::remove_file("/etc/pf.anchors/dpl");
+    let _ = std::fs::remove_file("/etc/pf-dpl.conf");
+    let _ = run("pfctl", &["-a", "dpl", "-F", "all"]);
+    if had_anchor { " The old pf redirect was removed." } else { "" }.to_string()
+}

@@ -209,6 +209,7 @@ fn check_daemon(c: &mut Checks, home: Option<&str>, reachable: bool) {
 
 fn check_networking(c: &mut Checks, home: Option<&str>, http_port: Option<u16>) {
     let cat = "Networking";
+    let plat = dpl_core::platform::current();
 
     let Some(http_port) = http_port else {
         c.add("net.proxy", cat, "HTTP proxy", Status::Fail, "not listening (daemon is down)");
@@ -236,7 +237,7 @@ fn check_networking(c: &mut Checks, home: Option<&str>, http_port: Option<u16>) 
             Some(_) => c.add("net.port_80", cat, "Port 80/443", Status::Pass, "served by dpl"),
             // On macOS the "Privileged ports" check below owns this story; saying
             // it twice just makes the report look like two problems.
-            None if cfg!(target_os = "macos") => {}
+            None if dpl_core::platform::current().low_ports_supported() => {}
             None => {
                 c.add("net.port_80", cat, "Port 80", Status::Warn, "nothing is listening");
                 c.hint(format!("Sites work at http://<name>.test:{http_port}, but not on the clean port-less URL.").as_str());
@@ -248,15 +249,21 @@ fn check_networking(c: &mut Checks, home: Option<&str>, http_port: Option<u16>) 
     // Who owns :80/:443. When the LaunchDaemon is installed, launchd binds them and
     // hands the descriptors to dpld — so `http_port == 80` is itself the proof it
     // worked, and a daemon on 8080 means the plist is there but didn't take.
-    if cfg!(target_os = "macos") {
-        let installed = Path::new("/Library/LaunchDaemons/com.dply.dpld.plist").exists();
+    if plat.low_ports_supported() {
+        let installed = plat.low_ports_installed();
+        let manager = plat.service_manager();
+        let (job, stray) = if plat.os() == "macos" {
+            ("LaunchDaemon", "LaunchAgent")
+        } else {
+            ("systemd socket units", "per-user systemd unit")
+        };
         match (installed, http_port == 80) {
             (true, true) => {
-                c.add("net.privports", cat, "Privileged ports", Status::Pass, ":80/:443 handed over by launchd");
+                c.add("net.privports", cat, "Privileged ports", Status::Pass, format!(":80/:443 handed over by {manager}"));
             }
             (true, false) => {
-                c.add("net.privports", cat, "Privileged ports", Status::Warn, format!("LaunchDaemon installed, but dpld is on :{http_port}"));
-                c.hint("The daemon didn't get the launchd sockets — a stray LaunchAgent copy of dpld may have started first.");
+                c.add("net.privports", cat, "Privileged ports", Status::Warn, format!("{job} installed, but dpld is on :{http_port}"));
+                c.hint(format!("The daemon didn't get the {manager} sockets — a stray {stray} copy of dpld may have started first.").as_str());
                 c.fix("Reinstall the port daemon", "sudo dpl setup");
             }
             (false, false) => {
@@ -311,7 +318,11 @@ fn check_networking(c: &mut Checks, home: Option<&str>, http_port: Option<u16>) 
                 c.add(&format!("net.resolver.{tld}"), cat, &format!("Resolver .{tld}"), Status::Pass, "native — resolves to loopback, no resolver needed");
                 continue;
             }
-            let path = format!("/etc/resolver/{tld}");
+            let Some(path) = plat.resolver_location(tld) else {
+                c.add(&format!("net.resolver.{tld}"), cat, &format!("Resolver .{tld}"), Status::Info, format!("not checked on {}", plat.os()));
+                continue;
+            };
+            let path = path.display().to_string();
             if Path::new(&path).exists() {
                 c.add(&format!("net.resolver.{tld}"), cat, &format!("Resolver .{tld}"), Status::Pass, path);
             } else {
@@ -367,10 +378,11 @@ fn check_tls(c: &mut Checks, home: Option<&str>) {
     }
     c.add("tls.ca", cat, "Local CA", Status::Pass, ca.display().to_string());
 
-    match ca_trusted(&ca) {
-        Some(true) => c.add("tls.trust", cat, "CA trusted", Status::Pass, "trusted in the system keychain"),
+    let plat = dpl_core::platform::current();
+    match plat.ca_trusted(&ca) {
+        Some(true) => c.add("tls.trust", cat, "CA trusted", Status::Pass, format!("trusted in {}", plat.trust_store())),
         Some(false) => {
-            c.add("tls.trust", cat, "CA trusted", Status::Warn, "not in the system keychain");
+            c.add("tls.trust", cat, "CA trusted", Status::Warn, format!("not in {}", plat.trust_store()));
             c.hint("HTTPS sites will show a certificate warning until the CA is trusted.");
             c.fix("Trust the CA", "sudo dpl trust");
         }
@@ -916,20 +928,6 @@ fn dir_size_bytes(dir: &Path) -> u64 {
             Err(_) => 0,
         })
         .sum()
-}
-
-/// Is our CA in the system keychain? `None` where we can't tell.
-#[cfg(target_os = "macos")]
-fn ca_trusted(ca: &Path) -> Option<bool> {
-    let printed = cmd("openssl", &["x509", "-in", &ca.to_string_lossy(), "-noout", "-fingerprint", "-sha1"])?;
-    let fingerprint = printed.split('=').nth(1)?.trim().replace(':', "").to_uppercase();
-    let keychain = cmd("security", &["find-certificate", "-a", "-Z", "/Library/Keychains/System.keychain"])?;
-    Some(keychain.to_uppercase().contains(&fingerprint))
-}
-
-#[cfg(not(target_os = "macos"))]
-fn ca_trusted(_ca: &Path) -> Option<bool> {
-    None
 }
 
 /// The certificate expiring soonest: its file name and days remaining.
