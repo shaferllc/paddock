@@ -1,10 +1,11 @@
 # dply-local (`dpl`)
 
-A Rust local PHP development environment in the mold of
-[yerd](https://github.com/forjedio/yerd) — serve `.test` sites over HTTP/HTTPS,
-run multiple PHP versions, manage local databases — that **also speaks to the
-[dply](https://dply.app) deployment platform**, so you can push and manage a
-local project on dply from the same cockpit.
+A **local development platform**: serve `.test` sites over HTTP/HTTPS, run
+multiple PHP versions, run Go/Rust/Node/Python/Ruby apps next to them, and manage
+local databases and services. It is not a hosting service. It is written in Rust
+in the mold of [yerd](https://github.com/forjedio/yerd), and it **can also talk
+to the [dply](https://dply.app) deployment platform** so you can push and manage
+a local project from the same cockpit.
 
 Rootless for daily use; elevates once at setup. macOS + Linux.
 
@@ -46,6 +47,48 @@ Rootless for daily use; elevates once at setup. macOS + Linux.
 
 Not yet: a Developer ID-signed bundle (so setup could use `SMAppService` for a
 resident helper instead of a per-invocation authorization prompt).
+
+## Go and Rust frameworks
+
+Besides PHP, dpl runs any project that has a *site type* (`dpl adapters`): it
+starts the project's own command on the first visit, waits for the port, proxies
+`name.test` to it, and stops it when idle. Linking a project that looks like one
+**suggests** a type (`dpl link` prints the `dpl adapter set <site> <type>` line,
+and `dpl sites --json` has `suggested_type`); it is never enabled for you,
+because a site type runs the repository's own commands.
+
+| Type | Framework | Status | Runs |
+|---|---|---|---|
+| `laravel-go` | [Laravel for Go](https://laravel.com/go/docs) (official, beta) | docs-verified | `~/.laravel/bin/laravel dev` (else `go run .`) |
+| `laravel-rust` | [Laravel for Rust](https://laravel.com/rust/docs) (official, beta) | docs-verified | `~/.laravel/bin/laravel dev` (else `cargo run`) |
+| `goravel` | [Goravel](https://www.goravel.dev) (community) | docs-verified | `air` when installed and `.air.toml` exists, else `go run .` |
+| `ruskit` | [Ruskit](https://ruskit.rs) (community) | `cargo kit dev` verified; port handling not | `cargo kit dev` |
+| `renox` | [Renox](https://docs.rs/renox) (community, Axum) | `rnx serve` verified; port pinned to its default 3000 | `rnx serve` |
+| `go`, `rust` | any Go module / Cargo package | generic | `go run .` / `cargo run` |
+
+Both official frameworks are pre-1.0 and may change. dpl gives them
+`SERVER_HOST`/`SERVER_PORT` per site, probes `/up` for readiness, shows Go and
+cargo build progress and compiler errors on the interim page, and, unless the
+project's `.env` already chose a database, points `DATABASE_URL` at a running
+local Postgres or MySQL service. Laravel Rust's dev server honouring
+`SERVER_PORT` is taken from its deployment docs and is untested.
+
+```bash
+dpl laravel install              # shows the official installer command, asks first
+dpl laravel new blog --go        # or --rust; shells out to the real `laravel new`
+dpl laravel console route:list   # --site <name> from anywhere
+dpl laravel status               # which `laravel` wins on PATH (Herd/Composer can shadow it)
+dpl go install                   # checks Go, installs air with `go install`
+dpl goravel artisan list         # go run . artisan list
+dpl rust install [--with ruskit|renox]
+dpl rust kit migrate             # cargo kit ...   (Ruskit)
+dpl rust rnx route:list          # rnx ...         (Renox)
+```
+
+The desktop app shows each site's type, offers the detected type with a
+confirmation, and has a console runner, database creation and install helpers
+for these frameworks in the site drawer. Note: Laravel Rust apps share a build
+directory across projects, so use `cargo clean --workspace`, not `cargo clean`.
 
 ## Build & run
 
