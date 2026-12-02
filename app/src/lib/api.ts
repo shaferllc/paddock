@@ -97,3 +97,36 @@ export async function startDaemon() {
   }
   throw new DplError("It didn't start. Open Settings > Advanced > Health check for details.");
 }
+
+/* ---- streaming + native helpers (New site wizard) --------------------------- */
+/**
+ * Run `paddock <args>` and hand every JSON line it prints to `onEvent`, as it happens.
+ * Lines that aren't JSON arrive as `{event:"raw", line}`; stderr as `{event:"stderr", line}`.
+ * Resolves with the exit code once the process is gone and every line has been delivered.
+ */
+export async function stream(args: string[], onEvent: (e: Row) => void): Promise<number> {
+  if (mock) return mock.mockStream(args, onEvent);
+  const { listen } = await import("@tauri-apps/api/event");
+  const id = `s${Date.now()}${Math.floor(Math.random() * 1e6)}`;
+  let finish: (code: number) => void = () => {};
+  const done = new Promise<number>((r) => (finish = r));
+  const un = await listen<Row>("paddock-stream", (ev) => {
+    const p = ev.payload;
+    if (p.id !== id) return;
+    if (p.done) { finish(p.code ?? -1); return; }
+    if (p.stderr) { onEvent({ event: "stderr", line: p.line }); return; }
+    try { onEvent(JSON.parse(p.line)); } catch { onEvent({ event: "raw", line: p.line }); }
+  });
+  try {
+    invoke<number>("paddock_stream", { id, args }).catch((e) => { onEvent({ event: "fail", message: friendly(e).message, completed: [], remaining: [] }); finish(-1); });
+    return await done;
+  } finally { un(); }
+}
+/** Native folder picker. `null` when cancelled. */
+export async function pickFolder(start?: string): Promise<string | null> {
+  try { return mock ? await mock.mockPick() : await invoke<string | null>("pick_folder", { start: start ?? null }); } catch (e) { throw friendly(e); }
+}
+/** Open a project folder in the file manager, or in the first editor found. */
+export async function openPath(kind: "folder" | "editor", path: string): Promise<void> {
+  await call<void>("open_path", { kind, path }, () => undefined);
+}

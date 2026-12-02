@@ -2,7 +2,8 @@ import { h, btn, pill, toggle, select, input, field, card, empty, tabs, dialog, 
 import { icon } from "../lib/icons";
 import { json, run, toArray, lines, has, IN_TAURI, type Row, friendly } from "../lib/api";
 import { act, app } from "../lib/ctx";
-import { setupState, getStarted } from "../lib/onboarding";
+import { setupState, welcome, allSet, welcomeState, setWelcome, toolsState, detectImports } from "../lib/onboarding";
+import { openNewSite } from "../lib/newsite";
 import { APP_NAME } from "../lib/brand";
 import type { Screen } from "../lib/types";
 
@@ -28,6 +29,12 @@ async function sitesScreen(): Promise<Node> {
   const down = listRes instanceof Error;
   const list: Row[] = down ? [] : (listRes as Row[]);
   if (!down) cache = list;
+  // Welcome: while setup is unfinished or there are no sites yet. The celebration only follows a welcome that was actually shown.
+  const ws = welcomeState();
+  const showWelcome = (!!setup && !setup.complete) || (!down && list.length === 0 && ws !== "done");
+  const celebrate = !showWelcome && ws === "active" && !down && list.length > 0;
+  if (showWelcome && ws !== "active") setWelcome("active");
+  const [tools, imports] = showWelcome ? await Promise.all([toolsState(), detectImports()]) : [null, []];
   const versions: string[] = phps.map((p) => p.version);
   let q = "";
   const rowsEl = h("div", {});
@@ -47,43 +54,18 @@ async function sitesScreen(): Promise<Node> {
   const search = input({ aria: "Search sites", placeholder: "Find a site", oninput: (v) => { q = v.trim().toLowerCase(); paint(); } });
   paint();
 
-  const add = () => addSiteDialog();
-  document.addEventListener("dpl:link", add, { once: true });
-  app.onLeave(() => document.removeEventListener("dpl:link", add));
+  const add = () => openNewSite();
 
   const serving = list.filter((s) => s.serving).length;
   return h("div", {},
-    setup && !setup.complete ? getStarted(setup) : null,
+    showWelcome ? welcome({ setup, sites: list.length, tools, imports }) : celebrate ? allSet(list.length, list[0]?.name) : null,
     heroHead("globe", "Sites", "Every project you add gets its own address ending in .test. Turn on HTTPS and pick a PHP version right here.",
-      btn("Add site", add, { kind: setup && !setup.complete ? undefined : "primary", icon: "plus", big: true })),
+      btn("Add existing", () => openNewSite("existing"), { icon: "folder" }), btn("New site", add, { kind: "primary", icon: "plus", big: true })),
     list.length > 6 ? h("div", { class: "toolbar" }, h("div", { class: "search-wrap grow" }, icon("search", 14), search)) : null,
-    list.length ? rowsEl : card(empty("globe", down ? "Your sites will show up here" : "Add your first site",
-      down ? `Finish the setup above and ${APP_NAME} starts serving your projects.` : "Pick the folder your project lives in. Laravel, WordPress, Node and plain HTML sites all work.",
-      down ? null : btn("Add site", add, { kind: "primary", icon: "plus" }))),
+    list.length ? rowsEl : card(empty("globe", down ? "Your sites will show up here" : "No sites yet",
+      down ? `Finish the setup above and ${APP_NAME} starts serving your projects.` : "Start a new project in one click, or point Paddock at a folder you already have. Laravel, WordPress, Node and plain HTML all work.",
+      down ? null : btn("New site", add, { kind: "primary", icon: "plus" }), down ? null : btn("Use an existing folder", () => openNewSite("existing"), { icon: "folder" }))),
     list.length ? footerCard(icon("check", 16), h("span", { class: "grow" }, `${serving} of ${list.length} sites are up.`), h("span", { class: "dim" }, "Click a site for more options.")) : null);
-}
-
-/** Add a site: choose the project folder, optionally name it. Whole-folder "park" lives under Advanced. */
-function addSiteDialog() {
-  const path = input({ aria: "Project folder", placeholder: "/Users/you/Projects/my-app", mono: true });
-  const name = input({ aria: "Site name", placeholder: "Uses the folder name" });
-  let park = false;
-  const drop = h("div", { class: "dim", style: "font-size:12px" }, IN_TAURI ? "Tip: drag a folder from Finder onto this window to fill it in." : "Paste the full path of the folder.");
-  const submit = async () => {
-    const p = path.value.trim();
-    if (!p) { toast("Choose a folder first.", "bad"); path.focus(); return; }
-    const ok = park ? await act(() => run(["park", p]), "Folder added. Each project inside is now a site.")
-      : await act(() => run(["link", p, ...(name.value.trim() ? ["--name", name.value.trim()] : [])]), "Site added");
-    if (ok) d.close();
-  };
-  path.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
-  const d = dialog({ title: "Add a site", sub: "Pick the folder where your project lives.", body: h("div", { class: "grid" },
-    field("Project folder", path), drop,
-    advanced("Advanced", field("Site name", name, "Your site opens at this name followed by .test."),
-      h("div", { class: "row-trail", style: "justify-content:space-between" }, h("span", {}, "This folder holds many projects"), toggle(false, "Treat each folder inside as its own site", (v) => { park = v; })))),
-    actions: [btn("Cancel", () => d.close(), { kind: "ghost" }), btn("Add site", submit, { kind: "primary" })] });
-  path.focus();
-  if (IN_TAURI) import("@tauri-apps/api/webview").then((m) => m.getCurrentWebview().onDragDropEvent((e) => { if (e.payload.type === "drop" && e.payload.paths[0]) path.value = e.payload.paths[0]; }).then((un) => d.el.addEventListener("close", () => un(), { once: true }))).catch(() => {});
 }
 
 /* ========================== Site detail drawer ========================== */

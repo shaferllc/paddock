@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime};
 use serde_json::Value;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Manager, WindowEvent};
+use tauri::{Emitter, Manager, WindowEvent};
 
 const DUMPS_ADDR: &str = "127.0.0.1:9912";
 
@@ -131,6 +131,98 @@ async fn paddock_run(args: Vec<String>) -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// Run `paddock <args>` and forward every stdout line to the webview as a `paddock-stream`
+/// event `{id, line}`, then `{id, done: true, code}`. Used by the New site wizard so progress is live.
+/// Stderr is forwarded too, as `{id, line, stderr: true}`.
+#[tauri::command]
+async fn paddock_stream(app: tauri::AppHandle, id: String, args: Vec<String>) -> Result<i32, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bin = resolve_binary()?;
+        let mut child = Command::new(bin)
+            .args(&args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let err = child.stderr.take();
+        let (app2, id2) = (app.clone(), id.clone());
+        let t = std::thread::spawn(move || {
+            if let Some(e) = err {
+                for line in std::io::BufRead::lines(std::io::BufReader::new(e)).map_while(Result::ok) {
+                    let _ = app2.emit("paddock-stream", serde_json::json!({"id": id2, "line": line, "stderr": true}));
+                }
+            }
+        });
+        if let Some(o) = child.stdout.take() {
+            for line in std::io::BufRead::lines(std::io::BufReader::new(o)).map_while(Result::ok) {
+                let _ = app.emit("paddock-stream", serde_json::json!({"id": id, "line": line}));
+            }
+        }
+        let _ = t.join();
+        let code = child.wait().map_err(|e| e.to_string())?.code().unwrap_or(-1);
+        let _ = app.emit("paddock-stream", serde_json::json!({"id": id, "done": true, "code": code}));
+        Ok(code)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Native folder picker without a plugin: `osascript` on macOS, `zenity` elsewhere.
+/// Returns `None` when the user cancels.
+#[tauri::command]
+async fn pick_folder(start: Option<String>) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let out = if cfg!(target_os = "macos") {
+            let script = match start.as_deref().filter(|s| std::path::Path::new(s).is_dir()) {
+                Some(d) => format!("POSIX path of (choose folder with prompt \"Choose a folder\" default location POSIX file \"{}\")", d.replace('\\', "").replace('"', "")),
+                None => "POSIX path of (choose folder with prompt \"Choose a folder\")".to_string(),
+            };
+            Command::new("osascript").args(["-e", &script]).output()
+        } else {
+            Command::new("zenity").args(["--file-selection", "--directory"]).output()
+        }
+        .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Ok(None); // cancelled (osascript exits 1)
+        }
+        let p = String::from_utf8_lossy(&out.stdout).trim().trim_end_matches('/').to_string();
+        Ok(if p.is_empty() { None } else { Some(p) })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Open a project folder in the file manager (`folder`) or in the first editor found (`editor`).
+#[tauri::command]
+async fn open_path(kind: String, path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !std::path::Path::new(&path).is_dir() {
+            return Err(format!("{path} doesn't exist"));
+        }
+        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        if kind == "folder" {
+            return Command::new(opener).arg(&path).spawn().map(|_| ()).map_err(|e| e.to_string());
+        }
+        // Editors: CLI launchers first, then macOS app names.
+        for cli in ["cursor", "code", "zed", "subl", "phpstorm"] {
+            if Command::new(cli).arg(&path).spawn().is_ok() {
+                return Ok(());
+            }
+        }
+        if cfg!(target_os = "macos") {
+            for app in ["Cursor", "Visual Studio Code", "Zed", "PhpStorm", "Sublime Text"] {
+                if Command::new("open").args(["-a", app, &path]).status().map(|s| s.success()).unwrap_or(false) {
+                    return Ok(());
+                }
+            }
+        }
+        Err("No editor found. Install VS Code, Cursor, Zed or PhpStorm, or open the folder instead.".into())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Does this `paddock` build have the subcommand? (The UI hides features the CLI lacks, e.g. `import`.)
 #[tauri::command]
 async fn paddock_has(name: String) -> bool {
@@ -225,7 +317,7 @@ fn show_main(app: &tauri::AppHandle) {
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            paddock_json, paddock_run, run_fix, paddock_has, paddock_path, dumps_snapshot,
+            paddock_json, paddock_run, paddock_stream, pick_folder, open_path, run_fix, paddock_has, paddock_path, dumps_snapshot,
             dpl_json, dpl_run, dpl_has, dpl_path
         ])
         .setup(|app| {
