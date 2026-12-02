@@ -925,9 +925,13 @@ fn download_engine(url: &str, archive: dpl_core::catalog::Archive, bin_dir: &std
         }
     }
     let _ = std::fs::remove_dir_all(&tmp);
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))?;
+    }
     // Gatekeeper quarantine would block an unsigned binary spawned by the daemon.
+    #[cfg(target_os = "macos")]
     let _ = Command::new("xattr").args(["-d", "com.apple.quarantine"]).arg(&target).status();
     Ok(())
 }
@@ -1105,7 +1109,7 @@ pub fn setup(home: Option<&str>, ports: bool, as_user: Option<&str>) -> Result<(
             println!("  .{tld} resolves to loopback natively — skipping the resolver.");
             continue;
         }
-        sudo(&helper, &["install-resolver", tld, "5333"])?;
+        sudo(&helper, &["install-resolver", tld, &dns_port()])?;
     }
     sudo(&helper, &["trust-ca", &ca.to_string_lossy()])?;
     trust_in_user_stores(home, &ca, true);
@@ -1298,8 +1302,19 @@ fn stop_user_unit(user: &str, uid: u32) {
     shutdown_running_daemon(user);
 }
 
-/// No :80/:443 mechanism on this OS yet — surface the platform's own error.
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+/// Windows has no privileged ports: dpld binds :80/:443 itself. What the
+/// elevated helper installs is the logon task that keeps it running (and a
+/// report of anything else squatting on the ports).
+#[cfg(windows)]
+fn install_privileged_ports(helper: &std::path::Path, as_user: Option<&str>) -> Result<()> {
+    let user = as_user.map(str::to_string).or_else(|| std::env::var("USERNAME").ok()).unwrap_or_default();
+    let home = dpl_core::paths::home(None)?.to_string_lossy().into_owned();
+    let dpld = dpld_path()?;
+    sudo(helper, &["install-socketd", &user, &home, &dpld.to_string_lossy()])
+}
+
+/// No :80/:443 mechanism on this OS — surface the platform's own error.
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn install_privileged_ports(_helper: &std::path::Path, _as_user: Option<&str>) -> Result<()> {
     dpl_core::platform::current().low_ports_install("", "", "")?;
     Ok(())
@@ -1314,10 +1329,10 @@ fn launch_agent_path(user: &str) -> Option<std::path::PathBuf> {
 }
 
 /// The `dpld` sitting next to this `dpl`, which is what the LaunchDaemon runs.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn dpld_path() -> Result<std::path::PathBuf> {
     let exe = std::env::current_exe().context("locating the dpl binary")?;
-    let dpld = exe.with_file_name("dpld");
+    let dpld = exe.with_file_name(format!("dpld{}", std::env::consts::EXE_SUFFIX));
     if !dpld.is_file() {
         anyhow::bail!("dpld not found next to dpl at {}", dpld.display());
     }
@@ -1504,7 +1519,7 @@ pub fn resolution(home: Option<&str>, mode: Option<String>) -> Result<()> {
                 if dpl_core::config::is_native_tld(tld) {
                     continue;
                 }
-                sudo(&helper, &["install-resolver", tld, "5333"])?;
+                sudo(&helper, &["install-resolver", tld, &dns_port()])?;
             }
             println!("✓ Back to wildcard DNS resolution for .test.");
         }
@@ -1617,7 +1632,45 @@ fn trust_in_user_stores(home: Option<&str>, ca: &std::path::Path, add: bool) {
     }
 }
 
+/// The DNS port handed to the resolver installer (53 on Windows, whose NRPT
+/// cannot name a port; 5333 elsewhere).
+fn dns_port() -> String {
+    dpl_core::platform::DNS_PORT.to_string()
+}
+
+/// Run the helper elevated. Windows has no `sudo`: when this process is already
+/// elevated the helper runs inline, otherwise it is relaunched through
+/// `Start-Process -Verb RunAs` (a UAC prompt) and its exit code is awaited.
+/// The elevated window is separate, so its output is not shown here.
+#[cfg(windows)]
+fn sudo(helper: &std::path::Path, args: &[&str]) -> Result<()> {
+    let step = args.first().copied().unwrap_or("?");
+    let ok = if dpl_core::platform::windows::is_elevated() {
+        std::process::Command::new(helper).args(args).status().context("running dpl-helper")?.success()
+    } else {
+        let quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
+        let arg_list = args.iter().map(|a| format!("\"{}\"", a.replace('"', ""))).collect::<Vec<_>>().join(" ");
+        let script = format!(
+            "$p = Start-Process -FilePath {} -ArgumentList {} -Verb RunAs -Wait -PassThru -WindowStyle Hidden; exit $p.ExitCode",
+            quote(&helper.to_string_lossy()),
+            quote(&arg_list),
+        );
+        println!("  (approve the Windows UAC prompt for `{step}`)");
+        std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-EncodedCommand"])
+            .arg(dpl_core::platform::windows::encode_command(&script))
+            .status()
+            .context("running powershell")?
+            .success()
+    };
+    if !ok {
+        anyhow::bail!("privileged step `{step}` failed (or the UAC prompt was declined).");
+    }
+    Ok(())
+}
+
 /// Run the helper under sudo, inheriting the terminal for the password prompt.
+#[cfg(not(windows))]
 fn sudo(helper: &std::path::Path, args: &[&str]) -> Result<()> {
     let status = std::process::Command::new("sudo")
         .arg(helper)
@@ -1634,7 +1687,7 @@ fn sudo(helper: &std::path::Path, args: &[&str]) -> Result<()> {
 fn helper_path() -> Result<std::path::PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let h = dir.join("dpl-helper");
+            let h = dir.join(format!("dpl-helper{}", std::env::consts::EXE_SUFFIX));
             if h.is_file() {
                 return Ok(h);
             }

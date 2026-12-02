@@ -474,11 +474,11 @@ impl Dev {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::from(open_log(&self.log)))
             .stderr(std::process::Stdio::from(open_log(&self.log)))
-            // Its own process group, so stopping it can signal the whole tree —
-            // `npm run dev` forks the actual server and exits-by-proxy, so
-            // killing just the child we hold would strand the real process.
-            .process_group(0)
             .kill_on_drop(true);
+        // Its own process group, so stopping it can signal the whole tree —
+        // `npm run dev` forks the actual server and exits-by-proxy, so
+        // killing just the child we hold would strand the real process.
+        crate::proc::own_group(&mut cmd);
 
         match cmd.spawn() {
             Ok(child) => {
@@ -503,17 +503,15 @@ impl Dev {
     /// terminal. `~/.cargo/bin` is prepended because launchd's PATH never has it.
     fn start_command(&mut self, site: &str) {
         let Some(spec) = self.cmd.clone() else { return };
-        let mut cmd = Command::new("/bin/sh");
-        cmd.arg("-lc")
-            .arg(&spec.command)
-            .current_dir(&self.project)
+        let mut cmd = crate::proc::shell(&spec.command);
+        cmd.current_dir(&self.project)
             .envs(&spec.env)
             .env("PATH", path_with_toolchains())
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::from(open_log(&self.log)))
             .stderr(std::process::Stdio::from(open_log(&self.log)))
-            .process_group(0)
             .kill_on_drop(true);
+        crate::proc::own_group(&mut cmd);
         self.log_from = std::fs::metadata(&self.log).map(|m| m.len()).unwrap_or(0);
 
         match cmd.spawn() {
@@ -542,12 +540,7 @@ impl Dev {
         if let Some(pgid) = self.pgid.take() {
             // A negative pid means "the process group" to kill(1) — the whole
             // npm → node tree, not just the launcher we happen to hold.
-            let _ = std::process::Command::new("/bin/kill")
-                .arg("-TERM")
-                .arg(format!("-{pgid}"))
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
+            crate::proc::signal_group(pgid, "-TERM");
         }
         if let Some(mut child) = self.child.take() {
             let _ = child.start_kill();
@@ -591,16 +584,22 @@ fn scrape_port(log: &Path) -> Option<u16> {
 /// PATH for command-based servers: the daemon's own, plus the places language
 /// toolchains install to that launchd's minimal PATH leaves out.
 fn path_with_toolchains() -> String {
-    let mut parts: Vec<String> = Vec::new();
-    if let Some(home) = std::env::var_os("HOME") {
+    let mut parts: Vec<PathBuf> = Vec::new();
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
         let home = PathBuf::from(home);
         for rel in [".cargo/bin", ".bun/bin", "go/bin", ".local/bin"] {
-            parts.push(home.join(rel).to_string_lossy().into_owned());
+            parts.push(home.join(rel));
         }
     }
+    #[cfg(unix)]
     parts.extend(["/opt/homebrew/bin".into(), "/usr/local/bin".into()]);
-    parts.push(std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".into()));
-    parts.join(":")
+    if let Some(path) = std::env::var_os("PATH") {
+        parts.extend(std::env::split_paths(&path));
+    } else {
+        #[cfg(unix)]
+        parts.extend(["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(PathBuf::from));
+    }
+    std::env::join_paths(parts).unwrap_or_default().to_string_lossy().into_owned()
 }
 
 fn probe_tcp(port: u16) -> bool {

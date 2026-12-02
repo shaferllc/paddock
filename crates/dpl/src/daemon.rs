@@ -2,17 +2,38 @@
 //! one [`Request`], read one [`Response`]. Blocking (the CLI has no runtime).
 
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 
 use anyhow::{bail, Context};
 use dpl_core::ipc::{Envelope, Request, Response, MAX_FRAME};
 use dpl_core::PROTOCOL_VERSION;
 
+#[cfg(unix)]
+fn connect(path: &std::path::Path) -> std::io::Result<std::os::unix::net::UnixStream> {
+    std::os::unix::net::UnixStream::connect(path)
+}
+
+/// A named pipe opens like a file. dpld serves one instance per client and
+/// re-creates it immediately, but a connect can still land in the gap
+/// (`ERROR_PIPE_BUSY`, 231), so retry briefly.
+#[cfg(windows)]
+fn connect(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut tries = 0;
+    loop {
+        match std::fs::OpenOptions::new().read(true).write(true).open(path) {
+            Err(e) if e.raw_os_error() == Some(231) && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            other => return other,
+        }
+    }
+}
+
 /// Send `request` to the daemon and return its decoded response. Surfaces a
 /// friendly error if the daemon isn't running.
 pub fn call(request: Request, home_override: Option<&str>) -> anyhow::Result<Response> {
     let socket = dpl_core::paths::daemon_socket(home_override)?;
-    let mut stream = UnixStream::connect(&socket).map_err(|e| {
+    let mut stream = connect(&socket).map_err(|e| {
         anyhow::anyhow!(
             "could not reach dpld at {} ({e}). Is the daemon running? Start it with `dpld`.",
             socket.display()
@@ -30,7 +51,7 @@ pub fn call(request: Request, home_override: Option<&str>) -> anyhow::Result<Res
     Ok(env.payload)
 }
 
-fn write_frame<T: serde::Serialize>(stream: &mut UnixStream, value: &T) -> anyhow::Result<()> {
+fn write_frame<T: serde::Serialize>(stream: &mut impl Write, value: &T) -> anyhow::Result<()> {
     let bytes = serde_json::to_vec(value).context("encoding request")?;
     let len = u32::try_from(bytes.len()).context("request too large")?;
     stream.write_all(&len.to_be_bytes())?;
@@ -39,7 +60,7 @@ fn write_frame<T: serde::Serialize>(stream: &mut UnixStream, value: &T) -> anyho
     Ok(())
 }
 
-fn read_frame<T: serde::de::DeserializeOwned>(stream: &mut UnixStream) -> anyhow::Result<T> {
+fn read_frame<T: serde::de::DeserializeOwned>(stream: &mut impl Read) -> anyhow::Result<T> {
     let mut len_buf = [0u8; 4];
     stream.read_exact(&mut len_buf).context("reading response length")?;
     let len = u32::from_be_bytes(len_buf);

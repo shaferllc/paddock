@@ -9,6 +9,8 @@ mod access;
 mod appserver;
 mod branchdb;
 mod ca;
+#[cfg(any(windows, test))]
+mod cgipool;
 mod dns;
 mod devserver;
 mod dumps;
@@ -18,11 +20,14 @@ mod interim;
 mod jetty;
 mod launchd;
 mod mail;
+mod proc;
 mod proxy;
 mod registry;
 mod server;
 mod services;
 mod tls;
+#[cfg(windows)]
+mod winsys;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -33,9 +38,10 @@ use tokio::sync::Mutex;
 /// Under the root-owned LaunchDaemon, launchd must not open our log files (it
 /// would do so as root in a user-writable dir). Open it ourselves, as the user,
 /// refusing symlinks, and point stdout/stderr at it.
+#[cfg(unix)]
 fn redirect_logs() {
-    use std::os::unix::fs::OpenOptionsExt;
     use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
     if std::env::var_os("DPLD_SELF_LOG").is_none() {
         return;
     }
@@ -52,9 +58,23 @@ fn redirect_logs() {
     }
 }
 
+/// Windows: `--service` is what the Scheduled Task passes. Go headless (hide the
+/// console, log to a file) and make every child die with us.
+#[cfg(windows)]
+fn windows_startup() {
+    if std::env::args().any(|a| a == "--service") {
+        if let Ok(dir) = dpl_core::paths::logs_dir(None) {
+            winsys::detach_for_service(&dir.join("dpld.err.log"));
+        }
+    }
+    winsys::kill_children_on_exit();
+}
+
 fn main() -> anyhow::Result<()> {
     #[cfg(unix)]
     redirect_logs();
+    #[cfg(windows)]
+    windows_startup();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("DPLD_LOG")

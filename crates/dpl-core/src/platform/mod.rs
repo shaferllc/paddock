@@ -4,8 +4,9 @@
 //!
 //! One object-safe trait, [`PlatformOps`], with an implementation per OS —
 //! [`macos`] (launchd, `/etc/resolver`, the System keychain), [`linux`]
-//! (systemd, systemd-resolved, `ca-certificates` + NSS) and [`windows`] (a stub
-//! that says "not yet implemented"). [`current`] picks the one for the host.
+//! (systemd, systemd-resolved, `ca-certificates` + NSS) and [`windows`] (a
+//! per-user Scheduled Task, an NRPT rule, the Trusted Root store). [`current`]
+//! picks the one for the host.
 //!
 //! All three implementations compile on every OS (they only use `std`), so a
 //! macOS `cargo check` type-checks the Linux and Windows code too. Which one
@@ -23,6 +24,14 @@ pub mod linux;
 pub mod macos;
 #[allow(dead_code)]
 pub mod windows;
+
+/// The port dpld's DNS responder listens on, and the one `install_resolver`
+/// is told about. macOS/Linux resolvers can name any port; Windows' NRPT cannot
+/// (an address only), so there it has to be the real DNS port.
+#[cfg(windows)]
+pub const DNS_PORT: u16 = 53;
+#[cfg(not(windows))]
+pub const DNS_PORT: u16 = 5333;
 
 pub type PlatformResult<T> = std::result::Result<T, PlatformError>;
 
@@ -232,8 +241,8 @@ mod tests {
     }
 
     #[test]
-    fn windows_stub_says_not_implemented() {
+    fn windows_refuses_a_relative_dpld_path() {
         let e = windows::Windows.service_install(Path::new("dpld")).unwrap_err();
-        assert!(e.to_string().contains("not yet implemented on windows"), "{e}");
+        assert!(e.to_string().contains("must be absolute"), "{e}");
     }
 }

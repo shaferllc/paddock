@@ -10,8 +10,7 @@ use std::time::Instant;
 use anyhow::{bail, Context};
 use dpl_core::ipc::{DaemonStatus, Envelope, Request, Response, MAX_FRAME};
 use dpl_core::PROTOCOL_VERSION;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{UnixListener, UnixStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, Mutex};
 
 use crate::registry::Registry;
@@ -25,6 +24,78 @@ pub struct DaemonState {
     pub http_port: u16,
 }
 
+/// The control-channel transport: a unix socket, or a named pipe on Windows.
+/// Everything above it speaks length-prefixed JSON over any `AsyncRead + AsyncWrite`.
+#[cfg(unix)]
+mod transport {
+    use std::path::Path;
+    use tokio::net::{UnixListener, UnixStream};
+
+    pub type Conn = UnixStream;
+
+    pub struct Listener(UnixListener);
+
+    impl Listener {
+        pub fn bind(path: &Path) -> anyhow::Result<Self> {
+            use anyhow::Context;
+            let l = UnixListener::bind(path)
+                .with_context(|| format!("binding {}", path.display()))?;
+            super::restrict_socket(path)?;
+            Ok(Listener(l))
+        }
+        pub async fn accept(&mut self) -> std::io::Result<Conn> {
+            self.0.accept().await.map(|(s, _)| s)
+        }
+    }
+
+    pub async fn connect(path: &Path) -> std::io::Result<Conn> {
+        UnixStream::connect(path).await
+    }
+}
+
+#[cfg(windows)]
+mod transport {
+    use std::path::Path;
+    use tokio::net::windows::named_pipe::{
+        ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
+    };
+
+    pub type Conn = NamedPipeServer;
+
+    /// A named pipe serves one client per *instance*, so the listener keeps one
+    /// instance waiting and swaps in a fresh one as each client connects.
+    pub struct Listener {
+        name: String,
+        next: NamedPipeServer,
+    }
+
+    impl Listener {
+        pub fn bind(path: &Path) -> anyhow::Result<Self> {
+            use anyhow::Context;
+            let name = path.to_string_lossy().into_owned();
+            // `first_pipe_instance` makes a second dpld fail here instead of
+            // silently joining the first one's pipe. Remote clients are
+            // rejected by default; the default DACL grants write to the creator,
+            // SYSTEM and administrators only.
+            let next = ServerOptions::new()
+                .first_pipe_instance(true)
+                .reject_remote_clients(true)
+                .create(&name)
+                .with_context(|| format!("creating {name} (is another dpld running?)"))?;
+            Ok(Listener { name, next })
+        }
+        pub async fn accept(&mut self) -> std::io::Result<Conn> {
+            self.next.connect().await?;
+            let fresh = ServerOptions::new().reject_remote_clients(true).create(&self.name)?;
+            Ok(std::mem::replace(&mut self.next, fresh))
+        }
+    }
+
+    pub async fn connect(path: &Path) -> std::io::Result<NamedPipeClient> {
+        ClientOptions::new().open(path)
+    }
+}
+
 /// Whether a live dpld already owns the control socket.
 ///
 /// Startup does destructive things — `kill_orphans()` reaps php-fpm masters by
@@ -33,7 +104,7 @@ pub struct DaemonState {
 /// anything, not when it finally gets around to binding the socket.
 pub async fn instance_already_running() -> bool {
     match dpl_core::paths::daemon_socket(None) {
-        Ok(path) => path.exists() && probe_alive(&path).await,
+        Ok(path) => (cfg!(windows) || path.exists()) && probe_alive(&path).await,
         Err(_) => false,
     }
 }
@@ -42,10 +113,13 @@ pub async fn instance_already_running() -> bool {
 /// arrives. Cleans up a stale socket file left by a previous crash.
 pub async fn run(state: DaemonState) -> anyhow::Result<()> {
     let socket_path = dpl_core::paths::daemon_socket(None).context("resolving socket path")?;
+    #[cfg(unix)]
     prepare_socket_dir(&socket_path)?;
 
     // A leftover socket file from an unclean shutdown would make bind() fail
     // with EADDRINUSE even though nobody is listening — remove it first.
+    // (A named pipe vanishes with its last handle, so Windows has no such file.)
+    #[cfg(unix)]
     if socket_path.exists() {
         if probe_alive(&socket_path).await {
             bail!(
@@ -56,9 +130,7 @@ pub async fn run(state: DaemonState) -> anyhow::Result<()> {
         let _ = std::fs::remove_file(&socket_path);
     }
 
-    let listener = UnixListener::bind(&socket_path)
-        .with_context(|| format!("binding {}", socket_path.display()))?;
-    restrict_socket(&socket_path)?;
+    let mut listener = transport::Listener::bind(&socket_path)?;
     tracing::info!(socket = %socket_path.display(), "dpld control socket listening");
 
     let (shutdown_tx, mut shutdown_rx) = mpsc::channel::<()>(1);
@@ -67,7 +139,7 @@ pub async fn run(state: DaemonState) -> anyhow::Result<()> {
         tokio::select! {
             accepted = listener.accept() => {
                 match accepted {
-                    Ok((stream, _addr)) => {
+                    Ok(stream) => {
                         let state = state.clone();
                         let shutdown_tx = shutdown_tx.clone();
                         tokio::spawn(async move {
@@ -90,12 +162,13 @@ pub async fn run(state: DaemonState) -> anyhow::Result<()> {
         }
     }
 
+    #[cfg(unix)]
     let _ = std::fs::remove_file(&socket_path);
     Ok(())
 }
 
-async fn handle(
-    mut stream: UnixStream,
+async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: S,
     state: DaemonState,
     shutdown_tx: mpsc::Sender<()>,
 ) -> anyhow::Result<()> {
@@ -444,7 +517,7 @@ async fn mutate(
     }
 }
 
-async fn read_frame<T: serde::de::DeserializeOwned>(stream: &mut UnixStream) -> anyhow::Result<T> {
+async fn read_frame<T: serde::de::DeserializeOwned, S: AsyncRead + Unpin>(stream: &mut S) -> anyhow::Result<T> {
     let mut len_buf = [0u8; 4];
     stream
         .read_exact(&mut len_buf)
@@ -462,7 +535,7 @@ async fn read_frame<T: serde::de::DeserializeOwned>(stream: &mut UnixStream) -> 
     serde_json::from_slice(&buf).context("decoding frame")
 }
 
-async fn write_frame<T: serde::Serialize>(stream: &mut UnixStream, value: &T) -> anyhow::Result<()> {
+async fn write_frame<T: serde::Serialize, S: AsyncWrite + Unpin>(stream: &mut S, value: &T) -> anyhow::Result<()> {
     let bytes = serde_json::to_vec(value).context("encoding frame")?;
     let len = u32::try_from(bytes.len()).context("frame too large to encode")?;
     stream.write_all(&len.to_be_bytes()).await?;
@@ -472,17 +545,18 @@ async fn write_frame<T: serde::Serialize>(stream: &mut UnixStream, value: &T) ->
 }
 
 async fn probe_alive(path: &PathBuf) -> bool {
-    match UnixStream::connect(path).await {
+    match transport::connect(path).await {
         Ok(mut stream) => {
             write_frame(&mut stream, &Envelope::new(Request::Ping))
                 .await
                 .is_ok()
-                && read_frame::<Envelope<Response>>(&mut stream).await.is_ok()
+                && read_frame::<Envelope<Response>, _>(&mut stream).await.is_ok()
         }
         Err(_) => false,
     }
 }
 
+#[cfg(unix)]
 fn prepare_socket_dir(socket_path: &PathBuf) -> anyhow::Result<()> {
     if let Some(dir) = socket_path.parent() {
         if !dir.exists() {
@@ -498,12 +572,10 @@ fn prepare_socket_dir(socket_path: &PathBuf) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn restrict_socket(socket_path: &PathBuf) -> anyhow::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))
-            .context("restricting socket permissions")?;
-    }
+#[cfg(unix)]
+fn restrict_socket(socket_path: &std::path::Path) -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))
+        .context("restricting socket permissions")?;
     Ok(())
 }

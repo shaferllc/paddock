@@ -146,6 +146,16 @@ impl Tunnels {
     /// you ran yourself in a terminal has your shell. Only a dead supervisor
     /// leaves one parented to init.
     pub fn kill_orphans() {
+        // Windows has no init to reparent to; dpld's kill-on-close job object
+        // (see `winsys`) already guarantees no agent outlives it.
+        #[cfg(windows)]
+        return;
+        #[cfg(unix)]
+        Self::kill_orphans_unix();
+    }
+
+    #[cfg(unix)]
+    fn kill_orphans_unix() {
         let Ok(out) =
             std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid=,command="]).output()
         else {
@@ -161,12 +171,7 @@ impl Tunnels {
             if pid <= 1 {
                 continue;
             }
-            let _ = std::process::Command::new("/bin/kill")
-                .arg("-TERM")
-                .arg(pid.to_string())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
+            crate::proc::signal_pid(pid, "-TERM");
             tracing::info!(pid, "reaped orphaned jetty tunnel agent");
         }
     }
@@ -336,8 +341,8 @@ impl Tunnel {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::from(open_log(&self.log)))
             .stderr(std::process::Stdio::from(open_log(&self.log)))
-            .process_group(0)
             .kill_on_drop(true);
+        crate::proc::own_group(&mut cmd);
 
         match cmd.spawn() {
             Ok(child) => {
@@ -359,12 +364,7 @@ impl Tunnel {
 
     fn stop(&mut self) {
         if let Some(pgid) = self.pgid.take() {
-            let _ = std::process::Command::new("/bin/kill")
-                .arg("-TERM")
-                .arg(format!("-{pgid}"))
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
+            crate::proc::signal_group(pgid, "-TERM");
         }
         if let Some(mut child) = self.child.take() {
             let _ = child.start_kill();

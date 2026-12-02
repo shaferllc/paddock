@@ -1531,7 +1531,8 @@ impl Registry {
         self.save()?;
         self.reconcile();
         Ok(format!(
-            "Added .{tld}. Run `dpl setup` (or `sudo dpl-helper install-resolver {tld} 5333`) so it resolves."
+            "Added .{tld}. Run `dpl setup` (or `sudo dpl-helper install-resolver {tld} {}`) so it resolves.",
+            dpl_core::platform::DNS_PORT
         ))
     }
 

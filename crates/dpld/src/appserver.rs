@@ -427,11 +427,11 @@ impl Server {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::from(open_log(site)))
             .stderr(std::process::Stdio::from(open_log(site)))
-            // Its own process group: RoadRunner and FrankenPHP are separate
-            // binaries the artisan process launches, so stopping the server
-            // means signalling the tree, not the launcher.
-            .process_group(0)
             .kill_on_drop(true);
+        // Its own process group: RoadRunner and FrankenPHP are separate
+        // binaries the artisan process launches, so stopping the server
+        // means signalling the tree, not the launcher.
+        crate::proc::own_group(&mut cmd);
 
         match cmd.spawn() {
             Ok(child) => {
@@ -570,12 +570,7 @@ fn classify(previous: Option<u64>, now: u64, dirty: bool, reloading: bool) -> Ti
 /// Signal a whole process group. A negative pid means "the group" to kill(1),
 /// which is how everything the server spawned gets the signal too.
 fn signal_group(pgid: u32, signal: &str) {
-    let _ = std::process::Command::new("/bin/kill")
-        .arg(signal)
-        .arg(format!("-{pgid}"))
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    crate::proc::signal_group(pgid, signal);
 }
 
 fn backoff_for(failures: u32) -> Duration {
