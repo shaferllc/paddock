@@ -12,6 +12,7 @@ pub mod catalog;
 pub mod config;
 pub mod constraint;
 pub mod env;
+pub mod envprofile;
 pub mod error;
 pub mod events;
 pub mod health;

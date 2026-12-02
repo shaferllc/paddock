@@ -200,6 +200,12 @@ pub enum Command {
     Paths,
     /// Check the local environment and report problems (`--json` for a report).
     Doctor,
+    /// Named per-site environment profiles (fast, debug, profile, or your own):
+    /// one command sets Xdebug, the profiler, preload and PHP together.
+    Env {
+        #[command(subcommand)]
+        cmd: Option<EnvCmd>,
+    },
     /// What the daemon has been doing: starts, crashes, backend and php-fpm
     /// restarts, service up/down, slow reconciles — plus an uptime summary.
     History {
@@ -888,6 +894,23 @@ pub enum DevCmd {
         /// Keep printing as the dev server writes (Ctrl-C to stop).
         #[arg(long, short)]
         follow: bool,
+    },
+}
+
+/// Environment profile operations. `paddock env` with no subcommand lists them.
+#[derive(Subcommand)]
+pub enum EnvCmd {
+    /// List profiles and which one each site is on (the default).
+    List,
+    /// Apply a profile to a linked site.
+    Use {
+        /// Profile name (see `paddock env list`).
+        profile: String,
+        /// Linked site name (default: the current directory's name).
+        site: Option<String>,
+        /// Show the verbs that would run, without running them.
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 

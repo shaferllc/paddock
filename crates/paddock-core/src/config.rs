@@ -130,6 +130,14 @@ pub struct LocalConfig {
     /// Laravel worker typically resides at, the default is already ~4 GB per
     /// pool if anything ever saturates it.
     pub fpm_max_children: Option<u32>,
+    /// User-defined environment profiles (`[env_profiles.<name>]`), layered over
+    /// the built-ins. See `paddock_core::envprofile`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub env_profiles: BTreeMap<String, crate::envprofile::EnvProfile>,
+    /// The environment profile each site last applied (`paddock env use`),
+    /// keyed by site name.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub site_env_profile: BTreeMap<String, String>,
 }
 
 /// Workers per pool when the config says nothing. Enough that a browser opening

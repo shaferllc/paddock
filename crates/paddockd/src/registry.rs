@@ -1881,6 +1881,23 @@ impl Registry {
         }
     }
 
+    /// Record (or clear) which environment profile a site last applied.
+    pub fn set_env_profile(&mut self, name: &str, profile: Option<String>) -> Result<String> {
+        let name = name.to_lowercase();
+        match profile {
+            Some(p) => {
+                self.config
+                    .site_env_profile
+                    .insert(name.clone(), p.to_lowercase());
+            }
+            None => {
+                self.config.site_env_profile.remove(&name);
+            }
+        }
+        self.save()?;
+        Ok(format!("Recorded the environment profile for {name}."))
+    }
+
     /// Set or clear a site's opcache preload script (relative to the project
     /// root). Only linked sites can opt in — a parked site would forget it on the
     /// next reconcile. Enabling verifies the script exists so a typo fails loudly
