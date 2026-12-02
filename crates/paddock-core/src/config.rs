@@ -335,7 +335,7 @@ impl LocalConfig {
 }
 
 /// Create `dir` (and parents) with mode 0700 on Unix. A no-op if it exists.
-fn create_private_dir(dir: &Path) -> Result<()> {
+pub fn create_private_dir(dir: &Path) -> Result<()> {
     if dir.exists() {
         return Ok(());
     }

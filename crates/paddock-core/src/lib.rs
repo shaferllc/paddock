@@ -21,6 +21,7 @@ pub mod php;
 pub mod platform;
 pub mod seams;
 pub mod sites;
+pub mod snapshot;
 pub mod spec;
 pub mod spx;
 pub mod tools;
