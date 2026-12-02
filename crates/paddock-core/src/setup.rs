@@ -87,6 +87,8 @@ pub struct ExportEnv {
     pub php_versions: Vec<String>,
     pub tools: BTreeMap<String, String>,
     pub exported_at: String,
+    /// Include proxy/adapter commands (redacted, best effort). Default: omit.
+    pub include_commands: bool,
 }
 
 // ------------------------------------------------------------ path tokens
@@ -119,69 +121,195 @@ pub fn expand_path(token: &str, home: &Path) -> PathBuf {
 
 // -------------------------------------------------------------- redaction
 
+/// What an exported command becomes unless the user opts in with
+/// `--include-commands` (fail closed: commands are where secrets hide).
+pub const OMITTED: &str = "<omitted: re-add with paddock proxy>";
+
 fn secret_key(name: &str) -> bool {
     let n = name.to_uppercase();
     [
-        "KEY", "SECRET", "TOKEN", "PASS", "CRED", "AUTH", "DSN", "URL",
+        "KEY", "SECRET", "TOKEN", "PASS", "CRED", "AUTH", "DSN", "URL", "BEARER", "SIGN", "PWD",
     ]
     .iter()
     .any(|k| n.contains(k))
 }
 
-/// Remove credentials and the query/fragment from a URL: `http://u:p@h:3000/x?t=1`
+/// Remove credentials, query and fragment from a URL: `http://u:p@h:3000/x?t=1`
 /// -> `http://h:3000/x`.
+///
+/// Fails closed. Everything up to the *last* `@` after the scheme is treated as
+/// userinfo (so a password containing `/`, `?`, `#` or `@` can't leak a prefix),
+/// at the cost of mangling the rare URL with an `@` in its path or query. Returns
+/// [`REDACTED`] if what is left is empty or still contains an `@`.
 pub fn redact_url(url: &str) -> String {
     let (scheme, rest) = match url.split_once("://") {
         Some((s, r)) => (format!("{s}://"), r),
         None => (String::new(), url),
     };
-    let (authority_path, _) = rest.split_once(['?', '#']).unwrap_or((rest, ""));
-    let (authority, path) = match authority_path.find('/') {
-        Some(i) => authority_path.split_at(i),
-        None => (authority_path, ""),
-    };
-    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    format!("{scheme}{host}{path}")
+    let rest = rest.rsplit_once('@').map_or(rest, |(_, after)| after);
+    let rest = rest.split(['?', '#']).next().unwrap_or("");
+    let host_ok = rest
+        .split('/')
+        .next()
+        .is_some_and(|h| !h.is_empty() && !h.contains('@'));
+    if !host_ok || rest.contains('@') {
+        return REDACTED.into();
+    }
+    format!("{scheme}{rest}")
 }
 
-/// Redact secrets in a shell command: `NAME=value` where NAME looks secret,
-/// `--password=x`-style flags (and the argument after a bare `--token`), and
-/// URL credentials.
+/// Quote-aware, shell-like split: whitespace of any kind separates words;
+/// single quotes are literal, double quotes allow `\"`/`\\`, a bare backslash
+/// escapes the next character. An unterminated quote ends the word at EOF.
+pub fn shell_split(cmd: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut have = false;
+    let mut chars = cmd.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            c if c.is_whitespace() => {
+                if have {
+                    out.push(std::mem::take(&mut cur));
+                    have = false;
+                }
+            }
+            '\'' => {
+                have = true;
+                for q in chars.by_ref() {
+                    if q == '\'' {
+                        break;
+                    }
+                    cur.push(q);
+                }
+            }
+            '"' => {
+                have = true;
+                while let Some(q) = chars.next() {
+                    match q {
+                        '"' => break,
+                        '\\' if matches!(chars.peek(), Some('"' | '\\' | '$' | '`')) => {
+                            cur.push(chars.next().unwrap());
+                        }
+                        _ => cur.push(q),
+                    }
+                }
+            }
+            '\\' => {
+                have = true;
+                if let Some(n) = chars.next() {
+                    cur.push(n);
+                }
+            }
+            _ => {
+                have = true;
+                cur.push(c);
+            }
+        }
+    }
+    if have {
+        out.push(cur);
+    }
+    out
+}
+
+fn shell_quote(w: &str) -> String {
+    let safe = !w.is_empty()
+        && w.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
+    if safe {
+        w.to_string()
+    } else {
+        format!("'{}'", w.replace('\'', "'\\''"))
+    }
+}
+
+/// Secret-looking flag names, with or without dashes (`--api-key`, `--token`).
+fn secret_flag(flag: &str) -> bool {
+    secret_key(&flag.replace('-', "_"))
+}
+
+fn redact_token(tok: &str) -> String {
+    // Any URL inside the token loses its credentials, wherever it sits
+    // (`--url=http://u:p@h`, `curl`'s bare argument, `X=postgres://...`).
+    if let Some(i) = tok.find("://") {
+        let start = tok[..i]
+            .rfind(|c: char| !(c.is_ascii_alphanumeric() || "+.-".contains(c)))
+            .map_or(0, |p| p + 1);
+        let (head, url) = tok.split_at(start);
+        // `NAME=<url>` with a secret-looking NAME is redacted whole.
+        if let Some(name) = head.strip_suffix('=') {
+            if secret_flag(name.trim_start_matches('-')) {
+                return format!("{head}{REDACTED}");
+            }
+        }
+        return format!("{head}{}", redact_url(url));
+    }
+    // `Authorization: Bearer abc` / `X-Api-Key: abc` as a single (quoted) word.
+    if let Some((name, _)) = tok.split_once(':') {
+        let name = name.trim();
+        if !name.is_empty()
+            && !name.contains(char::is_whitespace)
+            && secret_flag(name)
+            && !name.contains('/')
+        {
+            return format!("{name}: {REDACTED}");
+        }
+    }
+    let low = tok.to_lowercase();
+    if low.starts_with("bearer ") || low.starts_with("basic ") {
+        let scheme = tok.split(' ').next().unwrap_or("");
+        return format!("{scheme} {REDACTED}");
+    }
+    // `NAME=value` (also `--flag=value`).
+    if let Some((k, _)) = tok.split_once('=') {
+        let k = k.trim_start_matches('-');
+        if !k.is_empty()
+            && k.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            && secret_flag(k)
+        {
+            let dashes = &tok[..tok.len() - tok.trim_start_matches('-').len()];
+            return format!("{dashes}{k}={REDACTED}");
+        }
+    }
+    // mysql-style `-pSECRET` (but not `-p3000`).
+    if let Some(rest) = tok.strip_prefix("-p") {
+        if !rest.is_empty() && !rest.chars().all(|c| c.is_ascii_digit()) && !rest.starts_with('-') {
+            return format!("-p{REDACTED}");
+        }
+    }
+    tok.to_string()
+}
+
+/// Redact secrets in a shell command: tokenised like a shell, then per word:
+/// URL credentials, `NAME=value` / `--flag=value` with a secret-looking name,
+/// the argument after a bare secret flag (`--token x`, `-p x`), `Bearer x`, and
+/// `Header: value` for secret-looking headers. Best effort: the export omits
+/// commands entirely unless `--include-commands` was passed.
 pub fn redact_command(cmd: &str) -> String {
-    let mut out: Vec<String> = Vec::new();
+    let words = shell_split(cmd);
+    let mut out: Vec<String> = Vec::with_capacity(words.len());
     let mut redact_next = false;
-    for word in cmd.split(' ') {
+    for w in &words {
         if redact_next {
-            out.push(REDACTED.into());
-            redact_next = false;
+            out.push(shell_quote(REDACTED));
+            // `Authorization: Bearer abc` -> the scheme word and its value.
+            redact_next = matches!(w.to_lowercase().as_str(), "bearer" | "basic");
             continue;
         }
-        if let Some(rest) = word.strip_prefix("--") {
-            match rest.split_once('=') {
-                Some((k, _)) if secret_key(k) => {
-                    out.push(format!("--{k}={REDACTED}"));
-                    continue;
-                }
-                None if secret_key(rest) => {
-                    out.push(word.to_string());
-                    redact_next = true;
-                    continue;
-                }
-                _ => {}
-            }
+        let r = redact_token(w);
+        // A bare secret flag (or `Bearer`/`Basic`, or a bare `Authorization:`)
+        // takes its value from the next word.
+        let flag = w.trim_start_matches('-');
+        let bare_flag =
+            w.starts_with('-') && !w.contains('=') && (w == "-p" || w == "-P" || secret_flag(flag));
+        let bare_header = w.ends_with(':') && secret_flag(w.trim_end_matches(':'));
+        let bare_scheme = matches!(w.to_lowercase().as_str(), "bearer" | "basic");
+        out.push(shell_quote(&r));
+        if bare_flag || bare_header || bare_scheme {
+            redact_next = true;
         }
-        if let Some((k, _)) = word.split_once('=') {
-            let is_name = !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-            if is_name && secret_key(k) {
-                out.push(format!("{k}={REDACTED}"));
-                continue;
-            }
-        }
-        if word.contains("://") && word.contains('@') {
-            out.push(redact_url(word));
-            continue;
-        }
-        out.push(word.to_string());
     }
     out.join(" ")
 }
@@ -251,7 +379,13 @@ pub fn build(config: &LocalConfig, services: &ServicesConfig, env: &ExportEnv) -
                     .cwd
                     .as_ref()
                     .map(|c| tok(c, &format!("proxy `{name}` cwd:"))),
-                command: o.command.as_deref().map(redact_command),
+                command: o.command.as_deref().map(|c| {
+                    if env.include_commands {
+                        redact_command(c)
+                    } else {
+                        OMITTED.to_string()
+                    }
+                }),
                 idle_timeout: o.idle_timeout,
             }
         })
@@ -262,12 +396,26 @@ pub fn build(config: &LocalConfig, services: &ServicesConfig, env: &ExportEnv) -
         .iter()
         .map(|(n, a)| {
             let mut a = a.clone();
-            a.command = redact_command(&a.command);
+            if env.include_commands {
+                a.command = redact_command(&a.command);
+                a.install = a.install.as_deref().map(redact_command);
+            } else {
+                if !a.command.is_empty() {
+                    a.command = OMITTED.into();
+                }
+                a.install = None;
+            }
             a.env.clear();
             (n.clone(), a)
         })
         .collect();
 
+    if env.include_commands {
+        warnings.push(
+            "commands were included with best-effort secret redaction; review the file before sharing it"
+                .into(),
+        );
+    }
     SetupDoc {
         format: FORMAT,
         paddock_version: env!("CARGO_PKG_VERSION").into(),
@@ -480,9 +628,13 @@ pub fn plan(doc: &SetupDoc, here: &LocalState) -> Plan {
         if cfg.proxies.contains_key(&pr.name) {
             continue;
         }
-        if pr.command.as_deref().is_some_and(|c| c.contains(REDACTED)) {
+        if pr
+            .command
+            .as_deref()
+            .is_some_and(|c| c.contains(REDACTED) || c == OMITTED)
+        {
             p.missing.push(format!(
-                "proxy `{}` had secrets in its start command; re-add it with `paddock proxy`",
+                "proxy `{}` has no usable start command in the file (omitted or redacted); re-add it with `paddock proxy`",
                 pr.name
             ));
         } else {
@@ -544,6 +696,7 @@ mod tests {
             php_versions: vec!["8.3".into(), "8.4".into()],
             tools: BTreeMap::from([("composer".to_string(), "2.7.1".to_string())]),
             exported_at: "2026-01-01T00:00:00Z".into(),
+            include_commands: false,
         }
     }
 
@@ -577,21 +730,85 @@ mod tests {
     }
 
     #[test]
-    fn redacts_urls_and_commands() {
+    fn redact_url_fails_closed() {
         assert_eq!(
             redact_url("http://u:pw@localhost:3000/api?token=abc#x"),
             "http://localhost:3000/api"
         );
         assert_eq!(redact_url("http://localhost:3000"), "http://localhost:3000");
+        // Credentials containing / ? # @ must not leak any prefix.
+        for (url, want) in [
+            ("https://user:pa/ss@host/x", "https://host/x"),
+            ("https://user:pa?ss@host/x", "https://host/x"),
+            ("https://user:pa#ss@host/x", "https://host/x"),
+            ("https://user:p@ss@host:8080/x", "https://host:8080/x"),
+            ("https://:onlypw@host", "https://host"),
+        ] {
+            let got = redact_url(url);
+            assert_eq!(got, want, "{url}");
+            assert!(!got.contains("pa") || got.contains("path"), "{got}");
+        }
+        assert_eq!(redact_url("https://user:secret@"), REDACTED);
+        assert_eq!(redact_url("https://user:secret@/x"), REDACTED);
+        assert_eq!(redact_url("user:secret@host"), "host");
+    }
+
+    #[test]
+    fn redact_command_handles_adversarial_forms() {
+        let secrets = ["abc", "hunter2", "topsecret", "pw", "s3cr3t", "xyz", "tab"];
+        let cases = [
+            r#"env "TOKEN=abc" node server.js"#,
+            "env 'API_KEY=abc' node server.js",
+            "env\tTOKEN=abc\tnode",
+            "node --token=abc",
+            "node --token abc",
+            "node --password hunter2 --api-key topsecret",
+            "node --api_key=topsecret",
+            "node --secret=topsecret",
+            r#"curl -H "Authorization: Bearer abc" http://x"#,
+            "curl -H 'X-Api-Key: abc' http://x",
+            "curl -H Authorization: Bearer abc http://x",
+            "curl --header 'Authorization: Basic abc'",
+            "mysql -u root -ps3cr3t",
+            "mysql -u root -p s3cr3t",
+            r"env TO\KEN=abc node",
+            "curl https://user:pw@host/x",
+            "curl --url=https://user:pw@host/x",
+            "DATABASE_URL=postgres://u:pw@db/x node",
+            "node -e 'fetch(\"https://u:pw@h/\")'",
+            "sh -c \"API_TOKEN=abc node\"",
+            "a\nTOKEN=abc",
+            "export SECRET_X=xyz && node",
+        ];
+        for c in cases {
+            let r = redact_command(c);
+            for s in secrets {
+                // `tab`/`xyz` etc. only count if they were secrets in that case.
+                if c.contains(s) && !["node", "curl", "mysql", "env"].contains(&s) {
+                    assert!(!r.contains(s), "leaked `{s}` from {c:?} -> {r:?}");
+                }
+            }
+        }
+        // Non-secrets survive, including a port.
         assert_eq!(
-            redact_command("API_TOKEN=abc123 PORT=3000 npm run dev --password=hunter2 --secret topsecret"),
-            format!("API_TOKEN={REDACTED} PORT=3000 npm run dev --password={REDACTED} --secret {REDACTED}")
+            redact_command("cargo run --release --port 3000 -p 3000"),
+            "cargo run --release --port 3000 -p '<redacted>'"
         );
         assert_eq!(
-            redact_command("curl https://user:pw@host/x"),
-            "curl https://host/x"
+            redact_command("PORT=3000 npm run dev"),
+            "PORT=3000 npm run dev"
         );
-        assert_eq!(redact_command("cargo run --release"), "cargo run --release");
+        assert_eq!(
+            redact_command("npm run dev -- --host 'my host'"),
+            "npm run dev -- --host 'my host'"
+        );
+        assert_eq!(redact_command("API_TOKEN=abc123"), "'API_TOKEN=<redacted>'");
+        // Tokeniser basics.
+        assert_eq!(
+            shell_split(r#"a "b c" 'd e' f\ g"#),
+            ["a", "b c", "d e", "f g"]
+        );
+        assert_eq!(shell_split("a\t b\nc"), ["a", "b", "c"]);
     }
 
     #[test]
@@ -668,6 +885,14 @@ mod tests {
         assert_eq!(doc.node[0].version, "20");
         assert_eq!(doc.sites[0].spec.php.as_deref(), Some("8.3"));
         assert_eq!(doc.proxies[0].target, "http://localhost:4000/");
+
+        assert_eq!(doc.proxies[0].command.as_deref(), Some(OMITTED));
+        let mut inc = env(home.to_str().unwrap());
+        inc.include_commands = true;
+        let doc2 = build(&cfg, &svc, &inc);
+        let text2 = to_toml(&doc2).unwrap();
+        assert!(!text2.contains("SECRET_KEY=abc"), "{text2}");
+        assert!(doc2.warnings.iter().any(|w| w.contains("best-effort")));
 
         // Round trips through both formats.
         let back = from_str(&text, false).unwrap();
