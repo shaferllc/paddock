@@ -190,7 +190,10 @@ fn parse_token(token: &str, dialect: Dialect) -> Result<Vec<Comparator>, String>
         return Ok(Vec::new());
     }
     let (op, rest) = split_op(token);
-    let wildcard = rest.contains(['*', 'x', 'X']) && rest.chars().any(|c| c.is_ascii_digit() || c == '*' || c == 'x' || c == 'X');
+    let wildcard = rest.contains(['*', 'x', 'X'])
+        && rest
+            .chars()
+            .any(|c| c.is_ascii_digit() || c == '*' || c == 'x' || c == 'X');
     if wildcard && rest.split('.').any(|p| matches!(p, "*" | "x" | "X")) {
         // `8.*` -> the prefix before the wildcard.
         let prefix: Vec<&str> = rest
