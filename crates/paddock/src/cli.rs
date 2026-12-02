@@ -100,6 +100,44 @@ pub enum Command {
         /// Site name (default: current directory's name).
         name: Option<String>,
     },
+    /// Create a new project and serve it: one command from nothing to a working https://name.test.
+    #[command(
+        long_about = "Creates the project (Laravel, Laravel Go/Rust, WordPress, PHP, static or Node), \
+        makes its database on a running service and writes .env, links the site, pins PHP, turns on HTTPS, \
+        runs migrations and the first build, then opens it. Stops at the first step that fails, tells you what \
+        already happened, and leaves the folder in place. Never overwrites a folder that has files in it."
+    )]
+    New {
+        /// Project name: lowercase letters, numbers and hyphens (it becomes <name>.test).
+        name: String,
+        /// laravel | laravel-go | laravel-rust | wordpress | php | static | node.
+        #[arg(long, default_value = "laravel")]
+        stack: String,
+        /// Starter kit: react | vue | livewire | none (Laravel; react and vue also for node).
+        #[arg(long, default_value = "none")]
+        starter: String,
+        /// PHP version to pin for the site, e.g. 8.4.
+        #[arg(long)]
+        php: Option<String>,
+        /// postgres | mysql | mariadb | sqlite | none. Default: the one running database service, else sqlite.
+        #[arg(long)]
+        db: Option<String>,
+        /// Folder to create the project in (default: the first parked folder, else ~/Sites).
+        #[arg(long)]
+        dir: Option<String>,
+        /// Don't turn on HTTPS.
+        #[arg(long = "no-secure")]
+        no_secure: bool,
+        /// Don't open the browser at the end.
+        #[arg(long = "no-open")]
+        no_open: bool,
+        /// Show the plan, defaults and missing tools without creating anything.
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+        /// Resume after a failure at this step id (see the plan), skipping what already ran.
+        #[arg(long)]
+        from: Option<String>,
+    },
     /// Open a local site in the browser.
     Open {
         /// Site name (default: current directory's name).
