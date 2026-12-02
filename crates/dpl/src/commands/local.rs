@@ -235,7 +235,7 @@ pub(crate) fn port_server(port: u16) -> Option<String> {
 
 /// The default PHP version: config's `default_php`, else the version of the
 /// `php` binary on PATH.
-fn current_default_php(home: Option<&str>, versions: &[dpl_core::php::PhpVersion]) -> Option<String> {
+pub(crate) fn current_default_php(home: Option<&str>, versions: &[dpl_core::php::PhpVersion]) -> Option<String> {
     let path = dpl_core::paths::local_config(home).ok()?;
     if let Ok(cfg) = dpl_core::config::LocalConfig::load(&path) {
         if let Some(v) = cfg.default_php {
@@ -1582,7 +1582,7 @@ fn send_message(home: Option<&str>, request: Request) -> Result<()> {
 }
 
 /// A site's URL including the proxy port when it isn't the default 80/443.
-fn browser_url(site: &SiteInfo, http_port: u16) -> String {
+pub(crate) fn browser_url(site: &SiteInfo, http_port: u16) -> String {
     if site.secure || http_port == 80 {
         site.url.clone()
     } else {
@@ -1631,7 +1631,7 @@ fn render_sites(sites: &[SiteInfo], http_port: u16, tld: &str) {
 }
 
 /// Open a URL in the default browser (macOS `open`, Linux `xdg-open`).
-fn open_in_browser(url: &str) -> Result<()> {
+pub(crate) fn open_in_browser(url: &str) -> Result<()> {
     #[cfg(target_os = "macos")]
     let program = "open";
     #[cfg(not(target_os = "macos"))]

@@ -168,7 +168,10 @@ impl Registry {
             let suffix = format!(".{tld}");
             if let Some(prefix) = host.strip_suffix(&suffix) {
                 if !prefix.is_empty() {
-                    return Some(prefix.split('.').next().unwrap_or(prefix).to_string());
+                    // A worktree site is named `<slug>.<site>`, so an exact
+                    // match on the whole prefix wins over the left-most label.
+                    let known = |n: &str| self.routes.contains_key(n) || self.config.links.contains_key(n);
+                    return Some(dpl_core::worktree::route_for_prefix(prefix, known).to_string());
                 }
             }
         }

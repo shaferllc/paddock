@@ -20,6 +20,8 @@ pub mod share;
 pub mod site_types;
 pub mod tags;
 pub mod valet;
+pub mod worktree;
+pub mod mcp;
 pub mod xdebug;
 
 use std::path::Path;

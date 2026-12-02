@@ -309,7 +309,7 @@ fn truncate(s: &str, n: usize) -> String {
 // ------------------------------------------------------------------- discovery
 
 /// Every captured message, newest first, optionally filtered.
-fn load_all(dir: &Path, mailbox: Option<&str>, search: Option<&str>) -> Result<Vec<Message>> {
+pub(crate) fn load_all(dir: &Path, mailbox: Option<&str>, search: Option<&str>) -> Result<Vec<Message>> {
     let mut files: Vec<PathBuf> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(dir) {
         for e in entries.flatten() {
