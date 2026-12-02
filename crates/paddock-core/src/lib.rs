@@ -24,6 +24,7 @@ pub mod sites;
 pub mod spec;
 pub mod spx;
 pub mod tools;
+pub mod workers;
 pub mod worktree;
 pub mod xdebug;
 

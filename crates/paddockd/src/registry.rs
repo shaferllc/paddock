@@ -2070,6 +2070,7 @@ impl Registry {
             db_port: link.db_port,
             services: Vec::new(),
             dev: link.dev.clone(),
+            ..Default::default()
         })
     }
 

@@ -126,6 +126,12 @@ pub fn logs_dir(override_home: Option<&str>) -> Result<PathBuf> {
     Ok(paddock_dir(override_home)?.join("logs"))
 }
 
+/// `~/.paddock/state` — small daemon-owned JSON state (worker and scheduler
+/// settings, last-run records) that must survive a daemon restart.
+pub fn state_dir(override_home: Option<&str>) -> Result<PathBuf> {
+    Ok(paddock_dir(override_home)?.join("state"))
+}
+
 /// `~/.paddock/mail` — captured emails (one `.eml` per message).
 pub fn mail_dir(override_home: Option<&str>) -> Result<PathBuf> {
     Ok(paddock_dir(override_home)?.join("mail"))
