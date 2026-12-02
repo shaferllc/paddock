@@ -143,6 +143,12 @@ async fn dpl_has(name: String) -> bool {
     .unwrap_or(false)
 }
 
+/// Where `dpl` lives, so the UI can show copy-pasteable `sudo <path> setup` commands.
+#[tauri::command]
+fn dpl_path() -> Result<String, String> {
+    resolve_binary().map(|p| p.display().to_string())
+}
+
 /// Apply a doctor fix. Only plain `dpl ...` commands run here; sudo, placeholder
 /// and non-dpl fixes are refused so the UI can copy them instead.
 #[tauri::command]
@@ -196,7 +202,7 @@ fn show_main(app: &tauri::AppHandle) {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![dpl_json, dpl_run, run_fix, dpl_has, dumps_snapshot])
+        .invoke_handler(tauri::generate_handler![dpl_json, dpl_run, run_fix, dpl_has, dpl_path, dumps_snapshot])
         .setup(|app| {
             let show = MenuItem::with_id(app, "show", "Show dply local", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
