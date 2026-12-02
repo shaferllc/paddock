@@ -18,7 +18,7 @@ use crate::daemon;
 use paddock_core::ipc::{Request, Response, SiteInfo};
 
 /// Categories in the order they're rendered.
-const CATEGORIES: [&str; 9] = [
+const CATEGORIES: [&str; 10] = [
     "System",
     "Daemon",
     "Networking",
