@@ -105,6 +105,12 @@ pub enum Request {
         site: String,
         script: Option<String>,
     },
+    /// Record which environment profile a site last applied (`None` clears it).
+    /// Only the bookkeeping: the profile's settings go through their own verbs.
+    SetEnvProfile {
+        site: String,
+        profile: Option<String>,
+    },
     /// Turn a site's supervised Node dev server on (with a package.json script)
     /// or off (`script` = None). See `paddock dev`.
     SetDev {

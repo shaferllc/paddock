@@ -200,6 +200,32 @@ pub enum Command {
     Paths,
     /// Check the local environment and report problems (`--json` for a report).
     Doctor,
+    /// Named per-site environment profiles (fast, debug, profile, or your own):
+    /// one command sets Xdebug, the profiler, preload and PHP together.
+    Env {
+        #[command(subcommand)]
+        cmd: Option<EnvCmd>,
+    },
+    /// What the daemon has been doing: starts, crashes, backend and php-fpm
+    /// restarts, service up/down, slow reconciles — plus an uptime summary.
+    History {
+        /// How far back to list, e.g. 90m, 24h, 7d (default 24h).
+        #[arg(long)]
+        since: Option<String>,
+        /// Only events for this site.
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Compare each site's environment with what its project declares: PHP and
+    /// extensions, Node, Go, Rust, database service, .env, vendor.
+    Health {
+        /// Only this site (default: every site).
+        site: Option<String>,
+        /// Run the safe auto-fixable remedies (switch PHP, install an extension,
+        /// start a declared service); print the rest.
+        #[arg(long)]
+        fix: bool,
+    },
     /// Diff a local site against the dply site it deploys to: PHP, extensions,
     /// env key names, branch, and document root. Never reads env values.
     #[cfg(feature = "dply")]
@@ -928,6 +954,23 @@ pub enum ReverbCmd {
         /// Keep printing as it is written (Ctrl-C to stop).
         #[arg(long, short)]
         follow: bool,
+    },
+}
+
+/// Environment profile operations. `paddock env` with no subcommand lists them.
+#[derive(Subcommand)]
+pub enum EnvCmd {
+    /// List profiles and which one each site is on (the default).
+    List,
+    /// Apply a profile to a linked site.
+    Use {
+        /// Profile name (see `paddock env list`).
+        profile: String,
+        /// Linked site name (default: the current directory's name).
+        site: Option<String>,
+        /// Show the verbs that would run, without running them.
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 

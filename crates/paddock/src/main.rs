@@ -186,6 +186,20 @@ fn run() -> Result<()> {
         Command::Repair => commands::local::repair_backends(home.as_deref()),
         Command::Paths => commands::local::paths(home.as_deref()),
         Command::Doctor => commands::doctor::run(home.as_deref(), args.json),
+        Command::Env { cmd } => match cmd {
+            None | Some(cli::EnvCmd::List) => commands::env::list(home.as_deref(), args.json),
+            Some(cli::EnvCmd::Use {
+                profile,
+                site,
+                dry_run,
+            }) => commands::env::use_profile(home.as_deref(), profile, site, dry_run, args.json),
+        },
+        Command::History { since, site } => {
+            commands::history::run(home.as_deref(), since, site, args.json)
+        }
+        Command::Health { site, fix } => {
+            commands::health::run(home.as_deref(), site, fix, args.json)
+        }
         #[cfg(feature = "dply")]
         Command::Parity { site, remote } => commands::parity::run(
             home.as_deref(),

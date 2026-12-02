@@ -147,6 +147,7 @@ impl Services {
             if !self.running.contains_key(&inst.name) && !port_open(inst.port) {
                 if let Err(e) = self.spawn_instance(&inst) {
                     tracing::warn!(instance = %inst.name, error = %e, "could not start instance");
+                    crate::events::record("service.fail", None, format!("{}: {e}", inst.name));
                 }
             }
         }
@@ -262,6 +263,7 @@ impl Services {
         match self.running.remove(name) {
             Some(mut c) => {
                 let _ = c.start_kill();
+                crate::events::record("service.down", None, format!("{name} stopped"));
                 Ok(format!("Stopped `{name}`."))
             }
             None => {
@@ -320,6 +322,11 @@ impl Services {
         init_instance(e, &bin_dir, &data)?;
         let child = spawn_server(e, &bin_dir, &data, inst.port, &inst.name)?;
         tracing::info!(instance = %inst.name, engine = %inst.engine, version = %inst.version, port = inst.port, "instance started");
+        crate::events::record(
+            "service.up",
+            None,
+            format!("{} ({}) started on :{}", inst.name, inst.engine, inst.port),
+        );
         self.running.insert(inst.name.clone(), child);
         Ok(())
     }

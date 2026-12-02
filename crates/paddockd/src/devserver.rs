@@ -268,6 +268,7 @@ impl DevServers {
                 continue;
             }
             tracing::info!(site = %site, "dev server restarting");
+            crate::events::record("backend.restart", Some(&site), "dev server restarting");
             dev.start(&site);
         }
     }
@@ -549,12 +550,22 @@ impl Dev {
                 self.port = None;
                 self.detail = None;
                 tracing::info!(site, script = %self.script, agent = %self.agent, "dev server started");
+                crate::events::record(
+                    "backend.start",
+                    Some(site),
+                    format!("dev server `{}` started", self.script),
+                );
             }
             Err(e) => {
                 self.failures += 1;
                 self.detail = Some(format!("could not start {}: {e}", inv.program));
                 self.retry_at = Some(Instant::now() + backoff_for(self.failures));
                 tracing::warn!(site, error = %e, "dev server failed to start");
+                crate::events::record(
+                    "backend.fail",
+                    Some(site),
+                    format!("dev server failed to start: {e}"),
+                );
             }
         }
     }

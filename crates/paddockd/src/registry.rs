@@ -528,6 +528,7 @@ impl Registry {
     /// Start php-fpm masters for every PHP version in use, stop unused ones,
     /// and rebuild the routing table. Returns the number of servable sites.
     pub fn reconcile(&mut self) -> usize {
+        let _timer = crate::events::time_reconcile();
         self.tlds = self.config.tlds();
         let resolved = sites::resolve(&self.config);
 
@@ -2108,6 +2109,23 @@ impl Registry {
                 "the profiler applies to linked sites only; {name} is not linked."
             )),
         }
+    }
+
+    /// Record (or clear) which environment profile a site last applied.
+    pub fn set_env_profile(&mut self, name: &str, profile: Option<String>) -> Result<String> {
+        let name = name.to_lowercase();
+        match profile {
+            Some(p) => {
+                self.config
+                    .site_env_profile
+                    .insert(name.clone(), p.to_lowercase());
+            }
+            None => {
+                self.config.site_env_profile.remove(&name);
+            }
+        }
+        self.save()?;
+        Ok(format!("Recorded the environment profile for {name}."))
     }
 
     /// Set or clear a site's opcache preload script (relative to the project

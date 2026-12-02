@@ -340,6 +340,9 @@ async fn dispatch(
         Request::Relink { name, path } => mutate(state, |r| r.relink(&name, &path)).await,
         Request::Secure { name, secure } => mutate(state, |r| r.set_secure(&name, secure)).await,
         Request::SetProfile { site, on } => mutate(state, |r| r.set_profile(&site, on)).await,
+        Request::SetEnvProfile { site, profile } => {
+            mutate(state, |r| r.set_env_profile(&site, profile)).await
+        }
         Request::SetPreload { site, script } => {
             mutate(state, |r| r.set_preload(&site, script)).await
         }

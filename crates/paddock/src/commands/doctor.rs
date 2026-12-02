@@ -18,13 +18,14 @@ use crate::daemon;
 use paddock_core::ipc::{Request, Response, SiteInfo};
 
 /// Categories in the order they're rendered.
-const CATEGORIES: [&str; 8] = [
+const CATEGORIES: [&str; 9] = [
     "System",
     "Daemon",
     "Networking",
     "TLS",
     "PHP",
     "Sites",
+    "Dependencies",
     "Services",
     "Tooling",
 ];
@@ -61,10 +62,56 @@ pub fn build(home: Option<&str>) -> Report {
     check_tls(&mut c, home);
     check_php(&mut c, home);
     check_sites(&mut c, home, sites.as_ref().map(|(s, _, _)| s.as_slice()));
+    check_dependencies(&mut c, home);
     check_services(&mut c, home);
     check_tooling(&mut c);
 
     Report::new("paddock doctor", None, &CATEGORIES, c.0)
+}
+
+// ---- Dependencies -----------------------------------------------------------
+
+/// Each site's project-declared dependencies vs the real environment — the same
+/// findings as `paddock health`, one check per finding.
+fn check_dependencies(c: &mut Checks, home: Option<&str>) {
+    use paddock_core::health::Severity;
+    let cat = "Dependencies";
+    let Ok(sites) = crate::commands::health::collect(home, None) else {
+        return;
+    };
+    let mut clean = 0;
+    for s in &sites {
+        if s.findings.is_empty() {
+            clean += 1;
+        }
+        for f in &s.findings {
+            let status = match f.severity {
+                // A project's own problems are warnings here: `doctor`'s `ok`
+                // means the paddock install works, which these don't touch.
+                Severity::Error | Severity::Warning => Status::Warn,
+                Severity::Info => Status::Info,
+            };
+            c.add(
+                &format!("health.{}.{}", s.name, f.id),
+                cat,
+                &s.name,
+                status,
+                f.message.clone(),
+            );
+            if let Some(fx) = &f.fix {
+                c.fix("Fix", &fx.display());
+            }
+        }
+    }
+    if !sites.is_empty() && clean == sites.len() {
+        c.add(
+            "health.all",
+            cat,
+            "Project dependencies",
+            Status::Pass,
+            format!("{clean} site(s) match what their projects declare"),
+        );
+    }
 }
 
 // ---- System -----------------------------------------------------------------
