@@ -319,93 +319,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dpl"
-version = "0.5.3"
-dependencies = [
- "anyhow",
- "base64",
- "clap",
- "dpl-core",
- "dpl-dply",
- "dpl-keel",
- "mail-parser",
- "serde",
- "serde_json",
- "toml_edit",
-]
-
-[[package]]
-name = "dpl-core"
-version = "0.5.3"
-dependencies = [
- "chrono",
- "directories",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
- "toml",
-]
-
-[[package]]
-name = "dpl-dply"
-version = "0.5.3"
-dependencies = [
- "chrono",
- "dpl-core",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
- "tokio",
- "wiremock",
-]
-
-[[package]]
-name = "dpl-helper"
-version = "0.5.3"
-dependencies = [
- "anyhow",
- "dpl-core",
-]
-
-[[package]]
-name = "dpl-keel"
-version = "0.5.3"
-dependencies = [
- "dpl-core",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
-]
-
-[[package]]
-name = "dpld"
-version = "0.5.3"
-dependencies = [
- "anyhow",
- "base64",
- "bytes",
- "chrono",
- "dpl-core",
- "http-body-util",
- "hyper",
- "hyper-util",
- "nix",
- "percent-encoding",
- "rcgen",
- "rustls",
- "rustls-pemfile",
- "serde",
- "serde_json",
- "tokio",
- "tokio-rustls",
- "tokio-stream",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1046,6 +959,93 @@ name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
+
+[[package]]
+name = "paddock"
+version = "0.5.3"
+dependencies = [
+ "anyhow",
+ "base64",
+ "clap",
+ "mail-parser",
+ "paddock-core",
+ "paddock-dply",
+ "paddock-keel",
+ "serde",
+ "serde_json",
+ "toml_edit",
+]
+
+[[package]]
+name = "paddock-core"
+version = "0.5.3"
+dependencies = [
+ "chrono",
+ "directories",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "toml",
+]
+
+[[package]]
+name = "paddock-dply"
+version = "0.5.3"
+dependencies = [
+ "chrono",
+ "paddock-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+ "wiremock",
+]
+
+[[package]]
+name = "paddock-helper"
+version = "0.5.3"
+dependencies = [
+ "anyhow",
+ "paddock-core",
+]
+
+[[package]]
+name = "paddock-keel"
+version = "0.5.3"
+dependencies = [
+ "paddock-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "paddockd"
+version = "0.5.3"
+dependencies = [
+ "anyhow",
+ "base64",
+ "bytes",
+ "chrono",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "nix",
+ "paddock-core",
+ "percent-encoding",
+ "rcgen",
+ "rustls",
+ "rustls-pemfile",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+ "tokio-stream",
+ "tracing",
+ "tracing-subscriber",
+]
 
 [[package]]
 name = "parking_lot"

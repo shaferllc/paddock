@@ -1,9 +1,9 @@
 [package]
-name = "dply-local-app"
+name = "paddock-app"
 version = "0.5.3"
 edition = "2021"
 rust-version = "1.82"
-description = "Cross-platform desktop GUI for dply local (drives the dpl CLI)"
+description = "Cross-platform desktop GUI for Paddock (drives the paddock CLI)"
 license = "MIT OR Apache-2.0"
 publish = false
 

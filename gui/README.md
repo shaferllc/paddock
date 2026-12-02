@@ -1,8 +1,8 @@
-# Dply Local — SwiftUI site manager
+# Paddock — SwiftUI site manager
 
 A native macOS app for managing your dply sites (and, as the daemon phases land,
-your local `.test` sites). It is a **thin front-end over the `dpl` CLI**: every
-action shells out to `dpl … --json` and renders the result, so the GUI and CLI
+your local `.test` sites). It is a **thin front-end over the `paddock` CLI**: every
+action shells out to `paddock … --json` and renders the result, so the GUI and CLI
 never drift.
 
 ## What it does today
@@ -20,7 +20,7 @@ exist.
 
 ## Build & run
 
-Requires the `dpl` binary (auto-detected from `../target/{debug,release}/dpl` or
+Requires the `paddock` binary (auto-detected from `../target/{debug,release}/paddock` or
 `$PATH`; override in Settings).
 
 ```bash
@@ -28,8 +28,8 @@ Requires the `dpl` binary (auto-detected from `../target/{debug,release}/dpl` or
 swift run
 
 # or build a real .app on your Desktop
-./make-app.sh            # → ~/Desktop/DplyLocal.app
-./make-app.sh --install  # → /Applications/DplyLocal.app and launch
+./make-app.sh            # → ~/Desktop/Paddock.app
+./make-app.sh --install  # → /Applications/Paddock.app and launch
 ```
 
 ## Architecture
@@ -37,7 +37,7 @@ swift run
 | File | Role |
 |------|------|
 | `App.swift` | `@main` app + `NSApplicationDelegate` (regular-app activation). |
-| `DplyCLI.swift` | Resolves and runs the `dpl` binary; decodes `--json` output. |
+| `PaddockCLI.swift` | Resolves and runs the `paddock` binary; decodes `--json` output. |
 | `JSONValue.swift` | Tolerant JSON model + `Row` with fallback-name/dotted-path field access. |
 | `Store.swift` | `@MainActor ObservableObject` app state + actions. |
 | `Views/*` | Sidebar, list, detail panes, logs/login sheets, settings. |

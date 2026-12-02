@@ -35,6 +35,6 @@ jobs:
         continue-on-error: true
 
       - name: build (no dply feature)
-        run: cargo build -p dpl --no-default-features
+        run: cargo build -p paddock --no-default-features
       - name: test
         run: cargo test --workspace

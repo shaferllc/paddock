@@ -1,7 +1,7 @@
 name: Release DMG
 
 # Build the macOS app on every version tag and publish the .dmg to the
-# tag's GitHub Release, so releases/latest/download/DplyLocal.dmg always
+# tag's GitHub Release, so releases/latest/download/Paddock.dmg always
 # points at the newest build. Also runnable by hand.
 on:
   push:
@@ -23,7 +23,7 @@ jobs:
         with:
           xcode-version: "16"
 
-      # make-app.sh also builds `dpl`/`dpld`/`dpl-helper` and embeds them, so the
+      # make-app.sh also builds `paddock`/`paddockd`/`paddock-helper` and embeds them, so the
       # DMG works on a machine without this repo checked out. Pinned rather than
       # relying on whatever Rust the runner image happens to ship.
       - uses: dtolnay/rust-toolchain@stable
@@ -50,10 +50,10 @@ jobs:
       - name: Package the DMG
         run: |
           STAGE="$(mktemp -d)"
-          cp -R "$HOME/Desktop/DplyLocal.app" "$STAGE/"
+          cp -R "$HOME/Desktop/Paddock.app" "$STAGE/"
           ln -s /Applications "$STAGE/Applications"
-          hdiutil create -volname "Dply Local" -srcfolder "$STAGE" \
-            -ov -format UDZO DplyLocal.dmg
+          hdiutil create -volname "Paddock" -srcfolder "$STAGE" \
+            -ov -format UDZO Paddock.dmg
 
       # Sparkle self-updates: sign the DMG with the project's EdDSA key and
       # emit an appcast the app's SUFeedURL points at
@@ -73,7 +73,7 @@ jobs:
 
           umask 077
           printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > ed_key
-          SIG=$(./sparkle-dist/bin/sign_update --ed-key-file ed_key DplyLocal.dmg)
+          SIG=$(./sparkle-dist/bin/sign_update --ed-key-file ed_key Paddock.dmg)
           rm -f ed_key
           echo "signature attrs: $SIG"
 
@@ -82,7 +82,7 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
             <channel>
-              <title>Dply Local</title>
+              <title>Paddock</title>
               <item>
                 <title>Version ${VERSION}</title>
                 <sparkle:version>${VERSION}</sparkle:version>
@@ -91,7 +91,7 @@ jobs:
                 <link>https://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}</link>
                 <pubDate>$(date -u +"%a, %d %b %Y %H:%M:%S +0000")</pubDate>
                 <enclosure
-                  url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/DplyLocal.dmg"
+                  url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/Paddock.dmg"
                   type="application/octet-stream"
                   ${SIG} />
               </item>
@@ -104,6 +104,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            DplyLocal.dmg
+            Paddock.dmg
             appcast.xml
           fail_on_unmatched_files: true

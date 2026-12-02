@@ -6,6 +6,6 @@
 
 - [ ] `cargo fmt --all` and `cargo clippy --workspace --all-targets` are clean for what I touched
 - [ ] `cargo test --workspace` passes
-- [ ] `cargo build -p dpl --no-default-features` still passes (if I touched the CLI)
+- [ ] `cargo build -p paddock --no-default-features` still passes (if I touched the CLI)
 - [ ] I added or updated tests for changed behaviour
 - [ ] I agree my contribution is licensed under MIT OR Apache-2.0

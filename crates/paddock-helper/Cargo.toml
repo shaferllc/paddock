@@ -1,0 +1,15 @@
+[package]
+name = "paddock-helper"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "One-shot privileged helper for paddock (CA trust, resolver, low ports)."
+
+[[bin]]
+name = "paddock-helper"
+path = "src/main.rs"
+
+[dependencies]
+paddock-core = { workspace = true }
+anyhow = { workspace = true }

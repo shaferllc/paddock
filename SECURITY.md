@@ -15,6 +15,6 @@ disclosure date with you.
 
 ## Scope
 
-Of particular interest: the privileged helper (`dpl-helper`), the daemon's
-control socket and proxy (`dpld`), certificate and CA handling, and the
+Of particular interest: the privileged helper (`paddock-helper`), the daemon's
+control socket and proxy (`paddockd`), certificate and CA handling, and the
 update-signing path of the macOS app.

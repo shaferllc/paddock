@@ -5,7 +5,7 @@ Status: proposed. Fourth and final lever after the three shipped perf changes
 
 ## The problem, measured
 
-dpl's own per-request overhead is already tiny — loopback FastCGI, a microsecond
+paddock's own per-request overhead is already tiny — loopback FastCGI, a microsecond
 route lookup. The real latency is the **first request to a cold worker**, which
 recompiles the app into opcache before any output. On a Laravel app that's
 ~1–2s; every request after it is fast off the warm, primed worker.
@@ -54,7 +54,7 @@ precedent `xdebug` and `profile` already set (a site wanting Xdebug or SPX
 forks off its own master today). Preload becomes the fourth master axis.
 
 ```
-// today:  crates/dpld/src/fpm.rs
+// today:  crates/paddockd/src/fpm.rs
 pub type MasterKey = (PathBuf, Mode, bool /*profile*/);
 
 // proposed:
@@ -95,12 +95,12 @@ dev loop.
 Freshness for vendor: watch each preloaded site's `composer.lock`; on change,
 drop and respawn that master so preload rebuilds against the new vendor tree.
 The daemon already reconciles on config changes — add a `composer.lock` mtime to
-the reconcile trigger for preloaded sites. No manual `dpl reload` needed.
+the reconcile trigger for preloaded sites. No manual `paddock reload` needed.
 
 ## Config & command surface
 
-Per-site opt-in on the existing `Link` struct (`crates/dpl-core/src/config.rs`,
-persisted in `~/.dpl/config.toml`):
+Per-site opt-in on the existing `Link` struct (`crates/paddock-core/src/config.rs`,
+persisted in `~/.paddock/config.toml`):
 
 ```rust
 /// Preload script for this site's php-fpm master (opcache.preload). A preloaded
@@ -109,27 +109,27 @@ persisted in `~/.dpl/config.toml`):
 pub preload: Option<PathBuf>,
 ```
 
-CLI (mirrors `dpl profile` / `dpl xdebug`):
+CLI (mirrors `paddock profile` / `paddock xdebug`):
 
-- `dpl preload generate [site]` — scaffold a starter `dpl-preload.php` at the
+- `paddock preload generate [site]` — scaffold a starter `paddock-preload.php` at the
   project root that `require`s `vendor/autoload.php` and compiles the framework +
   a bounded vendor subset, with app/ commented out and the stale-code caveat in
   a header comment. The user owns and tunes the file.
-- `dpl preload on <site> [--script <path>]` — set `Link.preload` (defaults to
-  `dpl-preload.php`; errors if the script is missing, pointing at `generate`).
-- `dpl preload off <site>` — clear it; the site folds back into the shared master.
-- `dpl preload status` — per-site table: on/off, script path, resolved master,
+- `paddock preload on <site> [--script <path>]` — set `Link.preload` (defaults to
+  `paddock-preload.php`; errors if the script is missing, pointing at `generate`).
+- `paddock preload off <site>` — clear it; the site folds back into the shared master.
+- `paddock preload status` — per-site table: on/off, script path, resolved master,
   and (from the master log) whether the last preload succeeded or warned.
 
 GUI: a Preload toggle in `SiteDetailView` alongside the existing Xdebug/Profile
 toggles, gated on a generated script existing (offer "Generate…" when it doesn't).
 
-## Why a user-owned script, not dpl guessing
+## Why a user-owned script, not paddock guessing
 
 `opcache.preload` is finicky: a preloaded class whose parent/interface isn't yet
 loaded warns or fails at startup, and over-preloading blows
-`opcache.memory_consumption`. Rather than have dpl guess a safe, complete file
-list across arbitrary apps (and silently mis-preload), dpl **scaffolds** a
+`opcache.memory_consumption`. Rather than have paddock guess a safe, complete file
+list across arbitrary apps (and silently mis-preload), paddock **scaffolds** a
 sensible starter and lets the user opt in and adjust. `generate` encodes the good
 defaults (vendor-first, app excluded, bounded); the user keeps control of the
 finicky part. This matches how preload works in the real world (Laravel/Composer
@@ -150,7 +150,7 @@ preload scripts are app-authored).
 ## Risks & non-goals
 
 - **Memory:** each preloaded site = one dedicated master + 256MB opcache SHM.
-  Opt-in and scoped to chosen sites; `dpl preload status` should surface the
+  Opt-in and scoped to chosen sites; `paddock preload status` should surface the
   master count so it's visible. Non-goal: preloading every site automatically.
 - **Preload failures:** a bad script warns at master start and the master may
   refuse to serve. `status` must read the master log and report it clearly, and
@@ -164,12 +164,12 @@ preload scripts are app-authored).
    `ensure`, `write_conf` (emit the two `php_admin_value`s), and `reconcile`'s
    key construction. Behavior identical when `None`. Tests: a `Some` key writes
    the preload directives and forks a distinct master.
-2. **Config + CLI:** `Link.preload` field; `dpl preload on/off/status`.
-3. **Scaffold:** `dpl preload generate` writing `dpl-preload.php`.
+2. **Config + CLI:** `Link.preload` field; `paddock preload on/off/status`.
+3. **Scaffold:** `paddock preload generate` writing `paddock-preload.php`.
 4. **Freshness:** `composer.lock` mtime in the reconcile trigger for preloaded
    sites → auto-respawn.
 5. **GUI:** `SiteDetailView` toggle + generate affordance.
-6. **Docs/doctor:** `dpl preload status` master-log parsing; a doctor note when a
+6. **Docs/doctor:** `paddock preload status` master-log parsing; a doctor note when a
    preload master last failed.
 
 Phases 1–2 deliver the win; 3–6 are polish and can land incrementally.

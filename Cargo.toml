@@ -1,12 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/dpl-core",
-    "crates/dpl-dply",
-    "crates/dpl-keel",
-    "crates/dpl",
-    "crates/dpld",
-    "crates/dpl-helper",
+    "crates/paddock-core",
+    "crates/paddock-dply",
+    "crates/paddock-keel",
+    "crates/paddock",
+    "crates/paddockd",
+    "crates/paddock-helper",
 ]
 # The Tauri GUI is a standalone crate (heavy deps, system webview libs).
 exclude = ["app/src-tauri"]
@@ -21,9 +21,9 @@ repository = "https://github.com/shaferllc/dply-local"
 
 [workspace.dependencies]
 # Shared crates
-dpl-core = { path = "crates/dpl-core" }
-dpl-dply = { path = "crates/dpl-dply" }
-dpl-keel = { path = "crates/dpl-keel" }
+paddock-core = { path = "crates/paddock-core" }
+paddock-dply = { path = "crates/paddock-dply" }
+paddock-keel = { path = "crates/paddock-keel" }
 
 # Serialization
 serde = { version = "1", features = ["derive"] }

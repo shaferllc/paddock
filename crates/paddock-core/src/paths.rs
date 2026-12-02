@@ -1,0 +1,207 @@
+//! Where the toolchain keeps its files. Local-dev state lives under
+//! `~/.paddock` (on Windows `%LOCALAPPDATA%\paddock`; formerly `~/.dpl`, see
+//! [`crate::migrate`]); the runtime socket prefers `$XDG_RUNTIME_DIR` and falls back
+//! to `~/.paddock/run`. The dply auth store deliberately points at
+//! `~/.dply/config.json` so we share a login with the existing `dply` CLI.
+
+use std::path::PathBuf;
+
+use crate::error::{CoreError, Result};
+
+/// Resolve the user's home directory, honouring an explicit override
+/// (the `--config-dir` escape hatch) before `$HOME`.
+pub fn home(override_home: Option<&str>) -> Result<PathBuf> {
+    if let Some(h) = override_home {
+        if !h.is_empty() {
+            return Ok(PathBuf::from(h));
+        }
+    }
+    match std::env::var_os("HOME") {
+        Some(h) if !h.is_empty() => Ok(PathBuf::from(h)),
+        _ => directories::BaseDirs::new()
+            .map(|d| d.home_dir().to_path_buf())
+            .ok_or(CoreError::NoHome),
+    }
+}
+
+/// `~/.paddock` — root of all local-dev state. On Windows, `%LOCALAPPDATA%\paddock`
+/// (machine-local, not roamed) unless an explicit home override pins it.
+pub fn paddock_dir(override_home: Option<&str>) -> Result<PathBuf> {
+    #[cfg(windows)]
+    if override_home.map_or(true, str::is_empty) {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            return Ok(PathBuf::from(local).join("paddock"));
+        }
+    }
+    Ok(home(override_home)?.join(".paddock"))
+}
+
+/// The pre-rename data directory: `~/.dpl` (on Windows `%LOCALAPPDATA%\dpl`).
+/// Only the migration and `doctor` look here; see [`crate::migrate`].
+pub fn legacy_dir(override_home: Option<&str>) -> Result<PathBuf> {
+    #[cfg(windows)]
+    if override_home.map_or(true, str::is_empty) {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            return Ok(PathBuf::from(local).join("dpl"));
+        }
+    }
+    Ok(home(override_home)?.join(".dpl"))
+}
+
+/// Where a pre-rename `dpld` kept its control socket (as reachable *after* the
+/// data directory moved): used to ask a still-running old daemon to shut down.
+#[cfg(not(windows))]
+pub fn legacy_daemon_sockets(override_home: Option<&str>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+        out.push(PathBuf::from(xdg).join("dpl").join("dpld.sock"));
+    }
+    if let Ok(d) = paddock_dir(override_home) {
+        out.push(d.join("run").join("dpld.sock"));
+    }
+    out
+}
+
+/// `~/.paddock/config.toml` — parked dirs, linked sites, per-site settings.
+pub fn local_config(override_home: Option<&str>) -> Result<PathBuf> {
+    Ok(paddock_dir(override_home)?.join("config.toml"))
+}
+
+/// `~/.dply/config.json` — shared dply auth store (same file the PHP
+/// `dply` CLI uses, so a login in either tool works in both).
+pub fn dply_config(override_home: Option<&str>) -> Result<PathBuf> {
+    Ok(home(override_home)?.join(".dply").join("config.json"))
+}
+
+/// Directory for the CLI↔daemon unix socket. Prefers the per-user runtime
+/// dir on Linux; everywhere else uses `~/.paddock/run`.
+pub fn runtime_dir(override_home: Option<&str>) -> Result<PathBuf> {
+    if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR") {
+        if !xdg.is_empty() {
+            return Ok(PathBuf::from(xdg).join("paddock"));
+        }
+    }
+    Ok(paddock_dir(override_home)?.join("run"))
+}
+
+/// Path to the daemon control socket. On Windows there are no unix sockets, so
+/// this is a named pipe, `\\.\pipe\paddockd-<hash of the paddock dir>` — per user (the
+/// dir is under the profile) and stable for a given home override.
+#[cfg(not(windows))]
+pub fn daemon_socket(override_home: Option<&str>) -> Result<PathBuf> {
+    Ok(runtime_dir(override_home)?.join("paddockd.sock"))
+}
+
+#[cfg(windows)]
+pub fn daemon_socket(override_home: Option<&str>) -> Result<PathBuf> {
+    Ok(PathBuf::from(format!(
+        r"\\.\pipe\paddockd-{:016x}",
+        pipe_hash(&paddock_dir(override_home)?)
+    )))
+}
+
+/// FNV-1a over the lowercased path (Windows paths are case-insensitive).
+#[cfg(any(windows, test))]
+fn pipe_hash(path: &std::path::Path) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in path
+        .to_string_lossy()
+        .to_lowercase()
+        .replace('/', "\\")
+        .bytes()
+    {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// `~/.paddock/certs` — local CA + per-site leaf certificates (Phase 4).
+pub fn certs_dir(override_home: Option<&str>) -> Result<PathBuf> {
+    Ok(paddock_dir(override_home)?.join("certs"))
+}
+
+/// `~/.paddock/logs` — daemon and per-service logs.
+pub fn logs_dir(override_home: Option<&str>) -> Result<PathBuf> {
+    Ok(paddock_dir(override_home)?.join("logs"))
+}
+
+/// `~/.paddock/mail` — captured emails (one `.eml` per message).
+pub fn mail_dir(override_home: Option<&str>) -> Result<PathBuf> {
+    Ok(paddock_dir(override_home)?.join("mail"))
+}
+
+/// `~/.paddock/services` — per-instance data directories.
+pub fn services_dir(override_home: Option<&str>) -> Result<PathBuf> {
+    Ok(paddock_dir(override_home)?.join("services"))
+}
+
+/// `~/.paddock/engines` — engine binaries `paddock service install` downloads, laid
+/// out as `<engine>/<version>/bin/<server>`.
+pub fn engines_dir(override_home: Option<&str>) -> Result<PathBuf> {
+    Ok(paddock_dir(override_home)?.join("engines"))
+}
+
+/// `~/.paddock/services.toml` — the service-instance registry.
+pub fn services_config(override_home: Option<&str>) -> Result<PathBuf> {
+    Ok(paddock_dir(override_home)?.join("services.toml"))
+}
+
+/// A filesystem-safe key for a PHP binary path, used to name the directory
+/// holding the config we generate for it.
+pub fn php_key(php_bin: &std::path::Path) -> String {
+    php_bin
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
+}
+
+/// `~/.paddock/php/<key>` — generated php-fpm and ini config for one PHP binary.
+pub fn php_dir(override_home: Option<&str>, php_bin: &std::path::Path) -> Result<PathBuf> {
+    Ok(paddock_dir(override_home)?
+        .join("php")
+        .join(php_key(php_bin)))
+}
+
+/// `~/.paddock/php/<key>/conf.d` — paddock's *own* ini scan directory for a PHP binary.
+///
+/// The daemon points its php-fpm masters at this via `PHP_INI_SCAN_DIR` so we
+/// can load Xdebug without ever writing to the system's `conf.d`.
+pub fn php_conf_dir(override_home: Option<&str>, php_bin: &std::path::Path) -> Result<PathBuf> {
+    Ok(php_dir(override_home, php_bin)?.join("conf.d"))
+}
+
+/// `~/.paddock/xdebug` — where Xdebug writes profiler and trace output.
+pub fn xdebug_dir(override_home: Option<&str>) -> Result<PathBuf> {
+    Ok(paddock_dir(override_home)?.join("xdebug"))
+}
+
+/// `~/.paddock/php/<key>/spx-conf.d` — paddock's SPX-only ini scan dir for a PHP binary.
+///
+/// Separate from `php_conf_dir` (which holds the Xdebug loader) so a profiler
+/// master can load SPX without an Xdebug-only master picking up SPX's directives.
+pub fn spx_conf_dir(override_home: Option<&str>, php_bin: &std::path::Path) -> Result<PathBuf> {
+    Ok(php_dir(override_home, php_bin)?.join("spx-conf.d"))
+}
+
+/// `~/.paddock/php/<key>/spx-reports` — where SPX writes profiles for this PHP line.
+pub fn spx_data_dir(override_home: Option<&str>, php_bin: &std::path::Path) -> Result<PathBuf> {
+    Ok(php_dir(override_home, php_bin)?.join("spx-reports"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pipe_hash_ignores_case_and_slash_style() {
+        let a = pipe_hash(std::path::Path::new(r"C:\Users\Tom\AppData\Local\paddock"));
+        let b = pipe_hash(std::path::Path::new("c:/users/tom/appdata/local/paddock"));
+        assert_eq!(a, b);
+        assert_ne!(
+            a,
+            pipe_hash(std::path::Path::new(r"C:\Users\Ann\AppData\Local\paddock"))
+        );
+    }
+}
