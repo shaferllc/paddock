@@ -41,18 +41,20 @@ fn resolve_binary() -> Result<PathBuf, String> {
     }
     // GUI apps don't inherit the shell PATH, so look in the places dpl actually lives:
     // a sibling Helpers dir (macOS bundle), the DplyLocal app's bundled copy, and the usual install dirs.
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     let mut spots: Vec<PathBuf> = vec![];
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
         spots.push(dir.join("../Helpers").join(exe_name()));
     }
-    for app in ["/Applications/DplyLocal.app", "/Applications/Paddock.app"] {
-        spots.push(PathBuf::from(app).join("Contents/Helpers").join(exe_name()));
+    spots.push(PathBuf::from("/Applications/DplyLocal.app/Contents/Helpers").join(exe_name()));
+    // Home-relative spots only when HOME is a real absolute path; never fall back to "".
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute()) {
+        spots.push(home.join(".dpl/bin").join(exe_name()));
+        spots.push(home.join(".cargo/bin").join(exe_name()));
     }
-    spots.push(home.join("Desktop/DplyLocal.app/Contents/Helpers").join(exe_name()));
-    for d in [home.join(".dpl/bin"), home.join(".cargo/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into()] {
-        spots.push(d.join(exe_name()));
+    for d in ["/opt/homebrew/bin", "/usr/local/bin"] {
+        spots.push(PathBuf::from(d).join(exe_name()));
     }
+    spots.retain(|p| p.is_absolute());
     if let Some(p) = spots.iter().find(|p| p.is_file()) {
         return Ok(p.clone());
     }
