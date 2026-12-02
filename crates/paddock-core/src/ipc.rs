@@ -243,6 +243,35 @@ pub enum Request {
     /// (returned as a TOML `Message`), for `paddock up --save`.
     ExportSpec { path: String },
 
+    /// Phone/device testing helper. `action` ∈ status|on|off|url. `site` opts one
+    /// site into a LAN-reachable proxy URL (on/url). Replies `Message` carrying a
+    /// JSON document.
+    Device {
+        action: String,
+        #[serde(default)]
+        site: Option<String>,
+        /// Allow exposing an HTTPS-only / https-APP_URL site over the cleartext LAN leg.
+        #[serde(default)]
+        allow_insecure: bool,
+    },
+    /// Request capture and replay. `action` ∈ status|on|off|list|show|replay|clear.
+    /// `raw` skips secret redaction in what is returned; `persist` (on) also appends
+    /// redacted entries to `~/.paddock/requests/<site>.ndjson`. Replies `Message`
+    /// carrying a JSON document.
+    Requests {
+        action: String,
+        #[serde(default)]
+        site: Option<String>,
+        #[serde(default)]
+        id: Option<u64>,
+        #[serde(default)]
+        limit: Option<usize>,
+        #[serde(default)]
+        raw: bool,
+        #[serde(default)]
+        persist: bool,
+    },
+
     /// Any op this build doesn't understand (peer is newer).
     #[serde(other)]
     Unknown,

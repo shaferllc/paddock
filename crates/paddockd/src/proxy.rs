@@ -24,7 +24,24 @@ use tokio::sync::Mutex;
 
 use crate::registry::{Registry, SiteRoute};
 
-type ProxyBody = BoxBody<Bytes, Box<dyn StdError + Send + Sync>>;
+pub(crate) type ProxyBody = BoxBody<Bytes, Box<dyn StdError + Send + Sync>>;
+/// Request bodies are boxed so capture/replay can substitute a buffered body.
+pub(crate) type ReqBody = BoxBody<Bytes, hyper::Error>;
+
+/// Request extension set only by the LAN device listener (`device.rs`): the real
+/// remote peer. A request carrying it is never treated as loopback: PHP sees the
+/// peer as REMOTE_ADDR, access logs name it, and the http->https redirect is
+/// skipped (the leg is cleartext; the scheme is reported as it is).
+#[derive(Clone, Copy)]
+pub(crate) struct LanPeer(pub std::net::SocketAddr);
+
+/// FastCGI `(REMOTE_ADDR, REMOTE_PORT)` for a request.
+fn remote_addr_params(peer: Option<LanPeer>) -> (String, String) {
+    match peer {
+        Some(LanPeer(a)) => (a.ip().to_string(), a.port().to_string()),
+        None => ("127.0.0.1".into(), "0".into()),
+    }
+}
 
 /// Bind the HTTP server.
 ///
@@ -98,12 +115,22 @@ pub(crate) async fn handle(
     server_port: u16,
     https: bool,
 ) -> Result<Response<ProxyBody>, Infallible> {
+    handle_boxed(req.map(|b| b.boxed()), registry, server_port, https).await
+}
+
+pub(crate) async fn handle_boxed(
+    req: Request<ReqBody>,
+    registry: Arc<Mutex<Registry>>,
+    server_port: u16,
+    https: bool,
+) -> Result<Response<ProxyBody>, Infallible> {
     let host = req
         .headers()
         .get(hyper::header::HOST)
         .and_then(|h| h.to_str().ok())
         .map(strip_port)
         .unwrap_or_default();
+    let lan = req.extensions().get::<LanPeer>().copied();
 
     // Captured before `req` is consumed downstream, for the access log.
     let start = std::time::Instant::now();
@@ -129,7 +156,7 @@ pub(crate) async fn handle(
                 // Laravel Reverb's websocket (/app) and API (/apps) paths go to
                 // its own server, ahead of the site's backend and interim page.
                 let reverb = reg.reverb_route(&name, req.uri().path(), upgrade);
-                let interim = if (wants_https && !https) || reverb.is_some() {
+                let interim = if (wants_https && !https && lan.is_none()) || reverb.is_some() {
                     None
                 } else {
                     reg.gate(&name)
@@ -140,7 +167,16 @@ pub(crate) async fn handle(
         }
     };
 
-    let response = if proxy_secure && !https {
+    // Request capture (`paddock requests on <site>`): off unless enabled per site.
+    let capturing = site_name.as_deref().is_some_and(crate::requests::enabled);
+    let (req, pre) = if capturing {
+        let (r, p) = crate::requests::prepare(req, &host, https).await;
+        (r, Some(p))
+    } else {
+        (req, None)
+    };
+
+    let response = if proxy_secure && !https && lan.is_none() {
         let pq = req
             .uri()
             .path_and_query()
@@ -176,8 +212,15 @@ pub(crate) async fn handle(
         }
     };
 
+    if let (Some(pre), Some(site)) = (pre, site_name.as_deref()) {
+        crate::requests::finish(site, pre, &response, start.elapsed());
+    }
+
+    let client = lan
+        .map(|l| l.0.ip().to_string())
+        .unwrap_or_else(|| "127.0.0.1".into());
     crate::access::record(
-        "127.0.0.1",
+        &client,
         &method,
         &target,
         &host,
@@ -256,7 +299,7 @@ fn describe_fpm_failure(
     )
 }
 
-type HttpClient = Client<hyper_util::client::legacy::connect::HttpConnector, Incoming>;
+type HttpClient = Client<hyper_util::client::legacy::connect::HttpConnector, ReqBody>;
 static CLIENT: OnceLock<HttpClient> = OnceLock::new();
 
 fn http_client() -> &'static HttpClient {
@@ -286,12 +329,12 @@ fn is_upgrade(headers: &hyper::HeaderMap) -> bool {
 /// original Host header (like Valet) and adds X-Forwarded-* hints. An HTTP/1.1
 /// Upgrade (WebSocket: Vite HMR, Reverb) is forwarded and, once the backend
 /// answers 101, the two connections are spliced together.
-async fn forward_proxy(req: Request<Incoming>, target: &str, https: bool) -> Response<ProxyBody> {
+async fn forward_proxy(req: Request<ReqBody>, target: &str, https: bool) -> Response<ProxyBody> {
     forward_proxy_idle(req, target, https, UPGRADE_IDLE).await
 }
 
 async fn forward_proxy_idle(
-    mut req: Request<Incoming>,
+    mut req: Request<ReqBody>,
     target: &str,
     https: bool,
     idle: std::time::Duration,
@@ -399,17 +442,18 @@ async fn pump<R, W>(
 
 /// Serve one request for a resolved site.
 async fn serve_site(
-    req: Request<Incoming>,
+    req: Request<ReqBody>,
     route: SiteRoute,
     host: &str,
     server_port: u16,
     https: bool,
 ) -> Response<ProxyBody> {
+    let lan = req.extensions().get::<LanPeer>().copied();
     // A secure site reached over plain http redirects to its https origin, so a
     // typed URL or an old bookmark lands on the trusted-cert scheme instead of
     // silently serving cleartext. 307 keeps the method and body intact, and being
     // temporary it won't stick in the browser cache if the site is later un-secured.
-    if route.secure && !https {
+    if route.secure && !https && lan.is_none() {
         let pq = req
             .uri()
             .path_and_query()
@@ -447,7 +491,7 @@ async fn serve_site(
                     return error_page(StatusCode::BAD_REQUEST, "could not read request body")
                 }
             };
-            let params = build_params(
+            let mut params = build_params(
                 &route,
                 host,
                 server_port,
@@ -461,6 +505,14 @@ async fn serve_site(
                 &headers,
                 body.len(),
             );
+            let (raddr, rport) = remote_addr_params(lan);
+            for (k, v) in params.iter_mut() {
+                match k.as_str() {
+                    "REMOTE_ADDR" => *v = raddr.clone(),
+                    "REMOTE_PORT" => *v = rport.clone(),
+                    _ => {}
+                }
+            }
             // Bound the whole exchange: a request whose PHP app hangs (e.g. an
             // unreachable DB) must not hold a worker — and the connection —
             // forever, which would starve the pool and wedge every other site.
@@ -867,6 +919,16 @@ mod tests {
             listen_queue: queue,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_lan_peer_is_never_reported_as_loopback() {
+        let peer = LanPeer("192.168.1.77:51234".parse().unwrap());
+        assert_eq!(
+            remote_addr_params(Some(peer)),
+            ("192.168.1.77".into(), "51234".into())
+        );
+        assert_eq!(remote_addr_params(None), ("127.0.0.1".into(), "0".into()));
     }
 
     #[test]

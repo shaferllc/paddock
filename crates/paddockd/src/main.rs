@@ -11,6 +11,7 @@ mod branchdb;
 mod ca;
 #[cfg(any(windows, test))]
 mod cgipool;
+mod device;
 mod devserver;
 mod dns;
 mod dumps;
@@ -23,6 +24,7 @@ mod mail;
 mod proc;
 mod proxy;
 mod registry;
+mod requests;
 mod server;
 mod services;
 mod tls;
