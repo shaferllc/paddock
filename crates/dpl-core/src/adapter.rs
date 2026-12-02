@@ -111,12 +111,15 @@ pub enum Progress {
     None,
     /// Cargo's `Compiling …` lines and `error[E…]` diagnostics.
     Cargo,
+    /// `go build` diagnostics (`file.go:12:3: ...`) and `go: downloading` lines.
+    Go,
 }
 
 impl Progress {
     pub fn parse(s: &str) -> Progress {
         match s.trim().to_lowercase().as_str() {
             "cargo" | "rust" => Progress::Cargo,
+            "go" | "golang" => Progress::Go,
             _ => Progress::None,
         }
     }
@@ -142,12 +145,17 @@ pub struct Adapter {
     pub env: BTreeMap<String, String>,
     /// `tcp` (default), `http:/path`, or `log:text`.
     pub ready: String,
-    /// `none` (default) or `cargo`.
+    /// `none` (default), `cargo` or `go`.
     pub progress: String,
     /// Default database engine, informational (`postgres`, `mysql`, …).
     pub db: Option<String>,
     /// How to get the tooling this adapter needs, shown when it is missing.
     pub install: Option<String>,
+    /// How to hand the site a local database: empty (never), `dotenv`
+    /// (`DB_*`), `url` (`DATABASE_URL`) or `url+conn` (`DATABASE_URL` plus
+    /// `DB_CONNECTION`). Only applied when the project's `.env` has no database
+    /// of its own; see [`wants_db_env`].
+    pub db_env: String,
 }
 
 impl Default for Adapter {
@@ -164,6 +172,7 @@ impl Default for Adapter {
             progress: "none".into(),
             db: None,
             install: None,
+            db_env: String::new(),
         }
     }
 }
@@ -225,37 +234,119 @@ fn expand(s: &str, site: &str, project: &Path, port: u16) -> String {
 
 /// The built-in presets, as adapter config. A new language is a table here;
 /// nothing else in the workspace knows about Go or Ruby.
+///
+/// Verified against the official docs (laravel.com/go/docs, laravel.com/rust/docs,
+/// both beta): `laravel dev` runs server + queue worker + Vite; the app listens
+/// on `SERVER_HOST`/`SERVER_PORT` (default 127.0.0.1:8000) and answers `/up`;
+/// the installer puts the CLI in `~/.laravel/bin`, which Herd's and Composer's
+/// `laravel` can shadow, so the preset names that path explicitly. Community
+/// presets: Goravel (goravel.dev: `APP_HOST`/`APP_PORT`, `air`, `go run . artisan`),
+/// Ruskit (`cargo kit dev`, README) and Renox (`rnx serve`, 127.0.0.1:3000).
 pub const BUILTIN: &str = r#"
-# Laravel for Rust: `laravel dev` runs the server, queue worker and Vite
-# together. Postgres is the default database for this stack.
-[rust]
-label = "Laravel for Rust"
+# Official Laravel for Go (beta). Without the CLI it falls back to plain
+# `go run .`, which serves the app but not the queue worker or Vite.
+[laravel-go]
+label = "Laravel Go"
 priority = 100
-command = "laravel dev"
+command = 'if [ -x "$HOME/.laravel/bin/laravel" ]; then exec "$HOME/.laravel/bin/laravel" dev; else exec go run .; fi'
 idle_timeout = 3600
+ready = "http:/up"
+progress = "go"
+db = "postgres"
+db_env = "url"
+install = "dpl laravel install"
+[laravel-go.detect]
+files = ["go.mod", "main.go", "bootstrap/app.go"]
+any = [{ file = "main.go", text = "laravel.Run" }]
+[laravel-go.env]
+SERVER_HOST = "127.0.0.1"
+SERVER_PORT = "{port}"
+APP_URL = "http://{site}.test"
+
+# Official Laravel for Rust (beta).
+[laravel-rust]
+label = "Laravel Rust"
+priority = 100
+command = 'if [ -x "$HOME/.laravel/bin/laravel" ]; then exec "$HOME/.laravel/bin/laravel" dev; else exec cargo run; fi'
+idle_timeout = 3600
+ready = "http:/up"
 progress = "cargo"
 db = "postgres"
-install = "dpl rust install"
-[rust.detect]
-files = ["Cargo.toml"]
-any = [
-  { file = "Cargo.toml", text = "laravel" },
-  { file = "laravel.toml" },
-  { file = "config/laravel.toml" },
-]
-[rust.env]
+db_env = "url+conn"
+install = "dpl laravel install"
+[laravel-rust.detect]
+files = ["Cargo.toml", "src/app.rs"]
+any = [{ file = "Cargo.toml", text = "laravel-rust" }]
+[laravel-rust.env]
+SERVER_HOST = "127.0.0.1"
+SERVER_PORT = "{port}"
 APP_URL = "http://{site}.test"
-DB_CONNECTION = "pgsql"
-DB_HOST = "127.0.0.1"
-DB_PORT = "5432"
-DB_DATABASE = "{site}"
 
+# Goravel (community, Laravel-inspired). `air` reloads on save when it is
+# installed and the project has its .air.toml; otherwise `go run .`.
+[goravel]
+label = "Goravel"
+priority = 50
+command = 'if [ -f .air.toml ] && command -v air >/dev/null 2>&1; then exec air; else exec go run .; fi'
+progress = "go"
+db = "postgres"
+db_env = "dotenv"
+install = "dpl go install"
+[goravel.detect]
+files = ["go.mod", "main.go"]
+any = [{ file = "go.mod", text = "github.com/goravel/framework" }]
+[goravel.env]
+APP_HOST = "127.0.0.1"
+APP_PORT = "{port}"
+APP_URL = "http://{site}.test"
+
+# Ruskit (community). `cargo kit dev` is its documented hot-reload server; how
+# it picks its port is not documented, so PORT/SERVER_PORT are exported and
+# the site may need `port = ...` in a custom adapter if it ignores them.
+[ruskit]
+label = "Ruskit"
+priority = 50
+command = "cargo kit dev"
+progress = "cargo"
+db = "postgres"
+db_env = "url"
+install = "dpl rust install --with ruskit"
+[ruskit.detect]
+files = ["Cargo.toml"]
+any = [{ file = "Cargo.toml", text = "ruskit" }]
+[ruskit.env]
+SERVER_PORT = "{port}"
+
+# Renox (community, Axum). `rnx serve` rebuilds on change and listens on
+# 127.0.0.1:3000 by default; its port setting is not documented, so the port is
+# pinned to that default (one Renox site at a time).
+[renox]
+label = "Renox"
+priority = 50
+command = "rnx serve"
+port = 3000
+progress = "cargo"
+install = "dpl rust install --with renox"
+[renox.detect]
+files = ["Cargo.toml"]
+any = [{ file = "Cargo.toml", text = "renox" }]
+
+# Generic presets: any Go module / Cargo package.
 [go]
 label = "Go"
 command = "go run ."
-install = "brew install go"
+progress = "go"
+install = "dpl go install"
 [go.detect]
 files = ["go.mod"]
+
+[rust]
+label = "Rust (cargo run)"
+command = "cargo run"
+progress = "cargo"
+install = "dpl rust install"
+[rust.detect]
+files = ["Cargo.toml"]
 
 [django]
 label = "Django"
@@ -473,9 +564,11 @@ pub struct Step {
 }
 
 /// What `dpl rust install` runs. rustup itself is bootstrapped only when it is
-/// missing; the toolchain and the Laravel CLI are then installed through it, so
-/// dpl never vendors a compiler.
-pub fn rust_install_steps(have_rustup: bool, toolchain: &str, laravel_crate: &str) -> Vec<Step> {
+/// missing; the toolchain is then installed through it, so dpl never vendors a
+/// compiler. `cli_crate` is a community framework's CLI crate (`ruskit`,
+/// `renox-cli`); the official `laravel` CLI is not a crate, see
+/// [`LARAVEL_INSTALL_SH`].
+pub fn rust_install_steps(have_rustup: bool, toolchain: &str, cli_crate: Option<&str>) -> Vec<Step> {
     let mut steps = Vec::new();
     if !have_rustup {
         steps.push(Step {
@@ -503,12 +596,267 @@ pub fn rust_install_steps(have_rustup: bool, toolchain: &str, laravel_crate: &st
         program: "rustup".into(),
         args: vec!["default".into(), toolchain.into()],
     });
-    steps.push(Step {
-        label: format!("Install the Laravel CLI ({laravel_crate})"),
-        program: "cargo".into(),
-        args: vec!["install".into(), "--locked".into(), laravel_crate.into()],
-    });
+    if let Some(c) = cli_crate {
+        steps.push(Step {
+            label: format!("Install the {c} CLI"),
+            program: "cargo".into(),
+            args: vec!["install".into(), "--locked".into(), c.into()],
+        });
+    }
     steps
+}
+
+/// The community Rust framework CLIs `dpl rust install --with` knows, as
+/// `(name, crate)`. Crate names are from docs.rs (`ruskit` ships the
+/// `cargo-kit` binary; `renox-cli` ships `rnx`).
+pub const RUST_CLI_CRATES: &[(&str, &str)] = &[("ruskit", "ruskit"), ("renox", "renox-cli")];
+
+/// The official installer for the `laravel` CLI (laravel.com/go/docs/installation).
+/// dpl shows this and asks before running it; it never pipes it silently.
+pub const LARAVEL_INSTALL_SH: &str = "curl -fsSL https://laravel.com/install.sh | sh";
+
+/// Where the official installer puts the CLI. Herd and the old Composer
+/// installer also provide a `laravel`, so dpl names this path explicitly.
+pub fn laravel_cli_path(home: &Path) -> std::path::PathBuf {
+    home.join(".laravel/bin/laravel")
+}
+
+/// What `dpl go install` runs: air (hot reload) through the Go toolchain.
+/// `github.com/air-verse/air` is the repo Goravel's docs point at.
+pub fn go_install_steps(want_air: bool) -> Vec<Step> {
+    let mut steps = Vec::new();
+    if want_air {
+        steps.push(Step {
+            label: "Install air (hot reload)".into(),
+            program: "go".into(),
+            args: vec![
+                "install".into(),
+                "github.com/air-verse/air@latest".into(),
+            ],
+        });
+    }
+    steps
+}
+
+/// A `major.minor` out of `go version go1.27.1 darwin/arm64` or
+/// `rustc 1.99.0 (...)`.
+pub fn parse_version(out: &str) -> Option<(u32, u32)> {
+    let tok = out
+        .split_whitespace()
+        .find_map(|t| {
+            let t = t.strip_prefix("go").unwrap_or(t);
+            let mut it = t.split('.');
+            let a = it.next()?.parse::<u32>().ok()?;
+            let b = it.next()?.parse::<u32>().ok()?;
+            Some((a, b))
+        })?;
+    Some(tok)
+}
+
+/// Minimum toolchain per official framework, from its installation page.
+pub fn min_toolchain(adapter: &str) -> Option<(&'static str, (u32, u32))> {
+    match adapter {
+        "laravel-go" => Some(("Go", (1, 27))),
+        "laravel-rust" => Some(("Rust", (1, 99))),
+        _ => None,
+    }
+}
+
+/// The framework's own console, as a command to run in the project directory:
+/// `laravel <args>` through the official CLI when installed (the docs: run
+/// console commands "through `laravel`"), else the documented fallback
+/// (`go run . <args>` / `cargo run -- <args>`). Community frameworks use their
+/// own front ends. `None` for adapters with no console.
+pub fn console_step(adapter: &str, laravel_cli: Option<&Path>, args: &[String]) -> Option<Step> {
+    let step = |program: &str, pre: &[&str]| {
+        let mut a: Vec<String> = pre.iter().map(|s| s.to_string()).collect();
+        a.extend(args.iter().cloned());
+        Step {
+            label: format!("{program} {}", a.join(" ")),
+            program: program.to_string(),
+            args: a,
+        }
+    };
+    match adapter {
+        "laravel-go" | "laravel-rust" => Some(match laravel_cli {
+            Some(cli) => step(&cli.to_string_lossy(), &[]),
+            None if adapter == "laravel-go" => step("go", &["run", "."]),
+            None => step("cargo", &["run", "--"]),
+        }),
+        // Goravel: `go run . artisan list` (goravel.dev artisan docs).
+        "goravel" => Some(step("go", &["run", ".", "artisan"])),
+        // Ruskit: `cargo kit migrate`, `cargo kit make:model Post`, ...
+        "ruskit" => Some(step("cargo", &["kit"])),
+        // Renox: `rnx route:list`, `rnx migrate`, ...
+        "renox" => Some(step("rnx", &[])),
+        _ => None,
+    }
+}
+
+// ---- .env and database wiring ----
+
+/// A value from a project's `.env` (last assignment wins, quotes stripped).
+pub fn dotenv_get(project: &Path, key: &str) -> Option<String> {
+    let text = std::fs::read_to_string(project.join(".env")).ok()?;
+    let mut found = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").unwrap_or(line);
+        if let Some((k, v)) = line.split_once('=') {
+            if k.trim() == key {
+                let v = v.trim().trim_matches(|c| c == '"' || c == '\'');
+                found = Some(v.to_string());
+            }
+        }
+    }
+    found
+}
+
+/// The `DATABASE_URL` a fresh Laravel Go/Rust app ships with (installation docs).
+pub const INSTALLER_DATABASE_URL: &str = "postgres://postgres@127.0.0.1/laravel";
+
+/// Whether dpl should provide the database env: only when the project has not
+/// chosen one. A `.env` that is missing the setting, blank, or still the
+/// installer default is dpl's to fill in; a real URL (or SQLite) is the user's.
+pub fn wants_db_env(style: &str, project: &Path) -> bool {
+    match style {
+        "url" | "url+conn" => match dotenv_get(project, "DATABASE_URL") {
+            None => true,
+            Some(v) => v.is_empty() || v == INSTALLER_DATABASE_URL,
+        },
+        "dotenv" => dotenv_get(project, "DB_HOST")
+            .map(|v| v.is_empty())
+            .unwrap_or(true),
+        _ => false,
+    }
+}
+
+/// Database variables for a local service. `engine` is the catalog engine
+/// (`postgres`, `mysql`, `mariadb`); credentials match `dpl services --json`
+/// (`postgres`/`root`, no password).
+pub fn db_env_vars(
+    style: &str,
+    engine: &str,
+    port: u16,
+    database: &str,
+) -> BTreeMap<String, String> {
+    let (scheme, user, laravel_conn, rust_conn) = match engine {
+        "mysql" => ("mysql", "root", "mysql", "mysql"),
+        "mariadb" => ("mysql", "root", "mariadb", "mysql"),
+        _ => ("postgres", "postgres", "pgsql", "postgres"),
+    };
+    let mut m = BTreeMap::new();
+    let mut put = |k: &str, v: String| {
+        m.insert(k.to_string(), v);
+    };
+    match style {
+        "dotenv" => {
+            put("DB_CONNECTION", laravel_conn.into());
+            put("DB_HOST", "127.0.0.1".into());
+            put("DB_PORT", port.to_string());
+            put("DB_DATABASE", database.into());
+            put("DB_USERNAME", user.into());
+            put("DB_PASSWORD", String::new());
+        }
+        "url" | "url+conn" => {
+            put(
+                "DATABASE_URL",
+                format!("{scheme}://{user}@127.0.0.1:{port}/{database}"),
+            );
+            if style == "url+conn" {
+                put("DB_CONNECTION", rust_conn.into());
+            }
+        }
+        _ => {}
+    }
+    m
+}
+
+// ---- go output ----
+
+/// What a Go build has said so far, for the interim page.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GoProgress {
+    /// `go: downloading` lines seen (modules being fetched).
+    pub downloading: usize,
+    /// The module or package most recently mentioned.
+    pub current: Option<String>,
+    /// Compiler diagnostics, each with its `# package` heading.
+    pub errors: Vec<String>,
+    /// The server (or air) said it is running.
+    pub running: bool,
+}
+
+/// Read Go's module downloads and compile errors out of captured output. A
+/// `# pkg` heading followed by `file.go:L:C: message` lines is one error block;
+/// a later `running...` (air) or `listening` line supersedes earlier errors.
+pub fn go_progress(output: &str) -> GoProgress {
+    let text = strip_ansi(output);
+    let mut p = GoProgress::default();
+    let mut heading: Option<String> = None;
+    let mut block: Option<String> = None;
+
+    fn flush(block: &mut Option<String>, p: &mut GoProgress) {
+        if let Some(b) = block.take() {
+            p.errors.push(b);
+        }
+    }
+    let is_diag = |l: &str| {
+        let mut it = l.splitn(4, ':');
+        match (it.next(), it.next(), it.next()) {
+            (Some(f), Some(line), Some(_)) => {
+                f.ends_with(".go") && line.trim().parse::<u32>().is_ok()
+            }
+            _ => false,
+        }
+    };
+    for raw in text.lines() {
+        let line = raw.trim_end();
+        let t = line.trim_start();
+        if let Some(rest) = t.strip_prefix("go: downloading ") {
+            p.downloading += 1;
+            p.current = Some(rest.trim().to_string());
+        } else if let Some(h) = t.strip_prefix("# ") {
+            flush(&mut block, &mut p);
+            heading = Some(h.trim().to_string());
+            p.current = heading.clone();
+        } else if is_diag(t) || t.starts_with("go: ") && t.contains("error") {
+            let h = heading.clone().map(|h| format!("# {h}\n")).unwrap_or_default();
+            match block.as_mut() {
+                Some(b) => {
+                    b.push('\n');
+                    b.push_str(t);
+                }
+                None => block = Some(format!("{h}{t}")),
+            }
+        } else if t.starts_with("running...")
+            || t.contains("listening on")
+            || t.contains("Listening on")
+        {
+            flush(&mut block, &mut p);
+            p.errors.clear();
+            p.running = true;
+        } else if t.starts_with("building...") {
+            flush(&mut block, &mut p);
+            p.errors.clear();
+            p.running = false;
+        } else if t.is_empty() {
+            flush(&mut block, &mut p);
+        } else if let Some(b) = block.as_mut() {
+            // Continuation of a multi-line diagnostic.
+            if line.starts_with('\t') || line.starts_with(' ') {
+                b.push('\n');
+                b.push_str(t);
+            } else {
+                flush(&mut block, &mut p);
+            }
+        }
+    }
+    flush(&mut block, &mut p);
+    p
 }
 
 #[cfg(test)]
@@ -541,48 +889,101 @@ mod tests {
         out
     }
 
-    #[test]
-    fn builtins_parse_and_validate() {
-        let b = builtin();
-        for name in ["rust", "go", "django", "fastapi", "rails", "rack", "bun"] {
-            assert!(b.contains_key(name), "missing preset {name}");
-        }
-        let rust = &b["rust"];
-        assert_eq!(rust.command, "laravel dev");
-        assert_eq!(rust.db.as_deref(), Some("postgres"));
-        assert_eq!(rust.env["DB_CONNECTION"], "pgsql");
-        assert_eq!(rust.progress_kind(), Progress::Cargo);
+    const LGO_MOD: &str = "module app\n\ngo 1.27\n\nrequire go.laravel.com/laravel v0.1.0\n";
+    const LGO_MAIN: &str = "package main\n\nfunc main() { laravel.Run(bootstrap.Options()) }\n";
+
+    fn laravel_go() -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("go.mod", LGO_MOD),
+            ("main.go", LGO_MAIN),
+            ("bootstrap/app.go", "package bootstrap"),
+        ]
     }
 
     #[test]
-    fn rust_needs_a_laravel_marker_not_just_cargo() {
+    fn builtins_parse_and_validate() {
+        let b = builtin();
+        for name in [
+            "laravel-go",
+            "laravel-rust",
+            "goravel",
+            "ruskit",
+            "renox",
+            "go",
+            "rust",
+            "django",
+            "fastapi",
+            "rails",
+            "rack",
+            "bun",
+        ] {
+            assert!(b.contains_key(name), "missing preset {name}");
+        }
+        let lr = &b["laravel-rust"];
+        assert!(lr.command.contains("laravel\" dev"));
+        assert_eq!(lr.db.as_deref(), Some("postgres"));
+        assert_eq!(lr.db_env, "url+conn");
+        assert_eq!(lr.progress_kind(), Progress::Cargo);
+        assert_eq!(lr.readiness(), Ready::Http("/up".into()));
+        assert_eq!(b["laravel-go"].progress_kind(), Progress::Go);
+        assert_eq!(b["goravel"].env["APP_HOST"], "127.0.0.1");
+        assert_eq!(b["renox"].port, Some(3000));
+    }
+
+    #[test]
+    fn laravel_go_needs_its_structure_not_just_go_mod() {
+        assert_eq!(detected(&laravel_go()).as_deref(), Some("laravel-go"));
+        // Plain Go module: the generic preset, never the framework.
         assert_eq!(
-            detected(&[(
-                "Cargo.toml",
-                "[package]\nname=\"x\"\n[dependencies]\nlaravel = \"1\"\n"
-            )])
-            .as_deref(),
+            detected(&[("go.mod", "module x"), ("main.go", "package main")]).as_deref(),
+            Some("go")
+        );
+        // main.go that does not call laravel.Run.
+        let mut f = laravel_go();
+        f[1] = ("main.go", "package main\nfunc main(){}");
+        assert_eq!(detected(&f).as_deref(), Some("go"));
+        // Missing bootstrap/app.go.
+        f = laravel_go();
+        f.pop();
+        assert_eq!(detected(&f).as_deref(), Some("go"));
+    }
+
+    #[test]
+    fn laravel_rust_needs_the_crate_and_app_rs() {
+        let cargo = "[package]\nname=\"x\"\n[dependencies]\nlaravel-rust = { version = \"0.1\", features = [\"database-postgres\"] }\n";
+        assert_eq!(
+            detected(&[("Cargo.toml", cargo), ("src/app.rs", ""), ("build.rs", "")]).as_deref(),
+            Some("laravel-rust")
+        );
+        // The crate without src/app.rs is not a Laravel app skeleton.
+        assert_eq!(
+            detected(&[("Cargo.toml", cargo)]).as_deref(),
             Some("rust")
         );
+        assert_eq!(
+            detected(&[("Cargo.toml", "[dependencies]\naxum=\"0.7\"\n")]).as_deref(),
+            Some("rust")
+        );
+        assert_eq!(detected(&[("src/app.rs", "")]), None);
+    }
+
+    #[test]
+    fn community_frameworks_are_detected_by_dependency() {
         assert_eq!(
             detected(&[
-                ("Cargo.toml", "[package]\nname=\"x\"\n"),
-                ("laravel.toml", "")
+                ("go.mod", "module x\nrequire github.com/goravel/framework v1.18.1\n"),
+                ("main.go", "package main")
             ])
             .as_deref(),
-            Some("rust")
+            Some("goravel")
         );
         assert_eq!(
-            detected(&[(
-                "Cargo.toml",
-                "[package]\nname=\"x\"\n[dependencies]\naxum=\"0.7\"\n"
-            )]),
-            None
+            detected(&[("Cargo.toml", "[dependencies]\nruskit = \"0.1.5\"\n")]).as_deref(),
+            Some("ruskit")
         );
         assert_eq!(
-            detected(&[("laravel.toml", "")]),
-            None,
-            "marker without Cargo.toml"
+            detected(&[("Cargo.toml", "[dependencies]\nrenox = \"1\"\n")]).as_deref(),
+            Some("renox")
         );
     }
 
@@ -605,6 +1006,10 @@ mod tests {
         assert_eq!(
             detected(&[("Gemfile", ""), ("config.ru", "")]).as_deref(),
             Some("rack")
+        );
+        assert_eq!(
+            detected(&[("Cargo.toml", "[package]\nname=\"x\"\n")]).as_deref(),
+            Some("rust")
         );
         assert_eq!(detected(&[("bun.lock", "")]).as_deref(), Some("bun"));
         assert_eq!(detected(&[("package.json", "{}")]), None);
@@ -684,11 +1089,14 @@ mod tests {
 
     #[test]
     fn placeholders_and_port_env() {
-        let a = &builtin()["rust"];
+        let a = &builtin()["laravel-go"];
         let env = a.render_env("blog", Path::new("/p"), 4100);
-        assert_eq!(env["DB_DATABASE"], "blog");
+        assert_eq!(env["SERVER_PORT"], "4100");
+        assert_eq!(env["SERVER_HOST"], "127.0.0.1");
         assert_eq!(env["APP_URL"], "http://blog.test");
         assert_eq!(env["PORT"], "4100");
+        let g = builtin()["goravel"].render_env("blog", Path::new("/p"), 4101);
+        assert_eq!(g["APP_PORT"], "4101");
         assert_eq!(
             builtin()["django"].render_command("b", Path::new("/p"), 9),
             "python3 manage.py runserver 127.0.0.1:9"
@@ -755,14 +1163,113 @@ error: could not compile `app` (bin \"app\") due to 1 previous error\n";
 
     #[test]
     fn rustup_steps_skip_bootstrap_when_present() {
-        let with = rust_install_steps(true, "stable", "laravel");
+        let with = rust_install_steps(true, "stable", None);
         assert_eq!(with[0].program, "rustup");
-        let without = rust_install_steps(false, "stable", "laravel");
+        assert_eq!(with.len(), 2);
+        let without = rust_install_steps(false, "stable", None);
         assert_eq!(without.len(), with.len() + 1);
         assert!(without[0].args[1].contains("sh.rustup.rs"));
+        let cli = rust_install_steps(true, "stable", Some("renox-cli"));
         assert_eq!(
-            with.last().unwrap().args,
-            vec!["install", "--locked", "laravel"]
+            cli.last().unwrap().args,
+            vec!["install", "--locked", "renox-cli"]
         );
+    }
+
+    #[test]
+    fn go_install_and_versions() {
+        let s = go_install_steps(true);
+        assert_eq!(s[0].args, vec!["install", "github.com/air-verse/air@latest"]);
+        assert!(go_install_steps(false).is_empty());
+        assert_eq!(parse_version("go version go1.27.1 darwin/arm64"), Some((1, 27)));
+        assert_eq!(parse_version("rustc 1.99.0 (abc 2026-01-01)"), Some((1, 99)));
+        assert_eq!(parse_version("nothing"), None);
+        assert_eq!(min_toolchain("laravel-go"), Some(("Go", (1, 27))));
+        assert_eq!(min_toolchain("go"), None);
+    }
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn console_commands_per_framework() {
+        let cli = Path::new("/h/.laravel/bin/laravel");
+        let s = console_step("laravel-go", Some(cli), &args(&["route:list"])).unwrap();
+        assert_eq!((s.program.as_str(), s.args.clone()), ("/h/.laravel/bin/laravel", args(&["route:list"])));
+        let s = console_step("laravel-go", None, &args(&["route:list"])).unwrap();
+        assert_eq!((s.program.as_str(), s.args), ("go", args(&["run", ".", "route:list"])));
+        let s = console_step("laravel-rust", None, &args(&["migrate"])).unwrap();
+        assert_eq!((s.program.as_str(), s.args), ("cargo", args(&["run", "--", "migrate"])));
+        let s = console_step("goravel", None, &args(&["make:controller", "Demo"])).unwrap();
+        assert_eq!(s.args, args(&["run", ".", "artisan", "make:controller", "Demo"]));
+        let s = console_step("ruskit", None, &args(&["migrate"])).unwrap();
+        assert_eq!((s.program.as_str(), s.args), ("cargo", args(&["kit", "migrate"])));
+        let s = console_step("renox", None, &args(&["route:list"])).unwrap();
+        assert_eq!((s.program.as_str(), s.args), ("rnx", args(&["route:list"])));
+        assert!(console_step("django", None, &[]).is_none());
+        assert_eq!(
+            laravel_cli_path(Path::new("/h")),
+            Path::new("/h/.laravel/bin/laravel")
+        );
+    }
+
+    #[test]
+    fn db_env_respects_the_projects_own_choice() {
+        let none = project(&[]);
+        assert!(wants_db_env("url", &none));
+        let default = project(&[(".env", "DATABASE_URL=postgres://postgres@127.0.0.1/laravel\n")]);
+        assert!(wants_db_env("url+conn", &default));
+        let sqlite = project(&[(".env", "DATABASE_URL=\"sqlite:storage/database.sqlite\"\n")]);
+        assert!(!wants_db_env("url", &sqlite));
+        let blank = project(&[(".env", "DB_HOST=\nDB_PORT=\n")]);
+        assert!(wants_db_env("dotenv", &blank));
+        let set = project(&[(".env", "# c\nDB_HOST=db.internal\n")]);
+        assert!(!wants_db_env("dotenv", &set));
+        assert!(!wants_db_env("", &none));
+        assert_eq!(dotenv_get(&sqlite, "DATABASE_URL").as_deref(), Some("sqlite:storage/database.sqlite"));
+        for d in [none, default, sqlite, blank, set] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    #[test]
+    fn db_env_vars_per_style() {
+        let u = db_env_vars("url+conn", "postgres", 5433, "blog");
+        assert_eq!(u["DATABASE_URL"], "postgres://postgres@127.0.0.1:5433/blog");
+        assert_eq!(u["DB_CONNECTION"], "postgres");
+        let u = db_env_vars("url", "mysql", 3307, "blog");
+        assert_eq!(u["DATABASE_URL"], "mysql://root@127.0.0.1:3307/blog");
+        assert!(!u.contains_key("DB_CONNECTION"));
+        let d = db_env_vars("dotenv", "postgres", 5432, "blog");
+        assert_eq!(d["DB_CONNECTION"], "pgsql");
+        assert_eq!(d["DB_DATABASE"], "blog");
+        assert!(db_env_vars("", "postgres", 1, "x").is_empty());
+    }
+
+    #[test]
+    fn go_progress_reads_downloads_and_compile_errors() {
+        let log = "go: downloading github.com/x/y v1.2.3\ngo: downloading z.dev/q v0.1.0\n\
+# app/handlers\nhandlers/post.go:12:3: undefined: foo\n\tmore detail\nhandlers/post.go:20:1: syntax error\n\n";
+        let p = go_progress(log);
+        assert_eq!(p.downloading, 2);
+        assert_eq!(p.errors.len(), 1);
+        assert!(p.errors[0].starts_with("# app/handlers"));
+        assert!(p.errors[0].contains("post.go:12:3: undefined: foo"));
+        assert!(p.errors[0].contains("more detail"));
+        assert!(p.errors[0].contains("post.go:20:1"));
+        assert_eq!(p.current.as_deref(), Some("app/handlers"));
+        assert!(!p.running);
+    }
+
+    #[test]
+    fn go_progress_clears_when_air_rebuilds_and_runs() {
+        let log = "# app\nmain.go:3:1: boom\n\nbuilding...\nrunning...\n";
+        let p = go_progress(log);
+        assert!(p.running);
+        assert!(p.errors.is_empty());
+        let colored = go_progress("\u{1b}[31m# app\u{1b}[0m\nmain.go:3:1: boom\n");
+        assert_eq!(colored.errors.len(), 1);
+        assert!(go_progress("random chatter\n").errors.is_empty());
     }
 }
