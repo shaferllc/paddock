@@ -38,6 +38,7 @@ const sites: Row[] = [
   mk("mast", { kind: "node", framework: "Nuxt 3", php: null, node: "22.11.0", secure: false, dev: "dev", dev_running: false }),
   mk("sextant", { source: "parked", php: "8.5", framework: "Laravel 12", secure: true }),
 ];
+if (fresh || params.get("sites") === "none") sites.length = 0;
 const phpVersions = [
   { version: "8.5", formula: "php@8.5", installed: true, broken: false, active: true, installed_version: "8.5.8" },
   { version: "8.4", formula: "php@8.4", installed: true, broken: false, active: false, installed_version: "8.4.23" },
@@ -91,6 +92,7 @@ const mcpClients = [
   { client: "vscode", config: "/Users/tom/Library/Application Support/Code/User/mcp.json", installed: false }, { client: "windsurf", config: "/Users/tom/.codeium/windsurf/mcp_config.json", installed: false },
   { client: "codex", config: "/Users/tom/.codex/config.toml", installed: true },
 ];
+let importedHerd = false;
 let tlds = ["test", "localhost"];
 let resolution = "resolver";
 const doctor = (): Row => ({
@@ -136,6 +138,89 @@ function needDaemon(args: string[]) { if (!daemonUp && NEEDS_DAEMON.has(args[0])
 const site = (n: string) => sites.find((s) => s.name === n);
 
 export const mockHas = (name: string) => name !== "import";
+export async function mockPick() { await sleep(350); return "/Users/tom/Projects"; }
+
+/* ---- `paddock new` ------------------------------------------------------------ *
+ * `?tools=missing` pretends composer and node aren't installed. A name containing "fail" stops
+ * the stream at the database step; "taken" is a folder that already has files. */
+const toolsMissing = params.get("tools") === "missing";
+const flag = (a: string[], f: string) => (a.includes(f) ? a[a.indexOf(f) + 1] : undefined);
+const STACK_LABEL: Record<string, string> = { laravel: "Laravel", "laravel-go": "Laravel Go", "laravel-rust": "Laravel Rust", wordpress: "WordPress", php: "PHP", static: "Static site", node: "Node / Vite" };
+const machine = () => ({ composer: !toolsMissing, laravel_installer: !toolsMissing, laravel_cli: "/Users/tom/.laravel/bin/laravel", wp_cli: false, php: true, node: !toolsMissing, npm: !toolsMissing, git: true, go: true, cargo: true });
+function newPlan(args: string[]): Row {
+  const name = args[1];
+  const stack = flag(args, "--stack") ?? "laravel";
+  const starter = flag(args, "--starter") ?? "none";
+  const secure = !args.includes("--no-secure");
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(name) || name.length > 63) throw new DplError(`\`${name}\` can only use lowercase letters, numbers and hyphens (it becomes ${name}.test)`);
+  const parent = flag(args, "--dir") ?? "/Users/tom/Sites";
+  if (name === "taken") throw new DplError(`${parent}/taken already has files in it. Pick a different name or folder; paddock won't write over an existing project`);
+  const sql = services.filter((s) => s.running && ["postgres", "mysql", "mariadb"].includes(s.engine));
+  let db: string = flag(args, "--db") ?? "";
+  if (!db) db = stack === "wordpress" ? (sql.find((s) => s.engine !== "postgres")?.engine ?? "") : sql.length === 1 ? sql[0].engine : "sqlite";
+  if (stack === "wordpress" && !db) throw new DplError("WordPress needs a running MySQL or MariaDB service (or pass --db). Create one: `paddock service create mysql1 --engine mysql`");
+  if (stack === "wordpress" && ["postgres", "sqlite"].includes(db)) throw new DplError(`WordPress needs MySQL or MariaDB, not ${db === "postgres" ? "PostgreSQL" : "SQLite"}`);
+  if (["static", "node"].includes(stack) || (["laravel-go", "laravel-rust"].includes(stack) && db === "sqlite")) db = "none";
+  const svc = sql.find((s) => s.engine === db);
+  const dbn = svc ? name.replace(/-/g, "_") : null;
+  const label = STACK_LABEL[stack] ?? stack;
+  const steps: { id: string; label: string }[] = [{ id: "create", label: stack === "wordpress" ? "Download WordPress" : ["php", "static", "node"].includes(stack) && starter === "none" ? "Create the starter files" : `Create the ${label} project` }];
+  if (svc) { steps.push({ id: "database", label: `Create the ${dbn} database` }); if (stack !== "wordpress") steps.push({ id: "env", label: "Point .env at the database" }); }
+  steps.push({ id: "link", label: `Add ${name}.test to Paddock` });
+  if (stack.startsWith("laravel-")) steps.push({ id: "adapter", label: `Run it as a ${label} app` });
+  if (flag(args, "--php") && ["laravel", "wordpress", "php"].includes(stack)) steps.push({ id: "php", label: `Use PHP ${flag(args, "--php")}` });
+  if (secure) { steps.push({ id: "secure", label: "Turn on HTTPS" }); if (stack === "laravel") steps.push({ id: "appurl", label: "Set APP_URL" }); }
+  if ((stack === "laravel" && db !== "none") || (stack.startsWith("laravel-") && db !== "none")) steps.push({ id: "migrate", label: "Set up the database tables" });
+  if (stack.startsWith("laravel-")) steps.push({ id: "build", label: "Build the app for the first time" });
+  if (stack === "node") steps.push({ id: "build", label: "Install packages" });
+  const missing: Row[] = [];
+  if (toolsMissing && ["laravel", "wordpress"].includes(stack)) missing.push({ tool: "composer", why: "creates the Laravel project", install: "brew install composer   (or see https://getcomposer.org/download/)" });
+  if (toolsMissing && stack === "node") missing.push({ tool: "npm", why: "installs your packages", install: "brew install node   (or `paddock node install`)" });
+  return { event: "plan", name, stack, stack_label: label, dir: `${parent}/${name}`, docroot: `${parent}/${name}`, url: `${secure ? "https" : "http"}://${name}.test`, db, db_name: dbn, missing, notes: db === "none" && stack.startsWith("laravel-") ? ["Laravel Go/Rust apps use a database server, so no database was set up. Pick PostgreSQL or MySQL to wire one in."] : [], steps,
+    defaults: { dir: "/Users/tom/Sites", parked: "/Users/tom/Sites", db, tld: "test" }, machine: machine(), services: sql.map((s) => ({ name: s.name, engine: s.engine, port: s.port })), daemon_up: daemonUp };
+}
+let failedOnce = new Set<string>();
+/** A timed fake of `paddock new --json`. */
+export async function mockStream(args: string[], on: (e: Row) => void): Promise<number> {
+  if (args[0] !== "new") { await sleep(300); return 0; }
+  const plan = newPlan(args);
+  const from = flag(args, "--from");
+  on(plan);
+  let completed: string[] = [];
+  const ids: string[] = plan.steps.map((x: Row) => x.id);
+  const failAt = plan.name.includes("fail") && !failedOnce.has(plan.name) ? (ids.includes("database") ? "database" : ids[1] ?? "create") : null;
+  let skipping = !!from && from !== "create";
+  for (const [i, st] of (plan.steps as Row[]).entries()) {
+    if (skipping && st.id === from) skipping = false;
+    if (skipping) { completed.push(st.id); on({ event: "done", id: st.id, skipped: true }); continue; }
+    on({ event: "start", id: st.id, label: st.label, index: i + 1, total: plan.steps.length });
+    const out: Record<string, string[]> = {
+      create: ["Creating a \"" + plan.name + "\" project at " + plan.dir, "Installing dependencies from lock file", "  - Installing laravel/framework (v12.4.0): Extracting archive", "Application key set successfully."],
+      database: [`CREATE DATABASE ${plan.db_name}`], env: ["set DB_CONNECTION in .env", "set DB_DATABASE in .env"], link: [`Linked ${plan.dir} -> ${plan.name}.test`],
+      migrate: ["Running migrations.", "0001_01_01_000000_create_users_table ........ 12ms DONE", "0001_01_01_000001_create_cache_table ......... 4ms DONE"], build: ["added 142 packages in 6s"],
+    };
+    for (const line of out[st.id] ?? []) { await sleep(260); on({ event: "output", id: st.id, line }); }
+    await sleep(st.id === "create" ? 1100 : 450);
+    if (failAt === st.id) {
+      failedOnce.add(plan.name);
+      on({ event: "fail", id: st.id, label: st.label, message: "`paddock` failed (exit code 1):\nerror: no service named `postgres-17` is running (see `paddock services`)", hint: "Check that the database service is running: paddock services", completed, remaining: ids.slice(i + 1), dir: plan.dir, removed_empty_dir: false });
+      return 1;
+    }
+    completed.push(st.id);
+    on({ event: "done", id: st.id });
+    if (st.id === "link") sites.push(mk(plan.name, { path: plan.dir, docroot: plan.dir, source: "linked", secure: plan.url.startsWith("https"), framework: plan.stack_label, php: ["laravel", "wordpress", "php"].includes(plan.stack) ? flag(args, "--php") ?? "8.4" : null }));
+  }
+  on({ event: "finished", name: plan.name, url: plan.url, dir: plan.dir, docroot: plan.docroot });
+  return 0;
+}
+
+/* ---- `paddock import <tool>` (dry run) ------------------------------------------- */
+const importPlan = (tool: string): Row => {
+  const found = tool === "herd" && (fresh || params.get("herd") === "1");
+  return found
+    ? { tool, installed: true, root: "/Users/tom/Library/Application Support/Herd", tld: "test", parked: ["/Users/tom/Herd"], links: [{ name: "invoices", path: "/Users/tom/Code/invoices", exists: true }, { name: "portfolio", path: "/Users/tom/Code/portfolio", exists: true }, { name: "old-blog", path: "/Users/tom/Code/old-blog", exists: false }], settings: [{ name: "invoices", php: "8.3", secure: true }, { name: "portfolio", php: "8.4", secure: false }], notes: [] }
+    : { tool, installed: false, root: null, tld: null, parked: [], links: [], settings: [], notes: [] };
+};
 export async function mockDumps() { if (!daemonUp) throw DOWN(); return dumps; }
 
 export async function mockJson(args: string[]): Promise<any> {
@@ -145,6 +230,8 @@ export async function mockJson(args: string[]): Promise<any> {
   switch (a) {
     case "sites": return sites;
     case "php": return b === "available" ? phpVersions : phpVersions.filter((p) => p.installed).map((p) => ({ binary: `/opt/homebrew/opt/php@${p.version}/bin/php`, default: p.active, source: "homebrew", version: p.version }));
+    case "new": return newPlan(args);
+    case "import": return importPlan(b);
     case "adapters": return adapters;
     case "services": return services;
     case "service": return b === "versions" ? versions : services;
@@ -240,6 +327,7 @@ export async function mockRun(args: string[]): Promise<string> {
     }
     case "php": { if (b === "install") { const x = phpVersions.find((p) => p.version === c); if (x) x.installed = true; } if (b === "uninstall") { const x = phpVersions.find((p) => p.version === c); if (x) x.installed = false; } if (b === "repair" || b === "fix") phpVersions.forEach((p) => (p.broken = false)); return "ok"; }
     case "node": return "ok";
+    case "import": await sleep(700); if (args.includes("--apply")) { importedHerd = true; ["invoices", "portfolio"].forEach((n) => { if (!site(n)) sites.push(mk(n, { path: `/Users/tom/Code/${n}`, framework: "Laravel 12" })); }); } return "Imported 2 sites, 1 parked folder";
     case "valet": return "Imported 2 sites";
     case "setup": case "trust": setupDone = true; daemonUp = true; return "ok";
     default: return "ok";

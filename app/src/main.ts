@@ -4,6 +4,7 @@ import { icon } from "./lib/icons";
 import { initBackend, isMock, getHealth, onHealth, refreshHealth, startDaemon, friendly, has, run, IN_TAURI } from "./lib/api";
 import { app, loadFailed } from "./lib/ctx";
 import { openPalette, registerCommands, type Cmd } from "./lib/palette";
+import { openNewSite } from "./lib/newsite";
 import type { Screen, NavItem } from "./lib/types";
 import { APP_NAME } from "./lib/brand";
 import { siteScreens, sitesCache, primeSites } from "./screens/sites";
@@ -110,7 +111,8 @@ app.onLeave = (fn) => leave.push(fn);
 const startIt = async () => { try { await startDaemon(); toast(`${APP_NAME} started`); app.reload(); } catch (e) { toast(friendly(e).message, "bad"); } };
 registerCommands((): Cmd[] => screens.filter((s) => !s.hidden).map((s) => ({ id: `go-${s.id}`, label: `Go to ${s.title}`, group: "Go to", icon: s.icon, hint: homeOf(s)?.title, keywords: `${s.title} ${s.tab ?? ""} ${s.keywords ?? ""}`, run: () => go(s.id) })));
 registerCommands((): Cmd[] => [
-  { id: "link", label: "Add a site", group: "Actions", icon: "plus", keywords: "link project folder park new", run: () => { go("sites"); setTimeout(() => document.dispatchEvent(new CustomEvent("dpl:link")), 250); } },
+  { id: "new-site", label: "New site", group: "Actions", icon: "plus", hint: `${isMac ? "⌘" : "Ctrl+"}N`, keywords: "create project laravel wordpress php static node vite start", run: () => openNewSite() },
+  { id: "link", label: "Add an existing folder", group: "Actions", icon: "folder", keywords: "link project folder park site existing", run: () => openNewSite("existing") },
   { id: "daemon-start", label: `Start ${APP_NAME}`, group: "Actions", icon: "play", keywords: "daemon dpld launch service", run: startIt },
   { id: "daemon-restart", label: `Restart ${APP_NAME}`, group: "Actions", icon: "refresh", keywords: "daemon dpld service", run: async () => { try { await run(["restart"]); toast(`${APP_NAME} restarted`); refreshHealth(); app.reload(); } catch (e) { toast(friendly(e).message, "bad"); } } },
   { id: "refresh", label: "Refresh this page", group: "Actions", icon: "refresh", run: () => app.reload() },
@@ -129,7 +131,7 @@ document.addEventListener("keydown", (e) => {
   if (!mod) return;
   if (e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
   else if (e.key === ",") { e.preventDefault(); go("settings"); }
-  else if (e.key.toLowerCase() === "n" && !e.shiftKey && !e.altKey) { e.preventDefault(); go("sites"); setTimeout(() => document.dispatchEvent(new CustomEvent("dpl:link")), 250); }
+  else if (e.key.toLowerCase() === "n" && !e.shiftKey && !e.altKey) { e.preventDefault(); openNewSite(); }
   else if (/^[1-9]$/.test(e.key)) { const n = NAV[Number(e.key) - 1]; if (n) { e.preventDefault(); go(n.to); } }
 });
 
