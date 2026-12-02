@@ -17,6 +17,11 @@ use tauri::{Manager, WindowEvent};
 
 const DUMPS_ADDR: &str = "127.0.0.1:9912";
 
+/// A real file, not the empty placeholder dev builds drop in for externalBin.
+fn usable(p: &std::path::Path) -> bool {
+    std::fs::metadata(p).map(|m| m.is_file() && m.len() > 0).unwrap_or(false)
+}
+
 fn exe_name() -> &'static str {
     if cfg!(windows) { "dpl.exe" } else { "dpl" }
 }
@@ -27,14 +32,14 @@ fn resolve_binary() -> Result<PathBuf, String> {
     let mut tried = vec![];
     if let Ok(p) = std::env::var("DPL_BIN") {
         let p = PathBuf::from(p);
-        if p.is_file() {
+        if usable(&p) {
             return Ok(p);
         }
         tried.push(format!("{} (DPL_BIN)", p.display()));
     }
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
         let p = dir.join(exe_name());
-        if p.is_file() {
+        if usable(&p) {
             return Ok(p);
         }
         tried.push(p.display().to_string());
@@ -55,7 +60,7 @@ fn resolve_binary() -> Result<PathBuf, String> {
         spots.push(PathBuf::from(d).join(exe_name()));
     }
     spots.retain(|p| p.is_absolute());
-    if let Some(p) = spots.iter().find(|p| p.is_file()) {
+    if let Some(p) = spots.iter().find(|p| usable(p)) {
         return Ok(p.clone());
     }
     tried.extend(spots.iter().map(|p| p.display().to_string()));
@@ -75,7 +80,7 @@ fn resolve_binary() -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path) {
             let p = dir.join(exe_name());
-            if p.is_file() {
+            if usable(&p) {
                 return Ok(p);
             }
         }
