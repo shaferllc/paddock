@@ -354,6 +354,12 @@ impl Services {
                 name.context("database name required")?,
                 file.context("--file required")?,
             ),
+            "restore-swap" => db_restore_swap(
+                e,
+                port,
+                name.context("database name required")?,
+                file.context("--file required")?,
+            ),
             other => bail!("unknown db action: {other}"),
         }
     }
@@ -1039,6 +1045,97 @@ fn db_restore(engine: Engine, port: u16, db: &str, file: &str) -> Result<String>
         );
     }
     Ok(format!("Restored `{db}` from {file}."))
+}
+
+/// Restore a dump so a bad dump can't leave a half-loaded live database.
+///
+/// Postgres: load into `<db>_pdk_tmp` with `ON_ERROR_STOP`, then swap by catalog
+/// rename (live -> `_pdk_old`, tmp -> live) and drop the old one. A failed load
+/// drops the temp database and the live one is never touched. MySQL/MariaDB
+/// have no database rename, so they reload in place (the CLI takes a
+/// pre-restore snapshot first; that is the safety net).
+fn db_restore_swap(engine: Engine, port: u16, db: &str, file: &str) -> Result<String> {
+    valid_db_name(db)?;
+    if !matches!(engine.sql, Some(Sql::Postgres)) {
+        return db_restore(engine, port, db, file);
+    }
+    let tmp = format!("{db}_pdk_tmp");
+    let old = format!("{db}_pdk_old");
+    let _ = pg_ident(&tmp)?;
+    let _ = pg_ident(&old)?;
+    if pg_db_exists(port, &tmp)? {
+        pg_terminate(port, &tmp)?;
+        pg_admin(port, &format!("DROP DATABASE \"{tmp}\""))?;
+    }
+    pg_admin(port, &format!("CREATE DATABASE \"{tmp}\""))?;
+    let psql = client(engine, "psql")?;
+    let out = std::process::Command::new(&psql)
+        .args([
+            "-h",
+            "127.0.0.1",
+            "-p",
+            &port.to_string(),
+            "-U",
+            "postgres",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-q",
+            "-d",
+            &tmp,
+            "-f",
+            file,
+        ])
+        .stdout(std::process::Stdio::null())
+        .output()
+        .with_context(|| format!("running {}", psql.display()))?;
+    if !out.status.success() {
+        let _ = pg_admin(port, &format!("DROP DATABASE IF EXISTS \"{tmp}\""));
+        bail!(
+            "restore failed, `{db}` untouched: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    let had_live = pg_db_exists(port, db)?;
+    if had_live {
+        pg_terminate(port, db)?;
+        if pg_db_exists(port, &old)? {
+            pg_admin(port, &format!("DROP DATABASE \"{old}\""))?;
+        }
+        pg_admin(
+            port,
+            &format!("ALTER DATABASE \"{db}\" RENAME TO \"{old}\""),
+        )?;
+    }
+    pg_terminate(port, &tmp)?;
+    if let Err(e) = pg_admin(
+        port,
+        &format!("ALTER DATABASE \"{tmp}\" RENAME TO \"{db}\""),
+    ) {
+        if had_live {
+            let _ = pg_admin(
+                port,
+                &format!("ALTER DATABASE \"{old}\" RENAME TO \"{db}\""),
+            );
+        }
+        return Err(e);
+    }
+    if had_live {
+        let _ = pg_admin(port, &format!("DROP DATABASE IF EXISTS \"{old}\""));
+    }
+    Ok(format!(
+        "Restored `{db}` from {file} (loaded into a temp database, then swapped in)."
+    ))
+}
+
+/// Dump `db` to `file` without going through a `Services` handle (for the
+/// scheduled snapshot job, which must not hold the services lock during a dump).
+pub(crate) fn dump_database(engine: &str, port: Option<u16>, db: &str, file: &str) -> Result<()> {
+    let e = engine_by_name(engine).with_context(|| format!("unknown db engine {engine}"))?;
+    let port = port.unwrap_or(e.default_port);
+    if !port_open(port) {
+        bail!("nothing is listening on {engine} port {port}");
+    }
+    db_backup(e, port, db, Some(file)).map(|_| ())
 }
 
 /// The default port of an engine named in a `paddock.toml` `services` list.

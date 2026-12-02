@@ -25,6 +25,7 @@ mod proxy;
 mod registry;
 mod server;
 mod services;
+mod snapshots;
 mod tls;
 #[cfg(windows)]
 mod winsys;
@@ -241,7 +242,11 @@ fn main() -> anyhow::Result<()> {
             tokio::spawn(async move { jetty::watch(state).await })
         };
 
+        // Optional daily snapshots (`paddock snapshot schedule daily`); off by default.
+        let snapshots_task = tokio::spawn(snapshots::watch());
+
         let result = server::run(state).await;
+        snapshots_task.abort();
 
         proxy_task.abort();
         tls_task.abort();
