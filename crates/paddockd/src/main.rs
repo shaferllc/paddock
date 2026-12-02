@@ -22,7 +22,9 @@ mod launchd;
 mod mail;
 mod proc;
 mod proxy;
+mod queue;
 mod registry;
+mod schedule;
 mod server;
 mod services;
 mod tls;
@@ -140,6 +142,8 @@ fn main() -> anyhow::Result<()> {
         // Same for tunnel agents: a stray one still holds its reserved label,
         // so the new daemon's agent would be refused it.
         jetty::Tunnels::kill_orphans();
+        // And queue workers / Horizon, for the same reason.
+        queue::kill_orphans();
 
         // Build the site registry and start backends for the saved config.
         let mut registry = registry::Registry::load().context("loading registry")?;
@@ -241,6 +245,18 @@ fn main() -> anyhow::Result<()> {
             tokio::spawn(async move { jetty::watch(state).await })
         };
 
+        // Queue workers and Horizon: restart on crash/code change, lazy-stop.
+        let queue_task = {
+            let state = state.clone();
+            tokio::spawn(async move { queue::watch(state).await })
+        };
+
+        // Per-site `schedule:run`, on the minute.
+        let schedule_task = {
+            let state = state.clone();
+            tokio::spawn(async move { schedule::watch(state).await })
+        };
+
         let result = server::run(state).await;
 
         proxy_task.abort();
@@ -253,6 +269,8 @@ fn main() -> anyhow::Result<()> {
         appserver_task.abort();
         fpm_task.abort();
         jetty_task.abort();
+        queue_task.abort();
+        schedule_task.abort();
         result
     })
 }

@@ -236,6 +236,23 @@ pub enum Request {
     /// (returned as a TOML `Message`), for `paddock up --save`.
     ExportSpec { path: String },
 
+    /// Queue worker / Horizon state for every site, plus scheduler state.
+    WorkersStatus,
+    /// `action` ∈ on|off|restart|retry|flush. `args` are job ids for `retry`
+    /// (`all` or empty = every failed job), or `--queue=<name>`-style filters.
+    QueueCtl {
+        site: String,
+        action: String,
+        #[serde(default)]
+        args: Vec<String>,
+    },
+    /// List a site's failed jobs.
+    QueueFailed { site: String },
+    /// `action` ∈ on|off|run-now.
+    ScheduleCtl { site: String, action: String },
+    /// A site's scheduler record plus its `schedule:list`.
+    ScheduleDetail { site: String },
+
     /// Any op this build doesn't understand (peer is newer).
     #[serde(other)]
     Unknown,
@@ -295,6 +312,22 @@ pub enum Response {
     /// The daemon rejected or failed the request.
     Error {
         message: String,
+    },
+
+    /// Queue workers and schedulers, one entry per site that has either.
+    Workers {
+        queues: Vec<crate::workers::QueueInfo>,
+        schedules: Vec<crate::workers::ScheduleInfo>,
+    },
+    FailedJobs {
+        jobs: Vec<crate::workers::FailedJob>,
+    },
+    ScheduleDetail {
+        info: crate::workers::ScheduleInfo,
+        tasks: Vec<crate::workers::ScheduleTask>,
+        /// Why `schedule:list` couldn't be read, when it couldn't.
+        #[serde(default)]
+        list_error: Option<String>,
     },
 
     #[serde(other)]
@@ -556,6 +589,12 @@ pub struct SiteInfo {
     pub suggested_type: Option<String>,
     #[serde(default)]
     pub suggested_label: Option<String>,
+    /// Queue worker / Horizon state; `None` when the site has no artisan.
+    #[serde(default)]
+    pub queue: Option<crate::workers::QueueInfo>,
+    /// Scheduler state; `None` when the site has no artisan.
+    #[serde(default)]
+    pub schedule: Option<crate::workers::ScheduleInfo>,
 }
 
 /// One local database/cache service.
