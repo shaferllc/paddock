@@ -30,7 +30,31 @@ use std::time::Instant;
 use anyhow::Context;
 use tokio::sync::Mutex;
 
+/// Under the root-owned LaunchDaemon, launchd must not open our log files (it
+/// would do so as root in a user-writable dir). Open it ourselves, as the user,
+/// refusing symlinks, and point stdout/stderr at it.
+fn redirect_logs() {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::fd::AsRawFd;
+    if std::env::var_os("DPLD_SELF_LOG").is_none() {
+        return;
+    }
+    let Ok(dir) = dpl_core::paths::logs_dir(None) else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let Ok(f) = std::fs::OpenOptions::new()
+        .create(true).append(true).mode(0o600).custom_flags(nix::libc::O_NOFOLLOW)
+        .open(dir.join("dpld.err.log"))
+    else {
+        return;
+    };
+    for fd in [1, 2] {
+        let _ = nix::unistd::dup2(f.as_raw_fd(), fd);
+    }
+}
+
 fn main() -> anyhow::Result<()> {
+    #[cfg(unix)]
+    redirect_logs();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("DPLD_LOG")

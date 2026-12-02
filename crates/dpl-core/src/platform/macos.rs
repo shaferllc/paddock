@@ -197,8 +197,11 @@ impl PlatformOps for MacOs {
     <key>KeepAlive</key><true/>
     <!-- Without this a background job is CPU-throttled; it serves web requests. -->
     <key>ProcessType</key><string>Interactive</string>
-    <key>StandardOutPath</key><string>{home}/.dpl/logs/dpld.out.log</string>
-    <key>StandardErrorPath</key><string>{home}/.dpl/logs/dpld.err.log</string>
+    <!-- No StandardOutPath here: launchd would open it as root inside a
+         user-writable dir (symlink => root file write). dpld opens its own log
+         as the user when it sees this variable. -->
+    <key>EnvironmentVariables</key>
+    <dict><key>DPLD_SELF_LOG</key><string>1</string></dict>
 </dict>
 </plist>
 "#,
