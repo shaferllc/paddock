@@ -10,6 +10,7 @@ pub mod adapter;
 pub mod branchdb;
 pub mod catalog;
 pub mod config;
+pub mod constraint;
 pub mod env;
 pub mod error;
 pub mod ipc;
