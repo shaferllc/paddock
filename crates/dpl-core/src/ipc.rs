@@ -110,7 +110,22 @@ pub enum Request {
     /// Remove a tag from every site carrying it.
     DeleteTag { tag: String },
     /// Manage reverse proxies. `action` ∈ set|remove (list is via ListSites).
-    Proxy { action: String, name: String, target: Option<String> },
+    Proxy {
+        action: String,
+        name: String,
+        target: Option<String>,
+        /// Serve the proxied host over HTTPS.
+        #[serde(default)]
+        secure: bool,
+        /// Command to start on first visit (and stop when idle).
+        #[serde(default)]
+        command: Option<String>,
+        /// Directory `command` runs in.
+        #[serde(default)]
+        cwd: Option<String>,
+    },
+    /// Set (or, with `adapter: None`, clear) a linked site's site type.
+    SetAdapter { site: String, adapter: Option<String> },
     /// Pin a PHP version for a site (or set the default when `site` is None).
     UsePhp { version: String, site: Option<String> },
     /// Every supervised Jetty tunnel and its public URL.
@@ -419,6 +434,9 @@ pub struct SiteInfo {
     /// True when a PHP backend is currently running for this site.
     #[serde(default)]
     pub serving: bool,
+    /// For a proxy that starts a process on first visit, the command it runs.
+    #[serde(default)]
+    pub command: Option<String>,
     /// Runtime: `None`/`"fpm"` = php-fpm, else an Octane server.
     #[serde(default)]
     pub runtime: Option<String>,

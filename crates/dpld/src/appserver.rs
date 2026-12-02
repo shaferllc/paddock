@@ -707,7 +707,7 @@ fn open_log(site: &str) -> std::fs::File {
         .unwrap_or_else(|_| std::fs::OpenOptions::new().write(true).open("/dev/null").expect("null"))
 }
 
-fn free_port() -> Option<u16> {
+pub(crate) fn free_port() -> Option<u16> {
     let l = TcpListener::bind("127.0.0.1:0").ok()?;
     l.local_addr().ok().map(|a| a.port())
 }

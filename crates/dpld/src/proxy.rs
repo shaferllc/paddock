@@ -101,15 +101,33 @@ pub(crate) async fn handle(
     let target = req.uri().path_and_query().map(|p| p.as_str().to_string()).unwrap_or_else(|| "/".into());
 
     // One lock: look up the site name, a reverse-proxy target, and a route.
-    let (site_name, proxy, route) = {
-        let reg = registry.lock().await;
+    let (site_name, proxy, route, interim, proxy_secure) = {
+        let mut reg = registry.lock().await;
         match reg.site_for_host(&host) {
-            Some(name) => (Some(name.clone()), reg.proxy_target(&name), reg.resolve_request(&name)),
-            None => (None, None, None),
+            Some(name) => {
+                let proxy = reg.proxy_target(&name);
+                let route = reg.resolve_request(&name);
+                let secure = proxy.is_some() && reg.proxy_secure(&name);
+                // A secure site is redirected before its process is woken: a
+                // cleartext hit shouldn't start a compile just to be bounced.
+                let wants_https = secure || route.as_ref().map(|r| r.secure).unwrap_or(false);
+                let interim = if wants_https && !https { None } else { reg.gate(&name) };
+                (Some(name), proxy, route, interim, secure)
+            }
+            None => (None, None, None, None, false),
         }
     };
 
-    let response = if let Some(target) = proxy {
+    let response = if proxy_secure && !https {
+        let pq = req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("/");
+        redirect_to(https_target(&host, server_port, pq))
+    } else if let Some(page) = interim {
+        // The site's process is starting (or failed): say what it's doing.
+        let (status, body) = crate::interim::render(&page);
+        let mut resp = html(StatusCode::from_u16(status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE), body.into_bytes());
+        resp.headers_mut().insert("cache-control", HeaderValue::from_static("no-store"));
+        resp
+    } else if let Some(target) = proxy {
         forward_proxy(req, &target, https).await
     } else {
         match route {

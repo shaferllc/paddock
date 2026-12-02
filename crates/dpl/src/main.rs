@@ -50,7 +50,22 @@ fn run() -> Result<()> {
         Command::Secure { name } => commands::local::secure(home.as_deref(), name, true),
         Command::Unsecure { name } => commands::local::secure(home.as_deref(), name, false),
         Command::Open { name } => commands::local::open(home.as_deref(), name),
-        Command::Proxy { name, target } => commands::local::proxy_set(home.as_deref(), name, target),
+        Command::Proxy { name, target, secure, command } => {
+            commands::local::proxy_set(home.as_deref(), name, target, secure, command)
+        }
+        Command::Adapters => commands::site_types::list(home.as_deref(), args.json),
+        Command::Adapter { cmd } => match cmd {
+            cli::AdapterCmd::Set { site, adapter } => {
+                commands::site_types::set(home.as_deref(), site, Some(adapter))
+            }
+            cli::AdapterCmd::Clear { site } => commands::site_types::set(home.as_deref(), site, None),
+        },
+        Command::Rust { cmd } => match cmd {
+            cli::RustCmd::Install { toolchain, laravel_crate, no_cli } => {
+                commands::site_types::rust_install(&toolchain, &laravel_crate, no_cli)
+            }
+            cli::RustCmd::Status => commands::site_types::rust_status(),
+        },
         Command::Unproxy { name } => commands::local::proxy_remove(home.as_deref(), name),
         Command::Proxies => commands::local::proxies(home.as_deref(), args.json),
         Command::Php { cmd } => match cmd {

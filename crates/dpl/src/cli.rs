@@ -109,8 +109,16 @@ pub enum Command {
     Proxy {
         /// Host name, e.g. `blog` or `blog.test`.
         name: String,
-        /// Target URL, e.g. `http://localhost:3000` (scheme optional).
+        /// A port (`3000`) or URL (`http://localhost:3000`, scheme optional).
         target: String,
+        /// Serve the host over HTTPS.
+        #[arg(long)]
+        secure: bool,
+        /// Start this command on the first visit (run from the current
+        /// directory) and stop it after it has been idle for a while. `{port}`
+        /// is replaced by the target's port; `PORT` is exported too.
+        #[arg(long)]
+        command: Option<String>,
     },
     /// Remove a reverse proxy.
     Unproxy {
@@ -119,6 +127,18 @@ pub enum Command {
     },
     /// List reverse proxies.
     Proxies,
+    /// List site types (Rust, Go, Python, Ruby, Bun, and your own).
+    Adapters,
+    /// Choose a linked site's site type, or clear it.
+    Adapter {
+        #[command(subcommand)]
+        cmd: AdapterCmd,
+    },
+    /// Manage the Rust toolchain used by Laravel-for-Rust sites.
+    Rust {
+        #[command(subcommand)]
+        cmd: RustCmd,
+    },
     /// List installed PHP versions, or manage them (install/uninstall/repair).
     Php {
         #[command(subcommand)]
@@ -873,6 +893,40 @@ pub enum XdebugCmd {
     Ide {
         key: String,
     },
+}
+
+#[derive(Subcommand)]
+pub enum AdapterCmd {
+    /// Make a site this type, e.g. `dpl adapter set blog rust`.
+    Set {
+        /// Site name.
+        site: String,
+        /// Site type (see `dpl adapters`).
+        adapter: String,
+    },
+    /// Return a site to plain PHP/static serving.
+    Clear {
+        /// Site name.
+        site: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum RustCmd {
+    /// Install rustup, a toolchain, and the Laravel CLI.
+    Install {
+        /// Toolchain channel.
+        #[arg(long, default_value = "stable")]
+        toolchain: String,
+        /// The crate that provides the `laravel` binary.
+        #[arg(long = "crate", default_value = "laravel")]
+        laravel_crate: String,
+        /// Install only rustup and the toolchain.
+        #[arg(long)]
+        no_cli: bool,
+    },
+    /// Show which Rust tools are installed.
+    Status,
 }
 
 /// PHP version-manager operations (Homebrew-backed). `dpl php` with no

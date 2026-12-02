@@ -45,12 +45,29 @@ pub fn sites(home: Option<&str>, json: bool) -> Result<()> {
     }
 }
 
-pub fn proxy_set(home: Option<&str>, name: String, target: String) -> Result<()> {
-    send_message(home, Request::Proxy { action: "set".into(), name, target: Some(target) })
+pub fn proxy_set(
+    home: Option<&str>,
+    name: String,
+    target: String,
+    secure: bool,
+    command: Option<String>,
+) -> Result<()> {
+    // The command runs where the user typed it, not wherever the daemon lives.
+    let cwd = command
+        .as_ref()
+        .and_then(|_| std::env::current_dir().ok())
+        .map(|p| p.to_string_lossy().into_owned());
+    send_message(
+        home,
+        Request::Proxy { action: "set".into(), name, target: Some(target), secure, command, cwd },
+    )
 }
 
 pub fn proxy_remove(home: Option<&str>, name: String) -> Result<()> {
-    send_message(home, Request::Proxy { action: "remove".into(), name, target: None })
+    send_message(
+        home,
+        Request::Proxy { action: "remove".into(), name, target: None, secure: false, command: None, cwd: None },
+    )
 }
 
 /// List reverse proxies (the `proxy`-source entries from the site list).
@@ -59,7 +76,7 @@ pub fn proxies(home: Option<&str>, json: bool) -> Result<()> {
         Response::Sites { sites, .. } => {
             let proxies: Vec<&SiteInfo> = sites.iter().filter(|s| s.source == "proxy").collect();
             if json {
-                let arr: Vec<_> = proxies.iter().map(|s| serde_json::json!({ "host": s.host, "target": s.path })).collect();
+                let arr: Vec<_> = proxies.iter().map(|s| serde_json::json!({ "host": s.host, "target": s.path, "secure": s.secure, "command": s.command })).collect();
                 println!("{}", serde_json::to_string_pretty(&arr)?);
                 return Ok(());
             }
@@ -69,7 +86,9 @@ pub fn proxies(home: Option<&str>, json: bool) -> Result<()> {
             }
             let w = proxies.iter().map(|s| s.host.len()).max().unwrap_or(4);
             for s in proxies {
-                println!("{:<w$}  →  {}", s.host, s.path, w = w);
+                let scheme = if s.secure { "https" } else { "http " };
+                let cmd = s.command.as_deref().map(|c| format!("  [on demand: {c}]")).unwrap_or_default();
+                println!("{scheme} {:<w$}  →  {}{cmd}", s.host, s.path, w = w);
             }
             Ok(())
         }
