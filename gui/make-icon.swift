@@ -2,9 +2,8 @@
 // Generates AppIcon.icns from a programmatic design.
 // Usage: swift make-icon.swift  (run from the gui/ dir)
 //
-// Design: matches the dply marketing site's logo (local.dply.io) — an orange
-// gradient squircle (#F97B3D → #F4552E) holding a white "waveform" stroke. The
-// path and geometry mirror resources/public/logo.svg one-for-one, scaled to px.
+// Design: Paddock mark — dark squircle with a chartreuse fenced square (open
+// gate) and a single dot. Same geometry as docs/brand/paddock-icon.svg.
 
 import AppKit
 import Foundation
@@ -22,9 +21,13 @@ let sizes: [(String, Int)] = [
     ("icon_512x512", 512), ("icon_512x512@2x", 1024),
 ]
 
-// Brand gradient (site logo's linear stops).
-let orangeLight = NSColor(red: 0.976, green: 0.482, blue: 0.239, alpha: 1) // #F97B3D
-let orangeDeep = NSColor(red: 0.957, green: 0.333, blue: 0.180, alpha: 1)  // #F4552E
+// Paddock mark: a fenced rounded square with an open gate and a single dot.
+// Geometry mirrors docs/brand/paddock-icon.svg (1024 canvas) one-for-one; scale
+// factor px/1024. Palette matches app/src/style.css (--bg, --accent).
+func rgb(_ hex: UInt32, _ a: CGFloat = 1) -> CGColor {
+    CGColor(srgbRed: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255,
+            blue: CGFloat(hex & 255) / 255, alpha: a)
+}
 
 func makePNG(size px: Int) -> Data? {
     let pf = CGFloat(px)
@@ -37,38 +40,62 @@ func makePNG(size px: Int) -> Data? {
 
     NSGraphicsContext.saveGraphicsState()
     defer { NSGraphicsContext.restoreGraphicsState() }
-    guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
-    NSGraphicsContext.current = ctx
+    guard let nsctx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+    NSGraphicsContext.current = nsctx
+    let ctx = nsctx.cgContext
+    let s = pf / 1024
+    let cs = CGColorSpace(name: CGColorSpace.sRGB)!
 
-    // The SVG is authored on a 64-unit canvas; scale everything by px/64. SVG y
-    // is top-down, AppKit's bitmap context is bottom-up, so flip y here.
-    let s = pf / 64
-    func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: x * s, y: (64 - y) * s) }
+    let body = CGRect(x: 100 * s, y: 100 * s, width: 824 * s, height: 824 * s)
+    let squircle = CGPath(roundedRect: body, cornerWidth: 184 * s, cornerHeight: 184 * s, transform: nil)
 
-    // Squircle background: orange diagonal gradient (rx=15 in the 64 canvas).
-    let radius = pf * 15 / 64
-    let squircle = NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: pf, height: pf),
-                                xRadius: radius, yRadius: radius)
-    squircle.addClip()
-    NSGradient(colors: [orangeLight, orangeDeep])!.draw(
-        in: NSRect(x: 0, y: 0, width: pf, height: pf), angle: -45)
+    // Soft drop shadow (drawn first, in bottom-up device space).
+    ctx.saveGState()
+    ctx.setShadow(offset: CGSize(width: 0, height: -14 * s), blur: 28 * s, color: rgb(0x000000, 0.45))
+    ctx.setFillColor(rgb(0x000000))
+    ctx.addPath(squircle); ctx.fillPath()
+    ctx.restoreGState()
 
-    // Soft top highlight for a little depth, kept subtle so it stays flat.
-    let hi = NSGradient(colors: [NSColor(white: 1, alpha: 0.14), NSColor(white: 1, alpha: 0)])!
-    hi.draw(in: NSRect(x: 0, y: pf * 0.5, width: pf, height: pf * 0.5), angle: -90)
+    // Dark base: vertical gradient, top (y high in bottom-up space) is lighter.
+    ctx.saveGState()
+    ctx.addPath(squircle); ctx.clip()
+    let bg = CGGradient(colorsSpace: cs, colors: [rgb(0x151922), rgb(0x090A0E)] as CFArray, locations: [0, 1])!
+    ctx.drawLinearGradient(bg, start: CGPoint(x: 0, y: body.maxY), end: CGPoint(x: 0, y: body.minY), options: [])
+    let hl = CGGradient(colorsSpace: cs, colors: [rgb(0xFFFFFF, 0.07), rgb(0xFFFFFF, 0)] as CFArray, locations: [0, 1])!
+    ctx.drawLinearGradient(hl, start: CGPoint(x: 0, y: body.maxY),
+                           end: CGPoint(x: 0, y: body.maxY - 0.4 * body.height), options: [])
+    ctx.restoreGState()
 
-    // White waveform — the exact path from logo.svg:
-    //   M12 34 C18 20 24 20 30 32 C36 44 42 44 48 30 L52 30
-    let wave = NSBezierPath()
-    wave.lineWidth = 4.5 * s
-    wave.lineCapStyle = .round
-    wave.lineJoinStyle = .round
-    wave.move(to: pt(12, 34))
-    wave.curve(to: pt(30, 32), controlPoint1: pt(18, 20), controlPoint2: pt(24, 20))
-    wave.curve(to: pt(48, 30), controlPoint1: pt(36, 44), controlPoint2: pt(42, 44))
-    wave.line(to: pt(52, 30))
-    NSColor.white.setStroke()
-    wave.stroke()
+    // Hairline inner border.
+    ctx.setStrokeColor(rgb(0xFFFFFF, 0.09)); ctx.setLineWidth(2 * s)
+    ctx.addPath(CGPath(roundedRect: body.insetBy(dx: 1 * s, dy: 1 * s),
+                       cornerWidth: 183 * s, cornerHeight: 183 * s, transform: nil))
+    ctx.strokePath()
+
+    // Switch to SVG space (y down) for the mark.
+    ctx.translateBy(x: 0, y: pf); ctx.scaleBy(x: s, y: -s)
+    let accent = CGGradient(colorsSpace: cs, colors: [rgb(0xD4F66F), rgb(0xB3DD40)] as CFArray, locations: [0, 1])!
+    // Gradient spans the shape's own bbox (SVG objectBoundingBox): y0...y1.
+    func drawAccent(_ y0: CGFloat, _ y1: CGFloat, _ fill: () -> Void, stroked: Bool) {
+        ctx.saveGState()
+        fill()
+        if stroked { ctx.replacePathWithStrokedPath() }
+        ctx.clip()
+        ctx.drawLinearGradient(accent, start: CGPoint(x: 0, y: y0), end: CGPoint(x: 0, y: y1),
+                               options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        ctx.restoreGState()
+    }
+    // Fence with the gate gap at the bottom: M590 752 H632 A120 .. 392 752 H434
+    drawAccent(272, 752, {
+        ctx.setLineWidth(72); ctx.setLineCap(.round); ctx.setLineJoin(.round)
+        ctx.move(to: CGPoint(x: 590, y: 752))
+        ctx.addArc(tangent1End: CGPoint(x: 752, y: 752), tangent2End: CGPoint(x: 752, y: 392), radius: 120)
+        ctx.addArc(tangent1End: CGPoint(x: 752, y: 272), tangent2End: CGPoint(x: 272, y: 272), radius: 120)
+        ctx.addArc(tangent1End: CGPoint(x: 272, y: 272), tangent2End: CGPoint(x: 272, y: 752), radius: 120)
+        ctx.addArc(tangent1End: CGPoint(x: 272, y: 752), tangent2End: CGPoint(x: 434, y: 752), radius: 120)
+        ctx.addLine(to: CGPoint(x: 434, y: 752))
+    }, stroked: true)
+    drawAccent(430, 570, { ctx.addEllipse(in: CGRect(x: 512 - 70, y: 500 - 70, width: 140, height: 140)) }, stroked: false)
 
     return rep.representation(using: .png, properties: [:])
 }
