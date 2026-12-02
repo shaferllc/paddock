@@ -246,6 +246,15 @@ fn main() {
                         show_main(tray.app_handle());
                     }
                 });
+            // The menu bar wants a monochrome template image (macOS tints it for light/dark);
+            // elsewhere the full-colour window icon reads better.
+            #[cfg(target_os = "macos")]
+            {
+                tray = tray.icon_templated(tauri::image::Image::from_bytes(include_bytes!(
+                    "../icons/trayTemplate@2x.png"
+                ))?);
+            }
+            #[cfg(not(target_os = "macos"))]
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
             }

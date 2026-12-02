@@ -49,7 +49,7 @@ async function doctorScreen(): Promise<Node> {
         h("div", { class: "d", style: "white-space:normal" }, c.detail), c.hint ? h("div", { class: "d", style: "white-space:normal;margin-top:2px" }, c.hint) : null),
       c.status !== "pass" && c.status !== "info" && fix?.command ? h("div", { class: "acts" }, runnable
         ? btn(fix.label || "Fix", () => act(() => runFix(fix.command, !!fix.sudo, !!fix.placeholder), "Fixed"), { small: true, kind: "soft", icon: "wrench" })
-        : btn("Copy command", () => copy(String(fix.command).replace(/^dpl\b/, ""), "Command copied").then(async () => { const p = await dpl_path(); copy(`${fix.sudo ? "sudo " : ""}${String(fix.command).replace(/^dpl\b/, p)}`, "Command copied"); }), { small: true, icon: "copy", title: fix.sudo ? "Needs sudo, so run it in a terminal" : "Run it in a terminal" })) : null);
+        : btn("Copy command", () => copy(String(fix.command).replace(/^(?:paddock|pdk|dpl)\b/, ""), "Command copied").then(async () => { const p = await dpl_path(); copy(`${fix.sudo ? "sudo " : ""}${String(fix.command).replace(/^(?:paddock|pdk|dpl)\b/, p)}`, "Command copied"); }), { small: true, icon: "copy", title: fix.sudo ? "Needs sudo, so run it in a terminal" : "Run it in a terminal" })) : null);
   };
   paint();
   return h("div", {},

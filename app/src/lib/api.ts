@@ -8,12 +8,12 @@ export class DplError extends Error {
   constructor(message: string, public down = false, public raw = "") { super(message); }
 }
 
-const DOWN = /could not reach dpld|isn't serving|is the daemon running|connection refused|no such file or directory.*dpld\.sock/i;
+const DOWN = /could not reach (dpld|paddockd)|isn't serving|is the daemon running|connection refused|no such file or directory.*(dpld|paddockd)\.sock/i;
 export function friendly(e: unknown): DplError {
   if (e instanceof DplError) return e;
   const raw = typeof e === "string" ? e : (e as Error)?.message ?? String(e);
   if (DOWN.test(raw)) return new DplError("The background service isn't running.", true, raw);
-  if (/Couldn't find the `dpl` binary/i.test(raw)) return new DplError("The dpl command-line tool wasn't found. Reinstall the app, or set DPL_BIN.", false, raw);
+  if (/Couldn't find the `(dpl|paddock)` binary/i.test(raw)) return new DplError("The Paddock command-line tool wasn't found. Reinstall the app, or set PADDOCK_BIN.", false, raw);
   let msg = raw.trim().replace(/^error:\s*/i, "").replace(/^daemon error:\s*/i, "");
   // Never surface raw JSON / stack noise.
   if (/^[\[{]/.test(msg)) {
@@ -42,9 +42,9 @@ async function call<T>(cmd: string, payload: Row, mockFn: (m: MockMod) => Promis
 
 /** `dpl <args> --json`, decoded. */
 const A = (a: string | string[]) => (typeof a === "string" ? [a] : a);
-export const json = <T = any>(args: string | string[]) => call<T>("dpl_json", { args: A(args) }, (m) => m.mockJson(A(args)));
+export const json = <T = any>(args: string | string[]) => call<T>("paddock_json", { args: A(args) }, (m) => m.mockJson(A(args)));
 /** `dpl <args>`, trimmed stdout. */
-export const run = (args: string | string[]) => call<string>("dpl_run", { args: A(args) }, (m) => m.mockRun(A(args)));
+export const run = (args: string | string[]) => call<string>("paddock_run", { args: A(args) }, (m) => m.mockRun(A(args)));
 export const toArray = (v: any): Row[] => (Array.isArray(v) ? v : v ? [v] : []);
 export const lines = (s: string) => s.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim());
 
@@ -53,12 +53,12 @@ const hasCache = new Map<string, boolean>();
 export async function has(name: string): Promise<boolean> {
   if (hasCache.has(name)) return hasCache.get(name)!;
   let ok = false;
-  try { ok = mock ? mock.mockHas(name) : await invoke<boolean>("dpl_has", { name }); } catch { ok = false; }
+  try { ok = mock ? mock.mockHas(name) : await invoke<boolean>("paddock_has", { name }); } catch { ok = false; }
   hasCache.set(name, ok);
   return ok;
 }
 export async function dpl_path(): Promise<string> {
-  try { return mock ? "/usr/local/bin/dpl" : await invoke<string>("dpl_path"); } catch { return "dpl"; }
+  try { return mock ? "/usr/local/bin/dpl" : await invoke<string>("paddock_path"); } catch { return "paddock"; }
 }
 export async function dumpsSnapshot(): Promise<Row[]> {
   return call("dumps_snapshot", {}, (m) => m.mockDumps());
@@ -80,7 +80,7 @@ export async function refreshHealth(): Promise<Health> {
     const t = await run(["status"]);
     const g = (k: string) => new RegExp(`^${k}\\s+(.+)$`, "m").exec(t)?.[1]?.trim();
     const up = Number(/(\d+)s/.exec(g("uptime") ?? "")?.[1]);
-    next = { state: "up", version: /dpld\s+(\S+)/.exec(t)?.[1], uptime: Number.isFinite(up) ? dur(up) : undefined, sites: Number(g("sites")) || 0, proxy: g("proxy") };
+    next = { state: "up", version: /(?:paddockd|dpld)\s+(\S+)/.exec(t)?.[1], uptime: Number.isFinite(up) ? dur(up) : undefined, sites: Number(g("sites")) || 0, proxy: g("proxy") };
   } catch (e) {
     next = { state: "down" };
   }
