@@ -115,6 +115,13 @@ pub enum Request {
     RestartDev { site: String },
     /// Every supervised dev server's current state.
     DevStatus,
+    /// Turn Laravel Reverb on or off for a site. Turning it on writes the
+    /// `REVERB_*` settings into the site's `.env`.
+    SetReverb { site: String, on: bool },
+    /// Restart a site's Reverb server, clearing any give-up state.
+    RestartReverb { site: String },
+    /// Reverb state for every linked site that has it on or could have it.
+    ReverbStatus,
     /// Replace a linked site's tags (empty clears them).
     SetTags { site: String, tags: Vec<String> },
     /// Rename a tag across every site carrying it.
@@ -287,6 +294,10 @@ pub enum Response {
     /// Supervised Node dev servers and their state.
     DevServers {
         servers: Vec<DevServerInfo>,
+    },
+    /// Reverb state per site.
+    Reverb {
+        sites: Vec<ReverbInfo>,
     },
     /// A list of lines (e.g. database names) for the CLI to print.
     Lines {
@@ -556,6 +567,45 @@ pub struct SiteInfo {
     pub suggested_type: Option<String>,
     #[serde(default)]
     pub suggested_label: Option<String>,
+    /// Laravel Reverb for this site.
+    #[serde(default)]
+    pub reverb: ReverbState,
+}
+
+/// A site's Reverb status as `paddock sites --json` reports it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReverbState {
+    pub enabled: bool,
+    pub running: bool,
+    /// The loopback port the server listens on, once one is allocated.
+    #[serde(default)]
+    pub port: Option<u16>,
+}
+
+/// One site's Reverb detail for `paddock reverb`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ReverbInfo {
+    pub site: String,
+    pub enabled: bool,
+    pub running: bool,
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// Whether the project can run Reverb at all (package installed, etc.).
+    pub supported: bool,
+    /// Why not, or why it isn't running.
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// `config/reverb.php` is published.
+    #[serde(default)]
+    pub config_published: bool,
+    /// `REVERB_APP_ID/KEY/SECRET` are all set in `.env`.
+    #[serde(default)]
+    pub credentials: bool,
+    /// The public websocket URL browsers connect to.
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub log: String,
 }
 
 /// One local database/cache service.

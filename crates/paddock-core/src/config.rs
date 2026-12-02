@@ -120,6 +120,10 @@ pub struct LocalConfig {
     /// link to hang metadata on. Tags describe the site, not how it was
     /// registered. Normalised on the way in (see [`normalize_tags`]).
     pub tags: BTreeMap<String, Vec<String>>,
+    /// Sites with Laravel Reverb turned on (`paddock reverb on`). Keyed by site
+    /// name for the same reason `tags` is.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub reverb: std::collections::BTreeSet<String>,
     /// Ceiling on worker processes per php-fpm pool. `None` means
     /// [`DEFAULT_FPM_MAX_CHILDREN`].
     ///

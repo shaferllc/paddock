@@ -338,6 +338,26 @@ fn run() -> Result<()> {
                 follow,
             }) => commands::dev::logs(home.as_deref(), site, lines, follow),
         },
+        Command::Reverb { command } => match command {
+            None => commands::reverb::status(home.as_deref(), None, args.json),
+            Some(cli::ReverbCmd::Status { site }) => {
+                commands::reverb::status(home.as_deref(), site, args.json)
+            }
+            Some(cli::ReverbCmd::On { site }) => {
+                commands::reverb::on(home.as_deref(), site, args.json)
+            }
+            Some(cli::ReverbCmd::Off { site }) => {
+                commands::reverb::off(home.as_deref(), site, args.json)
+            }
+            Some(cli::ReverbCmd::Restart { site }) => {
+                commands::reverb::restart(home.as_deref(), site, args.json)
+            }
+            Some(cli::ReverbCmd::Logs {
+                site,
+                lines,
+                follow,
+            }) => commands::reverb::logs(home.as_deref(), site, lines, follow),
+        },
         Command::Node { command } => match command {
             None | Some(cli::NodeCmd::Status) => commands::node::status(home.as_deref(), args.json),
             Some(cli::NodeCmd::Use { version, site }) => {

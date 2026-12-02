@@ -115,7 +115,8 @@ pub(crate) async fn handle(
         .unwrap_or_else(|| "/".into());
 
     // One lock: look up the site name, a reverse-proxy target, and a route.
-    let (site_name, proxy, route, interim, proxy_secure) = {
+    let upgrade = is_upgrade(req.headers());
+    let (site_name, proxy, route, interim, proxy_secure, reverb) = {
         let mut reg = registry.lock().await;
         match reg.site_for_host(&host) {
             Some(name) => {
@@ -125,14 +126,17 @@ pub(crate) async fn handle(
                 // A secure site is redirected before its process is woken: a
                 // cleartext hit shouldn't start a compile just to be bounced.
                 let wants_https = secure || route.as_ref().map(|r| r.secure).unwrap_or(false);
-                let interim = if wants_https && !https {
+                // Laravel Reverb's websocket (/app) and API (/apps) paths go to
+                // its own server, ahead of the site's backend and interim page.
+                let reverb = reg.reverb_route(&name, req.uri().path(), upgrade);
+                let interim = if (wants_https && !https) || reverb.is_some() {
                     None
                 } else {
                     reg.gate(&name)
                 };
-                (Some(name), proxy, route, interim, secure)
+                (Some(name), proxy, route, interim, secure, reverb)
             }
-            None => (None, None, None, None, false),
+            None => (None, None, None, None, false, None),
         }
     };
 
@@ -143,6 +147,16 @@ pub(crate) async fn handle(
             .map(|p| p.as_str())
             .unwrap_or("/");
         redirect_to(https_target(&host, server_port, pq))
+    } else if let Some(port) = reverb {
+        if wait_for_port(port, REVERB_START_WAIT).await {
+            forward_proxy(req, &format!("http://127.0.0.1:{port}"), https).await
+        } else {
+            error_page(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Laravel Reverb is starting or failed to start — see `paddock reverb status` \
+                 and `paddock reverb logs`.",
+            )
+        }
     } else if let Some(page) = interim {
         // The site's process is starting (or failed): say what it's doing.
         let (status, body) = crate::interim::render(&page);
@@ -172,6 +186,26 @@ pub(crate) async fn handle(
         start.elapsed().as_millis(),
     );
     Ok(response)
+}
+
+/// How long the first websocket hit waits for a lazily started Reverb to listen.
+const REVERB_START_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Poll until something accepts connections on loopback `port`, or `max` passes.
+async fn wait_for_port(port: u16, max: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + max;
+    loop {
+        if tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .is_ok()
+        {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
 }
 
 /// Explain a failed FastCGI exchange using what the pool last told us about

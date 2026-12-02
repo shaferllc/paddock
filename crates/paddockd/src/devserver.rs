@@ -106,6 +106,7 @@ struct Dev {
     /// Why it isn't running, when it isn't.
     detail: Option<String>,
     log: PathBuf,
+    restart_cmd: &'static str,
 }
 
 /// What `paddock dev` and the GUI display for one site.
@@ -128,12 +129,35 @@ pub struct DevInfo {
 
 pub struct DevServers {
     servers: BTreeMap<String, Dev>,
+    /// Log file suffix (`<site>-<suffix>.log`) — lets a second supervisor (Reverb)
+    /// share this machinery without sharing a log with the site's dev server.
+    suffix: &'static str,
+    /// The command named in the "gave up" message.
+    restart_cmd: &'static str,
 }
 
 impl DevServers {
     pub fn new() -> Self {
         DevServers {
             servers: BTreeMap::new(),
+            suffix: "dev",
+            restart_cmd: "paddock dev restart",
+        }
+    }
+
+    /// A supervisor for a different kind of side-car process.
+    pub fn with_flavor(suffix: &'static str, restart_cmd: &'static str) -> Self {
+        DevServers {
+            servers: BTreeMap::new(),
+            suffix,
+            restart_cmd,
+        }
+    }
+
+    /// Stop and forget one site's process, if it has one.
+    pub fn remove(&mut self, site: &str) {
+        if let Some(mut dev) = self.servers.remove(site) {
+            dev.stop();
         }
     }
 
@@ -178,7 +202,8 @@ impl DevServers {
             retry_at: None,
             port: None,
             detail: None,
-            log: log_path(site),
+            log: log_path_for(site, self.suffix),
+            restart_cmd: self.restart_cmd,
         });
         entry.script = script.to_string();
         entry.agent = agent;
@@ -300,7 +325,8 @@ impl DevServers {
                 retry_at: None,
                 port: None,
                 detail: lazy.then(|| "starts on the first visit".to_string()),
-                log: log_path(site),
+                log: log_path_for(site, self.suffix),
+                restart_cmd: self.restart_cmd,
             },
         );
         if !lazy {
@@ -437,8 +463,8 @@ impl Dev {
                 }
                 self.detail = Some(if self.failures >= MAX_FAILURES {
                     format!(
-                        "exited ({status}) {} times — giving up. Fix it, then `paddock dev restart`.",
-                        self.failures
+                        "exited ({status}) {} times — giving up. Fix it, then `{}`.",
+                        self.failures, self.restart_cmd
                     )
                 } else {
                     format!("exited ({status}) — restarting")
@@ -704,9 +730,14 @@ fn tail(path: &Path, limit: u64) -> Option<String> {
 }
 
 /// `~/.paddock/logs/<site>-dev.log`.
+#[cfg(test)]
 pub fn log_path(site: &str) -> PathBuf {
+    log_path_for(site, "dev")
+}
+
+pub fn log_path_for(site: &str, suffix: &str) -> PathBuf {
     paddock_core::paths::logs_dir(None)
-        .map(|d| d.join(format!("{site}-dev.log")))
+        .map(|d| d.join(format!("{site}-{suffix}.log")))
         .unwrap_or_else(|_| PathBuf::from("/dev/null"))
 }
 
@@ -811,6 +842,32 @@ mod tests {
         assert_ne!(d.statuses()[0].pgid, first);
         d.retain(&BTreeSet::new());
         let _ = std::fs::remove_file(log_path(&site));
+    }
+
+    #[tokio::test]
+    async fn a_flavored_supervisor_keeps_its_own_log_and_restart_hint() {
+        let site = format!("paddock-flavor-{}", std::process::id());
+        let mut d = DevServers::with_flavor("reverb", "paddock reverb restart");
+        let dir = std::env::temp_dir();
+        d.ensure_command(&site, spec("echo hi; exit 3", false, None), &dir);
+        assert!(d.statuses()[0].log.ends_with(&format!("{site}-reverb.log")));
+        // Exits at once, repeatedly: after enough failures it names *its* command.
+        for _ in 0..MAX_FAILURES {
+            std::thread::sleep(Duration::from_millis(150));
+            let dev = d.servers.get_mut(&site).unwrap();
+            dev.is_alive();
+            dev.retry_at = None;
+            if dev.failures < MAX_FAILURES {
+                dev.start(&site);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        d.servers.get_mut(&site).unwrap().is_alive();
+        let detail = d.statuses()[0].detail.clone().unwrap_or_default();
+        assert!(detail.contains("paddock reverb restart"), "{detail}");
+        d.remove(&site);
+        assert!(d.statuses().is_empty());
+        let _ = std::fs::remove_file(log_path_for(&site, "reverb"));
     }
 
     #[test]

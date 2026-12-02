@@ -299,6 +299,11 @@ async fn dispatch(
             mutate(state, |r| r.set_dev(&site, script.as_deref())).await
         }
         Request::RestartDev { site } => mutate(state, |r| r.restart_dev(&site)).await,
+        Request::SetReverb { site, on } => mutate(state, |r| r.set_reverb(&site, on)).await,
+        Request::RestartReverb { site } => mutate(state, |r| r.restart_reverb(&site)).await,
+        Request::ReverbStatus => Response::Reverb {
+            sites: state.registry.lock().await.reverb_infos(),
+        },
         Request::DevStatus => {
             let servers = state
                 .registry

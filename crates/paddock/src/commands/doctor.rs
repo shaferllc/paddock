@@ -939,6 +939,69 @@ fn cli_coverage_driver(php_bin: &Path) -> Option<&'static str> {
 
 // ---- Sites ------------------------------------------------------------------
 
+/// Laravel Reverb sites: can it run, do the `.env` credentials exist, and does
+/// the `.env` still point where paddock routes (a later `paddock secure` changes
+/// the scheme and port browsers must use).
+fn check_reverb(c: &mut Checks, sites: &[SiteInfo]) {
+    let cat = "Sites";
+    for s in sites.iter().filter(|s| s.reverb.enabled) {
+        let id = format!("sites.reverb.{}", s.name);
+        let title = format!("Reverb ({})", s.name);
+        let project = Path::new(&s.path);
+        if let Err(e) = paddock_core::reverb::detect(project, s.site_type.as_deref()) {
+            c.add(&id, cat, &title, Status::Fail, e);
+            continue;
+        }
+        let fix = format!("paddock reverb on {}", s.name);
+        let get = |k: &str| paddock_core::adapter::dotenv_get(project, k);
+        if !paddock_core::reverb::has_credentials(project) {
+            c.add(
+                &id,
+                cat,
+                &title,
+                Status::Warn,
+                ".env is missing REVERB_APP_ID / REVERB_APP_KEY / REVERB_APP_SECRET",
+            );
+            c.fix("Write Reverb settings", &fix);
+            continue;
+        }
+        let want_scheme = if s.secure { "https" } else { "http" };
+        if get("REVERB_HOST").as_deref() != Some(s.host.as_str())
+            || get("REVERB_SCHEME").as_deref() != Some(want_scheme)
+        {
+            c.add(
+                &id,
+                cat,
+                &title,
+                Status::Warn,
+                format!(
+                    ".env REVERB_HOST/REVERB_SCHEME don't match {want_scheme}://{}",
+                    s.host
+                ),
+            );
+            c.fix("Rewrite Reverb settings", &fix);
+            continue;
+        }
+        if get("BROADCAST_CONNECTION").as_deref() != Some("reverb") {
+            c.add(
+                &id,
+                cat,
+                &title,
+                Status::Warn,
+                "BROADCAST_CONNECTION is not `reverb` in .env, so events won't reach it",
+            );
+            c.hint("Set BROADCAST_CONNECTION=reverb (paddock leaves that line to you).");
+            continue;
+        }
+        let state = if s.reverb.running {
+            "running"
+        } else {
+            "starts on the first websocket connection"
+        };
+        c.add(&id, cat, &title, Status::Pass, state);
+    }
+}
+
 fn check_sites(c: &mut Checks, home: Option<&str>, sites: Option<&[SiteInfo]>) {
     let cat = "Sites";
     let Some(sites) = sites else {
@@ -1057,6 +1120,8 @@ fn check_sites(c: &mut Checks, home: Option<&str>, sites: Option<&[SiteInfo]>) {
         );
         c.hint("Pin a newer PHP for these sites (right-click a site → Switch PHP Version).");
     }
+
+    check_reverb(c, sites);
 
     // Parked folders that vanished silently drop every site beneath them.
     let gone: Vec<String> = cfg

@@ -19,6 +19,7 @@ pub mod node;
 pub mod paths;
 pub mod php;
 pub mod platform;
+pub mod reverb;
 pub mod seams;
 pub mod sites;
 pub mod spec;

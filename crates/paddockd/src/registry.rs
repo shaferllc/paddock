@@ -158,6 +158,9 @@ pub struct Registry {
     appservers: crate::appserver::AppServers,
     /// Supervised Node dev servers, one per opted-in site (see `paddock dev`).
     devservers: crate::devserver::DevServers,
+    /// Supervised Laravel Reverb servers, one per site with it on (see
+    /// `paddock reverb`). The same supervisor as `devservers`, with its own logs.
+    reverb: crate::devserver::DevServers,
     /// Supervised Jetty tunnels, one per shared site (see `paddock share`).
     tunnels: crate::jetty::Tunnels,
     /// The port the proxy is listening on, which tunnels forward to. Set once
@@ -193,6 +196,7 @@ impl Registry {
             fpm: FpmManager::new(),
             appservers: crate::appserver::AppServers::new(),
             devservers: crate::devserver::DevServers::new(),
+            reverb: crate::devserver::DevServers::with_flavor("reverb", "paddock reverb restart"),
             tunnels: crate::jetty::Tunnels::new(),
             http_port: 80,
             routes: BTreeMap::new(),
@@ -407,6 +411,7 @@ impl Registry {
                 // Read before the struct literal moves `s.name`.
                 let dev_running = self.devservers.is_running(&s.name);
                 let dev_port = self.devservers.port(&s.name);
+                let reverb = self.reverb_state(&s.name);
                 SiteInfo {
                     command: None,
                     host: s.host(),
@@ -444,6 +449,7 @@ impl Registry {
                     site_type_label: active.map(|a| a.1),
                     suggested_type: suggested.as_ref().map(|a| a.0.clone()),
                     suggested_label: suggested.map(|a| a.1),
+                    reverb,
                 }
             })
             .collect();
@@ -491,6 +497,7 @@ impl Registry {
                 site_type_label: None,
                 suggested_type: None,
                 suggested_label: None,
+                reverb: Default::default(),
             });
         }
         infos.sort_by(|a, b| a.name.cmp(&b.name));
@@ -664,6 +671,17 @@ impl Registry {
         }
         self.tunnels.retain(&shared);
 
+        // Laravel Reverb side-cars (lazy: they start on the first websocket hit).
+        for (site, bin) in resolved.iter().zip(&site_bins) {
+            self.ensure_reverb(site, bin);
+        }
+        let reverb_keep: BTreeSet<String> = resolved
+            .iter()
+            .map(|s| s.name.clone())
+            .filter(|n| self.config.reverb.contains(n))
+            .collect();
+        self.reverb.retain(&reverb_keep);
+
         // Rebuild routes.
         self.routes.clear();
         for (site, bin) in resolved.iter().zip(site_bins) {
@@ -760,6 +778,8 @@ impl Registry {
                     }
                 }
 
+                self.ensure_reverb(&site, &bin);
+
                 let project = sites::detect_project(&site.path);
                 let suggestion = suggest_adapter(
                     &paddock_core::adapter::all(&self.config.adapters),
@@ -791,6 +811,7 @@ impl Registry {
             None => {
                 self.routes.remove(&name);
                 self.site_meta.remove(&name);
+                self.reverb.remove(&name);
                 let keep: BTreeSet<String> = self
                     .devservers
                     .statuses()
@@ -1650,6 +1671,215 @@ impl Registry {
     /// and would otherwise go unnoticed until something else reconciled.
     pub fn supervise_dev(&mut self) {
         self.devservers.supervise();
+        self.reverb.supervise();
+    }
+
+    // ---- Laravel Reverb ----
+
+    /// Register (lazily) or drop a site's Reverb server to match the config.
+    fn ensure_reverb(&mut self, site: &ResolvedSite, bin: &Path) {
+        if !self.config.reverb.contains(&site.name) {
+            self.reverb.remove(&site.name);
+            return;
+        }
+        let all = paddock_core::adapter::all(&self.config.adapters);
+        let adapter = site
+            .runtime
+            .as_deref()
+            .filter(|r| is_adapter(r))
+            .and_then(|r| paddock_core::adapter::from_runtime(r, &all))
+            .map(|(n, _)| n.to_string());
+        let Ok(kind) = paddock_core::reverb::detect(&site.path, adapter.as_deref()) else {
+            self.reverb.remove(&site.name);
+            return;
+        };
+        let Some(port) = self
+            .reverb
+            .command_port(&site.name)
+            .or_else(crate::appserver::free_port)
+        else {
+            return;
+        };
+        let args = paddock_core::reverb::start_args(port);
+        let command = match kind {
+            paddock_core::reverb::Kind::Php => {
+                format!(
+                    "exec {} artisan {}",
+                    sh_quote(&bin.to_string_lossy()),
+                    args.join(" ")
+                )
+            }
+            paddock_core::reverb::Kind::Laravel => {
+                let cli = std::env::var_os("HOME")
+                    .map(|h| PathBuf::from(h).join(".laravel/bin/laravel"))
+                    .filter(|p| p.is_file());
+                match adapter
+                    .as_deref()
+                    .and_then(|a| paddock_core::adapter::console_step(a, cli.as_deref(), &args))
+                {
+                    Some(step) => {
+                        format!("exec {} {}", sh_quote(&step.program), step.args.join(" "))
+                    }
+                    None => return,
+                }
+            }
+        };
+        let mut env = BTreeMap::new();
+        env.insert("REVERB_SERVER_HOST".to_string(), "127.0.0.1".to_string());
+        env.insert("REVERB_SERVER_PORT".to_string(), port.to_string());
+        let spec = crate::devserver::CommandSpec {
+            label: "Laravel Reverb".into(),
+            command,
+            env,
+            port,
+            ready: paddock_core::adapter::Ready::Tcp,
+            progress: paddock_core::adapter::Progress::None,
+            // Open sockets are the activity; a quiet Reverb is not an unused one.
+            idle: None,
+            lazy: true,
+        };
+        self.reverb.ensure_command(&site.name, spec, &site.path);
+    }
+
+    /// For a request to `site` at `path`: the loopback port of its Reverb server
+    /// when this is a Reverb route. Starts the server if it isn't up.
+    pub fn reverb_route(&mut self, site: &str, path: &str, upgrade: bool) -> Option<u16> {
+        if !self.config.reverb.contains(site) || !paddock_core::reverb::owns_path(path, upgrade) {
+            return None;
+        }
+        let port = self.reverb.command_port(site)?;
+        self.reverb.touch(site);
+        Some(port)
+    }
+
+    pub fn reverb_state(&self, site: &str) -> paddock_core::ipc::ReverbState {
+        let enabled = self.config.reverb.contains(site);
+        paddock_core::ipc::ReverbState {
+            enabled,
+            running: enabled && self.reverb.is_running(site),
+            port: if enabled {
+                self.reverb.command_port(site)
+            } else {
+                None
+            },
+        }
+    }
+
+    /// `paddock reverb on` / `off`.
+    pub fn set_reverb(&mut self, site: &str, on: bool) -> Result<String> {
+        let site = site.to_lowercase();
+        let link = self.config.links.get(&site).with_context(|| {
+            format!("no linked site named `{site}` (Reverb applies to linked sites)")
+        })?;
+        let project = link.path.clone();
+        let secure = link.secure;
+        let adapter = self.adapter_name(link.runtime.as_deref());
+        if !on {
+            let was = self.config.reverb.remove(&site);
+            self.save()?;
+            self.reconcile_site(&site);
+            return Ok(if was {
+                format!("`{site}` Reverb off. Its `.env` settings are left in place.")
+            } else {
+                format!("`{site}` didn't have Reverb on.")
+            });
+        }
+        paddock_core::reverb::detect(&project, adapter.as_deref())
+            .map_err(|e| anyhow::anyhow!("`{site}`: {e}"))?;
+        let host = format!("{site}.{}", self.config.primary_tld());
+        let port = self.reverb_public_port(secure);
+        let change = paddock_core::reverb::merge_env(&project, &host, secure, port)
+            .with_context(|| format!("could not update {}/.env", project.display()))?;
+        self.config.reverb.insert(site.clone());
+        self.save()?;
+        self.reconcile_site(&site);
+        self.reverb.touch(&site);
+        let scheme = if secure { "wss" } else { "ws" };
+        let mut msg = format!(
+            "`{site}` Reverb on — {scheme}://{host}/app is routed to a supervised \
+             `reverb:start`."
+        );
+        if !change.generated.is_empty() {
+            msg.push_str(&format!(
+                " Generated {} in .env.",
+                change.generated.join(", ")
+            ));
+        }
+        if !secure {
+            msg.push_str(" The site isn't secure, so it uses ws://; `paddock secure` then `paddock reverb on` again switches to wss.");
+        }
+        Ok(msg)
+    }
+
+    /// The port browsers use to reach this daemon's listener for `secure`.
+    fn reverb_public_port(&self, secure: bool) -> u16 {
+        match (secure, self.http_port) {
+            (true, 80) => 443,
+            (true, _) => 8443,
+            (false, p) => p,
+        }
+    }
+
+    fn adapter_name(&self, runtime: Option<&str>) -> Option<String> {
+        let all = paddock_core::adapter::all(&self.config.adapters);
+        runtime
+            .filter(|r| is_adapter(r))
+            .and_then(|r| paddock_core::adapter::from_runtime(r, &all))
+            .map(|(n, _)| n.to_string())
+    }
+
+    /// `paddock reverb restart`.
+    pub fn restart_reverb(&mut self, site: &str) -> Result<String> {
+        let site = site.to_lowercase();
+        if !self.config.reverb.contains(&site) {
+            anyhow::bail!("`{site}` doesn't have Reverb on. Run `paddock reverb on {site}`.");
+        }
+        if !self.reverb.restart(&site) {
+            self.reconcile_site(&site);
+            if !self.reverb.restart(&site) {
+                anyhow::bail!("`{site}`'s Reverb can't be started — see `paddock reverb status`.");
+            }
+        }
+        Ok(format!("`{site}` Reverb restarted."))
+    }
+
+    /// Reverb state for every linked site that has it on or has the package.
+    pub fn reverb_infos(&self) -> Vec<paddock_core::ipc::ReverbInfo> {
+        let tld = self.config.primary_tld();
+        let mut out = Vec::new();
+        for (name, link) in &self.config.links {
+            let enabled = self.config.reverb.contains(name);
+            let adapter = self.adapter_name(link.runtime.as_deref());
+            let detected = paddock_core::reverb::detect(&link.path, adapter.as_deref());
+            if !enabled && detected.is_err() {
+                continue;
+            }
+            let state = self.reverb_state(name);
+            let st = self.reverb.statuses().into_iter().find(|d| &d.site == name);
+            let detail = match (&detected, &st) {
+                (Err(e), _) => Some(e.clone()),
+                (_, Some(d)) if !d.running => d.detail.clone(),
+                _ => None,
+            };
+            out.push(paddock_core::ipc::ReverbInfo {
+                site: name.clone(),
+                enabled,
+                running: state.running,
+                port: state.port,
+                supported: detected.is_ok(),
+                detail,
+                config_published: paddock_core::reverb::has_config(&link.path),
+                credentials: paddock_core::reverb::has_credentials(&link.path),
+                url: format!(
+                    "{}://{name}.{tld}/app",
+                    if link.secure { "wss" } else { "ws" }
+                ),
+                log: crate::devserver::log_path_for(name, "reverb")
+                    .to_string_lossy()
+                    .into_owned(),
+            });
+        }
+        out
     }
 
     /// Every supervised Octane server's current state.
@@ -2152,6 +2382,11 @@ impl Registry {
 /// Normalize a proxy target: add `http://` if no scheme; validate it parses.
 fn normalize_target(target: &str) -> Result<String> {
     paddock_core::adapter::normalize_target(target).map_err(|e| anyhow::anyhow!(e))
+}
+
+/// Single-quote a word for `/bin/sh`.
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 fn is_adapter(runtime: &str) -> bool {

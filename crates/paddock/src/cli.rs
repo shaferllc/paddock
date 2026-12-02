@@ -288,6 +288,13 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<DevCmd>,
     },
+    /// Laravel Reverb (websockets) per site. The daemon supervises
+    /// `reverb:start` on the site's PHP, routes `/app` and `/apps` to it, and
+    /// writes the REVERB_* settings to `.env`. With no subcommand: status.
+    Reverb {
+        #[command(subcommand)]
+        command: Option<ReverbCmd>,
+    },
     /// Control Xdebug per site: step debugging, profiling, tracing.
     Xdebug {
         #[command(subcommand)]
@@ -866,6 +873,43 @@ pub enum DevCmd {
         #[arg(long, default_value_t = 200)]
         lines: usize,
         /// Keep printing as the dev server writes (Ctrl-C to stop).
+        #[arg(long, short)]
+        follow: bool,
+    },
+}
+
+/// Reverb operations. `site` defaults to the linked site containing the
+/// current directory.
+#[derive(Subcommand)]
+pub enum ReverbCmd {
+    /// Show Reverb state per site (the default).
+    Status {
+        /// Linked site name.
+        site: Option<String>,
+    },
+    /// Turn Reverb on: write `.env` settings, route /app and /apps, supervise it.
+    On {
+        /// Linked site name.
+        site: Option<String>,
+    },
+    /// Turn Reverb off and stop it (`.env` is left alone).
+    Off {
+        /// Linked site name.
+        site: Option<String>,
+    },
+    /// Restart the Reverb server, clearing any give-up state.
+    Restart {
+        /// Linked site name.
+        site: Option<String>,
+    },
+    /// Print the Reverb server's log.
+    Logs {
+        /// Linked site name.
+        site: Option<String>,
+        /// How many trailing lines to show.
+        #[arg(long, default_value_t = 200)]
+        lines: usize,
+        /// Keep printing as it is written (Ctrl-C to stop).
         #[arg(long, short)]
         follow: bool,
     },
