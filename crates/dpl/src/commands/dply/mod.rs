@@ -100,7 +100,11 @@ pub fn run(
                 ("Updated", &["updated_at"]),
             ],
         ),
-        DplyCommand::EdgeDeploy { site, commit, branch } => {
+        DplyCommand::EdgeDeploy {
+            site,
+            commit,
+            branch,
+        } => {
             let r = ep::edge::deploy(c, &site, commit.as_deref(), branch.as_deref())?;
             action_result(&cx, &r, "Deployment queued.");
         }
@@ -133,7 +137,11 @@ pub fn run(
                 ("Created", &["created_at"]),
             ],
         ),
-        DplyCommand::EdgeRollback { site, deployment, yes } => {
+        DplyCommand::EdgeRollback {
+            site,
+            deployment,
+            yes,
+        } => {
             if !yes && !confirm(&format!("Roll back {site} to deployment {deployment}?"))? {
                 println!("Aborted.");
                 return Ok(());
@@ -141,9 +149,20 @@ pub fn run(
             let r = ep::edge::rollback(c, &site, &deployment)?;
             action_result(&cx, &r, "Rollback queued.");
         }
-        DplyCommand::EdgeAccess { site, mode, password, allowed_email } => {
+        DplyCommand::EdgeAccess {
+            site,
+            mode,
+            password,
+            allowed_email,
+        } => {
             if mode.is_some() || password.is_some() || !allowed_email.is_empty() {
-                ep::edge::access_set(c, &site, mode.as_deref(), password.as_deref(), &allowed_email)?;
+                ep::edge::access_set(
+                    c,
+                    &site,
+                    mode.as_deref(),
+                    password.as_deref(),
+                    &allowed_email,
+                )?;
             }
             cx.detail(
                 &ep::edge::access_get(c, &site)?,
@@ -155,10 +174,21 @@ pub fn run(
                 ],
             );
         }
-        DplyCommand::EdgeEnv { site, set, unset, from_file, scope } => {
+        DplyCommand::EdgeEnv {
+            site,
+            set,
+            unset,
+            from_file,
+            scope,
+        } => {
             edge_env(&cx, &site, &set, &unset, from_file.as_deref(), &scope)?;
         }
-        DplyCommand::EdgeDomains { site, add, verify, remove } => {
+        DplyCommand::EdgeDomains {
+            site,
+            add,
+            verify,
+            remove,
+        } => {
             if let Some(h) = add.as_deref() {
                 ep::edge::domain_add(c, &site, h)?;
             }
@@ -186,7 +216,12 @@ pub fn run(
                 ("CREATED", &["created_at"]),
             ],
         ),
-        DplyCommand::EdgePreviews { site, create, delete, promote } => {
+        DplyCommand::EdgePreviews {
+            site,
+            create,
+            delete,
+            promote,
+        } => {
             if let Some(b) = create.as_deref() {
                 ep::edge::preview_create(c, &site, b)?;
             }
@@ -219,7 +254,13 @@ pub fn run(
                 println!("✓ Purged {} path(s) for {site}.", paths.len());
             }
         }
-        DplyCommand::EdgeLogs { site, limit, since, tail, interval } => {
+        DplyCommand::EdgeLogs {
+            site,
+            limit,
+            since,
+            tail,
+            interval,
+        } => {
             edge_logs(c, &site, limit, since, tail, interval)?;
         }
         DplyCommand::EdgeLint { path } => edge_lint(&cx, path.as_deref())?,
@@ -258,7 +299,12 @@ pub fn run(
                 println!("[exit {code}]");
             }
         }
-        DplyCommand::ServersFirewall { server, apply, template, bundled } => {
+        DplyCommand::ServersFirewall {
+            server,
+            apply,
+            template,
+            bundled,
+        } => {
             if let Some(t) = template.as_deref() {
                 ep::servers::firewall_template(c, &server, t)?;
                 println!("✓ Applied firewall template `{t}`.");
@@ -283,7 +329,13 @@ pub fn run(
                 );
             }
         }
-        DplyCommand::ServersLogShipping { server, enable, resync, disable, source } => {
+        DplyCommand::ServersLogShipping {
+            server,
+            enable,
+            resync,
+            disable,
+            source,
+        } => {
             if enable {
                 ep::servers::log_shipping_enable(c, &server, &source)?;
                 println!("✓ Log shipping enabled.");
@@ -382,7 +434,12 @@ pub fn run(
                 ("WHEN", &["committed_at"]),
             ],
         ),
-        DplyCommand::SitesDomainsAdd { site, hostname, primary, www_redirect } => {
+        DplyCommand::SitesDomainsAdd {
+            site,
+            hostname,
+            primary,
+            www_redirect,
+        } => {
             ep::sites::domain_add(c, &site, &hostname, primary, www_redirect)?;
             println!("✓ Added domain {hostname}.");
         }
@@ -398,7 +455,12 @@ pub fn run(
             ep::sites::domain_remove(c, &site, &hostname)?;
             println!("✓ Removed domain {hostname}.");
         }
-        DplyCommand::SitesBasicAuthAdd { site, username, password, path } => {
+        DplyCommand::SitesBasicAuthAdd {
+            site,
+            username,
+            password,
+            path,
+        } => {
             ep::sites::basic_auth_add(c, &site, &username, &password, &path)?;
             println!("✓ Added basic-auth user {username}.");
         }
@@ -454,7 +516,10 @@ pub fn run(
             if cx.json {
                 output::json(&r);
             } else {
-                println!("SSL status: {}", dpl_dply::models::cell_of(&r, &["ssl_status"]));
+                println!(
+                    "SSL status: {}",
+                    dpl_dply::models::cell_of(&r, &["ssl_status"])
+                );
                 output::table(
                     r.get("data").unwrap_or(&Value::Null),
                     &[
@@ -502,7 +567,12 @@ pub fn run(
         ),
 
         // ---------- site (singular VM env) ----------
-        DplyCommand::SiteEnv { site, set, unset, from_file } => {
+        DplyCommand::SiteEnv {
+            site,
+            set,
+            unset,
+            from_file,
+        } => {
             site_env(&cx, &site, &set, &unset, from_file.as_deref())?;
         }
 
@@ -614,7 +684,11 @@ fn edge_env(
     }
     cx.rows(
         &ep::edge::env_list(c, site, Some(scope))?,
-        &[("KEY", &["key"]), ("SCOPE", &["scope"]), ("UPDATED", &["updated_at"])],
+        &[
+            ("KEY", &["key"]),
+            ("SCOPE", &["scope"]),
+            ("UPDATED", &["updated_at"]),
+        ],
     );
     Ok(())
 }
@@ -664,9 +738,7 @@ fn edge_logs(
             let path = dpl_dply::models::cell_of(row, &["path", "url"]);
             let ms = dpl_dply::models::cell_of(row, &["ms"]);
             let msg = dpl_dply::models::cell_of(row, &["message"]);
-            println!(
-                "{ts}  {status:>3} {method:<6} {path} {ms}ms {msg}",
-            );
+            println!("{ts}  {status:>3} {method:<6} {path} {ms}ms {msg}",);
             // Advance the tail window to the newest timestamp we've seen.
             if !ts.is_empty() {
                 since = Some(ts);

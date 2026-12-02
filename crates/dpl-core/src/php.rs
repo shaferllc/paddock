@@ -34,7 +34,11 @@ pub fn detect() -> Vec<PhpVersion> {
     let mut push = |bin: PathBuf, source: &str| {
         if let Some(ver) = version_of(&bin) {
             if seen.insert(ver.clone()) {
-                found.push(PhpVersion { version: ver, binary: bin, source: source.into() });
+                found.push(PhpVersion {
+                    version: ver,
+                    binary: bin,
+                    source: source.into(),
+                });
             }
         }
     };
@@ -42,7 +46,9 @@ pub fn detect() -> Vec<PhpVersion> {
     // Homebrew: opt/php and opt/php@8.x/bin/php.
     for prefix in BREW_PREFIXES {
         let opt = PathBuf::from(prefix).join("opt");
-        let Ok(entries) = std::fs::read_dir(&opt) else { continue };
+        let Ok(entries) = std::fs::read_dir(&opt) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
@@ -56,7 +62,9 @@ pub fn detect() -> Vec<PhpVersion> {
     }
 
     // PATH: php, php8, php8.x.
-    for candidate in ["php", "php8", "php8.4", "php8.3", "php8.2", "php8.1", "php8.0"] {
+    for candidate in [
+        "php", "php8", "php8.4", "php8.3", "php8.2", "php8.1", "php8.0",
+    ] {
         if let Some(bin) = which(candidate) {
             push(bin, "path");
         }
@@ -69,8 +77,9 @@ pub fn detect() -> Vec<PhpVersion> {
 /// Every PHP line we know how to install via Homebrew, newest-first. Anything
 /// older than core carries lives in the `shivammathur/php` tap, which the
 /// installer taps on demand.
-pub const KNOWN_VERSIONS: &[&str] =
-    &["8.5", "8.4", "8.3", "8.2", "8.1", "8.0", "7.4", "7.3", "7.2", "7.1", "7.0", "5.6"];
+pub const KNOWN_VERSIONS: &[&str] = &[
+    "8.5", "8.4", "8.3", "8.2", "8.1", "8.0", "7.4", "7.3", "7.2", "7.1", "7.0", "5.6",
+];
 
 /// A PHP line's install status, for the version manager. Covers both installed
 /// versions and ones you *could* install.
@@ -129,7 +138,9 @@ pub fn catalog() -> Vec<CatalogEntry> {
                 .map(|b| !startup_load_errors(b).is_empty())
                 .unwrap_or(false);
             let installed_version = if keg {
-                prefix.as_ref().and_then(|p| cellar_keg_version(p, &version))
+                prefix
+                    .as_ref()
+                    .and_then(|p| cellar_keg_version(p, &version))
             } else {
                 None
             };
@@ -157,24 +168,26 @@ fn brew_prefix() -> Option<PathBuf> {
 /// keg directory name — checks `php@X.Y` then the unversioned `php` keg.
 fn cellar_keg_version(prefix: &std::path::Path, version: &str) -> Option<String> {
     let newest = |dir: PathBuf| -> Option<String> {
-        std::fs::read_dir(&dir).ok()?.flatten()
+        std::fs::read_dir(&dir)
+            .ok()?
+            .flatten()
             .filter_map(|e| {
                 let n = e.file_name().to_string_lossy().into_owned();
                 n.starts_with(char::is_numeric).then_some(n)
             })
             .max()
     };
-    newest(prefix.join("Cellar").join(format!("php@{version}")))
-        .or_else(|| {
-            newest(prefix.join("Cellar").join("php"))
-                .filter(|v| v.starts_with(&format!("{version}.")))
-        })
+    newest(prefix.join("Cellar").join(format!("php@{version}"))).or_else(|| {
+        newest(prefix.join("Cellar").join("php")).filter(|v| v.starts_with(&format!("{version}.")))
+    })
 }
 
 /// Does the unversioned `php` keg (Cellar/php/<v>.*) match `major.minor`?
 fn cellar_php_is(prefix: &std::path::Path, version: &str) -> bool {
     let dir = prefix.join("Cellar").join("php");
-    let Ok(entries) = std::fs::read_dir(&dir) else { return false };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return false;
+    };
     entries.flatten().any(|e| {
         e.file_name()
             .to_string_lossy()
@@ -226,9 +239,12 @@ pub fn version_of(bin: &std::path::Path) -> Option<String> {
 /// starts cleanly. Used to flag otherwise-installed versions as needing repair.
 pub fn startup_load_errors(bin: &std::path::Path) -> Vec<String> {
     let Ok(out) = Command::new(bin)
-        .arg("-d").arg("display_errors=stderr")
-        .arg("-d").arg("error_reporting=E_ALL")
-        .arg("-r").arg("exit(0);")
+        .arg("-d")
+        .arg("display_errors=stderr")
+        .arg("-d")
+        .arg("error_reporting=E_ALL")
+        .arg("-r")
+        .arg("exit(0);")
         .output()
     else {
         return Vec::new();
@@ -245,4 +261,3 @@ pub fn startup_load_errors(bin: &std::path::Path) -> Vec<String> {
         })
         .collect()
 }
-

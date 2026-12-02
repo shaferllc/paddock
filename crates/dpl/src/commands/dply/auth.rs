@@ -25,7 +25,10 @@ pub fn login(
     println!("  1. Visit: {}", code.verification_uri);
     println!("  2. Enter code: {}", code.user_code);
     println!();
-    println!("Or open the direct link:\n  {}", code.verification_uri_complete);
+    println!(
+        "Or open the direct link:\n  {}",
+        code.verification_uri_complete
+    );
     println!();
 
     if !no_browser {

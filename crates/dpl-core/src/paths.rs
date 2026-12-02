@@ -1,5 +1,5 @@
 //! Where the toolchain keeps its files. Local-dev state lives under
-//! `~/.dpl`; the runtime socket prefers `$XDG_RUNTIME_DIR` and falls back
+//! `~/.dpl` (on Windows `%LOCALAPPDATA%\dpl`); the runtime socket prefers `$XDG_RUNTIME_DIR` and falls back
 //! to `~/.dpl/run`. The dply auth store deliberately points at
 //! `~/.dply/config.json` so we share a login with the existing `dply` CLI.
 
@@ -23,8 +23,15 @@ pub fn home(override_home: Option<&str>) -> Result<PathBuf> {
     }
 }
 
-/// `~/.dpl` — root of all local-dev state.
+/// `~/.dpl` — root of all local-dev state. On Windows, `%LOCALAPPDATA%\dpl`
+/// (machine-local, not roamed) unless an explicit home override pins it.
 pub fn dpl_dir(override_home: Option<&str>) -> Result<PathBuf> {
+    #[cfg(windows)]
+    if override_home.map_or(true, str::is_empty) {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            return Ok(PathBuf::from(local).join("dpl"));
+        }
+    }
     Ok(home(override_home)?.join(".dpl"))
 }
 
@@ -50,9 +57,36 @@ pub fn runtime_dir(override_home: Option<&str>) -> Result<PathBuf> {
     Ok(dpl_dir(override_home)?.join("run"))
 }
 
-/// Path to the daemon control socket.
+/// Path to the daemon control socket. On Windows there are no unix sockets, so
+/// this is a named pipe, `\\.\pipe\dpld-<hash of the dpl dir>` — per user (the
+/// dir is under the profile) and stable for a given home override.
+#[cfg(not(windows))]
 pub fn daemon_socket(override_home: Option<&str>) -> Result<PathBuf> {
     Ok(runtime_dir(override_home)?.join("dpld.sock"))
+}
+
+#[cfg(windows)]
+pub fn daemon_socket(override_home: Option<&str>) -> Result<PathBuf> {
+    Ok(PathBuf::from(format!(
+        r"\\.\pipe\dpld-{:016x}",
+        pipe_hash(&dpl_dir(override_home)?)
+    )))
+}
+
+/// FNV-1a over the lowercased path (Windows paths are case-insensitive).
+#[cfg(any(windows, test))]
+fn pipe_hash(path: &std::path::Path) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in path
+        .to_string_lossy()
+        .to_lowercase()
+        .replace('/', "\\")
+        .bytes()
+    {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
 }
 
 /// `~/.dpl/certs` — local CA + per-site leaf certificates (Phase 4).
@@ -73,6 +107,12 @@ pub fn mail_dir(override_home: Option<&str>) -> Result<PathBuf> {
 /// `~/.dpl/services` — per-instance data directories.
 pub fn services_dir(override_home: Option<&str>) -> Result<PathBuf> {
     Ok(dpl_dir(override_home)?.join("services"))
+}
+
+/// `~/.dpl/engines` — engine binaries `dpl service install` downloads, laid
+/// out as `<engine>/<version>/bin/<server>`.
+pub fn engines_dir(override_home: Option<&str>) -> Result<PathBuf> {
+    Ok(dpl_dir(override_home)?.join("engines"))
 }
 
 /// `~/.dpl/services.toml` — the service-instance registry.
@@ -121,3 +161,18 @@ pub fn spx_data_dir(override_home: Option<&str>, php_bin: &std::path::Path) -> R
     Ok(php_dir(override_home, php_bin)?.join("spx-reports"))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pipe_hash_ignores_case_and_slash_style() {
+        let a = pipe_hash(std::path::Path::new(r"C:\Users\Tom\AppData\Local\dpl"));
+        let b = pipe_hash(std::path::Path::new("c:/users/tom/appdata/local/dpl"));
+        assert_eq!(a, b);
+        assert_ne!(
+            a,
+            pipe_hash(std::path::Path::new(r"C:\Users\Ann\AppData\Local\dpl"))
+        );
+    }
+}

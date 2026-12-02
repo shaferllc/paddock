@@ -2,21 +2,28 @@
 //! sites; `dply` is the platform subtree.
 
 pub mod daemon;
+pub mod dbbrowse;
 pub mod dev;
 pub mod doctor;
+#[cfg(feature = "dply")]
 pub mod dply;
 pub mod fpm;
+pub mod import;
 pub mod keel;
 pub mod local;
 pub mod mail;
+pub mod mcp;
 pub mod node;
 pub mod octane;
+#[cfg(feature = "dply")]
 pub mod parity;
 pub mod preload;
 pub mod profile;
 pub mod share;
+pub mod site_types;
 pub mod tags;
 pub mod valet;
+pub mod worktree;
 pub mod xdebug;
 
 use std::path::Path;

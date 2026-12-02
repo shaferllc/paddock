@@ -53,6 +53,10 @@ resident helper instead of a per-invocation authorization prompt).
 cargo build
 cargo test -p dpl-dply          # client + config-store tests
 
+# no dply account needed: build the CLI without the platform integration
+# (drops `dpl login/logout/whoami`, `dpl dply ...` and `dpl parity`)
+cargo build -p dpl --no-default-features
+
 # start the daemon (foreground for now)
 ./target/debug/dpld &
 
@@ -68,4 +72,12 @@ Target a non-default dply host per invocation with `--host`, e.g.
 
 ## License
 
-Proprietary. Licensed builds are distributed through Chandlery.
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option. Unless you explicitly state otherwise, any contribution
+intentionally submitted for inclusion in this project, as defined in the
+Apache-2.0 license, is dual licensed as above, without any additional terms or
+conditions.

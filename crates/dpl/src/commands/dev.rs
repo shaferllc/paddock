@@ -15,7 +15,10 @@ pub fn status(home: Option<&str>, json: bool) -> Result<()> {
     let servers = list(home)?;
 
     if json {
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "servers": servers }))?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({ "servers": servers }))?
+        );
         return Ok(());
     }
 
@@ -26,8 +29,19 @@ pub fn status(home: Option<&str>, json: bool) -> Result<()> {
         return Ok(());
     }
 
-    let width = servers.iter().map(|s| s.site.len()).max().unwrap_or(4).max(4);
-    println!("{:<width$}  {:<10}  {:<9}  WHERE", "SITE", "SCRIPT", "STATE", width = width);
+    let width = servers
+        .iter()
+        .map(|s| s.site.len())
+        .max()
+        .unwrap_or(4)
+        .max(4);
+    println!(
+        "{:<width$}  {:<10}  {:<9}  WHERE",
+        "SITE",
+        "SCRIPT",
+        "STATE",
+        width = width
+    );
     for s in &servers {
         let state = if s.running { "running" } else { "stopped" };
         let where_ = match (s.running, s.port) {
@@ -53,7 +67,13 @@ pub fn status(home: Option<&str>, json: bool) -> Result<()> {
 /// `dpl dev on <site> [--script dev]` — enable and start.
 pub fn on(home: Option<&str>, site: String, script: Option<String>) -> Result<()> {
     let script = script.unwrap_or_else(|| "dev".to_string());
-    send(home, Request::SetDev { site, script: Some(script) })
+    send(
+        home,
+        Request::SetDev {
+            site,
+            script: Some(script),
+        },
+    )
 }
 
 /// `dpl dev off <site>` — stop and disable.

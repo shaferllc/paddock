@@ -119,7 +119,11 @@ pub struct AppServers {
 
 impl AppServers {
     pub fn new() -> Self {
-        AppServers { servers: BTreeMap::new(), dying: Vec::new(), recorded: Vec::new() }
+        AppServers {
+            servers: BTreeMap::new(),
+            dying: Vec::new(),
+            recorded: Vec::new(),
+        }
     }
 
     /// Kill Octane servers left behind by a previous daemon, before any of ours
@@ -133,9 +137,14 @@ impl AppServers {
     /// you started in your own terminal is none of our business.
     pub fn kill_orphans() {
         let Some(path) = groups_file() else { return };
-        let Ok(text) = std::fs::read_to_string(&path) else { return };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return;
+        };
         for pgid in text.lines().filter_map(|l| l.trim().parse::<u32>().ok()) {
-            tracing::info!(pgid, "killing orphaned octane server from a previous daemon");
+            tracing::info!(
+                pgid,
+                "killing orphaned octane server from a previous daemon"
+            );
             signal_group(pgid, "-KILL");
         }
         let _ = std::fs::remove_file(&path);
@@ -150,7 +159,11 @@ impl AppServers {
         }
         if let Some(path) = groups_file() {
             let _ = std::fs::create_dir_all(path.parent().unwrap_or(Path::new("/tmp")));
-            let body = live.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("\n");
+            let body = live
+                .iter()
+                .map(|p| p.to_string())
+                .collect::<Vec<_>>()
+                .join("\n");
             let _ = std::fs::write(&path, body);
         }
         self.recorded = live;
@@ -199,7 +212,10 @@ impl AppServers {
         // installed; without either, fall back to php-fpm (so the site still
         // serves) rather than proxying to a server that never starts.
         if !project.join("artisan").is_file() || !project.join("vendor/laravel/octane").is_dir() {
-            tracing::warn!(site, "octane runtime set but laravel/octane isn't installed — using php-fpm");
+            tracing::warn!(
+                site,
+                "octane runtime set but laravel/octane isn't installed — using php-fpm"
+            );
             return None;
         }
 
@@ -232,7 +248,12 @@ impl AppServers {
 
     /// Stop servers for sites no longer using an Octane runtime.
     pub fn retain(&mut self, keep: &BTreeSet<String>) {
-        let stale: Vec<String> = self.servers.keys().filter(|k| !keep.contains(*k)).cloned().collect();
+        let stale: Vec<String> = self
+            .servers
+            .keys()
+            .filter(|k| !keep.contains(*k))
+            .cloned()
+            .collect();
         for site in stale {
             if let Some(mut s) = self.servers.remove(&site) {
                 let pgid = s.stop();
@@ -269,13 +290,19 @@ impl AppServers {
             // A reload that failed leaves the old code in memory — the one
             // outcome this feature exists to prevent — so fall back to the
             // blunt instrument.
-            let failed = self.servers.get_mut(&site).map(|s| s.settle_reload(&site)).unwrap_or(false);
+            let failed = self
+                .servers
+                .get_mut(&site)
+                .map(|s| s.settle_reload(&site))
+                .unwrap_or(false);
             if failed {
                 self.begin_restart(&site);
                 continue;
             }
 
-            let Some(s) = self.servers.get_mut(&site) else { continue };
+            let Some(s) = self.servers.get_mut(&site) else {
+                continue;
+            };
 
             if !s.is_alive() {
                 if s.failures >= MAX_FAILURES {
@@ -293,7 +320,9 @@ impl AppServers {
                 s.detail = None;
             }
 
-            let Some((_, fp)) = scans.iter().find(|(n, _)| n == &site) else { continue };
+            let Some((_, fp)) = scans.iter().find(|(n, _)| n == &site) else {
+                continue;
+            };
             let mut restart = false;
             match classify(s.fingerprint, *fp, s.dirty, s.reloading.is_some()) {
                 Tick::Baseline => s.fingerprint = Some(*fp),
@@ -316,7 +345,9 @@ impl AppServers {
 
     /// Gracefully reload one site's workers — `dpl octane reload`.
     pub fn reload(&mut self, site: &str) -> bool {
-        let Some(s) = self.servers.get_mut(site) else { return false };
+        let Some(s) = self.servers.get_mut(site) else {
+            return false;
+        };
         if s.is_alive() {
             if s.reload(site) {
                 self.begin_restart(site);
@@ -371,7 +402,9 @@ impl Server {
     /// Whether the child is still up, reaping it (and recording why it went) if
     /// it has exited since the last check.
     fn is_alive(&mut self) -> bool {
-        let Some(child) = self.child.as_mut() else { return false };
+        let Some(child) = self.child.as_mut() else {
+            return false;
+        };
         match child.try_wait() {
             Ok(None) => true,
             Ok(Some(status)) => {
@@ -405,7 +438,10 @@ impl Server {
 
     /// The bare server name Octane's commands take: `swoole`, `frankenphp`, …
     fn server_name(&self) -> String {
-        self.runtime.strip_prefix("octane-").unwrap_or(&self.runtime).to_string()
+        self.runtime
+            .strip_prefix("octane-")
+            .unwrap_or(&self.runtime)
+            .to_string()
     }
 
     /// Start `octane:start` on this server's (fixed) port.
@@ -427,11 +463,11 @@ impl Server {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::from(open_log(site)))
             .stderr(std::process::Stdio::from(open_log(site)))
-            // Its own process group: RoadRunner and FrankenPHP are separate
-            // binaries the artisan process launches, so stopping the server
-            // means signalling the tree, not the launcher.
-            .process_group(0)
             .kill_on_drop(true);
+        // Its own process group: RoadRunner and FrankenPHP are separate
+        // binaries the artisan process launches, so stopping the server
+        // means signalling the tree, not the launcher.
+        crate::proc::own_group(&mut cmd);
 
         match cmd.spawn() {
             Ok(child) => {
@@ -486,7 +522,9 @@ impl Server {
     /// Collect a reload started on an earlier tick, reporting whether it failed
     /// and the server therefore needs restarting.
     fn settle_reload(&mut self, site: &str) -> bool {
-        let Some(child) = self.reloading.as_mut() else { return false };
+        let Some(child) = self.reloading.as_mut() else {
+            return false;
+        };
         match child.try_wait() {
             Ok(None) => false,
             Ok(Some(status)) => {
@@ -570,12 +608,7 @@ fn classify(previous: Option<u64>, now: u64, dirty: bool, reloading: bool) -> Ti
 /// Signal a whole process group. A negative pid means "the group" to kill(1),
 /// which is how everything the server spawned gets the signal too.
 fn signal_group(pgid: u32, signal: &str) {
-    let _ = std::process::Command::new("/bin/kill")
-        .arg(signal)
-        .arg(format!("-{pgid}"))
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    crate::proc::signal_group(pgid, signal);
 }
 
 fn backoff_for(failures: u32) -> Duration {
@@ -591,8 +624,15 @@ const SKIP_DIRS: [&str; 5] = ["node_modules", "vendor", "storage", "cache", ".gi
 
 /// The roots Octane's own default `watch` list covers, minus `storage` (logs)
 /// and `vendor` (composer's job, and caught by `composer.lock` below).
-const WATCH_DIRS: [&str; 7] =
-    ["app", "bootstrap", "config", "database", "routes", "resources", "public"];
+const WATCH_DIRS: [&str; 7] = [
+    "app",
+    "bootstrap",
+    "config",
+    "database",
+    "routes",
+    "resources",
+    "public",
+];
 
 /// Files that change the application without living under a watched directory.
 const WATCH_FILES: [&str; 3] = [".env", "composer.lock", "artisan"];
@@ -631,7 +671,9 @@ pub fn fingerprint(project: &Path) -> u64 {
         .filter(|(p, _)| p.is_dir())
         .collect();
     while let Some((dir, dir_hash)) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for entry in entries.flatten() {
             if budget == 0 {
                 return sum;
@@ -639,10 +681,12 @@ pub fn fingerprint(project: &Path) -> u64 {
             budget -= 1;
             let name = entry.file_name();
             let bytes = name.as_encoded_bytes();
-            let Ok(kind) = entry.file_type() else { continue };
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
             if kind.is_dir() {
-                let skip = bytes.first() == Some(&b'.')
-                    || SKIP_DIRS.iter().any(|d| d.as_bytes() == bytes);
+                let skip =
+                    bytes.first() == Some(&b'.') || SKIP_DIRS.iter().any(|d| d.as_bytes() == bytes);
                 if !skip {
                     stack.push((entry.path(), hash_of(dir_hash, bytes)));
                 }
@@ -662,7 +706,11 @@ pub fn fingerprint(project: &Path) -> u64 {
 /// FNV-1a over `bytes`, seeded with `seed` — small, allocation-free, and this
 /// is a change detector, not a checksum.
 fn hash_of(seed: u64, bytes: &[u8]) -> u64 {
-    let mut hash = if seed == 0 { 0xcbf2_9ce4_8422_2325 } else { seed };
+    let mut hash = if seed == 0 {
+        0xcbf2_9ce4_8422_2325
+    } else {
+        seed
+    };
     for b in bytes {
         hash ^= *b as u64;
         hash = hash.wrapping_mul(0x1000_0000_01b3);
@@ -686,7 +734,9 @@ fn stamp(dir_hash: u64, name: &[u8], md: &std::fs::Metadata) -> u64 {
 /// daemon is supervising, one per line. Read once at startup by
 /// [`AppServers::kill_orphans`].
 fn groups_file() -> Option<PathBuf> {
-    dpl_core::paths::runtime_dir(None).ok().map(|d| d.join("octane-groups"))
+    dpl_core::paths::runtime_dir(None)
+        .ok()
+        .map(|d| d.join("octane-groups"))
 }
 
 /// `~/.dpl/logs/<site>-octane.log`.
@@ -704,10 +754,15 @@ fn open_log(site: &str) -> std::fs::File {
         .create(true)
         .append(true)
         .open(&path)
-        .unwrap_or_else(|_| std::fs::OpenOptions::new().write(true).open("/dev/null").expect("null"))
+        .unwrap_or_else(|_| {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/null")
+                .expect("null")
+        })
 }
 
-fn free_port() -> Option<u16> {
+pub(crate) fn free_port() -> Option<u16> {
     let l = TcpListener::bind("127.0.0.1:0").ok()?;
     l.local_addr().ok().map(|a| a.port())
 }
@@ -816,7 +871,11 @@ mod tests {
         let base = fingerprint(&dir);
 
         // An edit moves it.
-        std::fs::write(app.join("Models/User.php"), "<?php class User { public $x; }").unwrap();
+        std::fs::write(
+            app.join("Models/User.php"),
+            "<?php class User { public $x; }",
+        )
+        .unwrap();
         let edited = fingerprint(&dir);
         assert_ne!(base, edited);
 
@@ -841,4 +900,3 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-

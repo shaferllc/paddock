@@ -23,17 +23,22 @@ pub fn rename(c: &DplyClient, site: &str, name: &str) -> Result<Value> {
 }
 
 pub fn deploy(c: &DplyClient, site: &str) -> Result<Value> {
-    Ok(unwrap_data(c.post(&format!("{}/deploy", base(site)), json!({}))?))
+    Ok(unwrap_data(
+        c.post(&format!("{}/deploy", base(site)), json!({}))?,
+    ))
 }
 
 pub fn deployments(c: &DplyClient, site: &str) -> Result<Value> {
-    Ok(unwrap_data(c.get(&format!("{}/deployments", base(site)), &[])?))
+    Ok(unwrap_data(
+        c.get(&format!("{}/deployments", base(site)), &[])?,
+    ))
 }
 
 pub fn deployment(c: &DplyClient, site: &str, deployment: &str) -> Result<Value> {
-    Ok(unwrap_data(
-        c.get(&format!("{}/deployments/{deployment}", base(site)), &[])?,
-    ))
+    Ok(unwrap_data(c.get(
+        &format!("{}/deployments/{deployment}", base(site)),
+        &[],
+    )?))
 }
 
 pub fn commits(c: &DplyClient, site: &str) -> Result<Value> {
@@ -62,7 +67,9 @@ pub fn domain_remove(c: &DplyClient, site: &str, hostname: &str) -> Result<Value
 }
 
 pub fn basic_auth_list(c: &DplyClient, site: &str) -> Result<Value> {
-    Ok(unwrap_data(c.get(&format!("{}/basic-auth", base(site)), &[])?))
+    Ok(unwrap_data(
+        c.get(&format!("{}/basic-auth", base(site)), &[])?,
+    ))
 }
 
 pub fn basic_auth_add(
@@ -83,11 +90,15 @@ pub fn basic_auth_remove(c: &DplyClient, site: &str, username: &str) -> Result<V
 }
 
 pub fn databases(c: &DplyClient, site: &str) -> Result<Value> {
-    Ok(unwrap_data(c.get(&format!("{}/databases", base(site)), &[])?))
+    Ok(unwrap_data(
+        c.get(&format!("{}/databases", base(site)), &[])?,
+    ))
 }
 
 pub fn schedules(c: &DplyClient, site: &str) -> Result<Value> {
-    Ok(unwrap_data(c.get(&format!("{}/schedules", base(site)), &[])?))
+    Ok(unwrap_data(
+        c.get(&format!("{}/schedules", base(site)), &[])?,
+    ))
 }
 
 pub fn ssl_status(c: &DplyClient, site: &str) -> Result<Value> {
@@ -95,7 +106,9 @@ pub fn ssl_status(c: &DplyClient, site: &str) -> Result<Value> {
 }
 
 pub fn system_user(c: &DplyClient, site: &str) -> Result<Value> {
-    Ok(unwrap_data(c.get(&format!("{}/system-user", base(site)), &[])?))
+    Ok(unwrap_data(
+        c.get(&format!("{}/system-user", base(site)), &[])?,
+    ))
 }
 
 pub fn uptime(c: &DplyClient, site: &str) -> Result<Value> {

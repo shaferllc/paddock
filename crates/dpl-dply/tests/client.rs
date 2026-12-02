@@ -64,8 +64,12 @@ async fn post_sends_json_body() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/v1/edge/sites/site-1/deployments"))
-        .and(wiremock::matchers::body_json(json!({ "git_branch": "main" })))
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "id": "d1", "status": "queued" })))
+        .and(wiremock::matchers::body_json(
+            json!({ "git_branch": "main" }),
+        ))
+        .respond_with(
+            ResponseTemplate::new(201).set_body_json(json!({ "id": "d1", "status": "queued" })),
+        )
         .mount(&server)
         .await;
 
@@ -102,7 +106,12 @@ async fn non_2xx_decodes_error_envelope() {
     .await;
 
     match err {
-        dpl_dply::DplyApiError::Api { status, message, errors, .. } => {
+        dpl_dply::DplyApiError::Api {
+            status,
+            message,
+            errors,
+            ..
+        } => {
             assert_eq!(status, 422);
             assert_eq!(message, "Validation failed");
             assert_eq!(errors["site"], vec!["The site does not exist."]);

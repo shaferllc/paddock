@@ -88,14 +88,20 @@ mod tests {
     /// "nothing is installed".
     #[test]
     fn falls_back_when_the_path_cannot_find_it() {
-        assert_eq!(which_in("sh", path("/nonexistent")), Some(PathBuf::from("/bin/sh")));
+        assert_eq!(
+            which_in("sh", path("/nonexistent")),
+            Some(PathBuf::from("/bin/sh"))
+        );
         assert_eq!(which_in("sh", None), Some(PathBuf::from("/bin/sh")));
     }
 
     /// A tool the user put earlier on PATH must beat the Homebrew fallback.
     #[test]
     fn path_wins_over_the_fallback_dirs() {
-        assert_eq!(which_in("env", path("/usr/bin")), Some(PathBuf::from("/usr/bin/env")));
+        assert_eq!(
+            which_in("env", path("/usr/bin")),
+            Some(PathBuf::from("/usr/bin/env"))
+        );
     }
 
     #[test]

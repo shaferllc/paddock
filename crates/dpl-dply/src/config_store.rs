@@ -93,12 +93,11 @@ impl ConfigStore {
                 }
             }
         }
-        let mut body = serde_json::to_string_pretty(data).map_err(|source| {
-            DplyApiError::Decode {
+        let mut body =
+            serde_json::to_string_pretty(data).map_err(|source| DplyApiError::Decode {
                 context: "serializing dply config".into(),
                 source,
-            }
-        })?;
+            })?;
         body.push('\n');
         dpl_core::config::atomic_write(&path, body.as_bytes())?;
         Ok(())
@@ -147,13 +146,7 @@ impl ConfigStore {
 
     /// Store a token (and optional user profile) for `host`, optionally
     /// making it the new default.
-    pub fn set_host(
-        &self,
-        host: &str,
-        token: &str,
-        user: Value,
-        make_default: bool,
-    ) -> Result<()> {
+    pub fn set_host(&self, host: &str, token: &str, user: Value, make_default: bool) -> Result<()> {
         let key = Self::normalize_host(host);
         let mut data = self.load()?;
         data.hosts.insert(

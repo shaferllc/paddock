@@ -109,8 +109,16 @@ pub enum Command {
     Proxy {
         /// Host name, e.g. `blog` or `blog.test`.
         name: String,
-        /// Target URL, e.g. `http://localhost:3000` (scheme optional).
+        /// A port (`3000`) or URL (`http://localhost:3000`, scheme optional).
         target: String,
+        /// Serve the host over HTTPS.
+        #[arg(long)]
+        secure: bool,
+        /// Start this command on the first visit (run from the current
+        /// directory) and stop it after it has been idle for a while. `{port}`
+        /// is replaced by the target's port; `PORT` is exported too.
+        #[arg(long)]
+        command: Option<String>,
     },
     /// Remove a reverse proxy.
     Unproxy {
@@ -119,6 +127,18 @@ pub enum Command {
     },
     /// List reverse proxies.
     Proxies,
+    /// List site types (Rust, Go, Python, Ruby, Bun, and your own).
+    Adapters,
+    /// Choose a linked site's site type, or clear it.
+    Adapter {
+        #[command(subcommand)]
+        cmd: AdapterCmd,
+    },
+    /// Manage the Rust toolchain used by Laravel-for-Rust sites.
+    Rust {
+        #[command(subcommand)]
+        cmd: RustCmd,
+    },
     /// List installed PHP versions, or manage them (install/uninstall/repair).
     Php {
         #[command(subcommand)]
@@ -167,6 +187,7 @@ pub enum Command {
     Doctor,
     /// Diff a local site against the dply site it deploys to: PHP, extensions,
     /// env key names, branch, and document root. Never reads env values.
+    #[cfg(feature = "dply")]
     Parity {
         /// Linked site name (default: the site linked to the current directory).
         site: Option<String>,
@@ -195,6 +216,16 @@ pub enum Command {
     Share {
         #[command(subcommand)]
         command: Option<ShareCmd>,
+    },
+    /// Run an MCP server for AI assistants, or wire it into their configs.
+    Mcp {
+        #[command(subcommand)]
+        command: Option<McpCmd>,
+    },
+    /// Serve each git worktree of a site on its own `<branch>.<site>.test`.
+    Worktree {
+        #[command(subcommand)]
+        command: WorktreeCmd,
     },
     /// php-fpm pools: how loaded they are, and reloading or restarting them.
     Fpm {
@@ -263,15 +294,19 @@ pub enum Command {
     /// Remove the local CA from the system keychain (needs sudo).
     Untrust,
 
-    /// List database/cache services and instances.
-    Services,
+    /// List database/cache services and instances (`--json` adds the
+    /// Laravel `.env` variables for each), or `create-db <service> <name>`.
+    Services {
+        #[command(subcommand)]
+        cmd: Option<ServicesCmd>,
+    },
     /// Manage services and multi-version instances.
     Service {
         /// list | versions | install | create | start | stop | restart | delete | info.
         action: String,
         /// Instance name; engine (versions); or engine[@version] (install).
         name: Option<String>,
-        /// Engine for create/versions: postgres, mysql, mariadb, or redis.
+        /// Engine for create/versions (see `dpl service versions`): postgres, mysql, mariadb, mongodb, valkey, redis, meilisearch, typesense, rustfs, opensearch, memcached.
         #[arg(long)]
         engine: Option<String>,
         /// Version for create (default: newest installed). See `service versions`.
@@ -284,7 +319,9 @@ pub enum Command {
     /// Manage databases on a running service/instance.
     Db {
         /// list|create|drop|backup|restore <db>, or the branch-aware family:
-        /// attach|detach|switch|branches|drop-branch <site> [branch].
+        /// attach|detach|switch|branches|drop-branch <site> [branch], or the
+        /// read-only browser: `browse <service> <database> tables | describe
+        /// <table> | rows <table> [--limit N] | query "<sql>" [--write] [--json]`.
         action: String,
         /// Database name (create/drop/backup/restore) or site name (branch family).
         name: Option<String>,
@@ -302,6 +339,15 @@ pub enum Command {
         /// Base database for `attach` (default: the project's .env DB_DATABASE).
         #[arg(long)]
         database: Option<String>,
+        /// `browse` only: the verb and its argument (tables | describe T | rows T | query SQL).
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        rest: Vec<String>,
+        /// `browse rows`: max rows (default 50, max 10000).
+        #[arg(long)]
+        limit: Option<usize>,
+        /// `browse query`: allow statements that change data or schema.
+        #[arg(long)]
+        write: bool,
     },
     /// Inspect captured local mail.
     Mail {
@@ -318,6 +364,20 @@ pub enum Command {
         #[command(subcommand)]
         cmd: ValetCmd,
     },
+    /// Import sites from another local dev tool (dry run unless --apply).
+    Import {
+        /// herd | valet | laragon | xampp | lerd | flock
+        tool: String,
+        /// Actually link the sites (default: only print what would happen).
+        #[arg(long)]
+        apply: bool,
+        /// Install/config directory of the other tool, if not in the usual place.
+        #[arg(long)]
+        path: Option<String>,
+        /// Also adopt the other tool's TLD as dpl's primary domain (with --apply).
+        #[arg(long)]
+        match_tld: bool,
+    },
     /// Manage the TLDs your sites answer on (default: test).
     Tld {
         /// One of: list, add, remove, primary.
@@ -328,13 +388,17 @@ pub enum Command {
     },
 
     /// Log in to dply via the device-authorization flow.
+    #[cfg(feature = "dply")]
     Login(LoginArgs),
     /// Forget the stored token for the active host.
+    #[cfg(feature = "dply")]
     Logout,
     /// Show the active host and cached profile.
+    #[cfg(feature = "dply")]
     Whoami,
 
     /// dply platform commands (full parity with the dply CLI).
+    #[cfg(feature = "dply")]
     #[command(subcommand)]
     Dply(DplyCommand),
 
@@ -376,7 +440,11 @@ pub enum KeelCommand {
     SecretsList { id: String },
     /// Set a secret on a site.
     #[command(name = "secrets:set")]
-    SecretsSet { id: String, key: String, value: String },
+    SecretsSet {
+        id: String,
+        key: String,
+        value: String,
+    },
     /// Remove a secret from a site.
     #[command(name = "secrets:unset")]
     SecretsUnset { id: String, key: String },
@@ -388,6 +456,7 @@ pub enum KeelCommand {
     DomainClear { id: String },
 }
 
+#[cfg(feature = "dply")]
 #[derive(Args)]
 pub struct LoginArgs {
     /// Don't try to open the verification URL in a browser.
@@ -396,6 +465,17 @@ pub struct LoginArgs {
 }
 
 /// Laravel Valet import operations.
+#[derive(Subcommand)]
+pub enum ServicesCmd {
+    /// Create a database on a PostgreSQL, MySQL or MariaDB instance.
+    CreateDb {
+        /// Instance name (see `dpl services`).
+        service: String,
+        /// Database name.
+        name: String,
+    },
+}
+
 #[derive(Subcommand)]
 pub enum ValetCmd {
     /// List the parked directories and linked sites Valet has configured.
@@ -608,10 +688,7 @@ pub enum TagsCmd {
         tags: Vec<String>,
     },
     /// Replace a site's tags outright; pass none to clear them.
-    Set {
-        site: String,
-        tags: Vec<String>,
-    },
+    Set { site: String, tags: Vec<String> },
     /// Rename a tag on every site that carries it.
     Rename {
         /// Existing tag.
@@ -620,9 +697,7 @@ pub enum TagsCmd {
         to: String,
     },
     /// Remove a tag from every site that carries it.
-    Delete {
-        tag: String,
-    },
+    Delete { tag: String },
 }
 
 /// Jetty tunnel operations.
@@ -643,13 +718,9 @@ pub enum ShareCmd {
     },
     /// Stop sharing a site. The label stays reserved, so turning it back on
     /// later gets the same URL.
-    Off {
-        site: String,
-    },
+    Off { site: String },
     /// Reconnect a site's tunnel, clearing any give-up state.
-    Restart {
-        site: String,
-    },
+    Restart { site: String },
     /// One-off public URL via a Cloudflare quick tunnel: no account, no reserved
     /// name, runs in the foreground until Ctrl-C. The opposite trade-off to a
     /// Jetty tunnel — nothing to set up, and a URL that is gone afterwards.
@@ -866,13 +937,43 @@ pub enum XdebugCmd {
         site: Option<String>,
     },
     /// Set the port your IDE listens on (default 9003). Applies to all sites.
-    Port {
-        port: u16,
-    },
+    Port { port: u16 },
     /// Set `xdebug.idekey` (e.g. PHPSTORM, VSCODE). Applies to all sites.
-    Ide {
-        key: String,
+    Ide { key: String },
+}
+
+#[derive(Subcommand)]
+pub enum AdapterCmd {
+    /// Make a site this type, e.g. `dpl adapter set blog rust`.
+    Set {
+        /// Site name.
+        site: String,
+        /// Site type (see `dpl adapters`).
+        adapter: String,
     },
+    /// Return a site to plain PHP/static serving.
+    Clear {
+        /// Site name.
+        site: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum RustCmd {
+    /// Install rustup, a toolchain, and the Laravel CLI.
+    Install {
+        /// Toolchain channel.
+        #[arg(long, default_value = "stable")]
+        toolchain: String,
+        /// The crate that provides the `laravel` binary.
+        #[arg(long = "crate", default_value = "laravel")]
+        laravel_crate: String,
+        /// Install only rustup and the toolchain.
+        #[arg(long)]
+        no_cli: bool,
+    },
+    /// Show which Rust tools are installed.
+    Status,
 }
 
 /// PHP version-manager operations (Homebrew-backed). `dpl php` with no
@@ -929,6 +1030,7 @@ pub enum PhpCmd {
 }
 
 /// The dply subtree. Variant names use `group:command` to match the dply CLI.
+#[cfg(feature = "dply")]
 #[derive(Subcommand)]
 pub enum DplyCommand {
     // ---- auth (also available as top-level aliases) ----
@@ -1161,5 +1263,78 @@ pub enum DplyCommand {
     OperatorReadme {
         #[arg(long)]
         raw: bool,
+    },
+}
+
+/// `dpl mcp` with no subcommand runs the server on stdio (what a client
+/// launches); the subcommands manage the clients' config files.
+#[derive(Subcommand)]
+pub enum McpCmd {
+    /// Register `dpl mcp` with an AI client.
+    Install {
+        /// claude-code | cursor | vscode | windsurf | codex | all
+        #[arg(long, value_enum, default_value = "all")]
+        client: crate::commands::mcp::ClientArg,
+        /// Command the client should run (default: this `dpl` binary's full path).
+        #[arg(long)]
+        command: Option<String>,
+    },
+    /// Remove the `dpl` entry from an AI client's config.
+    Uninstall {
+        #[arg(long, value_enum, default_value = "all")]
+        client: crate::commands::mcp::ClientArg,
+    },
+    /// Show which clients have `dpl` registered.
+    Status {
+        #[arg(long, value_enum, default_value = "all")]
+        client: crate::commands::mcp::ClientArg,
+    },
+}
+
+/// Git worktrees of a linked site, each served as `<branch>.<site>.test`.
+#[derive(Subcommand)]
+pub enum WorktreeCmd {
+    /// Create a worktree for a branch and serve it.
+    Add {
+        /// Branch to check out (created from --base if it doesn't exist).
+        branch: String,
+        /// Site to attach to (default: the site for the current repo).
+        #[arg(long)]
+        site: Option<String>,
+        /// Start point for a new branch (default: HEAD).
+        #[arg(long)]
+        base: Option<String>,
+        /// Where to put the worktree (default: ~/.dpl/worktrees/<site>/<branch>).
+        #[arg(long)]
+        path: Option<String>,
+        /// Database: shared (parent's), copy (clone it), or fresh (empty).
+        #[arg(long, value_enum, default_value = "shared")]
+        db: crate::commands::worktree::DbMode,
+        /// Open the new site in the browser.
+        #[arg(long)]
+        open: bool,
+    },
+    /// List a site's worktrees and the URL each is served on.
+    List {
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Open a worktree's site in the browser.
+    Open {
+        branch: String,
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Remove a worktree and unlink its site.
+    Remove {
+        branch: String,
+        #[arg(long)]
+        site: Option<String>,
+        /// Remove even with uncommitted changes.
+        #[arg(long)]
+        force: bool,
+        /// Also drop the database `--db copy|fresh` created.
+        #[arg(long)]
+        drop_db: bool,
     },
 }

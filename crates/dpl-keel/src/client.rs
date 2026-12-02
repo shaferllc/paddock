@@ -27,7 +27,11 @@ impl KeelClient {
                 url: "http client".into(),
                 source,
             })?;
-        Ok(KeelClient { http, url: url.into().trim_end_matches('/').to_string(), token })
+        Ok(KeelClient {
+            http,
+            url: url.into().trim_end_matches('/').to_string(),
+            token,
+        })
     }
 
     /// Resolve URL + token from env/`~/.keel/cloud.json`.
@@ -41,7 +45,11 @@ impl KeelClient {
     }
 
     fn require_token(&self) -> Result<&str> {
-        self.token.as_deref().ok_or_else(|| KeelApiError::NotAuthenticated { url: self.url.clone() })
+        self.token
+            .as_deref()
+            .ok_or_else(|| KeelApiError::NotAuthenticated {
+                url: self.url.clone(),
+            })
     }
 
     fn request(&self, method: reqwest::Method, path: &str, body: Option<&Value>) -> Result<Value> {
@@ -69,7 +77,10 @@ impl KeelClient {
         let value: Value = if text.trim().is_empty() {
             Value::Null
         } else {
-            serde_json::from_str(&text).map_err(|source| KeelApiError::Decode { url: url.clone(), source })?
+            serde_json::from_str(&text).map_err(|source| KeelApiError::Decode {
+                url: url.clone(),
+                source,
+            })?
         };
         if !(200..300).contains(&status) {
             let message = value
@@ -101,25 +112,50 @@ impl KeelClient {
         self.get("/me")
     }
     pub fn sites(&self) -> Result<Value> {
-        Ok(self.get("/sites")?.get("sites").cloned().unwrap_or(Value::Array(vec![])))
+        Ok(self
+            .get("/sites")?
+            .get("sites")
+            .cloned()
+            .unwrap_or(Value::Array(vec![])))
     }
     pub fn site(&self, id: &str) -> Result<Value> {
-        Ok(self.get(&format!("/sites/{id}"))?.get("site").cloned().unwrap_or(Value::Null))
+        Ok(self
+            .get(&format!("/sites/{id}"))?
+            .get("site")
+            .cloned()
+            .unwrap_or(Value::Null))
     }
     pub fn deploys(&self, id: &str) -> Result<Value> {
-        Ok(self.get(&format!("/sites/{id}/deploys"))?.get("deploys").cloned().unwrap_or(Value::Array(vec![])))
+        Ok(self
+            .get(&format!("/sites/{id}/deploys"))?
+            .get("deploys")
+            .cloned()
+            .unwrap_or(Value::Array(vec![])))
     }
     pub fn publish(&self, id: &str) -> Result<Value> {
-        self.post(&format!("/sites/{id}/publish"), Value::Object(Default::default()))
+        self.post(
+            &format!("/sites/{id}/publish"),
+            Value::Object(Default::default()),
+        )
     }
     pub fn preview(&self, id: &str) -> Result<Value> {
-        self.post(&format!("/sites/{id}/preview"), Value::Object(Default::default()))
+        self.post(
+            &format!("/sites/{id}/preview"),
+            Value::Object(Default::default()),
+        )
     }
     pub fn secrets(&self, id: &str) -> Result<Value> {
-        Ok(self.get(&format!("/sites/{id}/secrets"))?.get("keys").cloned().unwrap_or(Value::Array(vec![])))
+        Ok(self
+            .get(&format!("/sites/{id}/secrets"))?
+            .get("keys")
+            .cloned()
+            .unwrap_or(Value::Array(vec![])))
     }
     pub fn set_secret(&self, id: &str, key: &str, value: &str) -> Result<Value> {
-        self.put(&format!("/sites/{id}/secrets"), serde_json::json!({ "key": key, "value": value }))
+        self.put(
+            &format!("/sites/{id}/secrets"),
+            serde_json::json!({ "key": key, "value": value }),
+        )
     }
     pub fn delete_secret(&self, id: &str, key: &str) -> Result<Value> {
         self.request(
@@ -129,7 +165,10 @@ impl KeelClient {
         )
     }
     pub fn set_domain(&self, id: &str, hostname: &str) -> Result<Value> {
-        self.put(&format!("/sites/{id}/custom-domain"), serde_json::json!({ "hostname": hostname }))
+        self.put(
+            &format!("/sites/{id}/custom-domain"),
+            serde_json::json!({ "hostname": hostname }),
+        )
     }
     pub fn clear_domain(&self, id: &str) -> Result<Value> {
         self.delete(&format!("/sites/{id}/custom-domain"))

@@ -19,23 +19,33 @@ pub fn show(c: &DplyClient, site: &str) -> Result<Value> {
     Ok(unwrap_data(c.get(&base(site), &[])?))
 }
 
-pub fn deploy(c: &DplyClient, site: &str, commit: Option<&str>, branch: Option<&str>) -> Result<Value> {
+pub fn deploy(
+    c: &DplyClient,
+    site: &str,
+    commit: Option<&str>,
+    branch: Option<&str>,
+) -> Result<Value> {
     let b = body(vec![
         ("git_commit", json!(commit)),
         ("git_branch", json!(branch)),
     ]);
-    Ok(unwrap_data(c.post(&format!("{}/deployments", base(site)), b)?))
+    Ok(unwrap_data(
+        c.post(&format!("{}/deployments", base(site)), b)?,
+    ))
 }
 
 pub fn deployments(c: &DplyClient, site: &str, limit: u32) -> Result<Value> {
     let q = query(&[("limit", Some(limit.to_string()))]);
-    Ok(unwrap_data(c.get(&format!("{}/deployments", base(site)), &q)?))
+    Ok(unwrap_data(
+        c.get(&format!("{}/deployments", base(site)), &q)?,
+    ))
 }
 
 pub fn deployment(c: &DplyClient, site: &str, deployment: &str) -> Result<Value> {
-    Ok(unwrap_data(
-        c.get(&format!("{}/deployments/{deployment}", base(site)), &[])?,
-    ))
+    Ok(unwrap_data(c.get(
+        &format!("{}/deployments/{deployment}", base(site)),
+        &[],
+    )?))
 }
 
 pub fn rollback(c: &DplyClient, site: &str, deployment: &str) -> Result<Value> {
@@ -56,10 +66,7 @@ pub fn access_set(
     password: Option<&str>,
     allowed_emails: &[String],
 ) -> Result<Value> {
-    let mut pairs = vec![
-        ("mode", json!(mode)),
-        ("password", json!(password)),
-    ];
+    let mut pairs = vec![("mode", json!(mode)), ("password", json!(password))];
     if !allowed_emails.is_empty() {
         pairs.push(("allowed_emails", json!(allowed_emails)));
     }
@@ -120,7 +127,9 @@ pub fn aliases(c: &DplyClient, site: &str) -> Result<Value> {
 }
 
 pub fn previews_list(c: &DplyClient, site: &str) -> Result<Value> {
-    Ok(unwrap_data(c.get(&format!("{}/previews", base(site)), &[])?))
+    Ok(unwrap_data(
+        c.get(&format!("{}/previews", base(site)), &[])?,
+    ))
 }
 
 pub fn preview_create(c: &DplyClient, site: &str, branch: &str) -> Result<Value> {

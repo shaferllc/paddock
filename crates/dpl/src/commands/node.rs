@@ -20,8 +20,10 @@ use crate::daemon;
 /// `dpl node` / `dpl node status` — one row per site.
 pub fn status(home: Option<&str>, json: bool) -> Result<()> {
     let manager = node::detect_manager();
-    let sites: Vec<SiteInfo> =
-        list_sites(home)?.into_iter().filter(|s| s.source != "proxy").collect();
+    let sites: Vec<SiteInfo> = list_sites(home)?
+        .into_iter()
+        .filter(|s| s.source != "proxy")
+        .collect();
 
     if json {
         let rows: Vec<serde_json::Value> = sites
@@ -60,10 +62,21 @@ pub fn status(home: Option<&str>, json: bool) -> Result<()> {
     }
 
     let width = sites.iter().map(|s| s.name.len()).max().unwrap_or(4).max(4);
-    println!("{:<width$}  {:<12}  PINNED IN", "SITE", "NODE", width = width);
+    println!(
+        "{:<width$}  {:<12}  PINNED IN",
+        "SITE",
+        "NODE",
+        width = width
+    );
     for s in &sites {
         match node::read_pin(Path::new(&s.path)) {
-            Some(pin) => println!("{:<width$}  {:<12}  {}", s.name, pin.version, pin.source.as_str(), width = width),
+            Some(pin) => println!(
+                "{:<width$}  {:<12}  {}",
+                s.name,
+                pin.version,
+                pin.source.as_str(),
+                width = width
+            ),
             None => println!("{:<width$}  {:<12}  (unpinned)", s.name, "—", width = width),
         }
     }
@@ -104,10 +117,16 @@ pub fn detect(home: Option<&str>, site: Option<String>) -> Result<()> {
             Ok(())
         }
         Some(Pin { version, source }) => {
-            println!("Already pinned to {version} via {}. Nothing to detect.", source.as_str());
+            println!(
+                "Already pinned to {version} via {}. Nothing to detect.",
+                source.as_str()
+            );
             Ok(())
         }
-        None => anyhow::bail!("no .nvmrc, .node-version, or package.json engines.node in {}", dir.display()),
+        None => anyhow::bail!(
+            "no .nvmrc, .node-version, or package.json engines.node in {}",
+            dir.display()
+        ),
     }
 }
 
@@ -123,18 +142,22 @@ pub fn install(version: &str) -> Result<()> {
         Manager::Fnm => run("fnm", &["install", version]),
         Manager::Nvm => {
             // nvm is a shell function, so source it in a login shell first.
-            let script = node::nvm_script()
-                .ok_or_else(|| anyhow::anyhow!("nvm.sh not found"))?;
+            let script = node::nvm_script().ok_or_else(|| anyhow::anyhow!("nvm.sh not found"))?;
             run(
                 "bash",
-                &["-lc", &format!(". {} && nvm install {}", script.display(), version)],
+                &[
+                    "-lc",
+                    &format!(". {} && nvm install {}", script.display(), version),
+                ],
             )
         }
     };
     if !ok {
         anyhow::bail!("installing Node {version} via {} failed.", manager.name());
     }
-    println!("\n✓ Node {version} installed. Pin it for a site with `dpl node use {version} <site>`.");
+    println!(
+        "\n✓ Node {version} installed. Pin it for a site with `dpl node use {version} <site>`."
+    );
     Ok(())
 }
 
@@ -228,7 +251,10 @@ pub fn fan_out(home: Option<&str>, fan: Fan, job: Job) -> Result<()> {
     }
 
     let named = fan.site.clone();
-    let filter = Filter { tags: dpl_core::config::normalize_tags(&fan.tags), kind: fan.kind.clone() };
+    let filter = Filter {
+        tags: dpl_core::config::normalize_tags(&fan.tags),
+        kind: fan.kind.clone(),
+    };
     let described = filter.describe();
     let (targets, skipped) = npm_targets(home, fan.site, &filter)?;
     if targets.is_empty() {
@@ -276,9 +302,17 @@ pub fn fan_out(home: Option<&str>, fan: Fan, job: Job) -> Result<()> {
         if plan.len() == 1 { "" } else { "s" },
         // Say what narrowed the run: a filtered fan-out that touches 3 of 67
         // sites should never look like the fleet only has 3.
-        if filter.is_empty() { String::new() } else { format!(" matching {described}") },
+        if filter.is_empty() {
+            String::new()
+        } else {
+            format!(" matching {described}")
+        },
         agent_tally(&plan),
-        if skipped > 0 { format!(", {skipped} skipped") } else { String::new() },
+        if skipped > 0 {
+            format!(", {skipped} skipped")
+        } else {
+            String::new()
+        },
     );
 
     let mut failed: Vec<String> = Vec::new();
@@ -308,7 +342,11 @@ pub fn fan_out(home: Option<&str>, fan: Fan, job: Job) -> Result<()> {
         match status {
             Ok(s) if s.success() => {}
             Ok(s) => {
-                println!("   ✗ {name}: {} exited {}", choice.agent.as_str(), s.code().unwrap_or(-1));
+                println!(
+                    "   ✗ {name}: {} exited {}",
+                    choice.agent.as_str(),
+                    s.code().unwrap_or(-1)
+                );
                 failed.push(name.clone());
             }
             // Worth naming outright: a package manager missing from a bare PATH
@@ -333,7 +371,12 @@ pub fn fan_out(home: Option<&str>, fan: Fan, job: Job) -> Result<()> {
         }
         return Ok(());
     }
-    anyhow::bail!("{} of {} sites failed: {}", failed.len(), plan.len(), failed.join(", "));
+    anyhow::bail!(
+        "{} of {} sites failed: {}",
+        failed.len(),
+        plan.len(),
+        failed.join(", ")
+    );
 }
 
 /// `dpl node scripts [site]` — the package.json scripts each site can run.
@@ -354,7 +397,10 @@ pub fn scripts(home: Option<&str>, site: Option<String>, json: bool) -> Result<(
                 })
             })
             .collect();
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "sites": rows }))?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({ "sites": rows }))?
+        );
         return Ok(());
     }
 
@@ -387,11 +433,16 @@ fn agent_tally(plan: &[(String, PathBuf, AgentChoice)]) -> String {
         }
     }
     if counts.len() < 2 {
-        return counts.first().map(|(a, _)| format!(", {}", a.as_str())).unwrap_or_default();
+        return counts
+            .first()
+            .map(|(a, _)| format!(", {}", a.as_str()))
+            .unwrap_or_default();
     }
     counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.as_str().cmp(b.0.as_str())));
-    let parts: Vec<String> =
-        counts.iter().map(|(a, n)| format!("{} {n}", a.as_str())).collect();
+    let parts: Vec<String> = counts
+        .iter()
+        .map(|(a, n)| format!("{} {n}", a.as_str()))
+        .collect();
     format!(", {}", parts.join(" · "))
 }
 

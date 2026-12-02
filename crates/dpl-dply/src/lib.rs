@@ -18,7 +18,7 @@ pub mod config_store;
 pub mod device_flow;
 pub mod endpoints;
 pub mod error;
-pub mod models;
+pub use dpl_core::models;
 
 pub use client::DplyClient;
 pub use config_store::ConfigStore;

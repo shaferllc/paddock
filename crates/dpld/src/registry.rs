@@ -168,7 +168,11 @@ impl Registry {
             let suffix = format!(".{tld}");
             if let Some(prefix) = host.strip_suffix(&suffix) {
                 if !prefix.is_empty() {
-                    return Some(prefix.split('.').next().unwrap_or(prefix).to_string());
+                    // A worktree site is named `<slug>.<site>`, so an exact
+                    // match on the whole prefix wins over the left-most label.
+                    let known =
+                        |n: &str| self.routes.contains_key(n) || self.config.links.contains_key(n);
+                    return Some(dpl_core::worktree::route_for_prefix(prefix, known).to_string());
                 }
             }
         }
@@ -223,7 +227,9 @@ impl Registry {
                 link.share = Some(l.clone());
                 self.save()?;
                 self.reconcile();
-                Ok(format!("`{site}` is shared at https://{l}.tunnels.usejetty.online"))
+                Ok(format!(
+                    "`{site}` is shared at https://{l}.tunnels.usejetty.online"
+                ))
             }
             None => {
                 link.share = None;
@@ -235,7 +241,9 @@ impl Registry {
     }
 
     fn save(&self) -> Result<()> {
-        self.config.save(&self.config_path).context("saving local config")
+        self.config
+            .save(&self.config_path)
+            .context("saving local config")
     }
 
     /// The reverse-proxy target for a site name, if one is configured.
@@ -248,7 +256,12 @@ impl Registry {
         let route = self.routes.get(site_name)?;
         // Octane sites are served by proxying to their upstream port; a dummy
         // fpm_addr is fine since the proxy checks `upstream` first.
-        let fpm_addr = match self.fpm.addr_for(&route.php_bin, &route.xdebug, route.profile, route.preload.as_deref()) {
+        let fpm_addr = match self.fpm.addr_for(
+            &route.php_bin,
+            &route.xdebug,
+            route.profile,
+            route.preload.as_deref(),
+        ) {
             Some(a) => a,
             None if route.upstream.is_some() => SocketAddr::from(([127, 0, 0, 1], 0)),
             None => return None,
@@ -273,14 +286,23 @@ impl Registry {
                     .routes
                     .get(&s.name)
                     .map(|r| {
-                        r.upstream.is_some() || self.fpm.addr_for(&r.php_bin, &r.xdebug, r.profile, r.preload.as_deref()).is_some()
+                        r.upstream.is_some()
+                            || self
+                                .fpm
+                                .addr_for(&r.php_bin, &r.xdebug, r.profile, r.preload.as_deref())
+                                .is_some()
                     })
                     .unwrap_or(false);
                 // Reuse the cached route's binary rather than re-resolving PHP.
                 let (xdebug_installed, profile_installed) = self
                     .routes
                     .get(&s.name)
-                    .map(|r| (self.xdebug_installed(&r.php_bin), self.spx_installed(&r.php_bin)))
+                    .map(|r| {
+                        (
+                            self.xdebug_installed(&r.php_bin),
+                            self.spx_installed(&r.php_bin),
+                        )
+                    })
                     .unwrap_or((false, false));
                 // Framework, required-PHP, and the node pin are cached per
                 // reconcile (see `site_meta`) so this read-only path never
@@ -312,6 +334,7 @@ impl Registry {
                 let dev_running = self.devservers.is_running(&s.name);
                 let dev_port = self.devservers.port(&s.name);
                 SiteInfo {
+                    command: None,
                     host: s.host(),
                     url: s.url(),
                     name: s.name,
@@ -350,15 +373,18 @@ impl Registry {
         // Reverse proxies present as sites whose "path" is the target URL.
         let tld = self.config.primary_tld();
         for (name, target) in &self.config.proxies {
+            let opts = self.config.proxy_opts.get(name);
+            let secure = opts.map(|o| o.secure).unwrap_or(false);
             infos.push(SiteInfo {
+                command: opts.and_then(|o| o.command.clone()),
                 host: format!("{name}.{tld}"),
-                url: format!("http://{name}.{tld}"),
+                url: format!("{}://{name}.{tld}", if secure { "https" } else { "http" }),
                 name: name.clone(),
                 path: target.clone(),
                 docroot: target.clone(),
                 source: "proxy".into(),
                 php: None,
-                secure: false,
+                secure,
                 serving: true,
                 runtime: None,
                 watch: false,
@@ -375,8 +401,8 @@ impl Registry {
                 node_agent: None,
                 node_agent_source: None,
                 dev: None,
-                dev_running: false,
-                dev_port: None,
+                dev_running: self.devservers.is_running(name),
+                dev_port: self.devservers.port(name),
                 kind: None,
                 node_framework: None,
                 stack: None,
@@ -401,7 +427,10 @@ impl Registry {
             .values()
             .filter(|r| {
                 r.upstream.is_some()
-                    || self.fpm.addr_for(&r.php_bin, &r.xdebug, r.profile, r.preload.as_deref()).is_some()
+                    || self
+                        .fpm
+                        .addr_for(&r.php_bin, &r.xdebug, r.profile, r.preload.as_deref())
+                        .is_some()
             })
             .count();
         routes + self.config.proxies.len()
@@ -451,18 +480,31 @@ impl Registry {
         let mut needed: BTreeSet<MasterKey> = BTreeSet::new();
         let site_bins: Vec<PathBuf> = resolved.iter().map(&bin_for).collect();
         for (site, bin) in resolved.iter().zip(&site_bins) {
-            if self.fpm.ensure(bin, &site.xdebug, site.profile, site.preload.as_deref()).is_ok() {
-                needed.insert((bin.clone(), site.xdebug.clone(), site.profile, site.preload.clone()));
+            if self
+                .fpm
+                .ensure(bin, &site.xdebug, site.profile, site.preload.as_deref())
+                .is_ok()
+            {
+                needed.insert((
+                    bin.clone(),
+                    site.xdebug.clone(),
+                    site.profile,
+                    site.preload.clone(),
+                ));
             }
         }
         self.fpm.retain(&needed);
 
         // Refresh the extension-installed caches once per distinct binary.
         let distinct_bins: BTreeSet<&PathBuf> = site_bins.iter().collect();
-        self.xdebug_installed =
-            distinct_bins.iter().map(|b| ((*b).clone(), dpl_core::xdebug::installed(b))).collect();
-        self.spx_installed =
-            distinct_bins.iter().map(|b| ((*b).clone(), dpl_core::spx::installed(b))).collect();
+        self.xdebug_installed = distinct_bins
+            .iter()
+            .map(|b| ((*b).clone(), dpl_core::xdebug::installed(b)))
+            .collect();
+        self.spx_installed = distinct_bins
+            .iter()
+            .map(|b| ((*b).clone(), dpl_core::spx::installed(b)))
+            .collect();
 
         // Cache each site's repo metadata (framework / required PHP / node pin)
         // so the read-only `site_infos()` never re-reads composer.json or the
@@ -474,7 +516,14 @@ impl Registry {
                 let project = sites::detect_project(&s.path);
                 let node = dpl_core::node::read_pin(&s.path);
                 let agent = detect_site_agent(&s.path);
-                (s.name.clone(), SiteMeta { project, node, agent })
+                (
+                    s.name.clone(),
+                    SiteMeta {
+                        project,
+                        node,
+                        agent,
+                    },
+                )
             })
             .collect();
 
@@ -484,8 +533,11 @@ impl Registry {
         let mut upstreams: BTreeMap<String, u16> = BTreeMap::new();
         for (site, bin) in resolved.iter().zip(&site_bins) {
             let runtime = site.runtime.as_deref().unwrap_or("fpm");
-            if runtime != "fpm" && !runtime.is_empty() {
-                if let Some(port) = self.appservers.ensure(&site.name, runtime, &site.path, bin, site.watch) {
+            if runtime != "fpm" && !runtime.is_empty() && !is_adapter(runtime) {
+                if let Some(port) = self
+                    .appservers
+                    .ensure(&site.name, runtime, &site.path, bin, site.watch)
+                {
                     octane_sites.insert(site.name.clone());
                     upstreams.insert(site.name.clone(), port);
                 }
@@ -501,6 +553,16 @@ impl Registry {
                 self.devservers.ensure(&site.name, script, &site.path);
                 dev_sites.insert(site.name.clone());
             }
+            // Adapter sites (Rust, Go, Python, …) and proxies with a command
+            // ride the same supervisor, but *do* affect routing: the site is
+            // served by forwarding to the port they listen on.
+            if let Some(port) = self.ensure_adapter(site) {
+                upstreams.insert(site.name.clone(), port);
+                dev_sites.insert(site.name.clone());
+            }
+        }
+        for name in self.ensure_proxy_commands() {
+            dev_sites.insert(name);
         }
         self.devservers.retain(&dev_sites);
 
@@ -510,7 +572,8 @@ impl Registry {
         for site in resolved.iter() {
             if let Some(label) = site.share.as_deref().filter(|s| !s.is_empty()) {
                 let host = format!("{}.{}", site.name, site.tld);
-                self.tunnels.ensure(&site.name, label, &host, self.http_port);
+                self.tunnels
+                    .ensure(&site.name, label, &host, self.http_port);
                 shared.insert(site.name.clone());
             }
         }
@@ -541,7 +604,11 @@ impl Registry {
 
         self.routes
             .values()
-            .filter(|r| self.fpm.addr_for(&r.php_bin, &r.xdebug, r.profile, r.preload.as_deref()).is_some())
+            .filter(|r| {
+                self.fpm
+                    .addr_for(&r.php_bin, &r.xdebug, r.profile, r.preload.as_deref())
+                    .is_some()
+            })
             .count()
     }
 
@@ -569,21 +636,30 @@ impl Registry {
 
                 // Extension caches for a binary we haven't met yet.
                 if !self.xdebug_installed.contains_key(&bin) {
-                    self.xdebug_installed.insert(bin.clone(), dpl_core::xdebug::installed(&bin));
-                    self.spx_installed.insert(bin.clone(), dpl_core::spx::installed(&bin));
+                    self.xdebug_installed
+                        .insert(bin.clone(), dpl_core::xdebug::installed(&bin));
+                    self.spx_installed
+                        .insert(bin.clone(), dpl_core::spx::installed(&bin));
                 }
 
-                let _ = self.fpm.ensure(&bin, &site.xdebug, site.profile, site.preload.as_deref());
+                let _ = self
+                    .fpm
+                    .ensure(&bin, &site.xdebug, site.profile, site.preload.as_deref());
 
                 // Octane runtime for this site, if any.
                 let runtime = site.runtime.as_deref().unwrap_or("fpm");
-                let upstream = if runtime != "fpm" && !runtime.is_empty() {
-                    self.appservers.ensure(&site.name, runtime, &site.path, &bin, site.watch)
+                let upstream = if runtime != "fpm" && !runtime.is_empty() && !is_adapter(runtime) {
+                    self.appservers
+                        .ensure(&site.name, runtime, &site.path, &bin, site.watch)
                 } else {
                     None
                 };
+                let adapter_port = self.ensure_adapter(&site);
+                let upstream = upstream.or(adapter_port);
 
                 match site.dev.as_deref().filter(|s| !s.is_empty()) {
+                    // An adapter site's process is its backend, not a side-car.
+                    None if adapter_port.is_some() => {}
                     Some(script) => self.devservers.ensure(&site.name, script, &site.path),
                     // Turned off (or the site was unlinked): stop this one
                     // without disturbing every other site's dev server.
@@ -599,11 +675,14 @@ impl Registry {
                     }
                 }
 
-                self.site_meta.insert(name.clone(), SiteMeta {
-                    project: sites::detect_project(&site.path),
-                    node: dpl_core::node::read_pin(&site.path),
-                    agent: detect_site_agent(&site.path),
-                });
+                self.site_meta.insert(
+                    name.clone(),
+                    SiteMeta {
+                        project: sites::detect_project(&site.path),
+                        node: dpl_core::node::read_pin(&site.path),
+                        agent: detect_site_agent(&site.path),
+                    },
+                );
                 self.routes.insert(
                     name,
                     RouteInfo {
@@ -635,7 +714,14 @@ impl Registry {
         let needed: BTreeSet<MasterKey> = self
             .routes
             .values()
-            .map(|r| (r.php_bin.clone(), r.xdebug.clone(), r.profile, r.preload.clone()))
+            .map(|r| {
+                (
+                    r.php_bin.clone(),
+                    r.xdebug.clone(),
+                    r.profile,
+                    r.preload.clone(),
+                )
+            })
             .collect();
         self.fpm.retain(&needed);
         let octane: BTreeSet<String> = self
@@ -657,7 +743,11 @@ impl Registry {
     /// to a version the cache doesn't know (caller refreshes once).
     fn cached_bin_for(&self, site: &ResolvedSite) -> Option<PathBuf> {
         match &site.php {
-            Some(v) => self.php_versions.iter().find(|p| &p.version == v).map(|p| p.binary.clone()),
+            Some(v) => self
+                .php_versions
+                .iter()
+                .find(|p| &p.version == v)
+                .map(|p| p.binary.clone()),
             None => Some(self.default_php_bin.clone()),
         }
     }
@@ -669,7 +759,10 @@ impl Registry {
     fn sync_hosts_file(&self, sites: &[ResolvedSite]) {
         let Some(helper) = helper_path() else { return };
         let mut hosts: Vec<String> = Vec::new();
-        let names = sites.iter().map(|s| s.name.clone()).chain(self.config.proxies.keys().cloned());
+        let names = sites
+            .iter()
+            .map(|s| s.name.clone())
+            .chain(self.config.proxies.keys().cloned());
         for name in names {
             for tld in &self.tlds {
                 hosts.push(format!("{name}.{tld}"));
@@ -678,8 +771,11 @@ impl Registry {
         hosts.sort();
         hosts.dedup();
 
-        let mut args: Vec<String> =
-            vec!["-n".into(), helper.to_string_lossy().into_owned(), "sync-hosts".into()];
+        let mut args: Vec<String> = vec![
+            "-n".into(),
+            helper.to_string_lossy().into_owned(),
+            "sync-hosts".into(),
+        ];
         args.extend(hosts);
         if let Err(e) = std::process::Command::new("sudo").args(&args).output() {
             tracing::warn!(error = %e, "hosts sync failed (is the sudoers rule installed?)");
@@ -717,6 +813,15 @@ impl Registry {
             Some(n) => n.to_lowercase(),
             None => sites::name_for(&path).context("could not derive a site name from the path")?,
         };
+        // A non-PHP project that matches an adapter is only *suggested*. Adapters
+        // run the repo's own start command on first visit, so linking a cloned
+        // repo must not opt into that — the user runs `dpl adapter set`.
+        let suggestion = if sites::detect_project(&path).kind == dpl_core::sites::ProjectKind::Php {
+            None
+        } else {
+            let all = dpl_core::adapter::all(&self.config.adapters);
+            dpl_core::adapter::detect(&path, &all).map(|(n, a)| (n.to_string(), a.label.clone()))
+        };
         self.config.links.insert(
             name.clone(),
             dpl_core::config::Link {
@@ -737,7 +842,13 @@ impl Registry {
         );
         self.save()?;
         self.reconcile_site(&name);
-        Ok(format!("Linked {} → {}.test", path.display(), name))
+        Ok(match suggestion {
+            Some((n, label)) => format!(
+                "Linked {} → {}.test\nLooks like a {label} project. To run it on first visit: dpl adapter set {name} {n}",
+                path.display(), name
+            ),
+            None => format!("Linked {} → {}.test", path.display(), name),
+        })
     }
 
     /// Move a linked site to a different directory.
@@ -749,18 +860,23 @@ impl Registry {
     pub fn relink(&mut self, name: &str, path: &str) -> Result<String> {
         let name = name.to_lowercase();
         let path = canonicalize(path)?;
-        let link = self
-            .config
-            .links
-            .get_mut(&name)
-            .with_context(|| format!("no linked site named `{name}` (try `dpl link {}`)", path.display()))?;
+        let link = self.config.links.get_mut(&name).with_context(|| {
+            format!(
+                "no linked site named `{name}` (try `dpl link {}`)",
+                path.display()
+            )
+        })?;
         if link.path == path {
             return Ok(format!("{name} already points at {}.", path.display()));
         }
         let old = std::mem::replace(&mut link.path, path.clone());
         self.save()?;
         self.reconcile_site(&name);
-        Ok(format!("{name} now points at {} (was {}).", path.display(), old.display()))
+        Ok(format!(
+            "{name} now points at {} (was {}).",
+            path.display(),
+            old.display()
+        ))
     }
 
     pub fn unlink(&mut self, name: &str) -> Result<String> {
@@ -776,7 +892,11 @@ impl Registry {
     /// Bulk import: park many directories and link many named projects, then
     /// save + reconcile ONCE. Used by `dpl valet import` so pulling in dozens of
     /// sites costs one reconcile instead of one per site.
-    pub fn import_sites(&mut self, parked: &[String], links: &[(String, String)]) -> Result<String> {
+    pub fn import_sites(
+        &mut self,
+        parked: &[String],
+        links: &[(String, String)],
+    ) -> Result<String> {
         let mut parked_ok = 0;
         for p in parked {
             if let Ok(path) = canonicalize(p) {
@@ -788,10 +908,26 @@ impl Registry {
         }
         let mut linked_ok = 0;
         for (name, path) in links {
-            let Ok(path) = canonicalize(path) else { continue };
+            let Ok(path) = canonicalize(path) else {
+                continue;
+            };
             self.config.links.insert(
                 name.to_lowercase(),
-                dpl_core::config::Link { path, php: None, secure: false, runtime: None, watch: None, dev: None, share: None, xdebug: None, profile: false, preload: None, database: None, db_branch: None, db_port: None },
+                dpl_core::config::Link {
+                    path,
+                    php: None,
+                    secure: false,
+                    runtime: None,
+                    watch: None,
+                    dev: None,
+                    share: None,
+                    xdebug: None,
+                    profile: false,
+                    preload: None,
+                    database: None,
+                    db_branch: None,
+                    db_port: None,
+                },
             );
             linked_ok += 1;
         }
@@ -831,19 +967,29 @@ impl Registry {
     pub fn set_runtime(&mut self, site: &str, runtime: &str) -> Result<String> {
         let site = site.to_lowercase();
         let runtime = runtime.to_lowercase();
-        const VALID: [&str; 4] = ["fpm", "octane-swoole", "octane-roadrunner", "octane-frankenphp"];
+        const VALID: [&str; 4] = [
+            "fpm",
+            "octane-swoole",
+            "octane-roadrunner",
+            "octane-frankenphp",
+        ];
         if !VALID.contains(&runtime.as_str()) {
             anyhow::bail!("unknown runtime `{runtime}` (fpm | octane-swoole | octane-roadrunner | octane-frankenphp)");
         }
-        let link = self
-            .config
-            .links
-            .get_mut(&site)
-            .with_context(|| format!("no linked site named `{site}` (runtimes apply to linked sites)"))?;
-        link.runtime = if runtime == "fpm" { None } else { Some(runtime.clone()) };
+        let link = self.config.links.get_mut(&site).with_context(|| {
+            format!("no linked site named `{site}` (runtimes apply to linked sites)")
+        })?;
+        link.runtime = if runtime == "fpm" {
+            None
+        } else {
+            Some(runtime.clone())
+        };
         self.save()?;
         self.reconcile_site(&site);
-        Ok(format!("`{site}` now runs on {runtime}. Serving {} site(s).", self.serving_count()))
+        Ok(format!(
+            "`{site}` now runs on {runtime}. Serving {} site(s).",
+            self.serving_count()
+        ))
     }
 
     /// Set the Xdebug mode for one linked site, or the default for all sites
@@ -883,8 +1029,10 @@ impl Registry {
                 Some(name) => {
                     let name = name.to_lowercase();
                     let link = self.config.links.get_mut(&name).with_context(|| {
-                        format!("{name} is not linked (Xdebug modes apply to linked sites; \
-                                 set the default with `dpl xdebug mode {parsed}`)")
+                        format!(
+                            "{name} is not linked (Xdebug modes apply to linked sites; \
+                                 set the default with `dpl xdebug mode {parsed}`)"
+                        )
                     })?;
                     link.xdebug = stored;
                     messages.push(if parsed.is_off() {
@@ -963,42 +1111,240 @@ impl Registry {
     }
 
     /// Point a `.test` host at another local service.
-    pub fn proxy_set(&mut self, name: &str, target: &str) -> Result<String> {
+    pub fn proxy_set(
+        &mut self,
+        name: &str,
+        target: &str,
+        secure: bool,
+        command: Option<&str>,
+        cwd: Option<&str>,
+    ) -> Result<String> {
         let name = name.to_lowercase();
-        let name = name.strip_suffix(&format!(".{}", self.config.primary_tld())).unwrap_or(&name).to_string();
+        let name = name
+            .strip_suffix(&format!(".{}", self.config.primary_tld()))
+            .unwrap_or(&name)
+            .to_string();
         let target = normalize_target(target)?;
+        let command = command.map(str::trim).filter(|c| !c.is_empty());
+        if command.is_some() && dpl_core::adapter::port_of(&target).is_none() {
+            anyhow::bail!(
+                "`--command` needs a target with a port (e.g. 3000), so dpl knows when it is up"
+            );
+        }
         self.config.proxies.insert(name.clone(), target.clone());
+        if secure || command.is_some() {
+            self.config.proxy_opts.insert(
+                name.clone(),
+                dpl_core::config::ProxyOpts {
+                    secure,
+                    cwd: cwd.map(PathBuf::from),
+                    command: command.map(str::to_string),
+                    idle_timeout: None,
+                },
+            );
+        } else {
+            self.config.proxy_opts.remove(&name);
+        }
         self.save()?;
         self.reconcile();
-        Ok(format!("Proxying {name}.{} → {target}", self.config.primary_tld()))
+        let scheme = if secure { "https" } else { "http" };
+        let how = if command.is_some() {
+            " (starts on first visit)"
+        } else {
+            ""
+        };
+        Ok(format!(
+            "Proxying {scheme}://{name}.{} → {target}{how}",
+            self.config.primary_tld()
+        ))
+    }
+
+    /// Choose (or clear) the site type of a linked site.
+    pub fn set_adapter(&mut self, site: &str, adapter: Option<&str>) -> Result<String> {
+        let site = site.to_lowercase();
+        let all = dpl_core::adapter::all(&self.config.adapters);
+        if let Some(name) = adapter {
+            if !all.contains_key(name) {
+                let have: Vec<&str> = all.keys().map(String::as_str).collect();
+                anyhow::bail!("unknown site type `{name}` (have: {})", have.join(", "));
+            }
+        }
+        let link = self
+            .config
+            .links
+            .get_mut(&site)
+            .with_context(|| format!("no linked site named `{site}`"))?;
+        match adapter {
+            Some(name) => {
+                link.runtime = Some(format!("{}{name}", dpl_core::adapter::RUNTIME_PREFIX))
+            }
+            None => {
+                if link.runtime.as_deref().map(is_adapter).unwrap_or(false) {
+                    link.runtime = None;
+                }
+            }
+        }
+        self.save()?;
+        self.reconcile_site(&site);
+        Ok(match adapter {
+            Some(name) => format!("`{site}` is now a {name} site; it starts on the first visit."),
+            None => format!("`{site}` is back to a plain PHP/static site."),
+        })
+    }
+
+    /// Register an adapter site's process with the supervisor and return the
+    /// port the site forwards to. Lazy: nothing runs until the first visit.
+    fn ensure_adapter(&mut self, site: &ResolvedSite) -> Option<u16> {
+        let runtime = site.runtime.as_deref().filter(|r| is_adapter(r))?;
+        let all = dpl_core::adapter::all(&self.config.adapters);
+        let (name, a) = dpl_core::adapter::from_runtime(runtime, &all)?;
+        let port = a
+            .port
+            .or_else(|| self.devservers.command_port(&site.name))
+            .or_else(crate::appserver::free_port)?;
+        let spec = crate::devserver::CommandSpec {
+            label: if a.label.is_empty() {
+                name.to_string()
+            } else {
+                a.label.clone()
+            },
+            command: a.render_command(&site.name, &site.path, port),
+            env: a.render_env(&site.name, &site.path, port),
+            port,
+            ready: a.readiness(),
+            progress: a.progress_kind(),
+            idle: a.idle(),
+            lazy: true,
+        };
+        Some(self.devservers.ensure_command(&site.name, spec, &site.path))
+    }
+
+    /// Register the `--command` of every proxy. Returns their names, so the
+    /// caller keeps them out of the stale-server sweep.
+    fn ensure_proxy_commands(&mut self) -> Vec<String> {
+        let mut names = Vec::new();
+        let proxies: Vec<(String, String, dpl_core::config::ProxyOpts)> = self
+            .config
+            .proxy_opts
+            .iter()
+            .filter(|(_, o)| o.command.is_some())
+            .filter_map(|(n, o)| {
+                self.config
+                    .proxies
+                    .get(n)
+                    .map(|t| (n.clone(), t.clone(), o.clone()))
+            })
+            .collect();
+        for (name, target, opts) in proxies {
+            let (Some(port), Some(command)) =
+                (dpl_core::adapter::port_of(&target), opts.command.as_deref())
+            else {
+                continue;
+            };
+            let project = opts
+                .cwd
+                .clone()
+                .filter(|p| p.is_dir())
+                .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+                .unwrap_or_else(|| PathBuf::from("/"));
+            let idle = opts
+                .idle_timeout
+                .unwrap_or(dpl_core::adapter::DEFAULT_IDLE_SECS);
+            let mut env = BTreeMap::new();
+            env.insert("PORT".to_string(), port.to_string());
+            let spec = crate::devserver::CommandSpec {
+                label: name.clone(),
+                command: command.replace("{port}", &port.to_string()),
+                env,
+                port,
+                ready: dpl_core::adapter::Ready::Tcp,
+                progress: dpl_core::adapter::Progress::None,
+                idle: (idle > 0).then(|| std::time::Duration::from_secs(idle)),
+                lazy: true,
+            };
+            self.devservers.ensure_command(&name, spec, &project);
+            names.push(name);
+        }
+        names
+    }
+
+    /// Whether a proxy asks for HTTPS.
+    pub fn proxy_secure(&self, site_name: &str) -> bool {
+        self.config
+            .proxy_opts
+            .get(site_name)
+            .map(|o| o.secure)
+            .unwrap_or(false)
+    }
+
+    /// Called per request for a site that has a process of its own. Records the
+    /// visit (starting the process on the first one) and returns the interim
+    /// page to show while it isn't taking traffic yet — `None` means forward.
+    pub fn gate(&mut self, site_name: &str) -> Option<crate::interim::Interim> {
+        if !self.devservers.is_command(site_name) {
+            return None;
+        }
+        self.devservers.touch(site_name);
+        let phase = self.devservers.phase(site_name)?;
+        if matches!(phase, crate::devserver::Phase::Ready) {
+            return None;
+        }
+        let (label, progress) = self.devservers.display(site_name)?;
+        let hint = self
+            .config
+            .links
+            .get(site_name)
+            .and_then(|l| l.runtime.as_deref())
+            .and_then(|rt| {
+                let all = dpl_core::adapter::all(&self.config.adapters);
+                dpl_core::adapter::from_runtime(rt, &all).and_then(|(_, a)| a.install.clone())
+            });
+        Some(crate::interim::Interim {
+            site: site_name.to_string(),
+            label,
+            progress,
+            phase,
+            hint,
+        })
     }
 
     pub fn proxy_remove(&mut self, name: &str) -> Result<String> {
         let name = name.to_lowercase();
-        let name = name.strip_suffix(&format!(".{}", self.config.primary_tld())).unwrap_or(&name).to_string();
+        let name = name
+            .strip_suffix(&format!(".{}", self.config.primary_tld()))
+            .unwrap_or(&name)
+            .to_string();
         if self.config.proxies.remove(&name).is_none() {
             return Ok(format!("No proxy named {name}."));
         }
+        self.config.proxy_opts.remove(&name);
         self.save()?;
+        // Stops its on-demand process, if it had one.
+        self.reconcile_site(&name);
         Ok(format!("Removed proxy {name}."))
     }
 
     pub fn use_php(&mut self, version: &str, site: Option<&str>) -> Result<String> {
         if dpl_core::php::resolve(version).is_none() {
-            let have: Vec<String> = dpl_core::php::detect().into_iter().map(|p| p.version).collect();
+            let have: Vec<String> = dpl_core::php::detect()
+                .into_iter()
+                .map(|p| p.version)
+                .collect();
             anyhow::bail!(
                 "PHP {version} not found. Installed: {}",
-                if have.is_empty() { "none".into() } else { have.join(", ") }
+                if have.is_empty() {
+                    "none".into()
+                } else {
+                    have.join(", ")
+                }
             );
         }
         match site {
             Some(name) => {
                 let name = name.to_lowercase();
-                let link = self
-                    .config
-                    .links
-                    .get_mut(&name)
-                    .with_context(|| format!("{name} is not linked (php pinning applies to linked sites)"))?;
+                let link = self.config.links.get_mut(&name).with_context(|| {
+                    format!("{name} is not linked (php pinning applies to linked sites)")
+                })?;
                 link.php = Some(version.to_string());
                 self.save()?;
                 self.reconcile_site(&name);
@@ -1033,8 +1379,14 @@ impl Registry {
         // Kill stray php-fpm masters from previously-crashed daemons.
         crate::fpm::FpmManager::kill_orphans();
         let n = self.reconcile();
-        Ok(format!("Repaired backends — restarted php-fpm{}. Serving {n} site(s).",
-            if self.appservers_active() { " + Octane servers" } else { "" }))
+        Ok(format!(
+            "Repaired backends — restarted php-fpm{}. Serving {n} site(s).",
+            if self.appservers_active() {
+                " + Octane servers"
+            } else {
+                ""
+            }
+        ))
     }
 
     /// Turn a site's supervised dev server on (with a package.json script) or
@@ -1043,29 +1395,36 @@ impl Registry {
     /// gives up quietly.
     pub fn set_dev(&mut self, site: &str, script: Option<&str>) -> Result<String> {
         let site = site.to_lowercase();
-        let link = self
-            .config
-            .links
-            .get_mut(&site)
-            .with_context(|| format!("no linked site named `{site}` (dev servers apply to linked sites)"))?;
+        let link = self.config.links.get_mut(&site).with_context(|| {
+            format!("no linked site named `{site}` (dev servers apply to linked sites)")
+        })?;
         let project = link.path.clone();
 
         match script {
             Some(script) => {
                 if !project.join("package.json").is_file() {
-                    anyhow::bail!("`{site}` has no package.json — nothing to run a dev server from.");
+                    anyhow::bail!(
+                        "`{site}` has no package.json — nothing to run a dev server from."
+                    );
                 }
                 let available = dpl_core::node::read_scripts(&project);
                 if !available.iter().any(|s| s == script) {
                     anyhow::bail!(
                         "`{site}` has no `{script}` script. It defines: {}.",
-                        if available.is_empty() { "(none)".to_string() } else { available.join(", ") }
+                        if available.is_empty() {
+                            "(none)".to_string()
+                        } else {
+                            available.join(", ")
+                        }
                     );
                 }
                 link.dev = Some(script.to_string());
                 self.save()?;
                 self.reconcile_site(&site);
-                let agent = dpl_core::node::detect_agent(&project).agent.as_str().to_string();
+                let agent = dpl_core::node::detect_agent(&project)
+                    .agent
+                    .as_str()
+                    .to_string();
                 Ok(format!(
                     "`{site}` dev server on — `{agent} run {script}`, supervised. \
                      It restarts if it dies; `dpl dev` shows where it's listening."
@@ -1145,7 +1504,11 @@ impl Registry {
         Ok(format!(
             "Renamed `{from}` → `{to}` on {changed} site{}{}.",
             if changed == 1 { "" } else { "s" },
-            if merged > 0 { format!(" ({merged} already had `{to}`)") } else { String::new() }
+            if merged > 0 {
+                format!(" ({merged} already had `{to}`)")
+            } else {
+                String::new()
+            }
         ))
     }
 
@@ -1262,7 +1625,9 @@ impl Registry {
     pub fn restart_fpm(&mut self) -> Result<String> {
         let n = self.fpm.restart_all();
         let serving = self.reconcile();
-        Ok(format!("Restarted {n} php-fpm pool(s); serving {serving} site(s)."))
+        Ok(format!(
+            "Restarted {n} php-fpm pool(s); serving {serving} site(s)."
+        ))
     }
 
     /// The Octane sites to fingerprint this tick, with the project root to scan.
@@ -1286,7 +1651,9 @@ impl Registry {
                 "`{site}` isn't running on Octane. Switch it with `dpl runtime {site} octane-frankenphp`."
             );
         }
-        Ok(format!("`{site}` Octane workers reloading — new code, same listener."))
+        Ok(format!(
+            "`{site}` Octane workers reloading — new code, same listener."
+        ))
     }
 
     /// Bounce one site's Octane server outright — `dpl octane restart`.
@@ -1297,7 +1664,9 @@ impl Registry {
                 "`{site}` isn't running on Octane. Switch it with `dpl runtime {site} octane-frankenphp`."
             );
         }
-        Ok(format!("`{site}` Octane server stopping — it comes back in a second or two."))
+        Ok(format!(
+            "`{site}` Octane server stopping — it comes back in a second or two."
+        ))
     }
 
     /// Turn source watching on or off for a site — `dpl octane watch`.
@@ -1347,7 +1716,8 @@ impl Registry {
         self.save()?;
         self.reconcile();
         Ok(format!(
-            "Added .{tld}. Run `dpl setup` (or `sudo dpl-helper install-resolver {tld} 5333`) so it resolves."
+            "Added .{tld}. Run `dpl setup` (or `sudo dpl-helper install-resolver {tld} {}`) so it resolves.",
+            dpl_core::platform::DNS_PORT
         ))
     }
 
@@ -1364,7 +1734,9 @@ impl Registry {
         self.config.tlds = tlds;
         self.save()?;
         self.reconcile();
-        Ok(format!("Primary TLD is now .{tld} — sites are canonically <name>.{tld}."))
+        Ok(format!(
+            "Primary TLD is now .{tld} — sites are canonically <name>.{tld}."
+        ))
     }
 
     /// Remove a TLD (can't remove the last one).
@@ -1404,7 +1776,9 @@ impl Registry {
                     Ok(format!("Profiler off for {name}.test."))
                 }
             }
-            None => Ok(format!("the profiler applies to linked sites only; {name} is not linked.")),
+            None => Ok(format!(
+                "the profiler applies to linked sites only; {name} is not linked."
+            )),
         }
     }
 
@@ -1415,7 +1789,9 @@ impl Registry {
     pub fn set_preload(&mut self, name: &str, script: Option<String>) -> Result<String> {
         let name = name.to_lowercase();
         let Some(link) = self.config.links.get_mut(&name) else {
-            return Ok(format!("preload applies to linked sites only; {name} is not linked."));
+            return Ok(format!(
+                "preload applies to linked sites only; {name} is not linked."
+            ));
         };
         match script {
             Some(rel) => {
@@ -1439,7 +1815,9 @@ impl Registry {
                 link.preload = None;
                 self.save()?;
                 self.reconcile_site(&name);
-                Ok(format!("Preload off for {name}.test — it folds back into the shared master."))
+                Ok(format!(
+                    "Preload off for {name}.test — it folds back into the shared master."
+                ))
             }
         }
     }
@@ -1449,7 +1827,11 @@ impl Registry {
     /// reconcile. Returns (site name, warnings) — a bad preload path or an
     /// unparsable Xdebug mode degrades that one setting with a warning rather
     /// than failing the whole `dpl up`.
-    pub fn apply_spec(&mut self, path: &str, spec: &dpl_core::spec::SiteSpec) -> Result<(String, Vec<String>)> {
+    pub fn apply_spec(
+        &mut self,
+        path: &str,
+        spec: &dpl_core::spec::SiteSpec,
+    ) -> Result<(String, Vec<String>)> {
         let path = canonicalize(path)?;
         let name = match &spec.name {
             Some(n) => n.to_lowercase(),
@@ -1471,7 +1853,9 @@ impl Registry {
         };
         let runtime = match spec.runtime.as_deref() {
             None | Some("fpm") | Some("") => None,
-            Some(r @ ("octane-swoole" | "octane-roadrunner" | "octane-frankenphp")) => Some(r.to_string()),
+            Some(r @ ("octane-swoole" | "octane-roadrunner" | "octane-frankenphp")) => {
+                Some(r.to_string())
+            }
             Some(other) => {
                 warnings.push(format!("ignoring unknown runtime `{other}`"));
                 None
@@ -1489,15 +1873,23 @@ impl Registry {
         // dies five times and gives up quietly — degrade loudly instead, exactly
         // as `preload` does for a missing script.
         let dev = match &spec.dev {
-            Some(script) if dpl_core::node::read_scripts(&path).iter().any(|s| s == script) => {
+            Some(script)
+                if dpl_core::node::read_scripts(&path)
+                    .iter()
+                    .any(|s| s == script) =>
+            {
                 Some(script.clone())
             }
             Some(script) if !path.join("package.json").is_file() => {
-                warnings.push(format!("ignoring dev: no package.json to run `{script}` from"));
+                warnings.push(format!(
+                    "ignoring dev: no package.json to run `{script}` from"
+                ));
                 None
             }
             Some(script) => {
-                warnings.push(format!("ignoring dev: no `{script}` script in package.json"));
+                warnings.push(format!(
+                    "ignoring dev: no `{script}` script in package.json"
+                ));
                 None
             }
             None => None,
@@ -1512,7 +1904,9 @@ impl Registry {
         // a new attachment starts tracking the checked-out branch.
         let db_branch = match &spec.database {
             Some(db) => match self.config.links.get(&name) {
-                Some(l) if l.database.as_deref() == Some(db.as_str()) && l.db_branch.is_some() => l.db_branch.clone(),
+                Some(l) if l.database.as_deref() == Some(db.as_str()) && l.db_branch.is_some() => {
+                    l.db_branch.clone()
+                }
                 _ => dpl_core::branchdb::git_branch(&path),
             },
             None => None,
@@ -1555,7 +1949,12 @@ impl Registry {
             .links
             .iter()
             .find(|(_, l)| l.path == path)
-            .with_context(|| format!("{} is not a linked site — `dpl link` it first", path.display()))?;
+            .with_context(|| {
+                format!(
+                    "{} is not a linked site — `dpl link` it first",
+                    path.display()
+                )
+            })?;
         Ok(dpl_core::spec::SiteSpec {
             // Only carry the name when it isn't just the folder name.
             name: (sites::name_for(&path).as_deref() != Some(name.as_str())).then(|| name.clone()),
@@ -1565,7 +1964,10 @@ impl Registry {
             watch: link.watch,
             xdebug: link.xdebug.clone(),
             profile: link.profile,
-            preload: link.preload.as_ref().map(|p| p.to_string_lossy().into_owned()),
+            preload: link
+                .preload
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
             database: link.database.clone(),
             db_port: link.db_port,
             services: Vec::new(),
@@ -1577,11 +1979,9 @@ impl Registry {
     /// `dpl db attach`.
     pub fn branch_db_state(&self, site: &str) -> Result<BranchDbState> {
         let site = site.to_lowercase();
-        let link = self
-            .config
-            .links
-            .get(&site)
-            .with_context(|| format!("{site} is not linked (branch databases apply to linked sites)"))?;
+        let link = self.config.links.get(&site).with_context(|| {
+            format!("{site} is not linked (branch databases apply to linked sites)")
+        })?;
         Ok(BranchDbState {
             path: link.path.clone(),
             database: link.database.clone(),
@@ -1597,12 +1997,15 @@ impl Registry {
             .iter()
             .filter(|(_, l)| l.database.is_some())
             .map(|(name, l)| {
-                (name.clone(), BranchDbState {
-                    path: l.path.clone(),
-                    database: l.database.clone(),
-                    db_branch: l.db_branch.clone(),
-                    port: l.db_port,
-                })
+                (
+                    name.clone(),
+                    BranchDbState {
+                        path: l.path.clone(),
+                        database: l.database.clone(),
+                        db_branch: l.db_branch.clone(),
+                        port: l.db_port,
+                    },
+                )
             })
             .collect()
     }
@@ -1650,14 +2053,11 @@ impl Registry {
 
 /// Normalize a proxy target: add `http://` if no scheme; validate it parses.
 fn normalize_target(target: &str) -> Result<String> {
-    let t = target.trim();
-    let t = if t.contains("://") { t.to_string() } else { format!("http://{t}") };
-    // Basic sanity: must have a host after the scheme.
-    if t.split("://").nth(1).map(|h| !h.is_empty()).unwrap_or(false) {
-        Ok(t.trim_end_matches('/').to_string())
-    } else {
-        anyhow::bail!("invalid proxy target: {target}")
-    }
+    dpl_core::adapter::normalize_target(target).map_err(|e| anyhow::anyhow!(e))
+}
+
+fn is_adapter(runtime: &str) -> bool {
+    runtime.starts_with(dpl_core::adapter::RUNTIME_PREFIX)
 }
 
 /// Normalize a TLD: strip a leading dot, lowercase, validate it's a simple
@@ -1682,7 +2082,10 @@ fn helper_path() -> Option<PathBuf> {
             }
         }
     }
-    let out = std::process::Command::new("/usr/bin/env").args(["which", "dpl-helper"]).output().ok()?;
+    let out = std::process::Command::new("/usr/bin/env")
+        .args(["which", "dpl-helper"])
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }

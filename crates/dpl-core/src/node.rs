@@ -88,12 +88,21 @@ impl PinSource {
 /// hint. `None` when the project says nothing about Node.
 pub fn read_pin(project_dir: &Path) -> Option<Pin> {
     if let Some(v) = read_first_line(&project_dir.join(".nvmrc")) {
-        return Some(Pin { version: v, source: PinSource::Nvmrc });
+        return Some(Pin {
+            version: v,
+            source: PinSource::Nvmrc,
+        });
     }
     if let Some(v) = read_first_line(&project_dir.join(".node-version")) {
-        return Some(Pin { version: v, source: PinSource::NodeVersion });
+        return Some(Pin {
+            version: v,
+            source: PinSource::NodeVersion,
+        });
     }
-    engines_node(project_dir).map(|v| Pin { version: v, source: PinSource::PackageJson })
+    engines_node(project_dir).map(|v| Pin {
+        version: v,
+        source: PinSource::PackageJson,
+    })
 }
 
 /// Write `.nvmrc` in `project_dir`, the pin fnm and nvm both auto-switch on.
@@ -221,9 +230,13 @@ pub fn detect_agent(project_dir: &Path) -> AgentChoice {
             .map(|(file, agent)| (*agent, AgentReason::Lockfile(file)))
             .unwrap_or((Agent::Npm, AgentReason::Assumed)),
     };
-    let berry = agent == Agent::Yarn
-        && yarn_is_berry(project_dir, declared.and_then(|(_, major)| major));
-    AgentChoice { agent, reason, berry }
+    let berry =
+        agent == Agent::Yarn && yarn_is_berry(project_dir, declared.and_then(|(_, major)| major));
+    AgentChoice {
+        agent,
+        reason,
+        berry,
+    }
 }
 
 /// The arguments that install a project's dependencies from its lockfile.
@@ -338,16 +351,23 @@ pub fn pinned_invocation(
     command: &str,
     args: &[String],
 ) -> Invocation {
-    let direct =
-        || Invocation { program: command.to_string(), args: args.to_vec() };
+    let direct = || Invocation {
+        program: command.to_string(),
+        args: args.to_vec(),
+    };
 
-    let Some(manager) = manager else { return direct() };
+    let Some(manager) = manager else {
+        return direct();
+    };
 
     // A manager's own pin file is authoritative and read in place; package.json
     // is only a hint, so reduce it to a version a manager will accept.
     let switch = match pin {
         None => return direct(),
-        Some(Pin { source: PinSource::PackageJson, version }) => match normalize_range(version) {
+        Some(Pin {
+            source: PinSource::PackageJson,
+            version,
+        }) => match normalize_range(version) {
             Some(v) => Switch::Version(v),
             None => return direct(),
         },
@@ -367,11 +387,16 @@ pub fn pinned_invocation(
             fnm.push("--".into());
             fnm.push(command.to_string());
             fnm.extend(args.iter().cloned());
-            Invocation { program: "fnm".into(), args: fnm }
+            Invocation {
+                program: "fnm".into(),
+                args: fnm,
+            }
         }
         Manager::Nvm => {
             // Without nvm.sh there is nothing to source, so there is no switch.
-            let Some(script) = nvm_script else { return direct() };
+            let Some(script) = nvm_script else {
+                return direct();
+            };
             // `1>&2`: even under `--silent`, nvm narrates the switch ("Found
             // .nvmrc with version <18>") on stdout. Moving its output to stderr
             // keeps the command's own stdout pipeable while still showing why a
@@ -394,7 +419,10 @@ pub fn pinned_invocation(
                 line.push(' ');
                 line.push_str(&shell_quote(arg));
             }
-            Invocation { program: "bash".into(), args: vec!["-lc".into(), line] }
+            Invocation {
+                program: "bash".into(),
+                args: vec!["-lc".into(), line],
+            }
         }
     }
 }
@@ -457,7 +485,10 @@ mod tests {
     }
 
     fn pin(version: &str, source: PinSource) -> Pin {
-        Pin { version: version.into(), source }
+        Pin {
+            version: version.into(),
+            source,
+        }
     }
 
     fn args(words: &[&str]) -> Vec<String> {
@@ -466,8 +497,20 @@ mod tests {
 
     #[test]
     fn without_a_manager_the_command_runs_as_path_finds_it() {
-        let inv = pinned_invocation(None, None, Some(&pin("20", PinSource::Nvmrc)), "npm", &args(&["ci"]));
-        assert_eq!(inv, Invocation { program: "npm".into(), args: args(&["ci"]) });
+        let inv = pinned_invocation(
+            None,
+            None,
+            Some(&pin("20", PinSource::Nvmrc)),
+            "npm",
+            &args(&["ci"]),
+        );
+        assert_eq!(
+            inv,
+            Invocation {
+                program: "npm".into(),
+                args: args(&["ci"])
+            }
+        );
     }
 
     /// Nothing pinned means nothing to switch to — don't ask the manager to
@@ -475,7 +518,13 @@ mod tests {
     #[test]
     fn an_unpinned_project_runs_the_command_directly() {
         let inv = pinned_invocation(Some(Manager::Fnm), None, None, "npm", &args(&["ci"]));
-        assert_eq!(inv, Invocation { program: "npm".into(), args: args(&["ci"]) });
+        assert_eq!(
+            inv,
+            Invocation {
+                program: "npm".into(),
+                args: args(&["ci"])
+            }
+        );
     }
 
     #[test]
@@ -488,7 +537,10 @@ mod tests {
             &args(&["run", "build"]),
         );
         assert_eq!(inv.program, "fnm");
-        assert_eq!(inv.args, args(&["exec", "--using-file", "--", "npm", "run", "build"]));
+        assert_eq!(
+            inv.args,
+            args(&["exec", "--using-file", "--", "npm", "run", "build"])
+        );
     }
 
     /// package.json is a hint, not a pin file — fnm gets the resolved major.
@@ -501,7 +553,10 @@ mod tests {
             "npm",
             &args(&["ci"]),
         );
-        assert_eq!(inv.args, args(&["exec", "--using", "20", "--", "npm", "ci"]));
+        assert_eq!(
+            inv.args,
+            args(&["exec", "--using", "20", "--", "npm", "ci"])
+        );
     }
 
     /// `engines.node: "lts/*"` isn't a version we can hand a manager, so the
@@ -515,7 +570,13 @@ mod tests {
             "npm",
             &args(&["ci"]),
         );
-        assert_eq!(inv, Invocation { program: "npm".into(), args: args(&["ci"]) });
+        assert_eq!(
+            inv,
+            Invocation {
+                program: "npm".into(),
+                args: args(&["ci"])
+            }
+        );
     }
 
     #[test]
@@ -538,9 +599,20 @@ mod tests {
 
     #[test]
     fn nvm_without_its_script_runs_the_command_directly() {
-        let inv =
-            pinned_invocation(Some(Manager::Nvm), None, Some(&pin("20", PinSource::Nvmrc)), "npm", &args(&["ci"]));
-        assert_eq!(inv, Invocation { program: "npm".into(), args: args(&["ci"]) });
+        let inv = pinned_invocation(
+            Some(Manager::Nvm),
+            None,
+            Some(&pin("20", PinSource::Nvmrc)),
+            "npm",
+            &args(&["ci"]),
+        );
+        assert_eq!(
+            inv,
+            Invocation {
+                program: "npm".into(),
+                args: args(&["ci"])
+            }
+        );
     }
 
     /// Arguments reach npm intact, however hostile they are to a shell.
@@ -584,9 +656,12 @@ mod tests {
 
     #[test]
     fn each_lockfile_identifies_its_agent() {
-        for (file, expected) in
-            [("pnpm-lock.yaml", Agent::Pnpm), ("yarn.lock", Agent::Yarn), ("bun.lockb", Agent::Bun), ("package-lock.json", Agent::Npm)]
-        {
+        for (file, expected) in [
+            ("pnpm-lock.yaml", Agent::Pnpm),
+            ("yarn.lock", Agent::Yarn),
+            ("bun.lockb", Agent::Bun),
+            ("package-lock.json", Agent::Npm),
+        ] {
             let dir = scratch(&file.replace('.', "-"));
             write(&dir, "package.json", r#"{ "name": "x" }"#);
             write(&dir, file, "");
@@ -613,7 +688,11 @@ mod tests {
     #[test]
     fn the_package_manager_field_wins_over_a_lockfile() {
         let dir = scratch("declared");
-        write(&dir, "package.json", r#"{ "packageManager": "pnpm@9.1.0" }"#);
+        write(
+            &dir,
+            "package.json",
+            r#"{ "packageManager": "pnpm@9.1.0" }"#,
+        );
         write(&dir, "yarn.lock", "");
         let choice = detect_agent(&dir);
         assert_eq!(choice.agent, Agent::Pnpm);
@@ -625,9 +704,17 @@ mod tests {
     fn yarn_1_and_yarn_berry_are_told_apart() {
         // Declared major.
         let dir = scratch("yarn-declared");
-        write(&dir, "package.json", r#"{ "packageManager": "yarn@3.6.4" }"#);
+        write(
+            &dir,
+            "package.json",
+            r#"{ "packageManager": "yarn@3.6.4" }"#,
+        );
         assert!(detect_agent(&dir).berry);
-        write(&dir, "package.json", r#"{ "packageManager": "yarn@1.22.19" }"#);
+        write(
+            &dir,
+            "package.json",
+            r#"{ "packageManager": "yarn@1.22.19" }"#,
+        );
         assert!(!detect_agent(&dir).berry);
         let _ = std::fs::remove_dir_all(&dir);
 
@@ -642,36 +729,72 @@ mod tests {
         // Undeclared: berry's lockfile preamble gives it away.
         let dir = scratch("yarn-lock");
         write(&dir, "package.json", r#"{ "name": "x" }"#);
-        write(&dir, "yarn.lock", "# This file is generated by running \"yarn install\"\n\n__metadata:\n  version: 8\n");
+        write(
+            &dir,
+            "yarn.lock",
+            "# This file is generated by running \"yarn install\"\n\n__metadata:\n  version: 8\n",
+        );
         assert!(detect_agent(&dir).berry);
         let _ = std::fs::remove_dir_all(&dir);
 
         // Classic yarn.lock has no such block.
         let dir = scratch("yarn-classic");
         write(&dir, "package.json", r#"{ "name": "x" }"#);
-        write(&dir, "yarn.lock", "# yarn lockfile v1\n\n\nfoo@^1.0.0:\n  version \"1.0.0\"\n");
+        write(
+            &dir,
+            "yarn.lock",
+            "# yarn lockfile v1\n\n\nfoo@^1.0.0:\n  version \"1.0.0\"\n",
+        );
         assert!(!detect_agent(&dir).berry);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn each_agent_spells_a_frozen_install_its_own_way() {
-        let choice = |agent, berry| AgentChoice { agent, reason: AgentReason::Assumed, berry };
+        let choice = |agent, berry| AgentChoice {
+            agent,
+            reason: AgentReason::Assumed,
+            berry,
+        };
 
-        assert_eq!(install_args(&choice(Agent::Npm, false), false), args(&["install"]));
-        assert_eq!(install_args(&choice(Agent::Npm, false), true), args(&["ci"]));
-        assert_eq!(install_args(&choice(Agent::Pnpm, false), true), args(&["install", "--frozen-lockfile"]));
-        assert_eq!(install_args(&choice(Agent::Bun, false), true), args(&["install", "--frozen-lockfile"]));
-        assert_eq!(install_args(&choice(Agent::Yarn, false), true), args(&["install", "--frozen-lockfile"]));
+        assert_eq!(
+            install_args(&choice(Agent::Npm, false), false),
+            args(&["install"])
+        );
+        assert_eq!(
+            install_args(&choice(Agent::Npm, false), true),
+            args(&["ci"])
+        );
+        assert_eq!(
+            install_args(&choice(Agent::Pnpm, false), true),
+            args(&["install", "--frozen-lockfile"])
+        );
+        assert_eq!(
+            install_args(&choice(Agent::Bun, false), true),
+            args(&["install", "--frozen-lockfile"])
+        );
+        assert_eq!(
+            install_args(&choice(Agent::Yarn, false), true),
+            args(&["install", "--frozen-lockfile"])
+        );
         // Berry rejects --frozen-lockfile outright.
-        assert_eq!(install_args(&choice(Agent::Yarn, true), true), args(&["install", "--immutable"]));
-        assert_eq!(install_args(&choice(Agent::Yarn, true), false), args(&["install"]));
+        assert_eq!(
+            install_args(&choice(Agent::Yarn, true), true),
+            args(&["install", "--immutable"])
+        );
+        assert_eq!(
+            install_args(&choice(Agent::Yarn, true), false),
+            args(&["install"])
+        );
     }
 
     #[test]
     fn scripts_run_through_the_explicit_run_verb() {
         assert_eq!(run_args("build", &[]), args(&["run", "build"]));
-        assert_eq!(run_args("test", &args(&["--watch"])), args(&["run", "test", "--watch"]));
+        assert_eq!(
+            run_args("test", &args(&["--watch"])),
+            args(&["run", "test", "--watch"])
+        );
     }
 
     #[test]
@@ -687,7 +810,11 @@ mod tests {
     fn nvmrc_wins_over_package_json() {
         let dir = std::env::temp_dir().join(format!("dpl-node-test2-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        std::fs::write(dir.join("package.json"), r#"{ "engines": { "node": "18" } }"#).unwrap();
+        std::fs::write(
+            dir.join("package.json"),
+            r#"{ "engines": { "node": "18" } }"#,
+        )
+        .unwrap();
         write_nvmrc(&dir, "20").unwrap();
         let pin = read_pin(&dir).unwrap();
         assert_eq!(pin.version, "20");

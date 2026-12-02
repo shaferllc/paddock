@@ -88,7 +88,11 @@ impl DeviceFlow {
     }
 
     fn url(host: &str, path: &str) -> String {
-        format!("{}/{}", host.trim_end_matches('/'), path.trim_start_matches('/'))
+        format!(
+            "{}/{}",
+            host.trim_end_matches('/'),
+            path.trim_start_matches('/')
+        )
     }
 
     /// Begin the flow; returns the code pair to show the user.

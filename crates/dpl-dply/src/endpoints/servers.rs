@@ -22,7 +22,9 @@ pub fn run(c: &DplyClient, server: &str, command: &str, user: &str) -> Result<Va
 }
 
 pub fn firewall_show(c: &DplyClient, server: &str) -> Result<Value> {
-    Ok(unwrap_data(c.get(&format!("{}/firewall", base(server)), &[])?))
+    Ok(unwrap_data(
+        c.get(&format!("{}/firewall", base(server)), &[])?,
+    ))
 }
 
 pub fn firewall_apply(c: &DplyClient, server: &str) -> Result<Value> {
@@ -37,11 +39,16 @@ pub fn firewall_template(c: &DplyClient, server: &str, template: &str) -> Result
 }
 
 pub fn firewall_bundled(c: &DplyClient, server: &str, key: &str) -> Result<Value> {
-    c.post(&format!("{}/firewall/bundled/{key}", base(server)), json!({}))
+    c.post(
+        &format!("{}/firewall/bundled/{key}", base(server)),
+        json!({}),
+    )
 }
 
 pub fn log_shipping_show(c: &DplyClient, server: &str) -> Result<Value> {
-    Ok(unwrap_data(c.get(&format!("{}/log-shipping", base(server)), &[])?))
+    Ok(unwrap_data(
+        c.get(&format!("{}/log-shipping", base(server)), &[])?,
+    ))
 }
 
 pub fn log_shipping_enable(c: &DplyClient, server: &str, sources: &[String]) -> Result<Value> {

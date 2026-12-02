@@ -6,18 +6,23 @@
 //! Nothing here needs privilege or the network — it is the vocabulary the
 //! rest of the workspace speaks.
 
+pub mod adapter;
 pub mod branchdb;
+pub mod catalog;
 pub mod config;
 pub mod error;
 pub mod ipc;
+pub mod models;
+pub mod node;
 pub mod paths;
 pub mod php;
+pub mod platform;
 pub mod seams;
-pub mod spec;
-pub mod node;
 pub mod sites;
+pub mod spec;
 pub mod spx;
 pub mod tools;
+pub mod worktree;
 pub mod xdebug;
 
 pub use error::{CoreError, Result};

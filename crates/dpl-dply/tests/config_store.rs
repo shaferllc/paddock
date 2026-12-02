@@ -22,10 +22,18 @@ fn host_and_token_lifecycle() {
 
     // 2. Store a token; it becomes the default host and is retrievable.
     store
-        .set_host("https://dply.example/", "tok-1", json!({"operator": {"name": "Tom"}}), true)
+        .set_host(
+            "https://dply.example/",
+            "tok-1",
+            json!({"operator": {"name": "Tom"}}),
+            true,
+        )
         .unwrap();
     assert_eq!(store.resolve_host(None).unwrap(), "https://dply.example");
-    assert_eq!(store.token_for("https://dply.example").unwrap().as_deref(), Some("tok-1"));
+    assert_eq!(
+        store.token_for("https://dply.example").unwrap().as_deref(),
+        Some("tok-1")
+    );
 
     // 3. Explicit --host flag beats the stored default.
     assert_eq!(
@@ -36,20 +44,34 @@ fn host_and_token_lifecycle() {
     // 4. $DPLY_HOST beats the stored default (but not an explicit flag).
     std::env::set_var("DPLY_HOST", "https://env-host.test");
     assert_eq!(store.resolve_host(None).unwrap(), "https://env-host.test");
-    assert_eq!(store.resolve_host(Some("https://flag.test")).unwrap(), "https://flag.test");
+    assert_eq!(
+        store.resolve_host(Some("https://flag.test")).unwrap(),
+        "https://flag.test"
+    );
     std::env::remove_var("DPLY_HOST");
 
     // 5. $DPLY_TOKEN overrides any stored token.
     std::env::set_var("DPLY_TOKEN", "env-token");
-    assert_eq!(store.token_for("https://dply.example").unwrap().as_deref(), Some("env-token"));
+    assert_eq!(
+        store.token_for("https://dply.example").unwrap().as_deref(),
+        Some("env-token")
+    );
     std::env::remove_var("DPLY_TOKEN");
 
     // 6. A second host coexists; forgetting the default repoints it.
-    store.set_host("https://second.test", "tok-2", json!({}), true).unwrap();
-    assert_eq!(store.default_host().unwrap().as_deref(), Some("https://second.test"));
+    store
+        .set_host("https://second.test", "tok-2", json!({}), true)
+        .unwrap();
+    assert_eq!(
+        store.default_host().unwrap().as_deref(),
+        Some("https://second.test")
+    );
     store.forget_host("https://second.test").unwrap();
     // default_host falls back to a remaining host, not None.
-    assert_eq!(store.default_host().unwrap().as_deref(), Some("https://dply.example"));
+    assert_eq!(
+        store.default_host().unwrap().as_deref(),
+        Some("https://dply.example")
+    );
     assert!(store.token_for("https://second.test").unwrap().is_none());
 
     // 7. The on-disk file is the shared ~/.dply/config.json path.

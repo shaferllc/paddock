@@ -10,8 +10,8 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use rcgen::{
-    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose,
-    IsCa, KeyPair, KeyUsagePurpose,
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
+    KeyPair, KeyUsagePurpose,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
@@ -34,14 +34,17 @@ impl LocalCa {
             // Rebuild the issuer certificate from the same key + subject; a
             // leaf signed by it validates against the trusted ca.pem because
             // the subject DN and public key match.
-            let cert = ca_params()?.self_signed(&key).context("rebuilding CA cert")?;
+            let cert = ca_params()?
+                .self_signed(&key)
+                .context("rebuilding CA cert")?;
             return Ok(LocalCa { cert, key });
         }
 
         let key = KeyPair::generate().context("generating CA key")?;
         let cert = ca_params()?.self_signed(&key).context("self-signing CA")?;
         write_private(&key_path, &key.serialize_pem())?;
-        std::fs::write(&pem_path, cert.pem()).with_context(|| format!("writing {}", pem_path.display()))?;
+        std::fs::write(&pem_path, cert.pem())
+            .with_context(|| format!("writing {}", pem_path.display()))?;
         tracing::info!(ca = %pem_path.display(), "generated local CA");
         Ok(LocalCa { cert, key })
     }
@@ -49,8 +52,7 @@ impl LocalCa {
     /// Mint a leaf certificate for `host`, signed by the CA.
     pub fn issue(&self, host: &str) -> Result<(CertificateDer<'static>, PrivateKeyDer<'static>)> {
         let key = KeyPair::generate().context("generating leaf key")?;
-        let mut params =
-            CertificateParams::new(vec![host.to_string()]).context("leaf params")?;
+        let mut params = CertificateParams::new(vec![host.to_string()]).context("leaf params")?;
         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
         let mut dn = DistinguishedName::new();
         dn.push(DnType::CommonName, host);

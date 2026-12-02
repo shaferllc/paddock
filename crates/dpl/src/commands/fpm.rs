@@ -21,7 +21,10 @@ pub fn status(home: Option<&str>, json: bool) -> Result<()> {
     let pools = list(home)?;
 
     if json {
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "pools": pools }))?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({ "pools": pools }))?
+        );
         return Ok(());
     }
 
@@ -32,8 +35,8 @@ pub fn status(home: Option<&str>, json: bool) -> Result<()> {
     }
 
     println!(
-        "{:<8} {:<10} {:>6} {:>7} {:>6} {:>6} {:>5}  {}",
-        "PHP", "XDEBUG", "SITES", "WORKERS", "BUSY", "QUEUE", "SLOW", "STATE"
+        "{:<8} {:<10} {:>6} {:>7} {:>6} {:>6} {:>5}  STATE",
+        "PHP", "XDEBUG", "SITES", "WORKERS", "BUSY", "QUEUE", "SLOW"
     );
     for p in &pools {
         let (workers, busy, queue, slow) = match &p.stats {
@@ -52,7 +55,11 @@ pub fn status(home: Option<&str>, json: bool) -> Result<()> {
             (None, true) => "ok".to_string(),
             (None, false) => "stopped".to_string(),
         };
-        let mode = if p.profile { format!("{}+spx", p.mode) } else { p.mode.clone() };
+        let mode = if p.profile {
+            format!("{}+spx", p.mode)
+        } else {
+            p.mode.clone()
+        };
         println!(
             "{:<8} {:<10} {:>6} {:>7} {:>6} {:>6} {:>5}  {}",
             p.php, mode, p.sites, workers, busy, queue, slow, state
@@ -61,14 +68,20 @@ pub fn status(home: Option<&str>, json: bool) -> Result<()> {
 
     // Only worth saying when it has actually happened — otherwise it is noise
     // on every healthy listing.
-    if pools.iter().any(|p| p.stats.as_ref().is_some_and(|s| s.max_children_reached > 0)) {
+    if pools
+        .iter()
+        .any(|p| p.stats.as_ref().is_some_and(|s| s.max_children_reached > 0))
+    {
         println!();
         println!(
             "A pool has hit its worker ceiling: requests queued for want of a worker. \
              Raise `fpm_max_children` in ~/.dpl/config.toml, then `dpl fpm restart`."
         );
     }
-    if pools.iter().any(|p| p.stats.as_ref().is_some_and(|s| s.slow_requests > 0)) {
+    if pools
+        .iter()
+        .any(|p| p.stats.as_ref().is_some_and(|s| s.slow_requests > 0))
+    {
         println!();
         println!("Slow requests were recorded — `dpl fpm slow` to see which endpoints.");
     }

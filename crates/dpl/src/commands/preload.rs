@@ -31,7 +31,10 @@ pub fn status(home: Option<&str>, json: bool) -> Result<()> {
                 })
             })
             .collect();
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "sites": rows }))?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({ "sites": rows }))?
+        );
         return Ok(());
     }
 
@@ -57,7 +60,9 @@ pub fn status(home: Option<&str>, json: bool) -> Result<()> {
              changing a preloaded file (or its vendor tree)."
         );
     } else {
-        println!("\nScaffold a script with `dpl preload generate <site>`, then `dpl preload on <site>`.");
+        println!(
+            "\nScaffold a script with `dpl preload generate <site>`, then `dpl preload on <site>`."
+        );
     }
     Ok(())
 }
@@ -80,7 +85,13 @@ pub fn generate(home: Option<&str>, site: Option<String>) -> Result<()> {
 
 /// `dpl preload on|off <site>`.
 pub fn set(home: Option<&str>, site: String, script: Option<String>) -> Result<()> {
-    send(home, Request::SetPreload { site: site.to_lowercase(), script })
+    send(
+        home,
+        Request::SetPreload {
+            site: site.to_lowercase(),
+            script,
+        },
+    )
 }
 
 fn list_sites(home: Option<&str>) -> Result<Vec<SiteInfo>> {

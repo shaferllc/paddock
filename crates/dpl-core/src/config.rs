@@ -44,7 +44,13 @@ where
                 .trim()
                 .to_lowercase()
                 .chars()
-                .map(|c| if c.is_whitespace() || c == '_' { '-' } else { c })
+                .map(|c| {
+                    if c.is_whitespace() || c == '_' {
+                        '-'
+                    } else {
+                        c
+                    }
+                })
                 .collect::<String>()
         })
         // Collapse the runs of `-` that folding can produce ("client  x").
@@ -86,6 +92,14 @@ pub struct LocalConfig {
     /// `http://localhost:3000`). Requests to `<name>.<tld>` are forwarded to
     /// the target instead of being served from disk.
     pub proxies: BTreeMap<String, String>,
+    /// Per-proxy options (HTTPS, a command to start on first visit), keyed like
+    /// `proxies`. Absent = a plain always-on proxy.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub proxy_opts: BTreeMap<String, ProxyOpts>,
+    /// User-defined site types (`[adapters.<name>]`), layered over the built-in
+    /// presets. See `dpl_core::adapter`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub adapters: BTreeMap<String, crate::adapter::Adapter>,
     /// Default PHP version applied to sites with no explicit override
     /// (e.g. `"8.4"`). `None` means "use whatever `php` is on PATH".
     pub default_php: Option<String>,
@@ -128,7 +142,9 @@ impl LocalConfig {
     /// with no workers accepts connections and then never answers them — a
     /// hang that presents as a gateway timeout rather than a config error.
     pub fn fpm_max_children(&self) -> u32 {
-        self.fpm_max_children.unwrap_or(DEFAULT_FPM_MAX_CHILDREN).max(1)
+        self.fpm_max_children
+            .unwrap_or(DEFAULT_FPM_MAX_CHILDREN)
+            .max(1)
     }
 }
 
@@ -144,7 +160,10 @@ impl LocalConfig {
 
     /// The primary TLD used to build canonical site URLs.
     pub fn primary_tld(&self) -> String {
-        self.tlds.first().cloned().unwrap_or_else(|| SITE_TLD.to_string())
+        self.tlds
+            .first()
+            .cloned()
+            .unwrap_or_else(|| SITE_TLD.to_string())
     }
 
     /// True when `.test` names are resolved via `/etc/hosts` entries rather than
@@ -198,6 +217,24 @@ impl ServicesConfig {
         let body = toml::to_string_pretty(self)?;
         atomic_write(path, body.as_bytes())
     }
+}
+
+/// Options for one reverse proxy.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProxyOpts {
+    /// Serve the proxy's host over HTTPS.
+    pub secure: bool,
+    /// Directory the command runs in (the `dpl proxy` caller's cwd).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
+    /// Shell command to start on the first visit, stopped again after
+    /// `idle_timeout` seconds without traffic.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// Seconds idle before the command is stopped. `None` = the default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_timeout: Option<u64>,
 }
 
 /// A single linked project.
@@ -352,6 +389,9 @@ mod tag_tests {
 
     #[test]
     fn results_are_sorted_so_display_is_stable() {
-        assert_eq!(normalize_tags(["wip", "archive", "client-x"]), vec!["archive", "client-x", "wip"]);
+        assert_eq!(
+            normalize_tags(["wip", "archive", "client-x"]),
+            vec!["archive", "client-x", "wip"]
+        );
     }
 }

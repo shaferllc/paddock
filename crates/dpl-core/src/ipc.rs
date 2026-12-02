@@ -57,9 +57,15 @@ pub enum Request {
     Relink { name: String, path: String },
     /// Bulk import parked dirs + named links (one save/reconcile). Links are
     /// `(name, path)` pairs.
-    ImportSites { parked: Vec<String>, links: Vec<(String, String)> },
+    ImportSites {
+        parked: Vec<String>,
+        links: Vec<(String, String)>,
+    },
     /// Bulk remove parked dirs + links (by name), one save/reconcile.
-    RemoveSites { parked: Vec<String>, links: Vec<String> },
+    RemoveSites {
+        parked: Vec<String>,
+        links: Vec<String>,
+    },
     /// Switch `.test` resolution between `"resolver"` and `"hosts"`.
     SetResolution { mode: String },
     /// Set a linked site's runtime: `fpm` | `octane-swoole` |
@@ -95,10 +101,16 @@ pub enum Request {
     /// Set (or clear, when `script` is None) a site's opcache preload script,
     /// relative to its project root. A preloaded site gets its own php-fpm master
     /// with `opcache.preload` set.
-    SetPreload { site: String, script: Option<String> },
+    SetPreload {
+        site: String,
+        script: Option<String>,
+    },
     /// Turn a site's supervised Node dev server on (with a package.json script)
     /// or off (`script` = None). See `dpl dev`.
-    SetDev { site: String, script: Option<String> },
+    SetDev {
+        site: String,
+        script: Option<String>,
+    },
     /// Restart one site's dev server, clearing any give-up state.
     RestartDev { site: String },
     /// Every supervised dev server's current state.
@@ -110,9 +122,30 @@ pub enum Request {
     /// Remove a tag from every site carrying it.
     DeleteTag { tag: String },
     /// Manage reverse proxies. `action` ∈ set|remove (list is via ListSites).
-    Proxy { action: String, name: String, target: Option<String> },
+    Proxy {
+        action: String,
+        name: String,
+        target: Option<String>,
+        /// Serve the proxied host over HTTPS.
+        #[serde(default)]
+        secure: bool,
+        /// Command to start on first visit (and stop when idle).
+        #[serde(default)]
+        command: Option<String>,
+        /// Directory `command` runs in.
+        #[serde(default)]
+        cwd: Option<String>,
+    },
+    /// Set (or, with `adapter: None`, clear) a linked site's site type.
+    SetAdapter {
+        site: String,
+        adapter: Option<String>,
+    },
     /// Pin a PHP version for a site (or set the default when `site` is None).
-    UsePhp { version: String, site: Option<String> },
+    UsePhp {
+        version: String,
+        site: Option<String>,
+    },
     /// Every supervised Jetty tunnel and its public URL.
     ShareStatus,
     /// Turn sharing on for a site with a reserved subdomain label, or off when
@@ -160,8 +193,23 @@ pub enum Request {
         #[serde(default)]
         file: Option<String>,
     },
+    /// Run one SQL script through the engine's own client (`psql`/`mysql`),
+    /// SQL on stdin. Replies `Message` with the client's raw machine-readable
+    /// stdout (CSV for Postgres, tab-separated for MySQL/MariaDB). Unless
+    /// `write`, the session is opened read-only.
+    DbQuery {
+        engine: String,
+        port: u16,
+        database: String,
+        sql: String,
+        #[serde(default)]
+        write: bool,
+    },
     /// Manage the TLDs sites answer on. `action` ∈ list|add|remove.
-    Tld { action: String, name: Option<String> },
+    Tld {
+        action: String,
+        name: Option<String>,
+    },
     /// Branch-aware databases for a linked site (Postgres).
     /// `action` ∈ attach|detach|switch|branches|drop-branch.
     /// `branch`: target for switch (defaults to the checked-out branch) or the
@@ -180,7 +228,10 @@ pub enum Request {
 
     /// Apply a project's `dpl.toml` spec: link the site and set every captured
     /// setting in one save + reconcile. `path` is the project root.
-    ApplySpec { path: String, spec: crate::spec::SiteSpec },
+    ApplySpec {
+        path: String,
+        spec: crate::spec::SiteSpec,
+    },
     /// Capture the current settings of the site at `path` as a `SiteSpec`
     /// (returned as a TOML `Message`), for `dpl up --save`.
     ExportSpec { path: String },
@@ -419,6 +470,9 @@ pub struct SiteInfo {
     /// True when a PHP backend is currently running for this site.
     #[serde(default)]
     pub serving: bool,
+    /// For a proxy that starts a process on first visit, the command it runs.
+    #[serde(default)]
+    pub command: Option<String>,
     /// Runtime: `None`/`"fpm"` = php-fpm, else an Octane server.
     #[serde(default)]
     pub runtime: Option<String>,

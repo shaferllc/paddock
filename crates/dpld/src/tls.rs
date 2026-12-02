@@ -99,7 +99,10 @@ async fn bind_preferred() -> Result<(TcpListener, u16)> {
         tracing::debug!(port, "adopted the https socket from launchd");
         return Ok((listener, port));
     }
-    let preferred = std::env::var("DPL_HTTPS_PORT").ok().and_then(|s| s.parse().ok()).unwrap_or(443);
+    let preferred = std::env::var("DPL_HTTPS_PORT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(443);
     for port in [preferred, 8443] {
         let addr = SocketAddr::from(([127, 0, 0, 1], port));
         match TcpListener::bind(addr).await {

@@ -33,7 +33,11 @@ fn resolve_name(arg: Option<String>) -> Result<String> {
 
 pub fn sites(home: Option<&str>, json: bool) -> Result<()> {
     match daemon::call(Request::ListSites, home)? {
-        Response::Sites { sites, http_port, tld } => {
+        Response::Sites {
+            sites,
+            http_port,
+            tld,
+        } => {
             if json {
                 println!("{}", serde_json::to_string_pretty(&sites)?);
                 return Ok(());
@@ -45,12 +49,43 @@ pub fn sites(home: Option<&str>, json: bool) -> Result<()> {
     }
 }
 
-pub fn proxy_set(home: Option<&str>, name: String, target: String) -> Result<()> {
-    send_message(home, Request::Proxy { action: "set".into(), name, target: Some(target) })
+pub fn proxy_set(
+    home: Option<&str>,
+    name: String,
+    target: String,
+    secure: bool,
+    command: Option<String>,
+) -> Result<()> {
+    // The command runs where the user typed it, not wherever the daemon lives.
+    let cwd = command
+        .as_ref()
+        .and_then(|_| std::env::current_dir().ok())
+        .map(|p| p.to_string_lossy().into_owned());
+    send_message(
+        home,
+        Request::Proxy {
+            action: "set".into(),
+            name,
+            target: Some(target),
+            secure,
+            command,
+            cwd,
+        },
+    )
 }
 
 pub fn proxy_remove(home: Option<&str>, name: String) -> Result<()> {
-    send_message(home, Request::Proxy { action: "remove".into(), name, target: None })
+    send_message(
+        home,
+        Request::Proxy {
+            action: "remove".into(),
+            name,
+            target: None,
+            secure: false,
+            command: None,
+            cwd: None,
+        },
+    )
 }
 
 /// List reverse proxies (the `proxy`-source entries from the site list).
@@ -59,7 +94,7 @@ pub fn proxies(home: Option<&str>, json: bool) -> Result<()> {
         Response::Sites { sites, .. } => {
             let proxies: Vec<&SiteInfo> = sites.iter().filter(|s| s.source == "proxy").collect();
             if json {
-                let arr: Vec<_> = proxies.iter().map(|s| serde_json::json!({ "host": s.host, "target": s.path })).collect();
+                let arr: Vec<_> = proxies.iter().map(|s| serde_json::json!({ "host": s.host, "target": s.path, "secure": s.secure, "command": s.command })).collect();
                 println!("{}", serde_json::to_string_pretty(&arr)?);
                 return Ok(());
             }
@@ -69,7 +104,13 @@ pub fn proxies(home: Option<&str>, json: bool) -> Result<()> {
             }
             let w = proxies.iter().map(|s| s.host.len()).max().unwrap_or(4);
             for s in proxies {
-                println!("{:<w$}  →  {}", s.host, s.path, w = w);
+                let scheme = if s.secure { "https" } else { "http " };
+                let cmd = s
+                    .command
+                    .as_deref()
+                    .map(|c| format!("  [on demand: {c}]"))
+                    .unwrap_or_default();
+                println!("{scheme} {:<w$}  →  {}{cmd}", s.host, s.path, w = w);
             }
             Ok(())
         }
@@ -78,19 +119,40 @@ pub fn proxies(home: Option<&str>, json: bool) -> Result<()> {
 }
 
 pub fn park(home: Option<&str>, path: Option<String>) -> Result<()> {
-    send_message(home, Request::Park { path: resolve_path(path)? })
+    send_message(
+        home,
+        Request::Park {
+            path: resolve_path(path)?,
+        },
+    )
 }
 
 pub fn unpark(home: Option<&str>, path: Option<String>) -> Result<()> {
-    send_message(home, Request::Unpark { path: resolve_path(path)? })
+    send_message(
+        home,
+        Request::Unpark {
+            path: resolve_path(path)?,
+        },
+    )
 }
 
 pub fn link(home: Option<&str>, path: Option<String>, name: Option<String>) -> Result<()> {
-    send_message(home, Request::Link { name, path: resolve_path(path)? })
+    send_message(
+        home,
+        Request::Link {
+            name,
+            path: resolve_path(path)?,
+        },
+    )
 }
 
 pub fn unlink(home: Option<&str>, name: Option<String>) -> Result<()> {
-    send_message(home, Request::Unlink { name: resolve_name(name)? })
+    send_message(
+        home,
+        Request::Unlink {
+            name: resolve_name(name)?,
+        },
+    )
 }
 
 /// `dpl unlink --missing` — drop every linked site whose folder is gone.
@@ -119,8 +181,18 @@ pub fn unlink_missing(home: Option<&str>) -> Result<()> {
         return Ok(());
     }
 
-    println!("Unlinking {}: {}", plural(gone.len(), "site"), gone.join(", "));
-    send_message(home, Request::RemoveSites { parked: Vec::new(), links: gone })
+    println!(
+        "Unlinking {}: {}",
+        plural(gone.len(), "site"),
+        gone.join(", ")
+    );
+    send_message(
+        home,
+        Request::RemoveSites {
+            parked: Vec::new(),
+            links: gone,
+        },
+    )
 }
 
 fn plural(n: usize, word: &str) -> String {
@@ -132,18 +204,33 @@ fn plural(n: usize, word: &str) -> String {
 }
 
 pub fn relink(home: Option<&str>, name: String, path: Option<String>) -> Result<()> {
-    send_message(home, Request::Relink { name: name.to_lowercase(), path: resolve_path(path)? })
+    send_message(
+        home,
+        Request::Relink {
+            name: name.to_lowercase(),
+            path: resolve_path(path)?,
+        },
+    )
 }
 
 pub fn secure(home: Option<&str>, name: Option<String>, secure: bool) -> Result<()> {
-    send_message(home, Request::Secure { name: resolve_name(name)?, secure })
+    send_message(
+        home,
+        Request::Secure {
+            name: resolve_name(name)?,
+            secure,
+        },
+    )
 }
 
 /// Open a site in the default browser, resolving its URL from the daemon so the
 /// port is correct even when the proxy fell back to :8080.
 pub fn open(home: Option<&str>, name: Option<String>) -> Result<()> {
     let name = resolve_name(name)?;
-    let Response::Sites { sites, http_port, .. } = daemon::call(Request::ListSites, home)? else {
+    let Response::Sites {
+        sites, http_port, ..
+    } = daemon::call(Request::ListSites, home)?
+    else {
         anyhow::bail!("unexpected daemon response");
     };
     let site = sites
@@ -163,10 +250,12 @@ pub fn php_list_home(home: Option<&str>, json: bool) -> Result<()> {
     if json {
         let arr: Vec<_> = versions
             .iter()
-            .map(|v| serde_json::json!({
-                "version": v.version, "binary": v.binary, "source": v.source,
-                "default": is_default(&v.version),
-            }))
+            .map(|v| {
+                serde_json::json!({
+                    "version": v.version, "binary": v.binary, "source": v.source,
+                    "default": is_default(&v.version),
+                })
+            })
             .collect();
         println!("{}", serde_json::to_string_pretty(&arr)?);
         return Ok(());
@@ -175,10 +264,18 @@ pub fn php_list_home(home: Option<&str>, json: bool) -> Result<()> {
         println!("No PHP found. Install one (e.g. `brew install php`).");
         return Ok(());
     }
-    println!("{:<8}  {:<10}  {:<8}  BINARY", "VERSION", "SOURCE", "DEFAULT");
+    println!(
+        "{:<8}  {:<10}  {:<8}  BINARY",
+        "VERSION", "SOURCE", "DEFAULT"
+    );
     for v in &versions {
-        println!("{:<8}  {:<10}  {:<8}  {}", v.version, v.source,
-            if is_default(&v.version) { "✓" } else { "" }, v.binary.display());
+        println!(
+            "{:<8}  {:<10}  {:<8}  {}",
+            v.version,
+            v.source,
+            if is_default(&v.version) { "✓" } else { "" },
+            v.binary.display()
+        );
     }
     Ok(())
 }
@@ -197,7 +294,8 @@ pub(crate) fn port_server(port: u16) -> Option<String> {
     let _ = stream.set_write_timeout(Some(Duration::from_millis(600)));
 
     if port == 80 {
-        let _ = stream.write_all(b"HEAD / HTTP/1.0\r\nHost: dpl.probe\r\nConnection: close\r\n\r\n");
+        let _ =
+            stream.write_all(b"HEAD / HTTP/1.0\r\nHost: dpl.probe\r\nConnection: close\r\n\r\n");
         let mut buf = [0u8; 1024];
         let n = stream.read(&mut buf).unwrap_or(0);
         let text = String::from_utf8_lossy(&buf[..n]);
@@ -205,7 +303,11 @@ pub(crate) fn port_server(port: u16) -> Option<String> {
             if let Some(rest) = line.to_ascii_lowercase().strip_prefix("server:") {
                 let name = rest.trim();
                 let short = name.split(['/', ' ']).next().unwrap_or(name);
-                return Some(if short.is_empty() { "another server".into() } else { short.to_string() });
+                return Some(if short.is_empty() {
+                    "another server".into()
+                } else {
+                    short.to_string()
+                });
             }
         }
         return Some("another web server".into());
@@ -216,7 +318,10 @@ pub(crate) fn port_server(port: u16) -> Option<String> {
 
 /// The default PHP version: config's `default_php`, else the version of the
 /// `php` binary on PATH.
-fn current_default_php(home: Option<&str>, versions: &[dpl_core::php::PhpVersion]) -> Option<String> {
+pub(crate) fn current_default_php(
+    home: Option<&str>,
+    versions: &[dpl_core::php::PhpVersion],
+) -> Option<String> {
     let path = dpl_core::paths::local_config(home).ok()?;
     if let Ok(cfg) = dpl_core::config::LocalConfig::load(&path) {
         if let Some(v) = cfg.default_php {
@@ -228,8 +333,17 @@ fn current_default_php(home: Option<&str>, versions: &[dpl_core::php::PhpVersion
 }
 
 /// Pin a PHP version for a site, or the global default with `--default`.
-pub fn use_php(home: Option<&str>, version: String, name: Option<String>, default: bool) -> Result<()> {
-    let site = if default { None } else { Some(resolve_name(name)?) };
+pub fn use_php(
+    home: Option<&str>,
+    version: String,
+    name: Option<String>,
+    default: bool,
+) -> Result<()> {
+    let site = if default {
+        None
+    } else {
+        Some(resolve_name(name)?)
+    };
     send_message(home, Request::UsePhp { version, site })
 }
 
@@ -259,7 +373,10 @@ pub fn php_available(json: bool) -> Result<()> {
 
 /// Normalize `8.3`, `php@8.3`, or `8.3.2` down to a `major.minor` line.
 fn normalize_php_version(input: &str) -> Result<String> {
-    let s = input.trim().trim_start_matches("php@").trim_start_matches("php");
+    let s = input
+        .trim()
+        .trim_start_matches("php@")
+        .trim_start_matches("php");
     let parts: Vec<&str> = s.split('.').filter(|p| !p.is_empty()).collect();
     if parts.len() < 2 {
         anyhow::bail!("expected a PHP version like 8.3 (got `{input}`)");
@@ -354,7 +471,9 @@ pub fn php_repair(version: &str) -> Result<()> {
         for d in &disabled {
             println!("    • {d}");
         }
-        println!("  Reinstall an extension formula to restore it, e.g. `brew reinstall php@{v}-imap`.");
+        println!(
+            "  Reinstall an extension formula to restore it, e.g. `brew reinstall php@{v}-imap`."
+        );
     }
 
     // Pre-per-site GUI leftover in Homebrew's system conf.d (not dpl's scan dir).
@@ -379,7 +498,8 @@ fn php_fix_extensions(version: &str) -> Result<Vec<String>> {
     // is reported) but route any broken-extension warning to stderr, leaving
     // stdout clean to parse.
     let ini_out = std::process::Command::new(&bin)
-        .arg("-d").arg("display_errors=stderr")
+        .arg("-d")
+        .arg("display_errors=stderr")
         .arg("--ini")
         .output()
         .context("running php --ini")?;
@@ -396,21 +516,27 @@ fn php_fix_extensions(version: &str) -> Result<Vec<String>> {
 
     // extension_dir (configured), for resolving bare extension names to a `.so`.
     let ext_dir = std::process::Command::new(&bin)
-        .arg("-d").arg("display_errors=stderr")
-        .arg("-r").arg("echo ini_get('extension_dir');")
+        .arg("-d")
+        .arg("display_errors=stderr")
+        .arg("-r")
+        .arg("echo ini_get('extension_dir');")
         .output()
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|s| !s.is_empty());
 
     let mut disabled = Vec::new();
-    let Ok(entries) = std::fs::read_dir(&scan_dir) else { return Ok(disabled) };
+    let Ok(entries) = std::fs::read_dir(&scan_dir) else {
+        return Ok(disabled);
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some("ini") {
             continue;
         }
-        let Ok(content) = std::fs::read_to_string(&path) else { continue };
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            continue;
+        };
         let mut changed = false;
         let rebuilt: Vec<String> = content
             .lines()
@@ -422,15 +548,26 @@ fn php_fix_extensions(version: &str) -> Result<Vec<String>> {
                 let directive = t
                     .strip_prefix("zend_extension=")
                     .or_else(|| t.strip_prefix("extension="));
-                let Some(rest) = directive else { return line.to_string() };
-                let val = rest.split(';').next().unwrap_or("").trim().trim_matches('"');
+                let Some(rest) = directive else {
+                    return line.to_string();
+                };
+                let val = rest
+                    .split(';')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .trim_matches('"');
                 if val.is_empty() {
                     return line.to_string();
                 }
                 let so = if val.contains('/') {
                     std::path::PathBuf::from(val)
                 } else {
-                    let name = if val.ends_with(".so") { val.to_string() } else { format!("{val}.so") };
+                    let name = if val.ends_with(".so") {
+                        val.to_string()
+                    } else {
+                        format!("{val}.so")
+                    };
                     match &ext_dir {
                         Some(d) => std::path::PathBuf::from(d).join(name),
                         None => std::path::PathBuf::from(name),
@@ -440,7 +577,10 @@ fn php_fix_extensions(version: &str) -> Result<Vec<String>> {
                     return line.to_string();
                 }
                 changed = true;
-                let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                let file = path
+                    .file_name()
+                    .map(|f| f.to_string_lossy().into_owned())
+                    .unwrap_or_default();
                 disabled.push(format!("{file} → {val}"));
                 format!("; disabled by dpl (missing {}): {line}", so.display())
             })
@@ -460,7 +600,11 @@ fn php_fix_extensions(version: &str) -> Result<Vec<String>> {
 fn php_conf_dir(version: &str) -> Option<std::path::PathBuf> {
     let bin = dpl_core::php::resolve(version)?;
     let out = std::process::Command::new(&bin)
-        .arg("-d").arg("display_errors=stderr").arg("--ini").output().ok()?;
+        .arg("-d")
+        .arg("display_errors=stderr")
+        .arg("--ini")
+        .output()
+        .ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     text.lines()
         .find(|l| l.contains("Scan for additional"))
@@ -471,8 +615,12 @@ fn php_conf_dir(version: &str) -> Option<std::path::PathBuf> {
 /// Extension names already present in a version's conf.d (enabled or disabled).
 fn installed_ext_names(version: &str) -> std::collections::BTreeSet<String> {
     let mut set = std::collections::BTreeSet::new();
-    let Some(dir) = php_conf_dir(version) else { return set };
-    let Ok(entries) = std::fs::read_dir(&dir) else { return set };
+    let Some(dir) = php_conf_dir(version) else {
+        return set;
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return set;
+    };
     for e in entries.flatten() {
         let f = e.file_name().to_string_lossy().into_owned();
         if !f.starts_with(|c: char| c.is_ascii_digit()) {
@@ -491,7 +639,9 @@ fn installed_ext_names(version: &str) -> std::collections::BTreeSet<String> {
 /// Every extension the `shivammathur/extensions` tap offers for a PHP version.
 fn brew_ext_catalog(version: &str) -> Vec<String> {
     let Ok(out) = std::process::Command::new("brew")
-        .arg("search").arg("shivammathur/extensions/").output()
+        .arg("search")
+        .arg("shivammathur/extensions/")
+        .output()
     else {
         return vec![];
     };
@@ -499,7 +649,11 @@ fn brew_ext_catalog(version: &str) -> Vec<String> {
     let suffix = format!("@{version}");
     let mut names: Vec<String> = text
         .lines()
-        .filter_map(|l| l.trim().strip_prefix("shivammathur/extensions/").map(str::to_string))
+        .filter_map(|l| {
+            l.trim()
+                .strip_prefix("shivammathur/extensions/")
+                .map(str::to_string)
+        })
         .filter_map(|s| s.strip_suffix(&suffix).map(str::to_string))
         .collect();
     names.sort();
@@ -512,10 +666,16 @@ pub fn php_ext_available(version: &str, json: bool) -> Result<()> {
     let v = normalize_php_version(version)?;
     let installed = installed_ext_names(&v);
     let catalog = brew_ext_catalog(&v);
-    let available: Vec<&String> = catalog.iter().filter(|n| !installed.contains(&n.to_lowercase())).collect();
+    let available: Vec<&String> = catalog
+        .iter()
+        .filter(|n| !installed.contains(&n.to_lowercase()))
+        .collect();
 
     if json {
-        let arr: Vec<_> = available.iter().map(|n| serde_json::json!({ "name": n })).collect();
+        let arr: Vec<_> = available
+            .iter()
+            .map(|n| serde_json::json!({ "name": n }))
+            .collect();
         println!("{}", serde_json::to_string_pretty(&arr)?);
         return Ok(());
     }
@@ -534,7 +694,11 @@ pub fn php_ext_available(version: &str, json: bool) -> Result<()> {
 pub fn php_ext_install(version: &str, name: &str) -> Result<()> {
     ensure_brew()?;
     let v = normalize_php_version(version)?;
-    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
         anyhow::bail!("invalid extension name: {name}");
     }
     let formula = format!("shivammathur/extensions/{name}@{v}");
@@ -551,7 +715,11 @@ pub fn php_ext_install(version: &str, name: &str) -> Result<()> {
 pub fn php_ext_uninstall(version: &str, name: &str) -> Result<()> {
     ensure_brew()?;
     let v = normalize_php_version(version)?;
-    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
         anyhow::bail!("invalid extension name: {name}");
     }
     let formula = format!("shivammathur/extensions/{name}@{v}");
@@ -570,11 +738,16 @@ pub fn php_fix(version: &str) -> Result<()> {
     if disabled.is_empty() {
         println!("No broken extensions found for PHP {v}.");
     } else {
-        println!("Disabled {} broken extension(s) for PHP {v}:", disabled.len());
+        println!(
+            "Disabled {} broken extension(s) for PHP {v}:",
+            disabled.len()
+        );
         for d in &disabled {
             println!("  • {d}");
         }
-        println!("\nReinstall an extension formula to restore it, e.g. `brew reinstall php@{v}-imap`.");
+        println!(
+            "\nReinstall an extension formula to restore it, e.g. `brew reinstall php@{v}-imap`."
+        );
     }
     Ok(())
 }
@@ -598,12 +771,18 @@ pub fn tinker(home: Option<&str>, name: Option<String>) -> Result<()> {
                 .with_context(|| format!("no local site named {name}. See `dpl sites`."))?;
             (site.path, site.php)
         }
-        None => (std::env::current_dir().context("resolving the current directory")?, cfg.default_php.clone()),
+        None => (
+            std::env::current_dir().context("resolving the current directory")?,
+            cfg.default_php.clone(),
+        ),
     };
 
     let artisan = dir.join("artisan");
     if !artisan.is_file() {
-        anyhow::bail!("no `artisan` in {} — Tinker needs a Laravel project.", dir.display());
+        anyhow::bail!(
+            "no `artisan` in {} — Tinker needs a Laravel project.",
+            dir.display()
+        );
     }
 
     let php = version
@@ -634,7 +813,10 @@ pub fn logs(home: Option<&str>, name: Option<String>, lines: usize, follow: bool
 /// Publicly share a local site via a Cloudflare quick tunnel (`cloudflared`).
 pub fn share(home: Option<&str>, name: Option<String>) -> Result<()> {
     let name = resolve_name(name)?;
-    let Response::Sites { sites, http_port, .. } = daemon::call(Request::ListSites, home)? else {
+    let Response::Sites {
+        sites, http_port, ..
+    } = daemon::call(Request::ListSites, home)?
+    else {
         anyhow::bail!("unexpected daemon response");
     };
     let site = sites
@@ -692,7 +874,13 @@ pub fn paths(home: Option<&str>) -> Result<()> {
 
 /// List/add/remove the TLDs sites answer on.
 pub fn tld(home: Option<&str>, action: String, name: Option<String>, json: bool) -> Result<()> {
-    match daemon::call(Request::Tld { action: action.clone(), name }, home)? {
+    match daemon::call(
+        Request::Tld {
+            action: action.clone(),
+            name,
+        },
+        home,
+    )? {
         Response::Lines { lines } => {
             if json {
                 println!("{}", serde_json::to_string_pretty(&lines)?);
@@ -713,13 +901,23 @@ pub fn tld(home: Option<&str>, action: String, name: Option<String>, json: bool)
 
 /// List database/cache services and instances.
 pub fn services(home: Option<&str>, json: bool) -> Result<()> {
-    let req = Request::Service { action: "list".into(), name: None, engine: None, version: None, port: None };
+    let req = Request::Service {
+        action: "list".into(),
+        name: None,
+        engine: None,
+        version: None,
+        port: None,
+    };
     match daemon::call(req, home)? {
         Response::ServiceList { services } => {
             if json {
                 let arr: Vec<_> = services.iter().map(|s| serde_json::json!({
                     "name": s.name, "engine": s.engine, "port": s.port, "version": s.version,
                     "installed": s.installed, "running": s.running, "external": s.external,
+                    // Laravel-style .env variables to reach this instance.
+                    "env": dpl_core::catalog::find(&s.engine)
+                        .map(|d| dpl_core::catalog::env_vars(d, s.port, None))
+                        .unwrap_or_default(),
                 })).collect();
                 println!("{}", serde_json::to_string_pretty(&arr)?);
                 return Ok(());
@@ -728,12 +926,30 @@ pub fn services(home: Option<&str>, json: bool) -> Result<()> {
                 println!("No services. Create one: `dpl service create mypg --engine postgres`.");
                 return Ok(());
             }
-            println!("{:<14}  {:<9}  {:<8}  {:<6}  STATE", "NAME", "ENGINE", "VERSION", "PORT");
+            println!(
+                "{:<14}  {:<9}  {:<8}  {:<6}  STATE",
+                "NAME", "ENGINE", "VERSION", "PORT"
+            );
             for s in &services {
-                let state = if s.external { "running (external)" }
-                    else if s.running { "running" } else { "stopped" };
-                println!("{:<14}  {:<9}  {:<8}  {:<6}  {}", s.name, s.engine,
-                    if s.version.is_empty() { "-" } else { &s.version }, s.port, state);
+                let state = if s.external {
+                    "running (external)"
+                } else if s.running {
+                    "running"
+                } else {
+                    "stopped"
+                };
+                println!(
+                    "{:<14}  {:<9}  {:<8}  {:<6}  {}",
+                    s.name,
+                    s.engine,
+                    if s.version.is_empty() {
+                        "-"
+                    } else {
+                        &s.version
+                    },
+                    s.port,
+                    state
+                );
             }
             Ok(())
         }
@@ -743,8 +959,13 @@ pub fn services(home: Option<&str>, json: bool) -> Result<()> {
 
 /// Manage services + multi-version instances.
 pub fn service(
-    home: Option<&str>, action: String, name: Option<String>,
-    engine: Option<String>, version: Option<String>, port: Option<u16>, json: bool,
+    home: Option<&str>,
+    action: String,
+    name: Option<String>,
+    engine: Option<String>,
+    version: Option<String>,
+    port: Option<u16>,
+    json: bool,
 ) -> Result<()> {
     if action == "list" {
         return services(home, json);
@@ -754,20 +975,35 @@ pub fn service(
         return service_info(home, &target);
     }
     if action == "install" {
-        let spec = name.clone().or(engine.clone())
+        let spec = name
+            .clone()
+            .or(engine.clone())
             .context("usage: dpl service install <engine>[@version], e.g. postgresql@17")?;
         return service_install(&spec);
     }
     let req = Request::Service {
         action: action.clone(),
-        name: name.or_else(|| if action == "versions" { engine.clone() } else { None }),
-        engine, version, port,
+        name: name.or_else(|| {
+            if action == "versions" {
+                engine.clone()
+            } else {
+                None
+            }
+        }),
+        engine,
+        version,
+        port,
     };
     match daemon::call(req, home)? {
         Response::Versions { versions } => {
             if json {
-                let arr: Vec<_> = versions.iter().map(|v| serde_json::json!({
-                    "engine": v.engine, "version": v.version, "source": v.source })).collect();
+                let arr: Vec<_> = versions
+                    .iter()
+                    .map(|v| {
+                        serde_json::json!({
+                    "engine": v.engine, "version": v.version, "source": v.source })
+                    })
+                    .collect();
                 println!("{}", serde_json::to_string_pretty(&arr)?);
                 return Ok(());
             }
@@ -781,62 +1017,236 @@ pub fn service(
             }
             Ok(())
         }
-        Response::Message { text } => { println!("{text}"); Ok(()) }
+        Response::Message { text } => {
+            println!("{text}");
+            Ok(())
+        }
         Response::Ok => Ok(()),
         other => crate::commands::unexpected(other),
     }
 }
 
-/// Install a database engine via Homebrew so a fresh machine needs neither
-/// DBngin nor a manual `brew install`. `spec` is `engine[@version]`.
-fn service_install(spec: &str) -> Result<()> {
-    if which("brew").is_none() {
-        anyhow::bail!("Homebrew not found. Install it from https://brew.sh, then re-run.");
+/// `dpl services create-db <service> <name>`: create a database on a
+/// PostgreSQL/MySQL/MariaDB instance, found by its instance name.
+pub fn services_create_db(home: Option<&str>, service: &str, name: &str) -> Result<()> {
+    let req = Request::Service {
+        action: "list".into(),
+        name: None,
+        engine: None,
+        version: None,
+        port: None,
+    };
+    let Response::ServiceList { services } = daemon::call(req, home)? else {
+        anyhow::bail!("unexpected daemon response");
+    };
+    let s = services
+        .iter()
+        .find(|s| s.name == service)
+        .with_context(|| format!("no service named `{service}` (see `dpl services`)"))?;
+    let def = dpl_core::catalog::find(&s.engine);
+    if def.and_then(|d| d.sql).is_none() {
+        anyhow::bail!(
+            "`{}` is a {} service; create-db works on postgres, mysql and mariadb",
+            s.name,
+            s.engine
+        );
     }
-    let (engine, version) = match spec.split_once('@') {
-        Some((e, v)) => (e.to_lowercase(), Some(v.to_string())),
-        None => (spec.to_lowercase(), None),
+    if !s.running {
+        anyhow::bail!("`{service}` is not running - start it with `dpl service start {service}`");
+    }
+    let req = Request::Db {
+        action: "create".into(),
+        engine: s.engine.clone(),
+        name: Some(name.to_string()),
+        port: Some(s.port),
+        file: None,
     };
-    // (formula, optional tap that provides it).
-    let (formula, tap): (String, Option<&str>) = match engine.as_str() {
-        "postgres" | "postgresql" | "pg" => (format!("postgresql@{}", version.as_deref().unwrap_or("17")), None),
-        "mysql" => (version.map(|v| format!("mysql@{v}")).unwrap_or_else(|| "mysql".into()), None),
-        "mariadb" => (version.map(|v| format!("mariadb@{v}")).unwrap_or_else(|| "mariadb".into()), None),
-        "redis" => (version.map(|v| format!("redis@{v}")).unwrap_or_else(|| "redis".into()), None),
-        "meilisearch" | "meili" => ("meilisearch".into(), None),
-        "mongodb" | "mongo" => ("mongodb-community".into(), Some("mongodb/brew")),
-        "minio" | "s3" | "rustfs" => ("minio".into(), None),
-        "stripe-mock" | "stripemock" | "stripe" => ("stripe-mock".into(), Some("stripe/stripe-mock")),
-        other => anyhow::bail!("unknown service `{other}` (postgres|mysql|mariadb|redis|meilisearch|mongodb|minio|stripe-mock)"),
-    };
+    match daemon::call(req, home)? {
+        Response::Message { text } => {
+            println!("{text}");
+            Ok(())
+        }
+        other => crate::commands::unexpected(other),
+    }
+}
 
-    if let Some(t) = tap {
-        println!("Tapping {t}…");
-        let _ = std::process::Command::new("brew").args(["tap", t]).status();
-    }
-    println!("Installing {formula} via Homebrew — this may take a minute…\n");
-    let status = std::process::Command::new("brew")
-        .arg("install")
-        .arg(&formula)
-        .status()
-        .context("running brew")?;
-    if !status.success() {
-        anyhow::bail!("`brew install {formula}` failed.");
-    }
-    // Normalize the engine name back for the create hint.
-    let create_engine = match engine.as_str() {
-        "postgresql" | "pg" => "postgres",
-        e => e,
+/// Install an engine version: Homebrew or a direct download, per the catalog.
+/// `spec` is `engine[@version]`. Downloads land in `~/.dpl/engines/<engine>/<version>`
+/// so several versions of one engine sit side by side.
+fn service_install(spec: &str) -> Result<()> {
+    use dpl_core::catalog::{self, ServiceDef, Source};
+    let (engine, version) = match spec.split_once('@') {
+        Some((e, v)) => (e.to_string(), Some(v.to_string())),
+        None => (spec.to_string(), None),
     };
-    println!("\n✓ Installed {formula}.");
-    println!("  Create an instance: dpl service create my{create_engine} --engine {create_engine}");
+    let names = || {
+        catalog::CATALOG
+            .iter()
+            .map(|d| d.name)
+            .collect::<Vec<_>>()
+            .join("|")
+    };
+    let def = catalog::find(&engine)
+        .with_context(|| format!("unknown service `{engine}` ({})", names()))?;
+    let has_brew = which("brew").is_some();
+    let source = def
+        .sources
+        .iter()
+        .find(|s| match s {
+            Source::Brew { .. } => has_brew,
+            Source::Download { .. } => true,
+        })
+        .context("Homebrew not found. Install it from https://brew.sh, then re-run.")?;
+
+    match *source {
+        Source::Brew { formula, tap } => {
+            // Versioned formulae default to the newest catalog version.
+            let pick = version.as_deref().or(def.versions.first().copied());
+            let formula = ServiceDef::brew_formula(formula, pick);
+            if let Some(t) = tap {
+                println!("Tapping {t}...");
+                let _ = std::process::Command::new("brew").args(["tap", t]).status();
+            }
+            println!("Installing {formula} via Homebrew - this may take a minute...\n");
+            let status = std::process::Command::new("brew")
+                .arg("install")
+                .arg(&formula)
+                .status()
+                .context("running brew")?;
+            if !status.success() {
+                anyhow::bail!("`brew install {formula}` failed.");
+            }
+            println!("\nInstalled {formula}.");
+        }
+        Source::Download {
+            url,
+            archive,
+            arm,
+            x86,
+        } => {
+            let ver = version
+                .clone()
+                .or(def.versions.first().map(|v| v.to_string()))
+                .unwrap_or_else(|| "latest".into());
+            let url = ServiceDef::download_url(url, &ver, arm, x86, cfg!(target_arch = "aarch64"));
+            let bin_dir = dpl_core::paths::engines_dir(None)?
+                .join(def.name)
+                .join(&ver)
+                .join("bin");
+            println!("Downloading {} {ver} from {url}...", def.name);
+            download_engine(&url, archive, &bin_dir, def.server_bins[0])?;
+            println!("\nInstalled {} {ver} to {}.", def.name, bin_dir.display());
+        }
+    }
+    println!(
+        "  Create an instance: dpl service create my{0} --engine {0}",
+        def.name
+    );
     Ok(())
+}
+
+/// Fetch `url` and leave an executable named `bin` in `bin_dir`, using the
+/// system `curl`, `tar` and `unzip` (all present on macOS).
+fn download_engine(
+    url: &str,
+    archive: dpl_core::catalog::Archive,
+    bin_dir: &std::path::Path,
+    bin: &str,
+) -> Result<()> {
+    use dpl_core::catalog::Archive;
+    use std::process::Command;
+    std::fs::create_dir_all(bin_dir).with_context(|| format!("creating {}", bin_dir.display()))?;
+    let target = bin_dir.join(bin);
+    let tmp = bin_dir.join(".download");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp)?;
+    let fetched = tmp.join("payload");
+    let ok = Command::new("curl")
+        .args(["-fL", "--progress-bar", "-o"])
+        .arg(&fetched)
+        .arg(url)
+        .status()
+        .context("running curl")?
+        .success();
+    if !ok {
+        let _ = std::fs::remove_dir_all(&tmp);
+        anyhow::bail!("download failed: {url}");
+    }
+    match archive {
+        Archive::Raw => std::fs::rename(&fetched, &target)?,
+        Archive::TarGz | Archive::Zip => {
+            let ex = tmp.join("x");
+            std::fs::create_dir_all(&ex)?;
+            let ok = if matches!(archive, Archive::TarGz) {
+                Command::new("tar")
+                    .arg("-xzf")
+                    .arg(&fetched)
+                    .arg("-C")
+                    .arg(&ex)
+                    .status()
+            } else {
+                Command::new("unzip")
+                    .arg("-q")
+                    .arg(&fetched)
+                    .arg("-d")
+                    .arg(&ex)
+                    .status()
+            }
+            .context("extracting archive")?
+            .success();
+            if !ok {
+                let _ = std::fs::remove_dir_all(&tmp);
+                anyhow::bail!("could not extract the download");
+            }
+            match find_file(&ex, bin, 3) {
+                Some(found) => std::fs::rename(found, &target)?,
+                None => {
+                    let _ = std::fs::remove_dir_all(&tmp);
+                    anyhow::bail!("`{bin}` not found in the download");
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))?;
+    }
+    // Gatekeeper quarantine would block an unsigned binary spawned by the daemon.
+    #[cfg(target_os = "macos")]
+    let _ = Command::new("xattr")
+        .args(["-d", "com.apple.quarantine"])
+        .arg(&target)
+        .status();
+    Ok(())
+}
+
+fn find_file(dir: &std::path::Path, name: &str, depth: u8) -> Option<std::path::PathBuf> {
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        let p = e.path();
+        if p.is_file() && p.file_name().is_some_and(|f| f == name) {
+            return Some(p);
+        }
+        if depth > 0 && p.is_dir() {
+            if let Some(f) = find_file(&p, name, depth - 1) {
+                return Some(f);
+            }
+        }
+    }
+    None
 }
 
 /// Print connection details for a service/instance (host/port/user + a URL and
 /// a client command to copy).
 fn service_info(home: Option<&str>, target: &str) -> Result<()> {
-    let req = Request::Service { action: "list".into(), name: None, engine: None, version: None, port: None };
+    let req = Request::Service {
+        action: "list".into(),
+        name: None,
+        engine: None,
+        version: None,
+        port: None,
+    };
     let Response::ServiceList { services } = daemon::call(req, home)? else {
         anyhow::bail!("unexpected daemon response");
     };
@@ -845,7 +1255,16 @@ fn service_info(home: Option<&str>, target: &str) -> Result<()> {
         .find(|s| s.name == target)
         .with_context(|| format!("no service named `{target}`"))?;
     let (url, cmd) = connection_strings(&s.engine, s.port);
-    println!("{}  ({}{})", s.name, s.engine, if s.version.is_empty() { String::new() } else { format!(" {}", s.version) });
+    println!(
+        "{}  ({}{})",
+        s.name,
+        s.engine,
+        if s.version.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", s.version)
+        }
+    );
     println!("  host      127.0.0.1");
     println!("  port      {}", s.port);
     println!("  user      {}", default_user(&s.engine));
@@ -874,7 +1293,7 @@ fn connection_strings(engine: &str, port: u16) -> (String, String) {
             format!("mysql://root@127.0.0.1:{port}"),
             format!("mysql -h 127.0.0.1 -P {port} -u root"),
         ),
-        "redis" => (
+        "redis" | "valkey" => (
             format!("redis://127.0.0.1:{port}"),
             format!("redis-cli -p {port}"),
         ),
@@ -891,11 +1310,17 @@ pub fn up(home: Option<&str>, path: Option<String>, save: bool) -> Result<()> {
     let file = dir.join(dpl_core::spec::FILE_NAME);
 
     if save {
-        let request = Request::ExportSpec { path: dir.to_string_lossy().into_owned() };
+        let request = Request::ExportSpec {
+            path: dir.to_string_lossy().into_owned(),
+        };
         return match daemon::call(request, home)? {
             Response::Message { text } => {
-                std::fs::write(&file, &text).with_context(|| format!("writing {}", file.display()))?;
-                println!("Wrote {} — commit it; a teammate runs `dpl up` to match.", file.display());
+                std::fs::write(&file, &text)
+                    .with_context(|| format!("writing {}", file.display()))?;
+                println!(
+                    "Wrote {} — commit it; a teammate runs `dpl up` to match.",
+                    file.display()
+                );
                 Ok(())
             }
             other => crate::commands::unexpected(other),
@@ -903,11 +1328,18 @@ pub fn up(home: Option<&str>, path: Option<String>, save: bool) -> Result<()> {
     }
 
     let text = std::fs::read_to_string(&file).with_context(|| {
-        format!("no {} in {} — create one with `dpl up --save`", dpl_core::spec::FILE_NAME, dir.display())
+        format!(
+            "no {} in {} — create one with `dpl up --save`",
+            dpl_core::spec::FILE_NAME,
+            dir.display()
+        )
     })?;
     let spec = dpl_core::spec::SiteSpec::from_toml(&text)
         .map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))?;
-    let request = Request::ApplySpec { path: dir.to_string_lossy().into_owned(), spec };
+    let request = Request::ApplySpec {
+        path: dir.to_string_lossy().into_owned(),
+        spec,
+    };
     match daemon::call(request, home)? {
         Response::Message { text } => {
             println!("{text}");
@@ -933,10 +1365,23 @@ pub fn db(
 ) -> Result<()> {
     const BRANCH_ACTIONS: [&str; 5] = ["attach", "detach", "switch", "branches", "drop-branch"];
     let request = if BRANCH_ACTIONS.contains(&action.as_str()) {
-        let site = name.context("usage: dpl db <attach|detach|switch|branches|drop-branch> <site> [branch]")?;
-        Request::BranchDb { action: action.clone(), site, branch, database, port }
+        let site = name
+            .context("usage: dpl db <attach|detach|switch|branches|drop-branch> <site> [branch]")?;
+        Request::BranchDb {
+            action: action.clone(),
+            site,
+            branch,
+            database,
+            port,
+        }
     } else {
-        Request::Db { action: action.clone(), engine, name, port, file }
+        Request::Db {
+            action: action.clone(),
+            engine,
+            name,
+            port,
+            file,
+        }
     };
     match daemon::call(request, home)? {
         Response::Lines { lines } => {
@@ -970,10 +1415,13 @@ pub fn setup(home: Option<&str>, ports: bool, as_user: Option<&str>) -> Result<(
     // Run as root on someone's behalf (the GUI's authorization prompt), `$HOME` is
     // /var/root — so the CA, the TLD list and the control socket would all resolve
     // to the wrong place. Pin every path to the target user's home instead.
-    #[cfg(target_os = "macos")]
-    let resolved_home: Option<String> =
-        if home.is_none() { as_user.map(home_of).transpose()? } else { None };
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(unix)]
+    let resolved_home: Option<String> = if home.is_none() {
+        as_user.map(home_of).transpose()?
+    } else {
+        None
+    };
+    #[cfg(not(unix))]
     let resolved_home: Option<String> = None;
     let home = home.or(resolved_home.as_deref());
 
@@ -991,12 +1439,16 @@ pub fn setup(home: Option<&str>, ports: bool, as_user: Option<&str>) -> Result<(
             println!("  .{tld} resolves to loopback natively — skipping the resolver.");
             continue;
         }
-        sudo(&helper, &["install-resolver", tld, "5333"])?;
+        sudo(&helper, &["install-resolver", tld, &dns_port()])?;
     }
     sudo(&helper, &["trust-ca", &ca.to_string_lossy()])?;
+    trust_in_user_stores(home, &ca, true);
     if ports {
         install_privileged_ports(&helper, as_user)?;
-        println!("\n✓ Setup complete. launchd owns :80/:443 and hands them to dpld.");
+        println!(
+            "\n✓ Setup complete. {} owns :80/:443 and hands them to dpld.",
+            dpl_core::platform::current().service_manager()
+        );
         println!("  Browse to http://<name>.test (and https://<name>.test) — no port needed.");
     } else {
         println!("\n✓ Setup complete (no privileged ports). Sites are at http://<name>.test:8080 and https://<name>.test:8443.");
@@ -1026,7 +1478,10 @@ fn install_privileged_ports(helper: &std::path::Path, as_user: Option<&str>) -> 
     // otherwise fight over the control socket and the php-fpm pools.
     stop_launch_agent(&user, uid);
 
-    sudo(helper, &["install-socketd", &user, &home, &dpld.to_string_lossy()])?;
+    sudo(
+        helper,
+        &["install-socketd", &user, &home, &dpld.to_string_lossy()],
+    )?;
     Ok(())
 }
 
@@ -1035,7 +1490,7 @@ fn install_privileged_ports(helper: &std::path::Path, as_user: Option<&str>) -> 
 /// `USER`/`HOME` describe root in that case, and baking `UserName=root` into the
 /// plist would run dpld — and every php-fpm pool — as root, salting `~/.dpl` with
 /// root-owned files.
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn target_user(as_user: Option<&str>) -> Result<(String, u32)> {
     // `--as-user` first: the GUI's authorization prompt runs us as root outright,
     // so neither USER nor SUDO_USER names a human there.
@@ -1059,7 +1514,7 @@ fn target_user(as_user: Option<&str>) -> Result<(String, u32)> {
 
 /// Whether this process is already root (via `sudo`, or the GUI's authorization
 /// prompt, which grants root without setting any `SUDO_*` variables).
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn running_as_root() -> bool {
     std::process::Command::new("id")
         .arg("-u")
@@ -1069,10 +1524,29 @@ fn running_as_root() -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn uid_of(user: &str) -> Option<u32> {
-    let out = std::process::Command::new("id").args(["-u", user]).output().ok()?;
+    let out = std::process::Command::new("id")
+        .args(["-u", user])
+        .output()
+        .ok()?;
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+}
+
+/// The user's real home, not whatever `HOME` says after `sudo`.
+#[cfg(target_os = "linux")]
+fn home_of(user: &str) -> Result<String> {
+    let out = std::process::Command::new("getent")
+        .args(["passwd", user])
+        .output()
+        .context("reading the user's home directory")?;
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .split(':')
+        .nth(5)
+        .filter(|h| h.starts_with('/'))
+        .map(str::to_string)
+        .context("could not resolve the user's home directory")
 }
 
 /// The user's real home, not whatever `HOME` says after `sudo`.
@@ -1104,9 +1578,13 @@ fn stop_launch_agent(user: &str, uid: u32) {
     // Ask the kernel rather than inferring from SUDO_USER — the GUI's authorization
     // prompt makes us root without ever setting it.
     let booted_out = if running_as_root() {
-        std::process::Command::new("sudo").args(["-u", user, "launchctl", "bootout", &target]).status()
+        std::process::Command::new("sudo")
+            .args(["-u", user, "launchctl", "bootout", &target])
+            .status()
     } else {
-        std::process::Command::new("launchctl").args(["bootout", &target]).status()
+        std::process::Command::new("launchctl")
+            .args(["bootout", &target])
+            .status()
     };
     if matches!(booted_out, Ok(s) if s.success()) {
         println!("  Stopped the per-user LaunchAgent — the LaunchDaemon supersedes it.");
@@ -1114,7 +1592,12 @@ fn stop_launch_agent(user: &str, uid: u32) {
     if let Some(agent) = launch_agent_path(user) {
         let _ = std::fs::remove_file(&agent);
     }
+    shutdown_running_daemon(user);
+}
 
+/// If a daemon is still answering on the user's control socket, ask it to stop.
+#[cfg(unix)]
+fn shutdown_running_daemon(user: &str) {
     // Still answering? Ask it to shut down. The socket lives under the *user's*
     // home — as root, `None` here would probe /var/root and find nothing.
     let home = home_of(user).ok();
@@ -1125,10 +1608,70 @@ fn stop_launch_agent(user: &str, uid: u32) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-fn install_privileged_ports(helper: &std::path::Path) -> Result<()> {
-    sudo(helper, &["install-portmap", "8080", "8443"])?;
-    println!("    Restart the daemon with DPL_HTTP_PORT=8080 DPL_HTTPS_PORT=8443.");
+/// Hand :80/:443 to the daemon: system socket units bind them as root and pass
+/// them to `dpld.service`, which runs as the user. The per-user systemd unit has
+/// to go first — two daemons would race for the control socket and the pools.
+#[cfg(target_os = "linux")]
+fn install_privileged_ports(helper: &std::path::Path, as_user: Option<&str>) -> Result<()> {
+    let (user, uid) = target_user(as_user)?;
+    let home = home_of(&user)?;
+    let dpld = dpld_path()?;
+
+    let _ = sudo(helper, &["remove-socketd"]);
+    stop_user_unit(&user, uid);
+    sudo(
+        helper,
+        &["install-socketd", &user, &home, &dpld.to_string_lossy()],
+    )?;
+    Ok(())
+}
+
+/// Disable the per-user `dpld.service` and make sure the process is gone.
+#[cfg(target_os = "linux")]
+fn stop_user_unit(user: &str, uid: u32) {
+    let args = ["--user", "disable", "--now", "dpld.service"];
+    // As root we must reach the *user's* manager; as the user, `systemctl` is enough.
+    let disabled = if running_as_root() {
+        std::process::Command::new("sudo")
+            .args([
+                "-u",
+                user,
+                "env",
+                &format!("XDG_RUNTIME_DIR=/run/user/{uid}"),
+                "systemctl",
+            ])
+            .args(args)
+            .status()
+    } else {
+        std::process::Command::new("systemctl").args(args).status()
+    };
+    if matches!(disabled, Ok(s) if s.success()) {
+        println!("  Stopped the per-user systemd unit — the system service supersedes it.");
+    }
+    shutdown_running_daemon(user);
+}
+
+/// Windows has no privileged ports: dpld binds :80/:443 itself. What the
+/// elevated helper installs is the logon task that keeps it running (and a
+/// report of anything else squatting on the ports).
+#[cfg(windows)]
+fn install_privileged_ports(helper: &std::path::Path, as_user: Option<&str>) -> Result<()> {
+    let user = as_user
+        .map(str::to_string)
+        .or_else(|| std::env::var("USERNAME").ok())
+        .unwrap_or_default();
+    let home = dpl_core::paths::home(None)?.to_string_lossy().into_owned();
+    let dpld = dpld_path()?;
+    sudo(
+        helper,
+        &["install-socketd", &user, &home, &dpld.to_string_lossy()],
+    )
+}
+
+/// No :80/:443 mechanism on this OS — surface the platform's own error.
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+fn install_privileged_ports(_helper: &std::path::Path, _as_user: Option<&str>) -> Result<()> {
+    dpl_core::platform::current().low_ports_install("", "", "")?;
     Ok(())
 }
 
@@ -1141,10 +1684,10 @@ fn launch_agent_path(user: &str) -> Option<std::path::PathBuf> {
 }
 
 /// The `dpld` sitting next to this `dpl`, which is what the LaunchDaemon runs.
-#[cfg(target_os = "macos")]
+#[cfg(any(unix, windows))]
 fn dpld_path() -> Result<std::path::PathBuf> {
     let exe = std::env::current_exe().context("locating the dpl binary")?;
-    let dpld = exe.with_file_name("dpld");
+    let dpld = exe.with_file_name(format!("dpld{}", std::env::consts::EXE_SUFFIX));
     if !dpld.is_file() {
         anyhow::bail!("dpld not found next to dpl at {}", dpld.display());
     }
@@ -1175,7 +1718,11 @@ pub fn takeover(home: Option<&str>) -> Result<()> {
     //    they don't respawn on boot (this is what `valet stop` alone misses).
     if which("brew").is_some() {
         for svc in ["nginx", "httpd", "dnsmasq"] {
-            step(&format!("Disabling brew service {svc}…"), "sudo", &["brew", "services", "stop", svc]);
+            step(
+                &format!("Disabling brew service {svc}…"),
+                "sudo",
+                &["brew", "services", "stop", svc],
+            );
         }
     }
 
@@ -1184,12 +1731,25 @@ pub fn takeover(home: Option<&str>) -> Result<()> {
     step(
         "Disabling Apache autostart…",
         "sudo",
-        &["launchctl", "unload", "-w", "/System/Library/LaunchDaemons/org.apache.httpd.plist"],
+        &[
+            "launchctl",
+            "unload",
+            "-w",
+            "/System/Library/LaunchDaemons/org.apache.httpd.plist",
+        ],
     );
 
     // 4) Force-kill any stragglers still bound to the ports.
-    step("Clearing leftover nginx…", "sudo", &["pkill", "-x", "nginx"]);
-    step("Clearing leftover httpd…", "sudo", &["pkill", "-x", "httpd"]);
+    step(
+        "Clearing leftover nginx…",
+        "sudo",
+        &["pkill", "-x", "nginx"],
+    );
+    step(
+        "Clearing leftover httpd…",
+        "sudo",
+        &["pkill", "-x", "httpd"],
+    );
 
     // 5) Install dpl's resolver, trust the CA, redirect :80/:443.
     println!("\n• Configuring dpl (resolver, trusted HTTPS, :80/:443 redirect)…");
@@ -1240,22 +1800,31 @@ pub fn octane_setup(home: Option<&str>, site: &str, server: &str) -> Result<()> 
     // Locate the site's project + PHP version from the config.
     let cfg_path = dpl_core::paths::local_config(home)?;
     let cfg = dpl_core::config::LocalConfig::load(&cfg_path)?;
-    let link = cfg
-        .links
-        .get(&site.to_lowercase())
-        .with_context(|| format!("no linked site named `{site}` (Octane applies to linked Laravel apps)"))?;
+    let link = cfg.links.get(&site.to_lowercase()).with_context(|| {
+        format!("no linked site named `{site}` (Octane applies to linked Laravel apps)")
+    })?;
     let project = link.path.clone();
     if !project.join("artisan").is_file() {
-        anyhow::bail!("`{site}` isn't a Laravel app (no artisan at {}).", project.display());
+        anyhow::bail!(
+            "`{site}` isn't a Laravel app (no artisan at {}).",
+            project.display()
+        );
     }
-    let version = link.php.clone().or(cfg.default_php.clone()).or_else(dpl_core::php::default_version);
+    let version = link
+        .php
+        .clone()
+        .or(cfg.default_php.clone())
+        .or_else(dpl_core::php::default_version);
     let php = link
         .php
         .as_deref()
         .and_then(dpl_core::php::resolve)
         .unwrap_or_else(dpl_core::php::default_binary);
 
-    println!("Setting up Laravel Octane ({server}) for `{site}` in {}…\n", project.display());
+    println!(
+        "Setting up Laravel Octane ({server}) for `{site}` in {}…\n",
+        project.display()
+    );
 
     // Swoole needs its PHP extension; FrankenPHP/RoadRunner binaries are
     // fetched by octane:install.
@@ -1272,8 +1841,13 @@ pub fn octane_setup(home: Option<&str>, site: &str, server: &str) -> Result<()> 
         anyhow::bail!("Composer not found — install it (brew install composer) and re-run.");
     }
     let ok = Cmd::new("composer")
-        .arg("require").arg("laravel/octane").arg("--no-interaction")
-        .current_dir(&project).status().map(|s| s.success()).unwrap_or(false);
+        .arg("require")
+        .arg("laravel/octane")
+        .arg("--no-interaction")
+        .current_dir(&project)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
     if !ok {
         anyhow::bail!("`composer require laravel/octane` failed.");
     }
@@ -1281,17 +1855,27 @@ pub fn octane_setup(home: Option<&str>, site: &str, server: &str) -> Result<()> 
     // php artisan octane:install --server=<server>.
     println!("\n• php artisan octane:install --server={server} …");
     let ok = Cmd::new(&php)
-        .arg("artisan").arg("octane:install")
+        .arg("artisan")
+        .arg("octane:install")
         .arg(format!("--server={server}"))
         .arg("--no-interaction")
-        .current_dir(&project).status().map(|s| s.success()).unwrap_or(false);
+        .current_dir(&project)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
     if !ok {
         anyhow::bail!("`artisan octane:install` failed.");
     }
 
     // Flip the runtime (daemon starts the server + proxies to it).
     println!("\n• Switching `{site}` to octane-{server}…");
-    send_message(home, Request::SetRuntime { site: site.to_string(), runtime: format!("octane-{server}") })?;
+    send_message(
+        home,
+        Request::SetRuntime {
+            site: site.to_string(),
+            runtime: format!("octane-{server}"),
+        },
+    )?;
     println!("\n✓ `{site}` now runs on Laravel Octane ({server}). Reload it in your browser.");
     Ok(())
 }
@@ -1317,7 +1901,12 @@ pub fn resolution(home: Option<&str>, mode: Option<String>) -> Result<()> {
                 let _ = sudo(&helper, &["remove-resolver", tld]);
             }
             // Daemon writes the current sites into /etc/hosts.
-            match daemon::call(Request::SetResolution { mode: "hosts".into() }, home)? {
+            match daemon::call(
+                Request::SetResolution {
+                    mode: "hosts".into(),
+                },
+                home,
+            )? {
                 Response::Message { text } => println!("\n✓ {text}"),
                 other => return crate::commands::unexpected(other),
             }
@@ -1325,13 +1914,18 @@ pub fn resolution(home: Option<&str>, mode: Option<String>) -> Result<()> {
         }
         "resolver" => {
             // Clear /etc/hosts first (while the sudoers rule still permits it).
-            let _ = daemon::call(Request::SetResolution { mode: "resolver".into() }, home)?;
+            let _ = daemon::call(
+                Request::SetResolution {
+                    mode: "resolver".into(),
+                },
+                home,
+            )?;
             let _ = sudo(&helper, &["remove-sudoers"]);
             for tld in &tlds {
                 if dpl_core::config::is_native_tld(tld) {
                     continue;
                 }
-                sudo(&helper, &["install-resolver", tld, "5333"])?;
+                sudo(&helper, &["install-resolver", tld, &dns_port()])?;
             }
             println!("✓ Back to wildcard DNS resolution for .test.");
         }
@@ -1375,7 +1969,11 @@ pub fn untakeover(home: Option<&str>) -> Result<()> {
     // 2) Re-enable Valet's root daemons.
     if which("brew").is_some() {
         for svc in ["nginx", "dnsmasq"] {
-            step(&format!("Re-enabling brew service {svc}…"), "sudo", &["brew", "services", "start", svc]);
+            step(
+                &format!("Re-enabling brew service {svc}…"),
+                "sudo",
+                &["brew", "services", "start", svc],
+            );
         }
     }
 
@@ -1384,7 +1982,9 @@ pub fn untakeover(home: Option<&str>) -> Result<()> {
         step("Starting Valet…", "valet", &["start"]);
     }
 
-    println!("\n✓ Valet restored. dpl sites remain at http://<name>.test:8080 (and :8443 for HTTPS).");
+    println!(
+        "\n✓ Valet restored. dpl sites remain at http://<name>.test:8080 (and :8443 for HTTPS)."
+    );
     Ok(())
 }
 
@@ -1398,6 +1998,7 @@ pub fn unsetup(home: Option<&str>) -> Result<()> {
     }
     if ca.exists() {
         sudo(&helper, &["untrust-ca", &ca.to_string_lossy()])?;
+        trust_in_user_stores(home, &ca, false);
     }
     println!("\n✓ Reverted setup.");
     Ok(())
@@ -1414,14 +2015,93 @@ pub fn trust(home: Option<&str>, add: bool) -> Result<()> {
     let helper = helper_path()?;
     let ca = dpl_core::paths::certs_dir(home)?.join("ca.pem");
     if !ca.exists() {
-        anyhow::bail!("CA not found at {}. Start the daemon once (`dpld`) to generate it.", ca.display());
+        anyhow::bail!(
+            "CA not found at {}. Start the daemon once (`dpld`) to generate it.",
+            ca.display()
+        );
     }
     let op = if add { "trust-ca" } else { "untrust-ca" };
     sudo(&helper, &[op, &ca.to_string_lossy()])?;
+    trust_in_user_stores(home, &ca, add);
+    Ok(())
+}
+
+/// Trust stores that belong to the user rather than the system — the browsers'
+/// NSS databases on Linux. These must be written as the user (root-owned files
+/// in `~/.pki` break Chrome), so when we're already root we only say so.
+fn trust_in_user_stores(home: Option<&str>, ca: &std::path::Path, add: bool) {
+    let plat = dpl_core::platform::current();
+    #[cfg(unix)]
+    if running_as_root() {
+        if plat.os() == "linux" {
+            println!(
+                "  Run `dpl trust` as your own user to also trust the CA in Chrome and Firefox."
+            );
+        }
+        return;
+    }
+    let Ok(home) = dpl_core::paths::home(home) else {
+        return;
+    };
+    let result = if add {
+        plat.ca_trust_install_user(ca, &home)
+    } else {
+        plat.ca_trust_remove_user(ca, &home)
+    };
+    match result {
+        Ok(msg) if !msg.is_empty() => println!("  {msg}"),
+        Ok(_) => {}
+        Err(e) => println!("  ! browser trust stores: {e}"),
+    }
+}
+
+/// The DNS port handed to the resolver installer (53 on Windows, whose NRPT
+/// cannot name a port; 5333 elsewhere).
+fn dns_port() -> String {
+    dpl_core::platform::DNS_PORT.to_string()
+}
+
+/// Run the helper elevated. Windows has no `sudo`: when this process is already
+/// elevated the helper runs inline, otherwise it is relaunched through
+/// `Start-Process -Verb RunAs` (a UAC prompt) and its exit code is awaited.
+/// The elevated window is separate, so its output is not shown here.
+#[cfg(windows)]
+fn sudo(helper: &std::path::Path, args: &[&str]) -> Result<()> {
+    let step = args.first().copied().unwrap_or("?");
+    let ok = if dpl_core::platform::windows::is_elevated() {
+        std::process::Command::new(helper)
+            .args(args)
+            .status()
+            .context("running dpl-helper")?
+            .success()
+    } else {
+        let quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
+        let arg_list = args
+            .iter()
+            .map(|a| format!("\"{}\"", a.replace('"', "")))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let script = format!(
+            "$p = Start-Process -FilePath {} -ArgumentList {} -Verb RunAs -Wait -PassThru -WindowStyle Hidden; exit $p.ExitCode",
+            quote(&helper.to_string_lossy()),
+            quote(&arg_list),
+        );
+        println!("  (approve the Windows UAC prompt for `{step}`)");
+        std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-EncodedCommand"])
+            .arg(dpl_core::platform::windows::encode_command(&script))
+            .status()
+            .context("running powershell")?
+            .success()
+    };
+    if !ok {
+        anyhow::bail!("privileged step `{step}` failed (or the UAC prompt was declined).");
+    }
     Ok(())
 }
 
 /// Run the helper under sudo, inheriting the terminal for the password prompt.
+#[cfg(not(windows))]
 fn sudo(helper: &std::path::Path, args: &[&str]) -> Result<()> {
     let status = std::process::Command::new("sudo")
         .arg(helper)
@@ -1429,7 +2109,10 @@ fn sudo(helper: &std::path::Path, args: &[&str]) -> Result<()> {
         .status()
         .context("running sudo (is it installed?)")?;
     if !status.success() {
-        anyhow::bail!("privileged step `{}` failed.", args.first().copied().unwrap_or("?"));
+        anyhow::bail!(
+            "privileged step `{}` failed.",
+            args.first().copied().unwrap_or("?")
+        );
     }
     Ok(())
 }
@@ -1438,7 +2121,7 @@ fn sudo(helper: &std::path::Path, args: &[&str]) -> Result<()> {
 fn helper_path() -> Result<std::path::PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let h = dir.join("dpl-helper");
+            let h = dir.join(format!("dpl-helper{}", std::env::consts::EXE_SUFFIX));
             if h.is_file() {
                 return Ok(h);
             }
@@ -1468,7 +2151,7 @@ fn send_message(home: Option<&str>, request: Request) -> Result<()> {
 }
 
 /// A site's URL including the proxy port when it isn't the default 80/443.
-fn browser_url(site: &SiteInfo, http_port: u16) -> String {
+pub(crate) fn browser_url(site: &SiteInfo, http_port: u16) -> String {
     if site.secure || http_port == 80 {
         site.url.clone()
     } else {
@@ -1497,7 +2180,10 @@ fn render_sites(sites: &[SiteInfo], http_port: u16, tld: &str) {
         .max(3);
     println!(
         "{:<width_n$}  {:<width_u$}  {:<7}  {:<6}  PATH",
-        "NAME", "URL", "SOURCE", "SERVING",
+        "NAME",
+        "URL",
+        "SOURCE",
+        "SERVING",
         width_n = name_w,
         width_u = url_w,
     );
@@ -1517,7 +2203,7 @@ fn render_sites(sites: &[SiteInfo], http_port: u16, tld: &str) {
 }
 
 /// Open a URL in the default browser (macOS `open`, Linux `xdg-open`).
-fn open_in_browser(url: &str) -> Result<()> {
+pub(crate) fn open_in_browser(url: &str) -> Result<()> {
     #[cfg(target_os = "macos")]
     let program = "open";
     #[cfg(not(target_os = "macos"))]

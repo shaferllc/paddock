@@ -16,7 +16,10 @@ pub fn env_list(c: &DplyClient, site: &str) -> Result<Value> {
 }
 
 pub fn env_set(c: &DplyClient, site: &str, key: &str, value: &str) -> Result<Value> {
-    c.patch(&format!("{}/{key}", env_base(site)), json!({ "value": value }))
+    c.patch(
+        &format!("{}/{key}", env_base(site)),
+        json!({ "value": value }),
+    )
 }
 
 pub fn env_unset(c: &DplyClient, site: &str, key: &str) -> Result<Value> {

@@ -25,8 +25,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine as _;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -36,7 +36,10 @@ static SEQ: AtomicU64 = AtomicU64::new(0);
 pub const MAILBOX_HEADER: &str = "X-Dpl-Mailbox";
 
 pub fn port() -> u16 {
-    std::env::var("DPL_SMTP_PORT").ok().and_then(|s| s.parse().ok()).unwrap_or(1025)
+    std::env::var("DPL_SMTP_PORT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1025)
 }
 
 pub async fn serve() -> Result<()> {
@@ -88,7 +91,9 @@ async fn handle(stream: TcpStream, dir: PathBuf) -> Result<()> {
         if upper.starts_with("EHLO") {
             // Clients only try AUTH if we advertise it, and without AUTH we
             // never learn which site sent the message.
-            write.write_all(b"250-dpl\r\n250 AUTH LOGIN PLAIN\r\n").await?;
+            write
+                .write_all(b"250-dpl\r\n250 AUTH LOGIN PLAIN\r\n")
+                .await?;
         } else if upper.starts_with("HELO") {
             // Plain SMTP has no extensions to announce.
             write.write_all(b"250 dpl\r\n").await?;
@@ -96,10 +101,14 @@ async fn handle(stream: TcpStream, dir: PathBuf) -> Result<()> {
             match authenticate(trimmed, &mut reader, &mut write).await? {
                 Some(user) => {
                     mailbox = sanitize_mailbox(&user);
-                    write.write_all(b"235 2.7.0 Authentication successful\r\n").await?;
+                    write
+                        .write_all(b"235 2.7.0 Authentication successful\r\n")
+                        .await?;
                 }
                 None => {
-                    write.write_all(b"535 5.7.8 Authentication failed\r\n").await?;
+                    write
+                        .write_all(b"535 5.7.8 Authentication failed\r\n")
+                        .await?;
                 }
             }
         } else if upper.starts_with("MAIL FROM") {
@@ -110,7 +119,9 @@ async fn handle(stream: TcpStream, dir: PathBuf) -> Result<()> {
             rcpts.push(extract_addr(trimmed));
             write.write_all(b"250 OK\r\n").await?;
         } else if upper.starts_with("DATA") {
-            write.write_all(b"354 End data with <CR><LF>.<CR><LF>\r\n").await?;
+            write
+                .write_all(b"354 End data with <CR><LF>.<CR><LF>\r\n")
+                .await?;
             let body = read_data(&mut reader).await?;
             store(&dir, &from, &rcpts, mailbox.as_deref(), &body)?;
             write.write_all(b"250 OK: queued\r\n").await?;
@@ -278,7 +289,10 @@ fn extract_addr(line: &str) -> String {
             return line[start + 1..end].to_string();
         }
     }
-    line.split(':').nth(1).map(|s| s.trim().to_string()).unwrap_or_default()
+    line.split(':')
+        .nth(1)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -293,7 +307,10 @@ mod tests {
     fn plain_takes_the_authcid_not_the_authzid() {
         // SASL PLAIN: authzid \0 authcid \0 passwd
         assert_eq!(decode_plain(&b64("\0blog\0secret")), Some("blog".into()));
-        assert_eq!(decode_plain(&b64("admin\0blog\0secret")), Some("blog".into()));
+        assert_eq!(
+            decode_plain(&b64("admin\0blog\0secret")),
+            Some("blog".into())
+        );
     }
 
     #[test]
@@ -313,9 +330,15 @@ mod tests {
     #[test]
     fn mailbox_names_are_sanitized() {
         assert_eq!(sanitize_mailbox("Blog"), Some("blog".into()));
-        assert_eq!(sanitize_mailbox("my-site_1.dev"), Some("my-site_1.dev".into()));
+        assert_eq!(
+            sanitize_mailbox("my-site_1.dev"),
+            Some("my-site_1.dev".into())
+        );
         // Path separators and spaces can't leak into a header or a filter arg.
-        assert_eq!(sanitize_mailbox("../../etc/passwd"), Some("....etcpasswd".into()));
+        assert_eq!(
+            sanitize_mailbox("../../etc/passwd"),
+            Some("....etcpasswd".into())
+        );
         assert_eq!(sanitize_mailbox("a b"), Some("ab".into()));
     }
 

@@ -13,8 +13,18 @@
 //! before workers fork, so the variable has to be set when we spawn the master.
 //! Two sites on PHP 8.3 wanting different modes therefore need two masters.
 //!
+//! **Windows** has no php-fpm. There the "master" is a [`crate::cgipool::Pool`]:
+//! a front FastCGI port in dpld that spreads connections over up to
+//! `max_children` `php-cgi -b 127.0.0.1:N` workers. Everything keyed on a master
+//! (Xdebug mode, SPX, one pool per PHP binary) is unchanged; what differs is
+//! process management, which is behind the `Master` methods below. opcache
+//! preload is not supported by PHP on Windows and is ignored there.
+//!
 //! Sites with Xdebug off (the common case) all share one master that never loads
 //! the extension, so they pay nothing for the feature.
+
+// Windows runs php-cgi, so the php-fpm-only config/status helpers are unused there.
+#![cfg_attr(windows, allow(dead_code))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{SocketAddr, TcpListener};
@@ -22,7 +32,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use dpl_core::xdebug::{self, Mode};
-use tokio::process::{Child, Command};
+#[cfg(unix)]
+use tokio::process::Child;
+use tokio::process::Command;
 
 /// Identifies one php-fpm master: a PHP binary plus the Xdebug mode it starts
 /// with. Ordered so it can key a `BTreeMap`.
@@ -59,9 +71,15 @@ const SLOWLOG_TIMEOUT: u32 = 5;
 /// only delays the supervision tick.
 const STATUS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// What a master actually is: the php-fpm process, or (Windows) the php-cgi pool.
+#[cfg(unix)]
+type Proc = Child;
+#[cfg(windows)]
+type Proc = crate::cgipool::Pool;
+
 struct Master {
     port: u16,
-    child: Child,
+    child: Proc,
     /// The most recent successful status scrape, and when it happened.
     ///
     /// Cached rather than fetched on demand because the moment you most want it
@@ -75,6 +93,36 @@ struct Master {
     retry_at: Option<std::time::Instant>,
     /// Why this pool isn't healthy, when it isn't.
     detail: Option<String>,
+}
+
+impl Master {
+    /// Has the master gone away (and so needs reaping / respawning)?
+    fn exited(&mut self) -> bool {
+        #[cfg(unix)]
+        {
+            matches!(self.child.try_wait(), Ok(Some(_)))
+        }
+        #[cfg(windows)]
+        {
+            self.child.exited()
+        }
+    }
+
+    fn pid(&self) -> Option<u32> {
+        #[cfg(unix)]
+        {
+            self.child.id()
+        }
+        #[cfg(windows)]
+        {
+            None // the front listener lives in dpld; workers have their own pids
+        }
+    }
+
+    #[cfg(windows)]
+    fn start_kill(&mut self) {
+        self.child.kill();
+    }
 }
 
 pub struct FpmManager {
@@ -126,7 +174,6 @@ impl FpmManager {
         changed
     }
 
-
     /// Update the IDE-side Xdebug settings. Returns true when they changed, so
     /// the caller knows the running masters hold a stale loader ini and must be
     /// restarted for a new port or IDE key to take effect.
@@ -140,6 +187,13 @@ impl FpmManager {
     /// doesn't fire when launchd SIGKILLs the daemon, so masters accumulate
     /// across restarts (each holds a pool and leaks). Call once at startup,
     /// before the first reconcile, so we start from a clean slate.
+    #[cfg(windows)]
+    pub fn kill_orphans() {
+        // dpld runs in a kill-on-close job object (`winsys`), so a daemon that
+        // died took its php-cgi workers with it; there is nothing to sweep.
+    }
+
+    #[cfg(unix)]
     pub fn kill_orphans() {
         // Match only our own pool configs under ~/.dpl/php/ — never Valet's or
         // the user's other php-fpm instances.
@@ -163,7 +217,12 @@ impl FpmManager {
         preload: Option<&Path>,
     ) -> Option<SocketAddr> {
         self.masters
-            .get(&(php_bin.to_path_buf(), mode.clone(), profile, preload.map(Path::to_path_buf)))
+            .get(&(
+                php_bin.to_path_buf(),
+                mode.clone(),
+                profile,
+                preload.map(Path::to_path_buf),
+            ))
             .map(|m| SocketAddr::from(([127, 0, 0, 1], m.port)))
     }
 
@@ -182,10 +241,15 @@ impl FpmManager {
         // artisan, …) — scrub the leftover so it can't keep confusing that.
         let _ = xdebug::cleanup_legacy_system_loader(php_bin);
 
-        let key: MasterKey = (php_bin.to_path_buf(), mode.clone(), profile, preload.map(Path::to_path_buf));
+        let key: MasterKey = (
+            php_bin.to_path_buf(),
+            mode.clone(),
+            profile,
+            preload.map(Path::to_path_buf),
+        );
         if let Some(m) = self.masters.get_mut(&key) {
             // Reap if it died; otherwise reuse.
-            if matches!(m.child.try_wait(), Ok(Some(_))) {
+            if m.exited() {
                 self.masters.remove(&key);
             } else {
                 return Ok(m.port);
@@ -195,7 +259,11 @@ impl FpmManager {
         // A master that keeps dying gets the backoff ladder rather than a fresh
         // spawn on every request that asks for it.
         if !self.may_start(&key) {
-            let (failures, _) = self.failed.get(&key).copied().unwrap_or((0, std::time::Instant::now()));
+            let (failures, _) = self
+                .failed
+                .get(&key)
+                .copied()
+                .unwrap_or((0, std::time::Instant::now()));
             anyhow::bail!(
                 "php-fpm for {} ({mode}) has failed {failures} time(s); \
                  not restarting yet — see its log, then `dpl fpm restart`",
@@ -203,21 +271,24 @@ impl FpmManager {
             );
         }
 
+        #[cfg(unix)]
         let fpm_bin = derive_fpm(php_bin)
             .with_context(|| format!("no php-fpm found next to {}", php_bin.display()))?;
+        #[cfg(windows)]
+        let fpm_bin = derive_cgi(php_bin)
+            .with_context(|| format!("no php-cgi found next to {}", php_bin.display()))?;
+        #[cfg(unix)]
         let port = free_port()?;
+        #[cfg(unix)]
         let conf = write_conf(php_bin, mode, profile, preload, port, self.max_children)?;
         let log = log_file(php_bin, mode, profile, preload)?;
 
-        let mut cmd = Command::new(&fpm_bin);
-        cmd.arg("--nodaemonize").arg("--fpm-config").arg(&conf);
-        for (key, value) in master_env(mode, crate::dumps::port()) {
-            cmd.env(key, value);
-        }
-        // XDEBUG_CONFIG (e.g. `idekey=VSCODE`, commonly exported by dotfiles) would
-        // override the ini so `dpl xdebug ide`/`port` do nothing — a removal, not a
-        // value, so it can't live in `master_env`.
-        cmd.env_remove("XDEBUG_CONFIG");
+        // The environment the master (and so its workers) carries, as data so
+        // both the php-fpm and php-cgi launchers apply the same one.
+        let mut envs: Vec<(String, String)> = master_env(mode, crate::dumps::port())
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect();
 
         // Load Xdebug and/or SPX only into the masters that want them, each via its
         // own dpl scan dir added to PHP_INI_SCAN_DIR (leading `:` keeps the system
@@ -246,15 +317,38 @@ impl FpmManager {
             }
         }
         if !scan_dirs.is_empty() {
-            cmd.env("PHP_INI_SCAN_DIR", scan_dir_env(&scan_dirs));
+            envs.push(("PHP_INI_SCAN_DIR".into(), scan_dir_env(&scan_dirs)));
         }
 
-        let child = cmd
-            .stdout(std::process::Stdio::from(log.try_clone().unwrap_or_else(|_| log_null())))
-            .stderr(std::process::Stdio::from(log))
-            .kill_on_drop(true)
-            .spawn()
-            .with_context(|| format!("spawning {}", fpm_bin.display()))?;
+        #[cfg(unix)]
+        let (port, child) = {
+            let mut cmd = Command::new(&fpm_bin);
+            cmd.arg("--nodaemonize").arg("--fpm-config").arg(&conf);
+            cmd.envs(envs.iter().map(|(k, v)| (k, v)));
+            // XDEBUG_CONFIG (e.g. `idekey=VSCODE`, commonly exported by dotfiles) would
+            // override the ini so `dpl xdebug ide`/`port` do nothing — a removal, not a
+            // value, so it can't live in `master_env`.
+            cmd.env_remove("XDEBUG_CONFIG");
+            let child = cmd
+                .stdout(std::process::Stdio::from(
+                    log.try_clone().unwrap_or_else(|_| log_null()),
+                ))
+                .stderr(std::process::Stdio::from(log))
+                .kill_on_drop(true)
+                .spawn()
+                .with_context(|| format!("spawning {}", fpm_bin.display()))?;
+            (port, child)
+        };
+        #[cfg(windows)]
+        let (port, child) = {
+            let dir = master_dir(php_bin, mode, profile, preload)?;
+            std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+            std::fs::write(dir.join("warm.php"), "<?php echo 'ok';\n").ok();
+            let spawner = cgi_spawner(fpm_bin.clone(), dir, envs, log);
+            let pool = crate::cgipool::Pool::start(self.max_children.max(1) as usize, spawner)
+                .context("starting the php-cgi pool")?;
+            (pool.port(), pool)
+        };
 
         tracing::info!(fpm = %fpm_bin.display(), port, %mode, "php-fpm master started");
         // Carry any prior failure count onto the new master so a pool that dies
@@ -262,7 +356,14 @@ impl FpmManager {
         let failures = self.failed.remove(&key).map(|(n, _)| n).unwrap_or(0);
         self.masters.insert(
             key,
-            Master { port, child, stats: None, failures, retry_at: None, detail: None },
+            Master {
+                port,
+                child,
+                stats: None,
+                failures,
+                retry_at: None,
+                detail: None,
+            },
         );
         // Prime the first worker in the background so a real request doesn't wait
         // on the fork + PHP startup this master just triggered.
@@ -278,8 +379,14 @@ impl FpmManager {
     pub fn reload_all(&self) -> usize {
         let mut n = 0;
         for m in self.masters.values() {
+            #[cfg(unix)]
             if let Some(pid) = m.child.id() {
                 signal(pid, "-USR2");
+                n += 1;
+            }
+            #[cfg(windows)]
+            {
+                m.child.recycle();
                 n += 1;
             }
         }
@@ -306,10 +413,7 @@ impl FpmManager {
     ///
     /// `site_counts` maps a master key to how many sites route to it; the pool
     /// itself has no idea, since the proxy picks a pool per request.
-    pub fn pools(
-        &self,
-        site_counts: &BTreeMap<MasterKey, u32>,
-    ) -> Vec<dpl_core::ipc::FpmPoolInfo> {
+    pub fn pools(&self, site_counts: &BTreeMap<MasterKey, u32>) -> Vec<dpl_core::ipc::FpmPoolInfo> {
         let mut out: Vec<dpl_core::ipc::FpmPoolInfo> = Vec::new();
         for (k, m) in &self.masters {
             let dir = master_dir(&k.0, &k.1, k.2, k.3.as_deref()).ok();
@@ -319,7 +423,7 @@ impl FpmManager {
                 profile: k.2,
                 preload: k.3.as_ref().map(|p| p.display().to_string()),
                 port: m.port,
-                pid: m.child.id(),
+                pid: m.pid(),
                 running: true,
                 sites: site_counts.get(k).copied().unwrap_or(0),
                 stats: m.stats.clone(),
@@ -328,7 +432,9 @@ impl FpmManager {
                     .as_ref()
                     .map(|d| d.join("fpm.log").display().to_string())
                     .unwrap_or_default(),
-                slowlog: dir.as_ref().map(|d| d.join("slow.log").display().to_string()),
+                slowlog: dir
+                    .as_ref()
+                    .map(|d| d.join("slow.log").display().to_string()),
             });
         }
         // Masters that died and are waiting out their backoff still belong in
@@ -357,7 +463,9 @@ impl FpmManager {
                     .as_ref()
                     .map(|d| d.join("fpm.log").display().to_string())
                     .unwrap_or_default(),
-                slowlog: dir.as_ref().map(|d| d.join("slow.log").display().to_string()),
+                slowlog: dir
+                    .as_ref()
+                    .map(|d| d.join("slow.log").display().to_string()),
             });
         }
         out
@@ -421,7 +529,7 @@ impl FpmManager {
     pub fn supervise(&mut self) -> bool {
         let mut dead: Vec<MasterKey> = Vec::new();
         for (k, m) in self.masters.iter_mut() {
-            if matches!(m.child.try_wait(), Ok(Some(_))) {
+            if m.exited() {
                 dead.push(k.clone());
             }
         }
@@ -472,7 +580,9 @@ impl FpmManager {
             }
             match self.ensure(&k.0, &k.1, k.2, k.3.as_deref()) {
                 Ok(_) => started += 1,
-                Err(e) => tracing::warn!(php = %k.0.display(), error = %e, "php-fpm respawn failed"),
+                Err(e) => {
+                    tracing::warn!(php = %k.0.display(), error = %e, "php-fpm respawn failed")
+                }
             }
         }
         started
@@ -609,6 +719,13 @@ fn php_label(bin: &Path) -> String {
 /// A failure here is information, not an error to bubble: the usual cause is
 /// that every worker is busy, which is precisely the condition the caller wants
 /// to know about.
+#[cfg(windows)]
+pub async fn scrape(port: u16) -> Result<dpl_core::ipc::FpmPoolStats> {
+    // No status page in php-cgi; the pool counts its own workers and queue.
+    crate::cgipool::stats_for(port).context("php-cgi pool is gone")
+}
+
+#[cfg(unix)]
 pub async fn scrape(port: u16) -> Result<dpl_core::ipc::FpmPoolStats> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let params: Vec<(String, String)> = [
@@ -676,6 +793,13 @@ fn parse_status(stdout: &[u8]) -> Result<dpl_core::ipc::FpmPoolStats> {
 /// The `Child` has to outlive the signal. `kill_on_drop` means dropping it here
 /// would SIGKILL the master before it could reap anything, so ownership moves to
 /// a task that waits for it to leave, with SIGKILL as the backstop if it won't.
+#[cfg(windows)]
+fn stop_master(mut m: Master) {
+    // php-cgi has no master to signal: killing the pool kills its workers.
+    m.start_kill();
+}
+
+#[cfg(unix)]
 fn stop_master(mut m: Master) {
     let Some(pid) = m.child.id() else {
         let _ = m.child.start_kill();
@@ -683,8 +807,7 @@ fn stop_master(mut m: Master) {
     };
     signal(pid, "-TERM");
     tokio::spawn(async move {
-        let exited =
-            tokio::time::timeout(std::time::Duration::from_secs(10), m.child.wait()).await;
+        let exited = tokio::time::timeout(std::time::Duration::from_secs(10), m.child.wait()).await;
         if exited.is_err() {
             tracing::warn!(pid, "php-fpm master ignored SIGTERM; killing");
             let _ = m.child.start_kill();
@@ -705,8 +828,14 @@ fn stop_master(mut m: Master) {
 /// exactly is what keeps this off healthy php-fpm installs, ours or anyone
 /// else's — a master started by launchd also has init for a parent, but reads as
 /// `master process`, never as a pool.
+#[cfg(windows)]
+fn kill_orphaned_workers() {}
+
+#[cfg(unix)]
 fn kill_orphaned_workers() {
-    let Ok(out) = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid=,comm="]).output()
+    let Ok(out) = std::process::Command::new("ps")
+        .args(["-A", "-o", "pid=,ppid=,comm="])
+        .output()
     else {
         return;
     };
@@ -715,7 +844,9 @@ fn kill_orphaned_workers() {
             continue;
         }
         let mut fields = line.split_whitespace();
-        let (Some(pid), Some("1")) = (fields.next(), fields.next()) else { continue };
+        let (Some(pid), Some("1")) = (fields.next(), fields.next()) else {
+            continue;
+        };
         match pid.parse::<u32>() {
             Ok(pid) if pid > 1 => {
                 signal(pid, "-TERM");
@@ -728,13 +859,9 @@ fn kill_orphaned_workers() {
 
 /// Send one signal to one pid. Never a pid of 0 or negative — that would mean
 /// "the whole process group" to `kill(1)`, i.e. the daemon itself.
+#[cfg(unix)]
 fn signal(pid: u32, sig: &str) {
-    let _ = std::process::Command::new("/bin/kill")
-        .arg(sig)
-        .arg(pid.to_string())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    crate::proc::signal_pid(pid, sig);
 }
 
 /// The environment every php-fpm master carries, independent of the request.
@@ -779,12 +906,62 @@ fn derive_fpm(php_bin: &Path) -> Option<PathBuf> {
     which("php-fpm")
 }
 
+/// Windows: `…\php.exe` → the `php-cgi.exe` beside it, else `$PATH`.
+#[cfg(windows)]
+fn derive_cgi(php_bin: &Path) -> Option<PathBuf> {
+    let sibling = php_bin.parent()?.join("php-cgi.exe");
+    if sibling.is_file() {
+        return Some(sibling);
+    }
+    which("php-cgi")
+}
+
+/// How the Windows pool starts one worker: `php-cgi -b 127.0.0.1:<port>` with
+/// the master environment, logging to the master's log, in its own hidden
+/// console-less process. `PHP_FCGI_MAX_REQUESTS` makes PHP recycle a worker
+/// periodically (the pool respawns it), which bounds leaks as `pm.max_requests`
+/// does for php-fpm; `PHP_FCGI_CHILDREN` stays unset because php-cgi cannot
+/// fork on Windows.
+#[cfg(windows)]
+fn cgi_spawner(
+    cgi: PathBuf,
+    dir: PathBuf,
+    envs: Vec<(String, String)>,
+    log: std::fs::File,
+) -> crate::cgipool::Spawner {
+    use std::sync::{Arc, Mutex};
+    let log = Arc::new(Mutex::new(log));
+    Arc::new(move |port| {
+        let out = log.lock().unwrap().try_clone()?;
+        let err = out.try_clone()?;
+        let mut cmd = Command::new(&cgi);
+        cmd.arg("-b")
+            .arg(format!("127.0.0.1:{port}"))
+            .current_dir(&dir)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::from(out))
+            .stderr(std::process::Stdio::from(err))
+            .env("PHP_FCGI_MAX_REQUESTS", "500")
+            .env_remove("PHP_FCGI_CHILDREN")
+            .env_remove("XDEBUG_CONFIG")
+            .kill_on_drop(true);
+        cmd.envs(envs.iter().map(|(k, v)| (k, v)));
+        crate::proc::own_group(&mut cmd);
+        cmd.spawn()
+    })
+}
+
 /// The directory holding one master's generated config and logs. Masters differ
 /// by Xdebug mode, whether SPX is loaded, and their preload script, so all three
 /// are part of the path. Preloaded sites each get their own master, so the
 /// script's absolute path is hashed into the slug to keep two preloaded sites on
 /// the same PHP+mode from colliding on one directory.
-fn master_dir(php_bin: &Path, mode: &Mode, profile: bool, preload: Option<&Path>) -> Result<PathBuf> {
+fn master_dir(
+    php_bin: &Path,
+    mode: &Mode,
+    profile: bool,
+    preload: Option<&Path>,
+) -> Result<PathBuf> {
     let mut slug = mode.slug();
     if profile {
         slug = format!("{slug}-spx");
@@ -811,9 +988,11 @@ fn path_hash(path: &Path) -> u64 {
 /// empty `dirs` should never reach here (the caller guards), but yields `:`,
 /// which is just "the system dir", harmlessly.
 fn scan_dir_env(dirs: &[PathBuf]) -> String {
+    // PHP separates scan dirs with the platform's path separator.
+    let sep = if cfg!(windows) { ';' } else { ':' };
     let mut out = String::new();
     for dir in dirs {
-        out.push(':');
+        out.push(sep);
         out.push_str(&dir.to_string_lossy());
     }
     out
@@ -906,15 +1085,26 @@ fn warm(port: u16, dir: PathBuf) {
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .chain([
-            ("SCRIPT_FILENAME".to_string(), script.to_string_lossy().into_owned()),
-            ("DOCUMENT_ROOT".to_string(), dir.to_string_lossy().into_owned()),
+            (
+                "SCRIPT_FILENAME".to_string(),
+                script.to_string_lossy().into_owned(),
+            ),
+            (
+                "DOCUMENT_ROOT".to_string(),
+                dir.to_string_lossy().into_owned(),
+            ),
         ])
         .collect::<Vec<_>>();
         let _ = crate::fastcgi::request(addr, &params, &[]).await;
     });
 }
 
-fn log_file(php_bin: &Path, mode: &Mode, profile: bool, preload: Option<&Path>) -> Result<std::fs::File> {
+fn log_file(
+    php_bin: &Path,
+    mode: &Mode,
+    profile: bool,
+    preload: Option<&Path>,
+) -> Result<std::fs::File> {
     let dir = master_dir(php_bin, mode, profile, preload)?;
     std::fs::create_dir_all(&dir).ok();
     std::fs::File::create(dir.join("master.log")).context("opening fpm master log")
@@ -990,7 +1180,10 @@ mod tests {
 
     #[test]
     fn php_version_comes_from_the_path_without_execing_anything() {
-        assert_eq!(php_label(Path::new("/opt/homebrew/opt/php@8.4/bin/php")), "8.4");
+        assert_eq!(
+            php_label(Path::new("/opt/homebrew/opt/php@8.4/bin/php")),
+            "8.4"
+        );
         // Unrecognised layouts fall back to something unambiguous rather than
         // guessing a version.
         assert_eq!(php_label(Path::new("/usr/bin/php")), "/usr/bin/php");
@@ -1005,27 +1198,42 @@ mod tests {
         // them. Eligibility therefore has to be a function of elapsed time, not
         // of having just observed the death.
         let mut m = FpmManager::new();
-        let key: MasterKey =
-            (PathBuf::from("/opt/homebrew/opt/php@8.4/bin/php"), Mode::off(), false, None);
+        let key: MasterKey = (
+            PathBuf::from("/opt/homebrew/opt/php@8.4/bin/php"),
+            Mode::off(),
+            false,
+            None,
+        );
 
         m.failed.insert(key.clone(), (1, std::time::Instant::now()));
         assert!(!m.may_start(&key), "a master that died a moment ago waits");
 
         // Rewind the clock past the first rung of the ladder.
-        m.failed.insert(key.clone(), (1, std::time::Instant::now() - BACKOFF[0] * 2));
-        assert!(m.may_start(&key), "once the backoff has elapsed it must be retried");
+        m.failed
+            .insert(key.clone(), (1, std::time::Instant::now() - BACKOFF[0] * 2));
+        assert!(
+            m.may_start(&key),
+            "once the backoff has elapsed it must be retried"
+        );
     }
 
     #[test]
     fn a_master_that_keeps_dying_is_eventually_left_alone() {
         let mut m = FpmManager::new();
-        let key: MasterKey =
-            (PathBuf::from("/opt/homebrew/opt/php@8.4/bin/php"), Mode::off(), false, None);
+        let key: MasterKey = (
+            PathBuf::from("/opt/homebrew/opt/php@8.4/bin/php"),
+            Mode::off(),
+            false,
+            None,
+        );
         // However long ago it failed, past the cap it stays down until a human
         // intervenes — a boot error is not fixed by restarting it forever.
         m.failed.insert(
             key.clone(),
-            (MAX_FAILURES, std::time::Instant::now() - std::time::Duration::from_secs(3600)),
+            (
+                MAX_FAILURES,
+                std::time::Instant::now() - std::time::Duration::from_secs(3600),
+            ),
         );
         assert!(!m.may_start(&key));
     }
@@ -1033,8 +1241,12 @@ mod tests {
     #[test]
     fn an_unknown_master_starts_immediately() {
         let m = FpmManager::new();
-        let key: MasterKey =
-            (PathBuf::from("/opt/homebrew/opt/php@8.4/bin/php"), Mode::off(), false, None);
+        let key: MasterKey = (
+            PathBuf::from("/opt/homebrew/opt/php@8.4/bin/php"),
+            Mode::off(),
+            false,
+            None,
+        );
         assert!(m.may_start(&key), "no failure history means no delay");
     }
 
@@ -1042,7 +1254,11 @@ mod tests {
     fn the_backoff_ladder_is_bounded_at_both_ends() {
         assert_eq!(backoff_for(0), BACKOFF[0], "a zeroth failure still waits");
         assert_eq!(backoff_for(1), BACKOFF[0]);
-        assert_eq!(backoff_for(99), BACKOFF[BACKOFF.len() - 1], "never indexes past the ladder");
+        assert_eq!(
+            backoff_for(99),
+            BACKOFF[BACKOFF.len() - 1],
+            "never indexes past the ladder"
+        );
     }
 
     #[test]
@@ -1058,7 +1274,10 @@ mod tests {
         assert!(body.contains(&format!("ping.path = {PING_PATH}")));
         assert!(body.contains("slowlog = "));
         assert!(body.contains(&format!("request_slowlog_timeout = {SLOWLOG_TIMEOUT}s")));
-        assert!(body.contains("pm.max_children = 25"), "the ceiling is configurable");
+        assert!(
+            body.contains("pm.max_children = 25"),
+            "the ceiling is configurable"
+        );
     }
 
     #[test]
@@ -1095,10 +1314,21 @@ mod tests {
         let a = master_dir(php, &Mode::off(), false, Some(Path::new("/a/preload.php"))).unwrap();
         let b = master_dir(php, &Mode::off(), false, Some(Path::new("/b/preload.php"))).unwrap();
         assert_ne!(shared, a);
-        assert_ne!(a, b, "different preload scripts must not share a master dir");
-        assert!(a.file_name().unwrap().to_str().unwrap().starts_with("fpm-off-preload-"));
+        assert_ne!(
+            a, b,
+            "different preload scripts must not share a master dir"
+        );
+        assert!(a
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("fpm-off-preload-"));
         // Stable: the same script resolves to the same dir across calls.
-        assert_eq!(a, master_dir(php, &Mode::off(), false, Some(Path::new("/a/preload.php"))).unwrap());
+        assert_eq!(
+            a,
+            master_dir(php, &Mode::off(), false, Some(Path::new("/a/preload.php"))).unwrap()
+        );
     }
 
     #[test]
@@ -1116,7 +1346,8 @@ mod tests {
         for mode in [Mode::off(), Mode::parse("debug").unwrap()] {
             let env = master_env(&mode, 9912);
             assert!(
-                env.iter().any(|(k, v)| *k == "PGGSSENCMODE" && v == "disable"),
+                env.iter()
+                    .any(|(k, v)| *k == "PGGSSENCMODE" && v == "disable"),
                 "PGGSSENCMODE=disable missing for mode {mode:?}: {env:?}"
             );
         }

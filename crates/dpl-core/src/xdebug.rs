@@ -25,7 +25,9 @@ use std::process::Command;
 use crate::error::{CoreError, Result};
 
 /// Every mode Xdebug accepts. `off` is exclusive; the rest combine.
-pub const MODES: &[&str] = &["off", "develop", "coverage", "debug", "gcstats", "profile", "trace"];
+pub const MODES: &[&str] = &[
+    "off", "develop", "coverage", "debug", "gcstats", "profile", "trace",
+];
 
 /// A validated, canonical `xdebug.mode` value.
 ///
@@ -119,7 +121,10 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { client_port: 9003, ide_key: "PHPSTORM".into() }
+        Settings {
+            client_port: 9003,
+            ide_key: "PHPSTORM".into(),
+        }
     }
 }
 
@@ -129,9 +134,15 @@ impl Default for Settings {
 /// sets it for its own php-fpm masters, and inheriting that here would report
 /// dpl's directory back to us instead of the system one.
 pub fn system_conf_dir(php_bin: &Path) -> Option<PathBuf> {
-    let out = Command::new(php_bin).arg("--ini").env_remove("PHP_INI_SCAN_DIR").output().ok()?;
+    let out = Command::new(php_bin)
+        .arg("--ini")
+        .env_remove("PHP_INI_SCAN_DIR")
+        .output()
+        .ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
-    let line = text.lines().find_map(|l| l.strip_prefix("Scan for additional .ini files in:"))?;
+    let line = text
+        .lines()
+        .find_map(|l| l.strip_prefix("Scan for additional .ini files in:"))?;
     let dir = line.trim();
     (!dir.is_empty() && dir != "(none)").then(|| PathBuf::from(dir))
 }
@@ -166,20 +177,28 @@ fn so_from_conf_dir(dir: &Path) -> Option<PathBuf> {
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
-            let name = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+            let name = p
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase();
             name.contains("xdebug") && name.ends_with(".ini")
         })
         .collect();
     inis.sort();
 
     for ini in inis {
-        let Ok(text) = std::fs::read_to_string(&ini) else { continue };
+        let Ok(text) = std::fs::read_to_string(&ini) else {
+            continue;
+        };
         for raw in text.lines() {
             let line = raw.trim_start_matches([';', ' ', '\t']);
             if !line.to_lowercase().starts_with("zend_extension") {
                 continue;
             }
-            let Some((_, value)) = line.split_once('=') else { continue };
+            let Some((_, value)) = line.split_once('=') else {
+                continue;
+            };
             let value = value.trim().trim_matches(['"', '\'']);
             if !value.is_empty() {
                 return Some(PathBuf::from(value));
@@ -333,7 +352,10 @@ mod tests {
 
     #[test]
     fn slug_is_filesystem_safe() {
-        assert_eq!(Mode::parse("debug,develop").unwrap().slug(), "debug-develop");
+        assert_eq!(
+            Mode::parse("debug,develop").unwrap().slug(),
+            "debug-develop"
+        );
         assert_eq!(Mode::off().slug(), "off");
     }
 
@@ -341,7 +363,10 @@ mod tests {
     fn loader_pins_mode_off_and_carries_settings() {
         let ini = loader_ini(
             Path::new("/opt/xdebug.so"),
-            &Settings { client_port: 9005, ide_key: "VSCODE".into() },
+            &Settings {
+                client_port: 9005,
+                ide_key: "VSCODE".into(),
+            },
             Path::new("/tmp/out"),
         );
         assert!(ini.contains("zend_extension=/opt/xdebug.so"));
@@ -380,10 +405,14 @@ mod tests {
         std::fs::write(&ours, "; Managed by dpl — Xdebug\nxdebug.mode=off\n").unwrap();
         let foreign = dir.join("zz-dpl-xdebug.ini.foreign");
         // Simulate the name check: a non-dpl file must not match via content.
-        assert!(std::fs::read_to_string(&ours).unwrap().contains("Managed by dpl"));
+        assert!(std::fs::read_to_string(&ours)
+            .unwrap()
+            .contains("Managed by dpl"));
         std::fs::remove_file(&ours).unwrap();
         std::fs::write(&foreign, "xdebug.mode=debug\n").unwrap();
-        assert!(!std::fs::read_to_string(&foreign).unwrap().contains("Managed by dpl"));
+        assert!(!std::fs::read_to_string(&foreign)
+            .unwrap()
+            .contains("Managed by dpl"));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

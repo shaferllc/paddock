@@ -28,7 +28,10 @@ pub fn status(home: Option<&str>, json: bool) -> Result<()> {
                 })
             })
             .collect();
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "sites": rows }))?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({ "sites": rows }))?
+        );
         return Ok(());
     }
 
@@ -38,10 +41,20 @@ pub fn status(home: Option<&str>, json: bool) -> Result<()> {
     }
 
     let width = sites.iter().map(|s| s.name.len()).max().unwrap_or(4).max(4);
-    println!("{:<width$}  {:<8}  {:<9}  ", "SITE", "PHP", "PROFILER", width = width);
+    println!(
+        "{:<width$}  {:<8}  {:<9}  ",
+        "SITE",
+        "PHP",
+        "PROFILER",
+        width = width
+    );
     for s in &sites {
         let state = if s.profile { "on" } else { "off" };
-        let note = if s.profile && !s.profile_installed { "SPX not installed for this PHP" } else { "" };
+        let note = if s.profile && !s.profile_installed {
+            "SPX not installed for this PHP"
+        } else {
+            ""
+        };
         println!(
             "{:<width$}  {:<8}  {:<9}  {}",
             s.name,
@@ -90,17 +103,29 @@ pub fn open(home: Option<&str>, site: String) -> Result<()> {
 
 fn profiler_url(s: &SiteInfo) -> String {
     // SPX serves its UI at any path with these query params; `/` is its home.
-    format!("{}/?SPX_UI_URI=/&SPX_KEY={}", s.url.trim_end_matches('/'), dpl_core::spx::KEY)
+    format!(
+        "{}/?SPX_UI_URI=/&SPX_KEY={}",
+        s.url.trim_end_matches('/'),
+        dpl_core::spx::KEY
+    )
 }
 
 #[cfg(target_os = "macos")]
 fn open_in_browser(url: &str) -> Result<()> {
-    std::process::Command::new("open").arg(url).status().map(|_| ()).map_err(Into::into)
+    std::process::Command::new("open")
+        .arg(url)
+        .status()
+        .map(|_| ())
+        .map_err(Into::into)
 }
 
 #[cfg(not(target_os = "macos"))]
 fn open_in_browser(url: &str) -> Result<()> {
-    std::process::Command::new("xdg-open").arg(url).status().map(|_| ()).map_err(Into::into)
+    std::process::Command::new("xdg-open")
+        .arg(url)
+        .status()
+        .map(|_| ())
+        .map_err(Into::into)
 }
 
 fn list_sites(home: Option<&str>) -> Result<Vec<SiteInfo>> {
