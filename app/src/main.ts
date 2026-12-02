@@ -5,7 +5,7 @@ import { initBackend, isMock, getHealth, onHealth, refreshHealth, startDaemon, f
 import { app, loadFailed } from "./lib/ctx";
 import { openPalette, registerCommands, type Cmd } from "./lib/palette";
 import type { Screen } from "./lib/types";
-import { siteScreens, sitesCache } from "./screens/sites";
+import { siteScreens, sitesCache, primeSites } from "./screens/sites";
 import { runtimeScreens } from "./screens/runtimes";
 import { serviceScreens } from "./screens/services";
 import { debugScreens } from "./screens/debug";
@@ -77,6 +77,7 @@ async function go(id: string) {
   const s = screens.find((x) => x.id === id) ?? screens[0];
   const my = ++token;
   leave.forEach((f) => f()); leave = [];
+  document.querySelectorAll<HTMLDialogElement>("dialog.side[open]").forEach((d) => d.close());
   const changed = current !== s.id;
   current = s.id;
   if (location.hash !== `#/${s.id}`) history.replaceState(null, "", `#/${s.id}`);
@@ -134,7 +135,7 @@ document.addEventListener("keydown", (e) => {
   buildNav();
   onHealth((x) => paintHealth(x));
   paintHealth();
-  refreshHealth().then(() => go(current));
+  refreshHealth().then(() => { go(current); primeSites(); });
   window.setInterval(() => { if (!document.hidden) refreshHealth(); }, 6000);
   window.addEventListener("hashchange", () => { const id = location.hash.replace(/^#\//, ""); if (id && id !== current) go(id); });
   setTheme(themePref(), false);

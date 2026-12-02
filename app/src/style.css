@@ -311,3 +311,7 @@ pre.code, .code-block { margin: 0; padding: 12px 14px; background: var(--bg); bo
 @media (max-width: 860px) { :root { --sidebar-w: 64px; } .brand-name, .search-trigger .grow, .search-trigger .kbds, .nav-item span, .nav-group h2, .health .txt, .nav-item .badge { display: none; } .nav-item { justify-content: center; padding: 0; } .brand { justify-content: center; padding-inline: 0; } .search-trigger { justify-content: center; margin-inline: 10px; padding: 0; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; } .pulse.up::after { display: none; } }
 @media (forced-colors: active) { .btn, .input, .select, .pill { border: 1px solid ButtonText; } .nav-item[aria-current="page"]::before { background: Highlight; } }
+.banner-down[hidden] { display: none; }
+.grid > .card + .card { margin-top: 0; }
+.form-row { align-items: flex-start; }
+.form-row > .btn { margin-top: 21px; }

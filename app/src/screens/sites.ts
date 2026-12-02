@@ -6,6 +6,7 @@ import type { Screen } from "../lib/types";
 
 let cache: Row[] = [];
 export const sitesCache = () => cache;
+export const primeSites = () => json("sites").then((l) => { cache = toArray(l); }).catch(() => {});
 
 const PHP_MODES = ["off", "debug", "debug,develop", "profile", "trace"];
 const RUNTIMES = [{ value: "fpm", label: "PHP-FPM" }, { value: "octane-swoole", label: "Octane (Swoole)" }, { value: "octane-roadrunner", label: "Octane (RoadRunner)" }, { value: "octane-frankenphp", label: "Octane (FrankenPHP)" }];
@@ -230,7 +231,7 @@ async function proxiesScreen(): Promise<Node> {
   const add = () => name.value.trim() && target.value.trim() && act(() => run(["proxy", name.value.trim(), target.value.trim(), ...(secure ? ["--secure"] : []), ...(cmd.value.trim() ? ["--command", cmd.value.trim()] : [])]), "Proxy added");
   return h("div", {},
     pageHead("Proxies", "Point a .test hostname at any local service: Docker, Vite, a bare port. Optionally start it on the first visit."),
-    card(h("div", { class: "card pad", style: "border:0;box-shadow:none" }, h("div", { class: "form-row" }, field("Host", name, "name.test"), field("Target", target), btn("Add proxy", add, { kind: "primary", icon: "plus" })),
+    card(h("div", { class: "card pad", style: "border:0;box-shadow:none" }, h("div", { class: "form-row" }, field("Host (name.test)", name), field("Target", target), btn("Add proxy", add, { kind: "primary", icon: "plus" })),
       h("div", { class: "form-row", style: "margin-top:12px" }, field("Start command", cmd), h("label", { class: "field" }, h("span", { class: "label" }, "HTTPS"), toggle(false, "Serve over HTTPS", (v) => { secure = v; }))))),
     sectionTitle("Active proxies"),
     card(list.length ? h("div", { class: "rows" }, list.map((p) => h("div", { class: "item" }, icon("route", 18),
