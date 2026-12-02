@@ -720,6 +720,10 @@ pub fn services(home: Option<&str>, json: bool) -> Result<()> {
                 let arr: Vec<_> = services.iter().map(|s| serde_json::json!({
                     "name": s.name, "engine": s.engine, "port": s.port, "version": s.version,
                     "installed": s.installed, "running": s.running, "external": s.external,
+                    // Laravel-style .env variables to reach this instance.
+                    "env": dpl_core::catalog::find(&s.engine)
+                        .map(|d| dpl_core::catalog::env_vars(d, s.port, None))
+                        .unwrap_or_default(),
                 })).collect();
                 println!("{}", serde_json::to_string_pretty(&arr)?);
                 return Ok(());
@@ -787,50 +791,141 @@ pub fn service(
     }
 }
 
-/// Install a database engine via Homebrew so a fresh machine needs neither
-/// DBngin nor a manual `brew install`. `spec` is `engine[@version]`.
-fn service_install(spec: &str) -> Result<()> {
-    if which("brew").is_none() {
-        anyhow::bail!("Homebrew not found. Install it from https://brew.sh, then re-run.");
+/// `dpl services create-db <service> <name>`: create a database on a
+/// PostgreSQL/MySQL/MariaDB instance, found by its instance name.
+pub fn services_create_db(home: Option<&str>, service: &str, name: &str) -> Result<()> {
+    let req = Request::Service { action: "list".into(), name: None, engine: None, version: None, port: None };
+    let Response::ServiceList { services } = daemon::call(req, home)? else {
+        anyhow::bail!("unexpected daemon response");
+    };
+    let s = services.iter().find(|s| s.name == service)
+        .with_context(|| format!("no service named `{service}` (see `dpl services`)"))?;
+    let def = dpl_core::catalog::find(&s.engine);
+    if def.and_then(|d| d.sql).is_none() {
+        anyhow::bail!("`{}` is a {} service; create-db works on postgres, mysql and mariadb", s.name, s.engine);
     }
-    let (engine, version) = match spec.split_once('@') {
-        Some((e, v)) => (e.to_lowercase(), Some(v.to_string())),
-        None => (spec.to_lowercase(), None),
+    if !s.running {
+        anyhow::bail!("`{service}` is not running - start it with `dpl service start {service}`");
+    }
+    let req = Request::Db {
+        action: "create".into(), engine: s.engine.clone(), name: Some(name.to_string()),
+        port: Some(s.port), file: None,
     };
-    // (formula, optional tap that provides it).
-    let (formula, tap): (String, Option<&str>) = match engine.as_str() {
-        "postgres" | "postgresql" | "pg" => (format!("postgresql@{}", version.as_deref().unwrap_or("17")), None),
-        "mysql" => (version.map(|v| format!("mysql@{v}")).unwrap_or_else(|| "mysql".into()), None),
-        "mariadb" => (version.map(|v| format!("mariadb@{v}")).unwrap_or_else(|| "mariadb".into()), None),
-        "redis" => (version.map(|v| format!("redis@{v}")).unwrap_or_else(|| "redis".into()), None),
-        "meilisearch" | "meili" => ("meilisearch".into(), None),
-        "mongodb" | "mongo" => ("mongodb-community".into(), Some("mongodb/brew")),
-        "minio" | "s3" | "rustfs" => ("minio".into(), None),
-        "stripe-mock" | "stripemock" | "stripe" => ("stripe-mock".into(), Some("stripe/stripe-mock")),
-        other => anyhow::bail!("unknown service `{other}` (postgres|mysql|mariadb|redis|meilisearch|mongodb|minio|stripe-mock)"),
-    };
+    match daemon::call(req, home)? {
+        Response::Message { text } => { println!("{text}"); Ok(()) }
+        other => crate::commands::unexpected(other),
+    }
+}
 
-    if let Some(t) = tap {
-        println!("Tapping {t}…");
-        let _ = std::process::Command::new("brew").args(["tap", t]).status();
-    }
-    println!("Installing {formula} via Homebrew — this may take a minute…\n");
-    let status = std::process::Command::new("brew")
-        .arg("install")
-        .arg(&formula)
-        .status()
-        .context("running brew")?;
-    if !status.success() {
-        anyhow::bail!("`brew install {formula}` failed.");
-    }
-    // Normalize the engine name back for the create hint.
-    let create_engine = match engine.as_str() {
-        "postgresql" | "pg" => "postgres",
-        e => e,
+/// Install an engine version: Homebrew or a direct download, per the catalog.
+/// `spec` is `engine[@version]`. Downloads land in `~/.dpl/engines/<engine>/<version>`
+/// so several versions of one engine sit side by side.
+fn service_install(spec: &str) -> Result<()> {
+    use dpl_core::catalog::{self, ServiceDef, Source};
+    let (engine, version) = match spec.split_once('@') {
+        Some((e, v)) => (e.to_string(), Some(v.to_string())),
+        None => (spec.to_string(), None),
     };
-    println!("\n✓ Installed {formula}.");
-    println!("  Create an instance: dpl service create my{create_engine} --engine {create_engine}");
+    let names = || catalog::CATALOG.iter().map(|d| d.name).collect::<Vec<_>>().join("|");
+    let def = catalog::find(&engine).with_context(|| format!("unknown service `{engine}` ({})", names()))?;
+    let has_brew = which("brew").is_some();
+    let source = def.sources.iter().find(|s| match s {
+        Source::Brew { .. } => has_brew,
+        Source::Download { .. } => true,
+    }).context("Homebrew not found. Install it from https://brew.sh, then re-run.")?;
+
+    match *source {
+        Source::Brew { formula, tap } => {
+            // Versioned formulae default to the newest catalog version.
+            let pick = version.as_deref().or(def.versions.first().copied());
+            let formula = ServiceDef::brew_formula(formula, pick);
+            if let Some(t) = tap {
+                println!("Tapping {t}...");
+                let _ = std::process::Command::new("brew").args(["tap", t]).status();
+            }
+            println!("Installing {formula} via Homebrew - this may take a minute...\n");
+            let status = std::process::Command::new("brew").arg("install").arg(&formula)
+                .status().context("running brew")?;
+            if !status.success() {
+                anyhow::bail!("`brew install {formula}` failed.");
+            }
+            println!("\nInstalled {formula}.");
+        }
+        Source::Download { url, archive, arm, x86 } => {
+            let ver = version.clone().or(def.versions.first().map(|v| v.to_string()))
+                .unwrap_or_else(|| "latest".into());
+            let url = ServiceDef::download_url(url, &ver, arm, x86, cfg!(target_arch = "aarch64"));
+            let bin_dir = dpl_core::paths::engines_dir(None)?.join(def.name).join(&ver).join("bin");
+            println!("Downloading {} {ver} from {url}...", def.name);
+            download_engine(&url, archive, &bin_dir, def.server_bins[0])?;
+            println!("\nInstalled {} {ver} to {}.", def.name, bin_dir.display());
+        }
+    }
+    println!("  Create an instance: dpl service create my{0} --engine {0}", def.name);
     Ok(())
+}
+
+/// Fetch `url` and leave an executable named `bin` in `bin_dir`, using the
+/// system `curl`, `tar` and `unzip` (all present on macOS).
+fn download_engine(url: &str, archive: dpl_core::catalog::Archive, bin_dir: &std::path::Path, bin: &str) -> Result<()> {
+    use dpl_core::catalog::Archive;
+    use std::process::Command;
+    std::fs::create_dir_all(bin_dir).with_context(|| format!("creating {}", bin_dir.display()))?;
+    let target = bin_dir.join(bin);
+    let tmp = bin_dir.join(".download");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp)?;
+    let fetched = tmp.join("payload");
+    let ok = Command::new("curl").args(["-fL", "--progress-bar", "-o"]).arg(&fetched).arg(url)
+        .status().context("running curl")?.success();
+    if !ok {
+        let _ = std::fs::remove_dir_all(&tmp);
+        anyhow::bail!("download failed: {url}");
+    }
+    match archive {
+        Archive::Raw => std::fs::rename(&fetched, &target)?,
+        Archive::TarGz | Archive::Zip => {
+            let ex = tmp.join("x");
+            std::fs::create_dir_all(&ex)?;
+            let ok = if matches!(archive, Archive::TarGz) {
+                Command::new("tar").arg("-xzf").arg(&fetched).arg("-C").arg(&ex).status()
+            } else {
+                Command::new("unzip").arg("-q").arg(&fetched).arg("-d").arg(&ex).status()
+            }.context("extracting archive")?.success();
+            if !ok {
+                let _ = std::fs::remove_dir_all(&tmp);
+                anyhow::bail!("could not extract the download");
+            }
+            match find_file(&ex, bin, 3) {
+                Some(found) => std::fs::rename(found, &target)?,
+                None => {
+                    let _ = std::fs::remove_dir_all(&tmp);
+                    anyhow::bail!("`{bin}` not found in the download");
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))?;
+    // Gatekeeper quarantine would block an unsigned binary spawned by the daemon.
+    let _ = Command::new("xattr").args(["-d", "com.apple.quarantine"]).arg(&target).status();
+    Ok(())
+}
+
+fn find_file(dir: &std::path::Path, name: &str, depth: u8) -> Option<std::path::PathBuf> {
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        let p = e.path();
+        if p.is_file() && p.file_name().is_some_and(|f| f == name) {
+            return Some(p);
+        }
+        if depth > 0 && p.is_dir() {
+            if let Some(f) = find_file(&p, name, depth - 1) {
+                return Some(f);
+            }
+        }
+    }
+    None
 }
 
 /// Print connection details for a service/instance (host/port/user + a URL and
@@ -874,7 +969,7 @@ fn connection_strings(engine: &str, port: u16) -> (String, String) {
             format!("mysql://root@127.0.0.1:{port}"),
             format!("mysql -h 127.0.0.1 -P {port} -u root"),
         ),
-        "redis" => (
+        "redis" | "valkey" => (
             format!("redis://127.0.0.1:{port}"),
             format!("redis-cli -p {port}"),
         ),

@@ -253,7 +253,10 @@ fn run() -> Result<()> {
         Command::Unsetup => commands::local::unsetup(home.as_deref()),
         Command::Trust => commands::local::trust(home.as_deref(), true),
         Command::Untrust => commands::local::trust(home.as_deref(), false),
-        Command::Services => commands::local::services(home.as_deref(), args.json),
+        Command::Services { cmd: None } => commands::local::services(home.as_deref(), args.json),
+        Command::Services { cmd: Some(cli::ServicesCmd::CreateDb { service, name }) } => {
+            commands::local::services_create_db(home.as_deref(), &service, &name)
+        }
         Command::Service { action, name, engine, version, port } => {
             commands::local::service(home.as_deref(), action, name, engine, version, port, args.json)
         }

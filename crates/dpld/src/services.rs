@@ -17,75 +17,17 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
+use dpl_core::catalog::{self, Health, Init, ServiceDef, Sql};
 use dpl_core::config::{ServiceInstance, ServicesConfig};
 use dpl_core::ipc::{ServiceInfo, VersionInfo};
 use tokio::process::{Child, Command};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Engine {
-    Redis,
-    Mysql,
-    Postgres,
-    Meilisearch,
-    Mongodb,
-    Minio,
-    StripeMock,
-}
+/// An engine is a row of the shared catalog (`dpl_core::catalog`); this module
+/// only knows how to run what the row describes.
+type Engine = &'static ServiceDef;
 
-impl Engine {
-    fn name(&self) -> &'static str {
-        match self {
-            Engine::Redis => "redis",
-            Engine::Mysql => "mysql",
-            Engine::Postgres => "postgres",
-            Engine::Meilisearch => "meilisearch",
-            Engine::Mongodb => "mongodb",
-            Engine::Minio => "minio",
-            Engine::StripeMock => "stripe-mock",
-        }
-    }
-    fn default_port(&self) -> u16 {
-        match self {
-            Engine::Redis => 6379,
-            Engine::Mysql => 3306,
-            Engine::Postgres => 5432,
-            Engine::Meilisearch => 7700,
-            Engine::Mongodb => 27017,
-            Engine::Minio => 9000,
-            Engine::StripeMock => 12111,
-        }
-    }
-    fn server_name(&self) -> &'static [&'static str] {
-        match self {
-            Engine::Redis => &["redis-server"],
-            Engine::Mysql => &["mariadbd", "mysqld"],
-            Engine::Postgres => &["postgres"],
-            Engine::Meilisearch => &["meilisearch"],
-            Engine::Mongodb => &["mongod"],
-            Engine::Minio => &["minio"],
-            Engine::StripeMock => &["stripe-mock"],
-        }
-    }
-    fn from_name(s: &str) -> Option<Engine> {
-        match s.to_lowercase().as_str() {
-            "redis" => Some(Engine::Redis),
-            "mysql" | "mariadb" => Some(Engine::Mysql),
-            "postgres" | "postgresql" | "pg" => Some(Engine::Postgres),
-            "meilisearch" | "meili" => Some(Engine::Meilisearch),
-            "mongodb" | "mongo" => Some(Engine::Mongodb),
-            "minio" | "s3" | "rustfs" => Some(Engine::Minio),
-            "stripe-mock" | "stripemock" | "stripe" => Some(Engine::StripeMock),
-            _ => None,
-        }
-    }
-    /// SQL engines that support the `db` sub-commands.
-    fn has_databases(&self) -> bool {
-        matches!(self, Engine::Mysql | Engine::Postgres)
-    }
-    const ALL: [Engine; 7] = [
-        Engine::Redis, Engine::Mysql, Engine::Postgres,
-        Engine::Meilisearch, Engine::Mongodb, Engine::Minio, Engine::StripeMock,
-    ];
+fn engine_by_name(s: &str) -> Option<Engine> {
+    catalog::find(s)
 }
 
 pub struct Services {
@@ -108,23 +50,26 @@ impl Services {
 
     /// Installed engine versions we can create instances from.
     pub fn available_versions(&self, engine: Option<&str>) -> Vec<VersionInfo> {
-        let engines: Vec<Engine> = match engine.and_then(Engine::from_name) {
+        let engines: Vec<Engine> = match engine.and_then(engine_by_name) {
             Some(e) => vec![e],
-            None => Engine::ALL.to_vec(),
+            None => catalog::CATALOG.iter().collect(),
         };
         let mut out = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
         for e in engines {
             for dir in engine_bin_dirs(e) {
-                if e.server_name().iter().any(|n| dir.join(n).is_file()) {
+                if e.server_bins.iter().any(|n| dir.join(n).is_file()) {
                     let version = version_of_bindir(&dir);
-                    // Skip unversioned Homebrew symlink dirs (`postgresql`, `mariadb`).
-                    if !version.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                    // Skip Homebrew dirs whose version we can't read (a bare
+                    // `postgresql` symlink); our own downloads are always valid.
+                    if source_of(&dir) != "dpl"
+                        && !version.chars().next().is_some_and(|c| c.is_ascii_digit())
+                    {
                         continue;
                     }
-                    if seen.insert((e.name(), version.clone())) {
+                    if seen.insert((e.name, version.clone())) {
                         out.push(VersionInfo {
-                            engine: e.name().to_string(),
+                            engine: e.name.to_string(),
                             version,
                             source: source_of(&dir).to_string(),
                         });
@@ -154,12 +99,13 @@ impl Services {
         }
 
         // External engines on their default port (DBngin/Postgres.app/brew).
-        for e in Engine::ALL {
-            let port = e.default_port();
+        for e in catalog::CATALOG.iter() {
+            let port = e.default_port;
             if !ports_taken.contains(&port) && port_open(port) {
+                ports_taken.insert(port);
                 out.push(ServiceInfo {
-                    name: e.name().to_string(),
-                    engine: e.name().to_string(),
+                    name: e.name.to_string(),
+                    engine: e.name.to_string(),
                     port,
                     installed: true,
                     running: true,
@@ -196,38 +142,41 @@ impl Services {
 
     pub fn create(&mut self, name: &str, engine: &str, version: Option<&str>, port: Option<u16>) -> Result<String> {
         valid_name(name)?;
-        let e = Engine::from_name(engine).with_context(|| format!("unknown engine: {engine}"))?;
+        let e = engine_by_name(engine).with_context(|| format!("unknown engine: {engine}"))?;
         if self.config.instances.iter().any(|i| i.name == name) {
             bail!("an instance named `{name}` already exists");
         }
         // Pick a version: the requested one, else the newest available.
-        let versions = self.available_versions(Some(e.name()));
+        let versions = self.available_versions(Some(e.name));
         if versions.is_empty() {
-            bail!("no {} versions found (install one via DBngin or Homebrew)", e.name());
+            bail!("no {} versions found (install one via DBngin or Homebrew)", e.name);
         }
         let version = match version {
             Some(v) => versions.iter().find(|x| x.version == v)
-                .with_context(|| format!("{} {v} not installed. Available: {}", e.name(),
+                .with_context(|| format!("{} {v} not installed. Available: {}", e.name,
                     versions.iter().map(|x| x.version.as_str()).collect::<Vec<_>>().join(", ")))?
                 .version.clone(),
             None => versions[0].version.clone(),
         };
-        // Pick a port: requested (must be free) or first free from default+1.
+        // Pick a port: the requested one (must be free, else we say which is
+        // next) or the first free one from the engine default.
         let port = match port {
             Some(p) => {
-                if port_open(p) || self.config.instances.iter().any(|i| i.port == p) {
-                    bail!("port {p} is already in use");
+                if let Some(msg) = catalog::conflict_message(e, p, |x| self.port_taken(x)) {
+                    bail!("{msg}");
                 }
                 p
             }
-            None => self.free_port(e),
+            None => catalog::next_free_port(e, e.default_port, |x| self.port_taken(x))
+                .context("no free port available")?,
         };
 
-        let inst = ServiceInstance { name: name.to_string(), engine: e.name().to_string(), version, port };
+        let inst = ServiceInstance { name: name.to_string(), engine: e.name.to_string(), version, port };
         self.spawn_instance(&inst)?;
         self.config.instances.push(inst.clone());
         self.save()?;
-        Ok(format!("Created {} instance `{name}` ({} {}) on port {port}.", e.name(), e.name(), inst.version))
+        let health = wait_healthy(e, port);
+        Ok(format!("Created {} instance `{name}` ({} {}) on port {port}{health}.", e.name, e.name, inst.version))
     }
 
     pub fn start(&mut self, name: &str) -> Result<String> {
@@ -236,13 +185,21 @@ impl Services {
             if self.running.contains_key(name) {
                 return Ok(format!("`{name}` is already running."));
             }
+            let eng = engine_by_name(&inst.engine);
+            if let Some(e) = eng {
+                // Fail with the next free port rather than a bind error in a log.
+                if let Some(msg) = catalog::conflict_message(e, inst.port, port_open) {
+                    bail!("cannot start `{name}`: {msg}");
+                }
+            }
             self.spawn_instance(&inst)?;
-            return Ok(format!("Started `{name}` on port {}.", inst.port));
+            let health = eng.map(|e| wait_healthy(e, inst.port)).unwrap_or_default();
+            return Ok(format!("Started `{name}` on port {}{health}.", inst.port));
         }
         // Else an engine name → external default port.
-        let e = Engine::from_name(name).with_context(|| format!("no instance or engine named `{name}`"))?;
-        if port_open(e.default_port()) {
-            return Ok(format!("{} is already running on port {} (managed externally).", e.name(), e.default_port()));
+        let e = engine_by_name(name).with_context(|| format!("no instance or engine named `{name}`"))?;
+        if port_open(e.default_port) {
+            return Ok(format!("{} is already running on port {} (managed externally).", e.name, e.default_port));
         }
         bail!("no managed instance `{name}` — create one with `dpl service create {name} --engine {name}`")
     }
@@ -251,9 +208,9 @@ impl Services {
         match self.running.remove(name) {
             Some(mut c) => { let _ = c.start_kill(); Ok(format!("Stopped `{name}`.")) }
             None => {
-                if let Some(e) = Engine::from_name(name) {
-                    if port_open(e.default_port()) {
-                        return Ok(format!("{} is managed externally (e.g. DBngin) — stop it there.", e.name()));
+                if let Some(e) = engine_by_name(name) {
+                    if port_open(e.default_port) {
+                        return Ok(format!("{} is managed externally (e.g. DBngin) — stop it there.", e.name));
                     }
                 }
                 Ok(format!("`{name}` was not running."))
@@ -280,19 +237,15 @@ impl Services {
         Ok(format!("Deleted instance `{name}` (data dir left under ~/.dpl/services/{name})."))
     }
 
-    fn free_port(&self, engine: Engine) -> u16 {
-        let mut p = engine.default_port() + 1;
-        loop {
-            let taken = port_open(p) || self.config.instances.iter().any(|i| i.port == p);
-            if !taken {
-                return p;
-            }
-            p += 1;
-        }
+    /// A port something already listens on, or another instance owns.
+    fn port_taken(&self, port: u16) -> bool {
+        port_open(port) || self.config.instances.iter().any(|i| {
+            engine_by_name(&i.engine).map_or(vec![i.port], |e| e.ports(i.port)).contains(&port)
+        })
     }
 
     fn spawn_instance(&mut self, inst: &ServiceInstance) -> Result<()> {
-        let e = Engine::from_name(&inst.engine).context("bad engine")?;
+        let e = engine_by_name(&inst.engine).context("bad engine")?;
         let bin_dir = bin_dir_for(e, &inst.version)
             .with_context(|| format!("{} {} binaries not found", inst.engine, inst.version))?;
         let data = dpl_core::paths::services_dir(None)?.join(&inst.name).join("data");
@@ -307,12 +260,12 @@ impl Services {
     // ---- databases ----
 
     pub fn db(&self, action: &str, engine: &str, name: Option<&str>, port: Option<u16>, file: Option<&str>) -> Result<String> {
-        let e = Engine::from_name(engine)
+        let e = engine_by_name(engine)
             .with_context(|| format!("db engine must be mysql or postgres, got {engine}"))?;
-        if !e.has_databases() {
+        if e.sql.is_none() {
             bail!("`db` commands apply to mysql/postgres only, not {engine}");
         }
-        let port = port.unwrap_or_else(|| e.default_port());
+        let port = port.unwrap_or(e.default_port);
         if !port_open(port) {
             bail!("nothing is listening on {engine} port {port} — start it (or DBngin) first.");
         }
@@ -335,20 +288,62 @@ pub(crate) fn port_open(port: u16) -> bool {
     TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_millis(250)).is_ok()
 }
 
+/// True once the engine answers its catalog health check.
+fn is_healthy(engine: Engine, port: u16) -> bool {
+    match engine.health {
+        Health::Tcp => port_open(port),
+        Health::Http(path) => http_ok(port, path),
+    }
+}
+
+/// Wait up to ~8s for the health check; returns a suffix for the status message.
+fn wait_healthy(engine: Engine, port: u16) -> String {
+    for _ in 0..32 {
+        if is_healthy(engine, port) {
+            return " (healthy)".into();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    " (not answering yet - see the service log)".into()
+}
+
+/// Minimal HTTP/1.0 GET on loopback; true on any 2xx.
+fn http_ok(port: u16, path: &str) -> bool {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::Duration;
+    let Ok(mut s) = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_millis(250)) else {
+        return false;
+    };
+    let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
+    if s.write_all(format!("GET {path} HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n").as_bytes()).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 16];
+    let n = s.read(&mut buf).unwrap_or(0);
+    std::str::from_utf8(&buf[..n]).is_ok_and(|h| h.starts_with("HTTP/") && h.as_bytes().get(9) == Some(&b'2'))
+}
+
 /// Candidate `bin` dirs for an engine, newest-version first: Homebrew kegs then
 /// DBngin bundled versions.
 fn engine_bin_dirs(engine: Engine) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
 
-    let keg_matches = |dir: &str| match engine {
-        Engine::Redis => dir.starts_with("redis") && dir != "redis-cli",
-        Engine::Mysql => dir.starts_with("mariadb") || (dir.starts_with("mysql") && !dir.contains("client")),
-        Engine::Postgres => dir.starts_with("postgresql"),
-        Engine::Meilisearch => dir == "meilisearch",
-        Engine::Mongodb => dir.starts_with("mongodb") && !dir.contains("database-tools"),
-        Engine::Minio => dir == "minio",
-        Engine::StripeMock => dir == "stripe-mock",
-    };
+    // Binaries `dpl service install` downloaded: <engines>/<engine>/<version>/bin.
+    if let Ok(root) = dpl_core::paths::engines_dir(None) {
+        if let Ok(entries) = std::fs::read_dir(root.join(engine.name)) {
+            let mut vers: Vec<String> = entries.flatten()
+                .filter(|e| e.path().is_dir())
+                .map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            vers.sort_by(|a, b| version_key(b).cmp(&version_key(a)));
+            for v in vers {
+                dirs.push(root.join(engine.name).join(v).join("bin"));
+            }
+        }
+    }
+
+    let keg_matches = |dir: &str| dir.starts_with(engine.keg_prefix)
+        && !engine.keg_exclude.iter().any(|x| dir.contains(x));
     for prefix in ["/opt/homebrew/opt", "/usr/local/opt"] {
         if let Ok(entries) = std::fs::read_dir(prefix) {
             let mut kegs: Vec<String> = entries.flatten()
@@ -362,14 +357,8 @@ fn engine_bin_dirs(engine: Engine) -> Vec<PathBuf> {
         }
     }
 
-    let dbngin_subs: &[&str] = match engine {
-        Engine::Redis => &["redis"],
-        Engine::Mysql => &["mysql", "mariadb"],
-        Engine::Postgres => &["postgresql"],
-        // Not bundled by DBngin.
-        Engine::Meilisearch | Engine::Mongodb | Engine::Minio | Engine::StripeMock => &[],
-    };
-    for sub in dbngin_subs {
+    let dbngin_subs: &[&str] = engine.dbngin_dirs;
+    for sub in dbngin_subs.iter() {
         let base = PathBuf::from("/Users/Shared/DBngin").join(sub);
         if let Ok(entries) = std::fs::read_dir(&base) {
             let mut vers: Vec<String> = entries.flatten()
@@ -386,7 +375,7 @@ fn engine_bin_dirs(engine: Engine) -> Vec<PathBuf> {
 
 fn bin_dir_for(engine: Engine, version: &str) -> Option<PathBuf> {
     engine_bin_dirs(engine).into_iter().find(|d| {
-        version_of_bindir(d) == version && engine.server_name().iter().any(|n| d.join(n).is_file())
+        version_of_bindir(d) == version && engine.server_bins.iter().any(|n| d.join(n).is_file())
     })
 }
 
@@ -395,11 +384,22 @@ fn bin_dir_for(engine: Engine, version: &str) -> Option<PathBuf> {
 fn version_of_bindir(bin_dir: &Path) -> String {
     let ver = bin_dir.parent().and_then(|p| p.file_name())
         .map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    ver.rsplit('@').next().unwrap_or(&ver).to_string()
+    let label = ver.rsplit('@').next().unwrap_or(&ver).to_string();
+    if !label.chars().next().is_some_and(|c| c.is_ascii_digit()) && !ver.contains('@') {
+        // `/opt/homebrew/opt/valkey` -> `.../Cellar/valkey/8.1.3`: take the real version.
+        if let Some(real) = std::fs::canonicalize(bin_dir).ok()
+            .and_then(|p| p.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().into_owned()))
+            .filter(|v| v.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        {
+            return real;
+        }
+    }
+    label
 }
 
 fn source_of(bin_dir: &Path) -> &'static str {
-    if bin_dir.to_string_lossy().contains("/DBngin/") { "dbngin" } else { "homebrew" }
+    let p = bin_dir.to_string_lossy();
+    if p.contains("/DBngin/") { "dbngin" } else if p.contains("/.dpl/engines/") { "dpl" } else { "homebrew" }
 }
 
 fn version_key(v: &str) -> Vec<u32> {
@@ -413,15 +413,15 @@ fn init_instance(engine: Engine, bin_dir: &Path, data: &Path) -> Result<()> {
     if populated {
         return Ok(());
     }
-    match engine {
+    match engine.init {
         // These just need their (already-created) data dir.
-        Engine::Redis | Engine::Meilisearch | Engine::Mongodb | Engine::Minio | Engine::StripeMock => Ok(()),
-        Engine::Postgres => {
+        Init::None => Ok(()),
+        Init::Postgres => {
             let initdb = bin_dir.join("initdb");
             run(&initdb, &["-D", &data.to_string_lossy(), "-U", "postgres", "--auth=trust", "-E", "UTF8"])
                 .context("initialising PostgreSQL data dir")
         }
-        Engine::Mysql => {
+        Init::MysqlLike => {
             let installer = ["mariadb-install-db", "mysql_install_db"].iter()
                 .map(|t| bin_dir.join(t)).find(|p| p.is_file());
             if let Some(installer) = installer {
@@ -441,36 +441,12 @@ fn spawn_server(engine: Engine, bin_dir: &Path, data: &Path, port: u16, name: &s
     let server = bin_dir.join(server_bin_name(engine, bin_dir));
     let log = log_file(name)?;
     let errlog = log.try_clone().ok();
+    let data_s = data.to_string_lossy();
     let mut cmd = Command::new(&server);
-    match engine {
-        Engine::Redis => {
-            cmd.args(["--port", &port.to_string(), "--daemonize", "no", "--save", "", "--dir"]).arg(data);
-        }
-        Engine::Postgres => {
-            cmd.args(["-D", &data.to_string_lossy(), "-p", &port.to_string()]);
-        }
-        Engine::Mysql => {
-            cmd.arg(format!("--datadir={}", data.display()))
-                .arg(format!("--port={port}"))
-                .arg(format!("--socket={}/mysql.sock", data.display()))
-                .arg(format!("--pid-file={}/mysqld.pid", data.display()));
-        }
-        Engine::Meilisearch => {
-            cmd.args(["--http-addr", &format!("127.0.0.1:{port}"), "--no-analytics", "--env", "development", "--db-path"]).arg(data);
-        }
-        Engine::Mongodb => {
-            cmd.args(["--dbpath", &data.to_string_lossy(), "--port", &port.to_string(), "--bind_ip", "127.0.0.1"]);
-        }
-        Engine::Minio => {
-            // S3-compatible object store; console picks an ephemeral port.
-            cmd.env("MINIO_ROOT_USER", "minioadmin")
-                .env("MINIO_ROOT_PASSWORD", "minioadmin")
-                .args(["server", &data.to_string_lossy(), "--address", &format!("127.0.0.1:{port}")]);
-        }
-        Engine::StripeMock => {
-            cmd.args(["-http-port", &port.to_string()]);
-        }
-    }
+    cmd.args(engine.start_args(&data_s, port));
+    cmd.envs(engine.start_env(&data_s, port));
+    // Some engines write relative paths (logs, pid files) next to the cwd.
+    cmd.current_dir(data);
     cmd.stdout(std::process::Stdio::from(log))
         .stderr(errlog.map(std::process::Stdio::from).unwrap_or_else(std::process::Stdio::null))
         .kill_on_drop(true);
@@ -479,8 +455,8 @@ fn spawn_server(engine: Engine, bin_dir: &Path, data: &Path, port: u16, name: &s
 
 /// Which server binary name exists in this bin dir.
 fn server_bin_name(engine: Engine, bin_dir: &Path) -> &'static str {
-    engine.server_name().iter().copied().find(|n| bin_dir.join(n).is_file())
-        .unwrap_or(engine.server_name()[0])
+    engine.server_bins.iter().copied().find(|n| bin_dir.join(n).is_file())
+        .unwrap_or(engine.server_bins[0])
 }
 
 fn log_file(name: &str) -> Result<std::fs::File> {
@@ -492,48 +468,48 @@ fn log_file(name: &str) -> Result<std::fs::File> {
 // ---- db client operations ----
 
 fn db_list(engine: Engine, port: u16) -> Result<String> {
-    match engine {
-        Engine::Postgres => {
+    match engine.sql {
+        Some(Sql::Postgres) => {
             let psql = client(engine, "psql")?;
             output(&psql, &["-h", "127.0.0.1", "-p", &port.to_string(), "-U", "postgres",
                 "-Atc", "SELECT datname FROM pg_database WHERE datistemplate=false ORDER BY datname"])
         }
-        Engine::Mysql => {
+        Some(Sql::Mysql) => {
             let mysql = client(engine, "mysql")?;
             output(&mysql, &["-h", "127.0.0.1", "-P", &port.to_string(), "-uroot", "-N", "-e", "SHOW DATABASES"])
         }
-        _ => bail!("this service has no SQL databases"),
+        None => bail!("this service has no SQL databases"),
     }
 }
 
 fn db_create(engine: Engine, port: u16, name: &str) -> Result<String> {
     valid_db_name(name)?;
-    match engine {
-        Engine::Postgres => {
+    match engine.sql {
+        Some(Sql::Postgres) => {
             let createdb = client(engine, "createdb")?;
             run(&createdb, &["-h", "127.0.0.1", "-p", &port.to_string(), "-U", "postgres", name])?;
         }
-        Engine::Mysql => {
+        Some(Sql::Mysql) => {
             let mysql = client(engine, "mysql")?;
             run(&mysql, &["-h", "127.0.0.1", "-P", &port.to_string(), "-uroot", "-e", &format!("CREATE DATABASE `{name}`")])?;
         }
-        _ => bail!("this service has no SQL databases"),
+        None => bail!("this service has no SQL databases"),
     }
     Ok(format!("Created database `{name}`."))
 }
 
 fn db_drop(engine: Engine, port: u16, name: &str) -> Result<String> {
     valid_db_name(name)?;
-    match engine {
-        Engine::Postgres => {
+    match engine.sql {
+        Some(Sql::Postgres) => {
             let dropdb = client(engine, "dropdb")?;
             run(&dropdb, &["-h", "127.0.0.1", "-p", &port.to_string(), "-U", "postgres", "--if-exists", name])?;
         }
-        Engine::Mysql => {
+        Some(Sql::Mysql) => {
             let mysql = client(engine, "mysql")?;
             run(&mysql, &["-h", "127.0.0.1", "-P", &port.to_string(), "-uroot", "-e", &format!("DROP DATABASE IF EXISTS `{name}`")])?;
         }
-        _ => bail!("this service has no SQL databases"),
+        None => bail!("this service has no SQL databases"),
     }
     Ok(format!("Dropped database `{name}`."))
 }
@@ -547,17 +523,17 @@ fn db_backup(engine: Engine, port: u16, db: &str, file: Option<&str>) -> Result<
         None => {
             let dir = dpl_core::paths::dpl_dir(None)?.join("backups");
             std::fs::create_dir_all(&dir).ok();
-            dir.join(format!("{}-{db}.sql", engine.name()))
+            dir.join(format!("{}-{db}.sql", engine.name))
         }
     };
-    let (tool, args): (&str, Vec<String>) = match engine {
-        Engine::Postgres => ("pg_dump", vec![
+    let (tool, args): (&str, Vec<String>) = match engine.sql {
+        Some(Sql::Postgres) => ("pg_dump", vec![
             "-h".into(), "127.0.0.1".into(), "-p".into(), port.to_string(),
             "-U".into(), "postgres".into(), db.into()]),
-        Engine::Mysql => ("mysqldump", vec![
+        Some(Sql::Mysql) => ("mysqldump", vec![
             "-h".into(), "127.0.0.1".into(), "-P".into(), port.to_string(),
             "-uroot".into(), db.into()]),
-        _ => bail!("backup not supported for this service"),
+        None => bail!("backup not supported for this service"),
     };
     let bin = client(engine, tool)?;
     let dump = std::process::Command::new(&bin)
@@ -578,14 +554,14 @@ fn db_restore(engine: Engine, port: u16, db: &str, file: &str) -> Result<String>
     // Ensure the target database exists.
     let _ = db_create(engine, port, db);
 
-    let (tool, args): (&str, Vec<String>) = match engine {
-        Engine::Postgres => ("psql", vec![
+    let (tool, args): (&str, Vec<String>) = match engine.sql {
+        Some(Sql::Postgres) => ("psql", vec![
             "-h".into(), "127.0.0.1".into(), "-p".into(), port.to_string(),
             "-U".into(), "postgres".into(), "-d".into(), db.into()]),
-        Engine::Mysql => ("mysql", vec![
+        Some(Sql::Mysql) => ("mysql", vec![
             "-h".into(), "127.0.0.1".into(), "-P".into(), port.to_string(),
             "-uroot".into(), db.into()]),
-        _ => bail!("restore not supported for this service"),
+        None => bail!("restore not supported for this service"),
     };
     let bin = client(engine, tool)?;
     let mut child = std::process::Command::new(&bin)
@@ -606,7 +582,7 @@ fn db_restore(engine: Engine, port: u16, db: &str, file: &str) -> Result<String>
 
 /// The default port of an engine named in a `dpl.toml` `services` list.
 pub(crate) fn default_port_of(engine: &str) -> Option<u16> {
-    Engine::from_name(engine).map(|e| e.default_port())
+    engine_by_name(engine).map(|e| e.default_port)
 }
 
 // ---- branch-aware databases (Postgres) ----
@@ -618,7 +594,7 @@ pub(crate) fn default_port_of(engine: &str) -> Option<u16> {
 
 /// Run one SQL statement against the maintenance DB, returning stdout.
 fn pg_admin(port: u16, sql: &str) -> Result<String> {
-    let psql = client(Engine::Postgres, "psql")?;
+    let psql = client(catalog::find("postgres").context("postgres missing from catalog")?, "psql")?;
     let out = std::process::Command::new(&psql)
         .args(["-h", "127.0.0.1", "-p", &port.to_string(), "-U", "postgres",
                "-v", "ON_ERROR_STOP=1", "-d", "postgres", "-Atc", sql])

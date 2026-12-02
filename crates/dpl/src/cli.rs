@@ -263,15 +263,19 @@ pub enum Command {
     /// Remove the local CA from the system keychain (needs sudo).
     Untrust,
 
-    /// List database/cache services and instances.
-    Services,
+    /// List database/cache services and instances (`--json` adds the
+    /// Laravel `.env` variables for each), or `create-db <service> <name>`.
+    Services {
+        #[command(subcommand)]
+        cmd: Option<ServicesCmd>,
+    },
     /// Manage services and multi-version instances.
     Service {
         /// list | versions | install | create | start | stop | restart | delete | info.
         action: String,
         /// Instance name; engine (versions); or engine[@version] (install).
         name: Option<String>,
-        /// Engine for create/versions: postgres, mysql, mariadb, or redis.
+        /// Engine for create/versions (see `dpl service versions`): postgres, mysql, mariadb, mongodb, valkey, redis, meilisearch, typesense, rustfs, opensearch, memcached.
         #[arg(long)]
         engine: Option<String>,
         /// Version for create (default: newest installed). See `service versions`.
@@ -396,6 +400,17 @@ pub struct LoginArgs {
 }
 
 /// Laravel Valet import operations.
+#[derive(Subcommand)]
+pub enum ServicesCmd {
+    /// Create a database on a PostgreSQL, MySQL or MariaDB instance.
+    CreateDb {
+        /// Instance name (see `dpl services`).
+        service: String,
+        /// Database name.
+        name: String,
+    },
+}
+
 #[derive(Subcommand)]
 pub enum ValetCmd {
     /// List the parked directories and linked sites Valet has configured.
