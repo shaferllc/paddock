@@ -49,7 +49,36 @@ pub fn activated(name: &str) -> Option<Vec<std::net::TcpListener>> {
     Some(listeners)
 }
 
-#[cfg(not(target_os = "macos"))]
+/// systemd's flavour of the same thing (`sd_listen_fds(3)`): the socket units
+/// `dpl setup` installs bind :80/:443 and pass them in `LISTEN_FDS`, named by
+/// `FileDescriptorName=`. Std only — no libsystemd.
+#[cfg(target_os = "linux")]
+pub fn activated(name: &str) -> Option<Vec<std::net::TcpListener>> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+
+    let var = |k: &str| std::env::var(k).ok();
+    let fds = dpl_core::platform::linux::parse_listen_fds(
+        var("LISTEN_PID").as_deref(),
+        var("LISTEN_FDS").as_deref(),
+        var("LISTEN_FDNAMES").as_deref(),
+        std::process::id(),
+    );
+    let listeners: Vec<std::net::TcpListener> = fds
+        .into_iter()
+        .filter(|(n, _)| n == name)
+        .filter_map(|(_, fd)| {
+            // systemd's descriptors aren't close-on-exec; a duplicate is, so the
+            // php-fpm masters we spawn don't inherit :80 and :443.
+            let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+            let cloexec = owned.try_clone().ok();
+            drop(owned);
+            cloexec.map(std::net::TcpListener::from)
+        })
+        .collect();
+    (!listeners.is_empty()).then_some(listeners)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn activated(_name: &str) -> Option<Vec<std::net::TcpListener>> {
     None
 }
