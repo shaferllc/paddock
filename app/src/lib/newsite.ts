@@ -169,7 +169,7 @@ export function openNewSite(mode: "new" | "existing" = "new") {
     const preflight = f.stage === "preflight";
     setHead(preflight ? "One thing first" : "That didn't finish", preflight ? "A tool is missing. Once it's installed, try again." : f.label ? `It stopped at: ${f.label}` : "Nothing was lost. You can try again.");
     errBox.replaceChildren(...[
-      f.missing?.length ? missingNote(f.missing, () => start()) : note("bad", "alert", first || "Something went wrong."),
+      f.missing?.length ? missingNote(f.missing, () => start()) : note("bad", "alert", h("span", { style: "white-space:pre-line" }, String(f.message ?? first).trim() || "Something went wrong.")),
       f.hint ? note("info", "info", f.hint) : null,
       done.length ? h("p", { class: "dim", style: "font-size:12.5px" }, `Already done: ${done.join(", ")}.`) : null,
       f.dir && !preflight ? h("p", { class: "dim", style: "font-size:12.5px" }, f.removed_empty_dir ? "The empty folder it created was removed." : `Your files are still in ${f.dir}. Nothing was deleted.`) : null].filter(Boolean) as Node[]);
@@ -235,7 +235,7 @@ export function missingNote(missing: Row[], recheck: () => unknown) {
   return h("div", { class: "note warn", role: "status" }, icon("wrench", 16), h("div", { class: "grid", style: "gap:8px;flex:1" },
     h("b", {}, missing.length === 1 ? "One tool is needed first" : "A few tools are needed first"),
     ...missing.map((m) => h("div", { class: "grid", style: "gap:4px" },
-      h("span", {}, h("b", {}, m.tool), ` ${m.why ? `: ${m.why}` : ""}`),
+      h("span", {}, h("b", {}, m.tool), m.why ? ` is needed: it ${m.why}` : ""),
       h("div", { class: "cmd-block" }, h("code", {}, String(m.install).split("   ")[0]), btn("Copy", () => copy(String(m.install).split("   ")[0], "Command copied"), { small: true, icon: "copy" })))),
     h("div", {}, btn("I've installed it, check again", () => recheck(), { small: true, icon: "refresh" }))));
 }
