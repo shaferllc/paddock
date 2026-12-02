@@ -966,6 +966,7 @@ version = "0.5.3"
 dependencies = [
  "anyhow",
  "base64",
+ "chrono",
  "clap",
  "mail-parser",
  "paddock-core",

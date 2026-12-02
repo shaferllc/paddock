@@ -9,6 +9,7 @@ pub mod doctor;
 pub mod dply;
 pub mod fpm;
 pub mod health;
+pub mod history;
 pub mod import;
 pub mod keel;
 pub mod local;

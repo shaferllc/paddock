@@ -200,6 +200,16 @@ pub enum Command {
     Paths,
     /// Check the local environment and report problems (`--json` for a report).
     Doctor,
+    /// What the daemon has been doing: starts, crashes, backend and php-fpm
+    /// restarts, service up/down, slow reconciles — plus an uptime summary.
+    History {
+        /// How far back to list, e.g. 90m, 24h, 7d (default 24h).
+        #[arg(long)]
+        since: Option<String>,
+        /// Only events for this site.
+        #[arg(long)]
+        site: Option<String>,
+    },
     /// Compare each site's environment with what its project declares: PHP and
     /// extensions, Node, Go, Rust, database service, .env, vendor.
     Health {
