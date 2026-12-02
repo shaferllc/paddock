@@ -1,44 +1,42 @@
-import { h, btn, pill, select, input, field, card, pageHead, empty, dialog, confirmDialog, promptDialog, toast, copy, sectionTitle, mono } from "../lib/dom";
+import { h, btn, pill, toggle, select, input, field, card, empty, dialog, confirmDialog, promptDialog, toast, copy, sectionTitle, mono, heroHead, listRow, listCard, footerCard, advanced } from "../lib/dom";
 import { icon } from "../lib/icons";
 import { json, run, toArray, lines, friendly, type Row } from "../lib/api";
-import { act } from "../lib/ctx";
+import { act, app } from "../lib/ctx";
 import type { Screen } from "../lib/types";
 
 const LABEL: Record<string, string> = { postgres: "PostgreSQL", mysql: "MySQL", mariadb: "MariaDB", mongodb: "MongoDB", valkey: "Valkey", redis: "Redis", meilisearch: "Meilisearch", typesense: "Typesense", rustfs: "RustFS", opensearch: "OpenSearch", memcached: "Memcached" };
 const KIND: Record<string, string> = { postgres: "Database", mysql: "Database", mariadb: "Database", mongodb: "Database", valkey: "Cache", redis: "Cache", memcached: "Cache", meilisearch: "Search", typesense: "Search", opensearch: "Search", rustfs: "Storage" };
 const SQL = new Set(["postgres", "mysql", "mariadb"]);
 const envText = (s: Row) => Object.entries(s.env ?? {}).map(([k, v]) => `${k}=${v}`).join("\n");
+const kindIcon = (e: string) => (KIND[e] === "Cache" ? "layers" : KIND[e] === "Search" ? "search" : "db");
 
 async function servicesScreen(): Promise<Node> {
   const [inst, versions] = await Promise.all([json("services").then(toArray), json(["service", "versions"]).then(toArray).catch(() => [] as Row[])]);
-  const engines = [...new Set([...inst.map((s) => s.engine), ...versions.map((v) => v.engine)])];
+  const engines = [...new Set(versions.map((v) => v.engine))];
   const running = inst.filter((s) => s.running).length;
-
-  const row = (s: Row) => h("div", { class: "item" },
-    h("div", { class: `site-ico ${s.running ? "on" : ""}` }, icon(KIND[s.engine] === "Cache" ? "layers" : KIND[s.engine] === "Search" ? "search" : "db", 15)),
-    h("div", { class: "main" },
-      h("div", { class: "t" }, h("span", {}, s.name), s.running ? pill("running", "ok", true) : pill("stopped", "dim", true), s.external ? pill("external", "info") : null),
-      h("div", { class: "d mono" }, [s.version && `v${s.version}`, `127.0.0.1:${s.port}`].filter(Boolean).join("  ·  "))),
-    h("div", { class: "acts" },
-      Object.keys(s.env ?? {}).length ? btn(".env", () => copy(envText(s), "Laravel .env variables copied"), { small: true, icon: "copy", title: "Copy the Laravel .env variables for this service" }) : null,
-      s.running && SQL.has(s.engine) ? btn("New database", async () => { const n = await promptDialog({ title: `New database on ${s.name}`, label: "Database name", mono: true, confirm: "Create" }); if (n) act(() => run(["services", "create-db", s.name, n]), `Created ${n}`, { reload: false }); }, { small: true, icon: "plus" }) : null,
-      s.external ? null : (s.running
-        ? [btn("Restart", () => act(() => run(["service", "restart", s.name]), `${s.name} restarted`), { small: true, icon: "refresh" }), btn("Stop", () => act(() => run(["service", "stop", s.name]), `${s.name} stopped`), { small: true, icon: "stop" })]
-        : btn("Start", () => act(() => run(["service", "start", s.name]), `${s.name} started`), { small: true, kind: "primary", icon: "play" })),
-      s.external ? null : btn(null, async () => { if (await confirmDialog({ title: `Delete ${s.name}?`, message: "The instance and its data directory are removed. This can't be undone.", confirm: "Delete", danger: true })) act(() => run(["service", "delete", s.name]), `${s.name} deleted`); }, { icon: "trash", aria: `Delete ${s.name}`, kind: "ghost", small: true })));
-
-  const groups = engines.map((e) => {
-    const mine = inst.filter((s) => s.engine === e), vs = versions.filter((v) => v.engine === e);
-    return card(
-      h("div", { class: "engine-head" }, h("h3", {}, LABEL[e] ?? e), pill(KIND[e] ?? "Service", "dim"), h("span", { class: "dim", style: "flex:1" }, mine.length ? `${mine.length} instance${mine.length > 1 ? "s" : ""}` : "not installed"),
-        vs.length ? btn(mine.length ? "Add instance" : "Install", () => createDialog(e, vs), { small: true, icon: "plus", kind: mine.length ? undefined : "primary" }) : null),
-      mine.length ? h("div", { class: "rows" }, mine.map(row)) : h("div", { class: "item" }, h("span", { class: "dim" }, `Available: ${vs.map((v) => v.version).slice(0, 6).join(", ")}${vs.length > 6 ? "..." : ""}`)));
-  });
+  const addable = () => pickEngine(engines, versions);
+  const row = (s: Row) => listRow({ icon: h("div", { class: `row-ico ${s.running ? "on" : ""}` }, icon(kindIcon(s.engine), 18)),
+    title: s.name, badge: s.external ? pill("started elsewhere", "info") : null, label: s.name, go: () => serviceDialog(s),
+    desc: `${LABEL[s.engine] ?? s.engine}${s.version ? ` ${s.version}` : ""}  ·  port ${s.port}  ·  ${s.running ? "running" : "stopped"}`,
+    trailing: s.external ? [] : [toggle(!!s.running, `${s.name} on or off`, (on) => act(() => run(["service", on ? "start" : "stop", s.name]), on ? `${s.name} started` : `${s.name} stopped`, { reload: false }).then((ok) => { if (!ok) throw new Error("x"); }))] });
+  const kinds = ["Database", "Cache", "Search", "Storage"];
   return h("div", {},
-    pageHead("Services", "Databases, caches and search engines. dpl runs managed instances itself and can use ones started by DBngin or Homebrew.",
-      btn("Refresh", () => { import("../lib/ctx").then((m) => m.app.reload()); }, { icon: "refresh" })),
-    h("div", { class: "stats" }, ...[["Instances", String(inst.length)], ["Running", String(running)], ["Engines", String(engines.length)], ["Managed", String(inst.filter((s) => !s.external).length)]].map(([k, v]) => h("div", { class: "stat" }, h("div", { class: "k" }, k), h("div", { class: "v" }, v)))),
-    ...groups.flatMap((g) => [g]));
+    heroHead("layers", "Services", "Databases, caches and search for your apps. Turn one on and it's ready at 127.0.0.1.", btn("Add a service", addable, { kind: "primary", icon: "plus", big: true, disabled: !engines.length })),
+    inst.length ? kinds.flatMap((k) => { const mine = inst.filter((s) => (KIND[s.engine] ?? "Service") === k); return mine.length ? [sectionTitle(k === "Search" ? "Search" : k === "Cache" ? "Caches" : k === "Storage" ? "Storage" : "Databases"), listCard(...mine.map(row))] : []; })
+      : card(empty("db", "No services yet", "Add PostgreSQL, MySQL, Redis and friends. Anything already running on your Mac shows up here too.", btn("Add a service", addable, { kind: "primary", icon: "plus" }))),
+    inst.length ? footerCard(icon("check", 16), h("span", { class: "grow" }, `${running} of ${inst.length} services are running.`), h("span", { class: "dim" }, "Click one for its settings.")) : null);
+}
+function pickEngine(engines: string[], versions: Row[]) {
+  const d = dialog({ title: "Add a service", sub: "Pick what you'd like to run.", body: listCard(...engines.map((e) => listRow({ icon: kindIcon(e), title: LABEL[e] ?? e, desc: `${KIND[e] ?? "Service"}  ·  versions ${versions.filter((v) => v.engine === e).map((v) => v.version).slice(0, 3).join(", ")}`, go: () => { d.close(); createDialog(e, versions.filter((v) => v.engine === e)); } }))) });
+}
+function serviceDialog(s: Row) {
+  const d = dialog({ title: s.name, sub: `${LABEL[s.engine] ?? s.engine}  ·  127.0.0.1:${s.port}`, body: h("div", { class: "grid" },
+    listCard(
+      Object.keys(s.env ?? {}).length ? listRow({ icon: "copy", title: "Copy Laravel .env settings", desc: "Paste them into your project's .env file.", go: () => copy(envText(s), "Settings copied") }) : null,
+      s.running && SQL.has(s.engine) ? listRow({ icon: "plus", title: "Create a database", desc: "Adds an empty database on this server.", go: async () => { const n = await promptDialog({ title: `New database on ${s.name}`, label: "Database name", mono: true, confirm: "Create" }); if (n) act(() => run(["services", "create-db", s.name, n]), `Created ${n}`, { reload: false }); } }) : null,
+      s.running && !s.external ? listRow({ icon: "refresh", title: "Restart", desc: "Stops and starts it again.", go: async () => { if (await act(() => run(["service", "restart", s.name]), `${s.name} restarted`)) d.close(); } }) : null),
+    s.external ? h("p", { class: "dim" }, "This one was started by another app, like DBngin or Homebrew, so it's managed there.") :
+      advanced("Advanced", listCard(listRow({ icon: "trash", tone: "bad", title: "Delete this service", desc: "Removes it and all of its data. This can't be undone.", go: async () => { if (await confirmDialog({ title: `Delete ${s.name}?`, message: "The service and its data folder are removed. This can't be undone.", confirm: "Delete", danger: true })) { d.close(); act(() => run(["service", "delete", s.name]), `${s.name} deleted`); } } })))) });
 }
 function createDialog(engine: string, vs: Row[]) {
   const name = input({ aria: "Instance name", value: `${engine}-${vs[0]?.version ?? ""}`.replace(/-$/, ""), mono: true });
@@ -54,7 +52,7 @@ function createDialog(engine: string, vs: Row[]) {
 /* ========================== Databases ========================== */
 async function databasesScreen(): Promise<Node> {
   const inst = toArray(await json("services")).filter((s) => SQL.has(s.engine) && s.running);
-  if (!inst.length) return h("div", {}, pageHead("Databases", "Create, back up and restore databases on a running instance."), card(empty("db", "No running SQL service", "Start PostgreSQL, MySQL or MariaDB on the Services screen to manage databases here.")));
+  if (!inst.length) return h("div", {}, heroHead("db", "Databases", "Create, back up and restore the databases on your services."), card(empty("db", "No database is running", "Turn on PostgreSQL, MySQL or MariaDB under Services and your databases show up here.", btn("Go to Services", () => app.go("services"), { icon: "layers" }))));
   const pick = select({ aria: "Instance", options: inst.map((s) => ({ value: s.name, label: `${s.name}  (${LABEL[s.engine] ?? s.engine} :${s.port})` })), onchange: () => load() });
   const cur = () => inst.find((s) => s.name === pick.value)!;
   const args = () => ["--engine", cur().engine === "postgres" ? "postgres" : "mysql", "--port", String(cur().port)];
@@ -82,9 +80,9 @@ async function databasesScreen(): Promise<Node> {
     card(h("div", { class: "card pad", style: "border:0;box-shadow:none" }, h("div", { class: "form-row" }, field("New database", name), btn("Create", create, { kind: "primary", icon: "plus" })))),
     sectionTitle("Databases"), h("div", { class: "toolbar" }, h("div", { class: "search-wrap grow" }, icon("search", 14), filter)), card(list));
   load();
-  return h("div", {}, pageHead("Databases", "Create, back up and restore databases on a running instance. Backups land in ~/.dpl/backups."), body);
+  return h("div", {}, heroHead("db", "Databases", "Create, back up and restore the databases on your services."), body);
 }
 export const serviceScreens: Screen[] = [
-  { id: "services", title: "Services", group: "Services", icon: "layers", keywords: "postgres mysql redis valkey meilisearch install", render: servicesScreen },
-  { id: "databases", title: "Databases", group: "Services", icon: "db", keywords: "backup restore create sql", render: databasesScreen },
+  { id: "services", title: "Services", home: "services", tab: "Services", icon: "layers", keywords: "postgres mysql redis valkey meilisearch install database cache", render: servicesScreen },
+  { id: "databases", title: "Databases", home: "services", tab: "Databases", icon: "db", keywords: "backup restore create sql", render: databasesScreen },
 ];

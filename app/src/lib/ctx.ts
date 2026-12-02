@@ -1,5 +1,6 @@
 import { btn, empty, toast, h } from "./dom";
 import { DplError, friendly, refreshHealth, startDaemon } from "./api";
+import { APP_NAME } from "./brand";
 
 /** Hooks the shell fills in so screens can navigate / refresh without importing it. */
 export const app = {
@@ -16,7 +17,7 @@ export async function act(fn: () => Promise<unknown>, okMsg?: string, opts: { re
     return true;
   } catch (e) {
     const err = friendly(e);
-    toast(err.down ? "The daemon isn't running. Start it from the top bar." : err.message, "bad");
+    toast(err.down ? `${APP_NAME} isn't running. Start it from the Sites page.` : err.message, "bad");
     if (err.down) refreshHealth();
     return false;
   }
@@ -24,19 +25,19 @@ export async function act(fn: () => Promise<unknown>, okMsg?: string, opts: { re
 
 /** Shown in place of any screen whose data needs a daemon that isn't there. */
 export function daemonDown(what = "This section") {
-  const start = btn("Start daemon", async () => {
-    try { await startDaemon(); toast("Daemon started"); app.reload(); }
+  const start = btn(`Start ${APP_NAME}`, async () => {
+    try { await startDaemon(); toast(`${APP_NAME} started`); app.reload(); }
     catch (e) { toast(friendly(e).message, "bad"); }
   }, { kind: "primary", icon: "play" });
-  return empty("power", "The daemon is off", `${what} reads live data from dpld, the background daemon that serves your sites. Start it and everything comes back.`,
-    start, btn("Open Doctor", () => app.go("doctor"), { icon: "pulse" }));
+  return empty("power", `${APP_NAME} isn't running`, `${what} needs the ${APP_NAME} background service, which serves your sites. Start it and everything comes back.`,
+    start, btn("Check my setup", () => app.go("sites"), { icon: "pulse" }));
 }
 
 /** Friendly in-place error for a screen that failed to load. */
 export function loadFailed(e: unknown, retry: () => void) {
   const err = friendly(e);
   if (err.down) return daemonDown();
-  const x = empty("alert", "Couldn't load this section", err.message, btn("Try again", retry, { icon: "refresh" }));
+  const x = empty("alert", "That didn't load", err.message, btn("Try again", retry, { icon: "refresh" }));
   return x;
 }
 export { DplError, h };

@@ -12,7 +12,7 @@ const DOWN = /could not reach dpld|isn't serving|is the daemon running|connectio
 export function friendly(e: unknown): DplError {
   if (e instanceof DplError) return e;
   const raw = typeof e === "string" ? e : (e as Error)?.message ?? String(e);
-  if (DOWN.test(raw)) return new DplError("The dpl daemon isn't running.", true, raw);
+  if (DOWN.test(raw)) return new DplError("The background service isn't running.", true, raw);
   if (/Couldn't find the `dpl` binary/i.test(raw)) return new DplError("The dpl command-line tool wasn't found. Reinstall the app, or set DPL_BIN.", false, raw);
   let msg = raw.trim().replace(/^error:\s*/i, "").replace(/^daemon error:\s*/i, "");
   // Never surface raw JSON / stack noise.
@@ -95,5 +95,5 @@ export async function startDaemon() {
     if ((await refreshHealth()).state === "up") return;
     await new Promise((r) => setTimeout(r, 1000));
   }
-  throw new DplError("The daemon didn't come up. Check Doctor for details.");
+  throw new DplError("It didn't start. Open Settings > Advanced > Health check for details.");
 }

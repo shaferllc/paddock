@@ -22,12 +22,12 @@ export function append(el: Node, kids: Kid[]) {
 }
 
 /* ---- buttons -------------------------------------------------------------- */
-export interface BtnOpts { kind?: "primary" | "ghost" | "danger" | "soft"; icon?: string; title?: string; aria?: string; disabled?: boolean; small?: boolean; busy?: boolean }
+export interface BtnOpts { kind?: "primary" | "ghost" | "danger" | "soft"; icon?: string; title?: string; aria?: string; disabled?: boolean; small?: boolean; busy?: boolean; big?: boolean }
 /** Buttons whose handler returns a promise show a spinner and ignore re-clicks while it runs. */
 export function btn(label: string | null, onclick: (e: MouseEvent) => unknown, o: BtnOpts = {}): HTMLButtonElement {
   const b = h("button", {
     type: "button",
-    class: `btn ${o.kind ?? ""} ${o.small ? "sm" : ""} ${label ? "" : "icon-only"}`.replace(/\s+/g, " ").trim(),
+    class: `btn ${o.kind ?? ""} ${o.small ? "sm" : ""} ${o.big ? "lg" : ""} ${label ? "" : "icon-only"}`.replace(/\s+/g, " ").trim(),
     title: o.title ?? (label ? null : o.aria), "aria-label": o.aria ?? (label ? null : o.title), disabled: o.disabled,
   }, o.icon ? icon(o.icon, o.small ? 14 : 15) : null, label ? h("span", {}, label) : null) as HTMLButtonElement;
   b.addEventListener("click", async (e) => {
@@ -107,6 +107,36 @@ export function tabs(items: { id: string; label: string; count?: number }[], cur
   });
   return el;
 }
+
+
+/* ---- settings-style building blocks ------------------------------------------------ */
+/** Rounded header card: big icon, title, one plain sentence, optional single primary action. */
+export function heroHead(ico: string, title: string, desc: string, ...actions: Kid[]) {
+  return h("header", { class: "hero" }, h("div", { class: "hero-ico" }, icon(ico, 28)),
+    h("div", { class: "hero-txt" }, h("h1", {}, title), h("p", {}, desc)),
+    actions.length ? h("div", { class: "hero-act" }, ...actions) : null);
+}
+export interface RowOpts { icon?: string | Node; title: string; desc?: Kid; badge?: Kid; trailing?: Kid[]; go?: () => void; label?: string; tone?: "ok" | "warn" | "bad" | "on" }
+/** One simple row: icon, title, one-line description, then a chevron or a single control. */
+export function listRow(o: RowOpts) {
+  const lead = typeof o.icon === "string" ? h("div", { class: `row-ico ${o.tone ?? ""}` }, icon(o.icon, 18)) : (o.icon ?? null);
+  const txt = h("div", { class: "row-txt" }, h("div", { class: "row-title" }, h("span", {}, o.title), o.badge ?? null), o.desc ? h("div", { class: "row-desc" }, o.desc) : null);
+  const hasTrail = !!o.trailing?.length;
+  if (o.go && !hasTrail) {
+    return h("div", { class: "lrow" }, h("button", { type: "button", class: "row-main", "aria-label": o.label ?? o.title, onclick: o.go }, lead, txt, h("span", { class: "row-chev" }, icon("chevron", 16))));
+  }
+  return h("div", { class: "lrow" },
+    o.go ? h("button", { type: "button", class: "row-main", "aria-label": o.label ?? o.title, onclick: o.go }, lead, txt) : h("div", { class: "row-main static" }, lead, txt),
+    hasTrail ? h("div", { class: "row-trail" }, ...o.trailing!) : null,
+    o.go && hasTrail ? btn(null, o.go, { icon: "chevron", aria: `Details for ${o.label ?? o.title}`, kind: "ghost" }) : null);
+}
+/** Small status line under a list, like "You are running the latest version". */
+export const footerCard = (...kids: Kid[]) => h("div", { class: "foot-card" }, ...kids);
+/** Native disclosure: advanced controls never show on the first view. */
+export function advanced(label: string, ...kids: Kid[]) {
+  return h("details", { class: "adv" }, h("summary", {}, icon("chevron", 14), h("span", {}, label)), h("div", { class: "adv-body" }, ...kids));
+}
+export const listCard = (...rows: Kid[]) => h("section", { class: "card list" }, ...rows);
 
 /* ---- toasts ----------------------------------------------------------------------- */
 let toastHost: HTMLElement | null = null;

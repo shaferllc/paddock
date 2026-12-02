@@ -1,28 +1,43 @@
 import "./style.css";
-import { h, btn, kbd, skeleton, toast } from "./lib/dom";
+import { h, btn, kbd, skeleton, toast, tabs } from "./lib/dom";
 import { icon } from "./lib/icons";
-import { initBackend, isMock, getHealth, onHealth, refreshHealth, startDaemon, friendly, has, IN_TAURI } from "./lib/api";
+import { initBackend, isMock, getHealth, onHealth, refreshHealth, startDaemon, friendly, has, run, IN_TAURI } from "./lib/api";
 import { app, loadFailed } from "./lib/ctx";
 import { openPalette, registerCommands, type Cmd } from "./lib/palette";
-import type { Screen } from "./lib/types";
+import type { Screen, NavItem } from "./lib/types";
+import { APP_NAME } from "./lib/brand";
 import { siteScreens, sitesCache, primeSites } from "./screens/sites";
 import { runtimeScreens } from "./screens/runtimes";
 import { serviceScreens } from "./screens/services";
 import { debugScreens } from "./screens/debug";
 import { systemScreens, setTheme, cycleTheme, themePref } from "./screens/system";
+import { extraScreens } from "./screens/shortcuts";
 
-const GROUPS = ["Sites", "Runtimes", "Services", "Debug", "System"] as const;
-const screens: Screen[] = [...siteScreens, ...runtimeScreens, ...serviceScreens, ...debugScreens, ...systemScreens];
+/** The whole sidebar. Everything else is a tab or a detail page inside one of these. */
+const NAV: NavItem[] = [
+  { id: "sites", title: "Sites", icon: "globe", to: "sites" },
+  { id: "runtimes", title: "Runtimes", icon: "cpu", to: "runtimes" },
+  { id: "services", title: "Services", icon: "layers", to: "services" },
+  { id: "sharing", title: "Sharing", icon: "share", to: "sharing" },
+  { id: "debug", title: "Debug", icon: "bug", to: "mail" },
+  { id: "ai", title: "AI", icon: "sparkle", to: "ai" },
+  { id: "shortcuts", title: "Shortcuts", icon: "command", to: "shortcuts" },
+  { id: "settings", title: "Settings", icon: "sliders", to: "settings" },
+];
+/** Old ids from earlier versions still resolve. */
+const ALIAS: Record<string, string> = { php: "rt-php", node: "rt-node", mcp: "ai", debug: "mail" };
+const screens: Screen[] = [...siteScreens, ...runtimeScreens, ...serviceScreens, ...debugScreens, ...extraScreens, ...systemScreens];
 let current = "";
 let leave: (() => void)[] = [];
 let token = 0;
+const homeOf = (s?: Screen) => NAV.find((n) => n.id === s?.home);
 
 const nav = h("nav", { class: "nav", "aria-label": "Sections" });
 const main = h("main", { id: "main", tabindex: "-1" });
 const crumbs = h("div", { class: "crumbs" });
 const healthBtn = h("button", { type: "button", class: "health", "aria-live": "polite" });
-const downBanner = h("div", { class: "banner-down", role: "alert", hidden: true });
 const themeBtn = btn(null, () => cycleTheme(), { aria: "Switch theme", kind: "ghost" });
+const isMac = /Mac|iPhone/.test(navigator.platform);
 
 function mark() {
   return h("div", { class: "brand-mark", "aria-hidden": "true" }, icon("globe", 17));
@@ -30,67 +45,61 @@ function mark() {
 function buildShell() {
   const root = document.getElementById("app")!;
   const side = h("aside", { class: "sidebar" },
-    h("div", { class: "brand" }, mark(), h("div", { class: "brand-name" }, "dply local", h("small", {}, "*.test, served"))),
-    h("button", { type: "button", class: "search-trigger", onclick: () => openPalette(), "aria-label": "Open command palette" },
-      icon("search", 15), h("span", { class: "grow" }, "Search or run..."), kbd(isMac ? "⌘" : "Ctrl", "K")),
+    h("div", { class: "brand" }, mark(), h("div", { class: "brand-name" }, APP_NAME, h("small", {}, "Local sites, made simple"))),
+    h("button", { type: "button", class: "search-trigger", onclick: () => openPalette(), "aria-label": "Search or run a command" },
+      icon("search", 15), h("span", { class: "grow" }, "Search"), kbd(isMac ? "⌘" : "Ctrl", "K")),
     nav,
     h("div", { class: "side-foot" }, healthBtn));
   root.append(h("div", { class: "shell" }, side,
-    h("div", { class: "main-col" },
-      h("div", { class: "topbar" }, crumbs, themeBtn, btn("Command", () => openPalette(), { icon: "command", small: false })),
-      downBanner, main)));
-  healthBtn.addEventListener("click", () => (getHealth().state === "down" ? go("settings") : go("doctor")));
+    h("div", { class: "main-col" }, h("div", { class: "topbar" }, crumbs, themeBtn), main)));
+  healthBtn.addEventListener("click", () => go(getHealth().state === "down" ? "sites" : "doctor"));
 }
-const isMac = /Mac|iPhone/.test(navigator.platform);
 
 function buildNav() {
-  nav.replaceChildren();
-  for (const g of GROUPS) {
-    const items = screens.filter((s) => s.group === g && !s.hidden);
-    if (!items.length) continue;
-    nav.append(h("div", { class: "nav-group" }, h("h2", {}, g),
-      items.map((s) => h("button", { type: "button", class: "nav-item", "data-id": s.id, "aria-current": s.id === current ? "page" : null, onclick: () => go(s.id) },
-        icon(s.icon, 16), h("span", {}, s.title)))));
-  }
+  nav.replaceChildren(...NAV.map((n, i) => h("button", { type: "button", class: "nav-item", "data-id": n.id, "aria-current": n.id === screens.find((s) => s.id === current)?.home ? "page" : null, onclick: () => go(n.to) },
+    icon(n.icon, 17), h("span", {}, n.title), h("span", { class: "nav-key" }, `${isMac ? "⌘" : "Ctrl+"}${i + 1}`))));
 }
 function paintCrumbs() {
   const s = screens.find((x) => x.id === current);
-  crumbs.replaceChildren(s ? h("span", {}, s.group) : "", icon("chevron", 12), h("b", {}, s?.title ?? ""));
-  document.title = `${s?.title ?? "dply local"} · dply local`;
+  const hm = homeOf(s);
+  const sub = s && hm && s.title !== hm.title ? s.title : "";
+  crumbs.replaceChildren(...(hm ? [sub ? h("button", { type: "button", onclick: () => go(hm.to) }, hm.title) : h("b", {}, hm.title)] : []), ...(sub ? [icon("chevron", 12), h("b", {}, sub)] : []));
+  document.title = `${sub || hm?.title || ""} · ${APP_NAME}`;
 }
 function paintHealth(hh = getHealth()) {
-  const label = hh.state === "up" ? "Daemon running" : hh.state === "down" ? "Daemon stopped" : "Checking daemon";
-  const sub = hh.state === "up" ? [hh.version && `v${hh.version}`, hh.uptime && `up ${hh.uptime}`].filter(Boolean).join(" · ") : hh.state === "down" ? "Click to fix" : "...";
-  healthBtn.setAttribute("aria-label", `${label}. ${sub}`);
+  const label = hh.state === "up" ? "Running" : hh.state === "down" ? "Not running" : "Checking";
+  const sub = hh.state === "up" ? [hh.version && `v${hh.version}`, hh.uptime && `up ${hh.uptime}`].filter(Boolean).join(" · ") || "All good" : hh.state === "down" ? "Click to fix" : "...";
+  healthBtn.setAttribute("aria-label", `${APP_NAME} is ${label.toLowerCase()}. ${sub}`);
   healthBtn.replaceChildren(h("i", { class: `pulse ${hh.state}` }), h("div", { class: "txt" }, h("b", {}, label), h("small", {}, sub)), icon("chevron", 14));
-  const down = hh.state === "down";
-  downBanner.hidden = !down;
-  if (down) {
-    downBanner.replaceChildren(icon("power", 16), h("span", {}, "dpld isn't running, so live data is unavailable. Doctor and PHP still work."),
-      h("span", { style: "flex:1" }), btn("Start daemon", async () => {
-        try { await startDaemon(); toast("Daemon started"); app.reload(); } catch (e) { toast(friendly(e).message, "bad"); }
-      }, { kind: "primary", small: true, icon: "play" }));
-  }
 }
 
-async function go(id: string) {
-  const s = screens.find((x) => x.id === id) ?? screens[0];
+async function go(rawId: string) {
+  const id = ALIAS[rawId] ?? rawId;
+  const s = screens.find((x) => x.id === id && !x.hidden) ?? screens[0];
   const my = ++token;
   leave.forEach((f) => f()); leave = [];
-  document.querySelectorAll<HTMLDialogElement>("dialog.side[open]").forEach((d) => d.close());
+  document.querySelectorAll<HTMLDialogElement>("dialog.dlg[open]").forEach((d) => d.close());
   const changed = current !== s.id;
   current = s.id;
   if (location.hash !== `#/${s.id}`) history.replaceState(null, "", `#/${s.id}`);
-  nav.querySelectorAll(".nav-item").forEach((b) => (b.getAttribute("data-id") === s.id ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
+  nav.querySelectorAll(".nav-item").forEach((b) => (b.getAttribute("data-id") === s.home ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
   paintCrumbs();
   if (changed) { main.replaceChildren(h("div", { class: "view" }, skeleton())); main.scrollTop = 0; }
+  const wrap = (view: Node) => {
+    const sibs = screens.filter((x) => x.home === s.home && x.tab && !x.hidden);
+    const parent = s.parent ? screens.find((x) => x.id === s.parent) : undefined;
+    return h("div", { class: "view" },
+      parent ? h("div", { class: "view-top" }, btn(`Back to ${parent.tab ?? parent.title}`, () => go(parent.id), { icon: "chevron", kind: "ghost", small: true })) : null,
+      sibs.length > 1 && s.tab ? (() => { const t = tabs(sibs.map((x) => ({ id: x.id, label: x.tab! })), s.id, (tid) => go(tid)); t.classList.add("view-tabs"); return t; })() : null,
+      view);
+  };
   try {
     const view = await s.render();
     if (my !== token) return; // user navigated away mid-load
-    main.replaceChildren(h("div", { class: "view" }, view));
+    main.replaceChildren(wrap(view));
   } catch (e) {
     if (my !== token) return;
-    main.replaceChildren(h("div", { class: "view" }, loadFailed(e, () => go(id))));
+    main.replaceChildren(wrap(loadFailed(e, () => go(id))));
   }
 }
 app.go = (id) => go(id);
@@ -98,39 +107,42 @@ app.reload = () => go(current);
 app.onLeave = (fn) => leave.push(fn);
 
 /* ---- command palette sources ---------------------------------------------- */
-registerCommands((): Cmd[] => screens.filter((s) => !s.hidden).map((s) => ({ id: `go-${s.id}`, label: `Go to ${s.title}`, group: "Navigate", icon: s.icon, hint: s.group, keywords: `${s.title} ${s.keywords ?? ""}`, run: () => go(s.id) })));
+const startIt = async () => { try { await startDaemon(); toast(`${APP_NAME} started`); app.reload(); } catch (e) { toast(friendly(e).message, "bad"); } };
+registerCommands((): Cmd[] => screens.filter((s) => !s.hidden).map((s) => ({ id: `go-${s.id}`, label: `Go to ${s.title}`, group: "Go to", icon: s.icon, hint: homeOf(s)?.title, keywords: `${s.title} ${s.tab ?? ""} ${s.keywords ?? ""}`, run: () => go(s.id) })));
 registerCommands((): Cmd[] => [
-  { id: "daemon-start", label: "Start daemon", group: "Actions", icon: "play", keywords: "dpld launch", run: async () => { try { await startDaemon(); toast("Daemon started"); app.reload(); } catch (e) { toast(friendly(e).message, "bad"); } } },
-  { id: "daemon-restart", label: "Restart daemon", group: "Actions", icon: "refresh", run: async () => { try { await import("./lib/api").then((m) => m.run(["restart"])); toast("Daemon restarted"); refreshHealth(); app.reload(); } catch (e) { toast(friendly(e).message, "bad"); } } },
-  { id: "refresh", label: "Refresh this screen", group: "Actions", icon: "refresh", run: () => app.reload() },
-  { id: "doctor-run", label: "Run Doctor checks", group: "Actions", icon: "pulse", run: () => go("doctor") },
-  { id: "link", label: "Link a project...", group: "Actions", icon: "link", keywords: "add site park", run: () => { go("sites"); setTimeout(() => document.dispatchEvent(new CustomEvent("dpl:link")), 250); } },
-  { id: "theme", label: "Toggle theme", group: "Actions", icon: "moon", hint: themePref(), keywords: "dark light appearance", run: () => cycleTheme() },
-  { id: "theme-dark", label: "Theme: dark", group: "Actions", icon: "moon", run: () => setTheme("dark") },
-  { id: "theme-light", label: "Theme: light", group: "Actions", icon: "sun", run: () => setTheme("light") },
+  { id: "link", label: "Add a site", group: "Actions", icon: "plus", keywords: "link project folder park new", run: () => { go("sites"); setTimeout(() => document.dispatchEvent(new CustomEvent("dpl:link")), 250); } },
+  { id: "daemon-start", label: `Start ${APP_NAME}`, group: "Actions", icon: "play", keywords: "daemon dpld launch service", run: startIt },
+  { id: "daemon-restart", label: `Restart ${APP_NAME}`, group: "Actions", icon: "refresh", keywords: "daemon dpld service", run: async () => { try { await run(["restart"]); toast(`${APP_NAME} restarted`); refreshHealth(); app.reload(); } catch (e) { toast(friendly(e).message, "bad"); } } },
+  { id: "refresh", label: "Refresh this page", group: "Actions", icon: "refresh", run: () => app.reload() },
+  { id: "doctor-run", label: "Check my setup", group: "Actions", icon: "pulse", keywords: "doctor health diagnose problems", run: () => go("doctor") },
+  { id: "theme", label: "Switch light or dark", group: "Actions", icon: "moon", hint: themePref(), keywords: "theme dark light appearance", run: () => cycleTheme() },
+  { id: "theme-dark", label: "Use dark theme", group: "Actions", icon: "moon", run: () => setTheme("dark") },
+  { id: "theme-light", label: "Use light theme", group: "Actions", icon: "sun", run: () => setTheme("light") },
 ]);
 registerCommands((): Cmd[] => sitesCache().flatMap((s) => [
   { id: `site-${s.name}`, label: `Site: ${s.name}`, group: "Sites", icon: "globe", hint: s.host, keywords: `${s.framework ?? ""} ${(s.tags ?? []).join(" ")}`, run: () => app.openSite(s.name) },
-  { id: `open-${s.name}`, label: `Open ${s.host} in browser`, group: "Sites", icon: "external", keywords: "browser visit", run: () => import("./lib/api").then((m) => m.run(["open", s.name])).catch((e) => toast(friendly(e).message, "bad")) },
+  { id: `open-${s.name}`, label: `Open ${s.host} in browser`, group: "Sites", icon: "external", keywords: "browser visit", run: () => run(["open", s.name]).catch((e) => toast(friendly(e).message, "bad")) },
 ]));
 
 document.addEventListener("keydown", (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
-  else if ((e.metaKey || e.ctrlKey) && /^[1-9]$/.test(e.key)) {
-    const vis = screens.filter((s) => !s.hidden); const s = vis[Number(e.key) - 1]; if (s) { e.preventDefault(); go(s.id); }
-  }
+  const mod = e.metaKey || e.ctrlKey;
+  if (!mod) return;
+  if (e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
+  else if (e.key === ",") { e.preventDefault(); go("settings"); }
+  else if (e.key.toLowerCase() === "n" && !e.shiftKey && !e.altKey) { e.preventDefault(); go("sites"); setTimeout(() => document.dispatchEvent(new CustomEvent("dpl:link")), 250); }
+  else if (/^[1-9]$/.test(e.key)) { const n = NAV[Number(e.key) - 1]; if (n) { e.preventDefault(); go(n.to); } }
 });
 
 /* ---- boot ------------------------------------------------------------------ */
 (async () => {
   await initBackend();
   if (!IN_TAURI && !isMock()) {
-    document.getElementById("app")!.append(h("p", { style: "padding:24px" }, "Open this in the dply local desktop app."));
+    document.getElementById("app")!.append(h("p", { style: "padding:24px" }, `Open this in the ${APP_NAME} desktop app.`));
     return;
   }
   buildShell();
   await Promise.all(screens.filter((s) => s.needs).map(async (s) => { if (!(await has(s.needs!))) s.hidden = true; }));
-  const want = location.hash.replace(/^#\//, "");
+  const want = ALIAS[location.hash.replace(/^#\//, "")] ?? location.hash.replace(/^#\//, "");
   current = screens.some((s) => s.id === want && !s.hidden) ? want : "sites";
   buildNav();
   onHealth((x) => paintHealth(x));

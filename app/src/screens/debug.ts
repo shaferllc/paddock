@@ -1,4 +1,4 @@
-import { h, btn, pill, select, input, card, pageHead, empty, toggle, confirmDialog, copy, mono, type Tone } from "../lib/dom";
+import { h, btn, pill, select, input, card, heroHead, empty, toggle, confirmDialog, copy, mono, type Tone } from "../lib/dom";
 import { icon } from "../lib/icons";
 import { json, run, toArray, lines, dumpsSnapshot, friendly, type Row } from "../lib/api";
 import { act, app } from "../lib/ctx";
@@ -42,11 +42,10 @@ async function mailScreen(): Promise<Node> {
   paintList();
   if (sel) pick(sel); else detail.replaceChildren(empty("mail", "Select a message"));
   return h("div", {},
-    pageHead("Mail", "A local SMTP sink on :1025. Point your apps at it and read everything they send here.",
-      btn("Send test", () => act(() => run(["mail", "send"]), "Test message sent"), { icon: "mail" }),
-      btn("Clear all", async () => { if (await confirmDialog({ title: "Delete all captured mail?", message: `${list.length} messages will be removed.`, confirm: "Clear", danger: true })) act(() => run(["mail", "clear"]), "Mail cleared"); }, { icon: "trash", kind: "danger", disabled: !list.length })),
-    list.length ? h("div", { class: "toolbar" }, mailboxSel) : null,
-    list.length ? h("div", { class: "split" }, card(listEl), detail) : card(empty("mail", "Inbox zero", "Nothing captured yet. Send a test message to see the viewer in action.", btn("Send test message", () => act(() => run(["mail", "send"]), "Test message sent"), { kind: "primary", icon: "mail" }))));
+    heroHead("mail", "Mail", "Every email your sites send lands here instead of going out to the internet.",
+      btn("Send a test email", () => act(() => run(["mail", "send"]), "Test email sent"), { icon: "mail", kind: list.length ? undefined : "primary", big: true })),
+    list.length ? h("div", { class: "toolbar" }, mailboxSel, h("span", { class: "grow" }), btn("Delete all", async () => { if (await confirmDialog({ title: "Delete all emails?", message: `${list.length} messages will be removed.`, confirm: "Delete all", danger: true })) act(() => run(["mail", "clear"]), "Mail cleared"); }, { icon: "trash", kind: "ghost", small: true })) : null,
+    list.length ? h("div", { class: "split" }, card(listEl), detail) : card(empty("mail", "No emails yet", "When one of your sites sends an email it shows up here. Point your app at 127.0.0.1 port 1025, or send a test to see how it looks.")));
 }
 
 /* ========================== Dumps ========================== */
@@ -68,7 +67,7 @@ async function dumpsScreen(): Promise<Node> {
     list.replaceChildren(...(rows.length ? rows.map((d) => h("div", { class: "dump" },
       h("div", { style: "display:flex;gap:8px;align-items:center" }, pill(d.type ?? "dump", TONE[d.type] ?? "dim"), d.level ? pill(d.level, d.level === "error" ? "bad" : "warn") : null, d.site ? mono(d.site) : null, d.time ? h("span", { class: "dim" }, `${d.time} ms`) : null),
       h("div", { class: "body" }, summary(d)), d.file ? h("div", { class: "where mono" }, `${d.file}${d.line ? ":" + d.line : ""}`) : null)) :
-      [empty("bug", "Waiting for dumps", "Call dump() or dd() in a linked site, or run a query, and it shows up here live.")]));
+      [empty("bug", "Nothing dumped yet", "Call dump() or dd() in one of your sites and it appears here the moment it runs.")]));
   };
   const poll = async () => {
     if (paused) return;
@@ -81,18 +80,18 @@ async function dumpsScreen(): Promise<Node> {
   await poll();
   const types = ["all", "dump", "query", "log", "mail"];
   const seg = h("div", { class: "seg", role: "group", "aria-label": "Filter by type" });
-  const segPaint = () => seg.replaceChildren(...types.map((x) => h("button", { type: "button", "aria-pressed": String(type === x), onclick: () => { type = x; segPaint(); paint(); } }, x === "all" ? "All" : x)));
+  const segPaint = () => seg.replaceChildren(...types.map((x) => h("button", { type: "button", "aria-pressed": String(type === x), onclick: () => { type = x; segPaint(); paint(); } }, x === "all" ? "All" : x === "dump" ? "Dumps" : x === "query" ? "Queries" : x === "log" ? "Logs" : "Mail")));
   segPaint();
   return h("div", {},
-    pageHead("Dumps", "dump(), dd(), queries, logs and mail from every site, streamed from the daemon.", btn("Clear view", () => { seen.clear(); paint(); }, { icon: "trash" })),
-    h("div", { class: "toolbar" }, seg, h("span", { class: "grow" }), status, h("span", { class: "dim" }, "Pause"), toggle(false, "Pause stream", (v) => { paused = v; })),
+    heroHead("bug", "Dumps", "Anything your code dumps with dump() or dd(), plus its queries and logs, appears here live."),
+    h("div", { class: "toolbar" }, seg, h("span", { class: "grow" }), status, h("span", { class: "dim" }, "Pause"), toggle(false, "Pause stream", (v) => { paused = v; }), btn("Clear", () => { seen.clear(); paint(); }, { icon: "trash", kind: "ghost", small: true })),
     card(list));
 }
 
 /* ========================== Request logs ========================== */
 async function logsScreen(): Promise<Node> {
   const sites = toArray(await json("sites"));
-  if (!sites.length) return h("div", {}, pageHead("Logs", "Request logs per site."), card(empty("list", "No sites to read logs from")));
+  if (!sites.length) return h("div", {}, heroHead("list", "Logs", "See every request a site receives."), card(empty("list", "No sites yet", "Add a site and its requests show up here.", btn("Add a site", () => app.go("sites"), { kind: "primary", icon: "plus" }))));
   const site = select({ aria: "Site", value: sessionStorage.getItem("log-site") ?? sites[0].name, options: sites.map((s) => s.name), onchange: () => { sessionStorage.setItem("log-site", site.value); load(); } });
   let n = 200, q = "", text = "";
   const view = h("pre", { class: "code log-view", style: "max-height:calc(100vh - 260px)", tabindex: "0", "aria-label": "Request log" });
@@ -106,14 +105,14 @@ async function logsScreen(): Promise<Node> {
   app.onLeave(() => clearInterval(timer));
   load();
   return h("div", {},
-    pageHead("Logs", "Tail the request log of any site. 4xx lines are amber, 5xx red."),
+    heroHead("list", "Logs", "Every request a site receives. Problems show in amber and red."),
     h("div", { class: "toolbar" }, site, select({ aria: "Lines", value: "200", options: ["100", "200", "500", "2000"].map((v) => ({ value: v, label: `Last ${v}` })), onchange: (v) => { n = Number(v); load(); } }),
       h("div", { class: "search-wrap grow" }, icon("search", 14), input({ aria: "Filter log lines", placeholder: "Filter lines", oninput: (v) => { q = v.toLowerCase(); paint(); } })),
       btn("Refresh", load, { icon: "refresh" }), h("span", { class: "dim" }, "Follow"), toggle(false, "Follow log", (on) => { clearInterval(timer); if (on) timer = window.setInterval(load, 2500); })),
     card(view));
 }
 export const debugScreens: Screen[] = [
-  { id: "mail", title: "Mail", group: "Debug", icon: "mail", keywords: "smtp inbox messages", render: mailScreen },
-  { id: "dumps", title: "Dumps", group: "Debug", icon: "bug", keywords: "dd dump queries", render: dumpsScreen },
-  { id: "logs", title: "Logs", group: "Debug", icon: "list", keywords: "requests tail access", render: logsScreen },
+  { id: "mail", title: "Mail", home: "debug", tab: "Mail", icon: "mail", keywords: "smtp inbox messages email", render: mailScreen },
+  { id: "dumps", title: "Dumps", home: "debug", tab: "Dumps", icon: "bug", keywords: "dd dump queries", render: dumpsScreen },
+  { id: "logs", title: "Logs", home: "debug", tab: "Logs", icon: "list", keywords: "requests tail access", render: logsScreen },
 ];
