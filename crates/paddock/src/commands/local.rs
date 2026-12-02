@@ -19,7 +19,7 @@ fn resolve_path(arg: Option<String>) -> Result<String> {
 }
 
 /// Site-name default: the given name, or the current directory's base name.
-fn resolve_name(arg: Option<String>) -> Result<String> {
+pub(crate) fn resolve_name(arg: Option<String>) -> Result<String> {
     match arg {
         Some(n) => Ok(n.to_lowercase()),
         None => std::env::current_dir()

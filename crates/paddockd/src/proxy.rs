@@ -24,7 +24,9 @@ use tokio::sync::Mutex;
 
 use crate::registry::{Registry, SiteRoute};
 
-type ProxyBody = BoxBody<Bytes, Box<dyn StdError + Send + Sync>>;
+pub(crate) type ProxyBody = BoxBody<Bytes, Box<dyn StdError + Send + Sync>>;
+/// Request bodies are boxed so capture/replay can substitute a buffered body.
+pub(crate) type ReqBody = BoxBody<Bytes, hyper::Error>;
 
 /// Bind the HTTP server.
 ///
@@ -94,6 +96,15 @@ pub(crate) async fn handle(
     server_port: u16,
     https: bool,
 ) -> Result<Response<ProxyBody>, Infallible> {
+    handle_boxed(req.map(|b| b.boxed()), registry, server_port, https).await
+}
+
+pub(crate) async fn handle_boxed(
+    req: Request<ReqBody>,
+    registry: Arc<Mutex<Registry>>,
+    server_port: u16,
+    https: bool,
+) -> Result<Response<ProxyBody>, Infallible> {
     let host = req
         .headers()
         .get(hyper::header::HOST)
@@ -132,6 +143,15 @@ pub(crate) async fn handle(
         }
     };
 
+    // Request capture (`paddock requests on <site>`): off unless enabled per site.
+    let capturing = site_name.as_deref().is_some_and(crate::requests::enabled);
+    let (req, pre) = if capturing {
+        let (r, p) = crate::requests::prepare(req, &host, https).await;
+        (r, Some(p))
+    } else {
+        (req, None)
+    };
+
     let response = if proxy_secure && !https {
         let pq = req
             .uri()
@@ -157,6 +177,10 @@ pub(crate) async fn handle(
             None => fallback_index(&registry, &host).await,
         }
     };
+
+    if let (Some(pre), Some(site)) = (pre, site_name.as_deref()) {
+        crate::requests::finish(site, pre, &response, start.elapsed());
+    }
 
     crate::access::record(
         "127.0.0.1",
@@ -218,7 +242,7 @@ fn describe_fpm_failure(
     )
 }
 
-type HttpClient = Client<hyper_util::client::legacy::connect::HttpConnector, Incoming>;
+type HttpClient = Client<hyper_util::client::legacy::connect::HttpConnector, ReqBody>;
 static CLIENT: OnceLock<HttpClient> = OnceLock::new();
 
 fn http_client() -> &'static HttpClient {
@@ -227,7 +251,7 @@ fn http_client() -> &'static HttpClient {
 
 /// Reverse-proxy a request to another local service (`paddock proxy`). Keeps the
 /// original Host header (like Valet) and adds X-Forwarded-* hints.
-async fn forward_proxy(req: Request<Incoming>, target: &str, https: bool) -> Response<ProxyBody> {
+async fn forward_proxy(req: Request<ReqBody>, target: &str, https: bool) -> Response<ProxyBody> {
     let (mut parts, body) = req.into_parts();
     let pq = parts
         .uri
@@ -261,7 +285,7 @@ async fn forward_proxy(req: Request<Incoming>, target: &str, https: bool) -> Res
 
 /// Serve one request for a resolved site.
 async fn serve_site(
-    req: Request<Incoming>,
+    req: Request<ReqBody>,
     route: SiteRoute,
     host: &str,
     server_port: u16,
