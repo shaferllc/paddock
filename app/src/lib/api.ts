@@ -1,0 +1,99 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export type Row = Record<string, any>;
+export const IN_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+/** A failure already translated into something a person can read. */
+export class DplError extends Error {
+  constructor(message: string, public down = false, public raw = "") { super(message); }
+}
+
+const DOWN = /could not reach dpld|isn't serving|is the daemon running|connection refused|no such file or directory.*dpld\.sock/i;
+export function friendly(e: unknown): DplError {
+  if (e instanceof DplError) return e;
+  const raw = typeof e === "string" ? e : (e as Error)?.message ?? String(e);
+  if (DOWN.test(raw)) return new DplError("The dpl daemon isn't running.", true, raw);
+  if (/Couldn't find the `dpl` binary/i.test(raw)) return new DplError("The dpl command-line tool wasn't found. Reinstall the app, or set DPL_BIN.", false, raw);
+  let msg = raw.trim().replace(/^error:\s*/i, "").replace(/^daemon error:\s*/i, "");
+  // Never surface raw JSON / stack noise.
+  if (/^[\[{]/.test(msg)) {
+    try { const j = JSON.parse(msg); msg = j.error ?? j.message ?? "Something went wrong."; } catch { msg = "Something went wrong."; }
+  }
+  msg = msg.split("\n").map((l) => l.trim()).filter(Boolean)[0] ?? "Something went wrong.";
+  if (msg.length > 240) msg = msg.slice(0, 237) + "...";
+  return new DplError(msg, false, raw);
+}
+
+type MockMod = typeof import("./mock");
+let mock: MockMod | null = null;
+export const isMock = () => mock !== null;
+
+/** Dev only: serve fixtures in plain `vite dev` (no Tauri, no daemon). Tree-shaken from release builds. */
+export async function initBackend() {
+  if (!IN_TAURI && import.meta.env.DEV) mock = await import("./mock");
+}
+
+async function call<T>(cmd: string, payload: Row, mockFn: (m: MockMod) => Promise<T> | T): Promise<T> {
+  try {
+    if (mock) return await mockFn(mock);
+    return await invoke<T>(cmd, payload);
+  } catch (e) { throw friendly(e); }
+}
+
+/** `dpl <args> --json`, decoded. */
+const A = (a: string | string[]) => (typeof a === "string" ? [a] : a);
+export const json = <T = any>(args: string | string[]) => call<T>("dpl_json", { args: A(args) }, (m) => m.mockJson(A(args)));
+/** `dpl <args>`, trimmed stdout. */
+export const run = (args: string | string[]) => call<string>("dpl_run", { args: A(args) }, (m) => m.mockRun(A(args)));
+export const toArray = (v: any): Row[] => (Array.isArray(v) ? v : v ? [v] : []);
+export const lines = (s: string) => s.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim());
+
+const hasCache = new Map<string, boolean>();
+/** Does this dpl build have the subcommand? Hides features the CLI lacks. */
+export async function has(name: string): Promise<boolean> {
+  if (hasCache.has(name)) return hasCache.get(name)!;
+  let ok = false;
+  try { ok = mock ? mock.mockHas(name) : await invoke<boolean>("dpl_has", { name }); } catch { ok = false; }
+  hasCache.set(name, ok);
+  return ok;
+}
+export async function dpl_path(): Promise<string> {
+  try { return mock ? "/usr/local/bin/dpl" : await invoke<string>("dpl_path"); } catch { return "dpl"; }
+}
+export async function dumpsSnapshot(): Promise<Row[]> {
+  return call("dumps_snapshot", {}, (m) => m.mockDumps());
+}
+export async function runFix(command: string, sudo: boolean, placeholder: boolean) {
+  return call<string>("run_fix", { command, sudo, placeholder }, (m) => m.mockRun(command.split(/\s+/).slice(1)));
+}
+
+/* ---- daemon health (polled; drives the top-level indicator) ---------------- */
+export interface Health { state: "checking" | "up" | "down"; version?: string; uptime?: string; sites?: number; proxy?: string }
+let health: Health = { state: "checking" };
+const listeners = new Set<(h: Health) => void>();
+export const getHealth = () => health;
+export function onHealth(fn: (h: Health) => void) { listeners.add(fn); return () => listeners.delete(fn); }
+const dur = (s: number) => { const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`; };
+export async function refreshHealth(): Promise<Health> {
+  let next: Health;
+  try {
+    const t = await run(["status"]);
+    const g = (k: string) => new RegExp(`^${k}\\s+(.+)$`, "m").exec(t)?.[1]?.trim();
+    const up = Number(/(\d+)s/.exec(g("uptime") ?? "")?.[1]);
+    next = { state: "up", version: /dpld\s+(\S+)/.exec(t)?.[1], uptime: Number.isFinite(up) ? dur(up) : undefined, sites: Number(g("sites")) || 0, proxy: g("proxy") };
+  } catch (e) {
+    next = { state: "down" };
+  }
+  health = next;
+  listeners.forEach((f) => f(next));
+  return next;
+}
+export async function startDaemon() {
+  // `dpl start` spawns dpld; the socket takes a few seconds to appear.
+  await run(["start"]);
+  for (let i = 0; i < 20; i++) {
+    if ((await refreshHealth()).state === "up") return;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  throw new DplError("The daemon didn't come up. Check Doctor for details.");
+}
