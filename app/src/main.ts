@@ -136,7 +136,11 @@ document.addEventListener("keydown", (e) => {
   onHealth((x) => paintHealth(x));
   paintHealth();
   refreshHealth().then(() => { go(current); primeSites(); });
-  window.setInterval(() => { if (!document.hidden) refreshHealth(); }, 6000);
+  // Poll fast while visible, slowly while hidden, and re-check the instant the window
+  // comes back: a restart while the window was in the background used to leave a stale "stopped".
+  window.setInterval(() => refreshHealth(), 6000);
+  window.addEventListener("focus", () => refreshHealth());
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshHealth(); });
   window.addEventListener("hashchange", () => { const id = location.hash.replace(/^#\//, ""); if (id && id !== current) go(id); });
   setTheme(themePref(), false);
   matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => themePref() === "system" && setTheme("system", false));
