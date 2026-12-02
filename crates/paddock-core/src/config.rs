@@ -130,6 +130,27 @@ pub struct LocalConfig {
     /// Laravel worker typically resides at, the default is already ~4 GB per
     /// pool if anything ever saturates it.
     pub fpm_max_children: Option<u32>,
+    /// Update preferences (`[update]`). See `paddock update`.
+    #[serde(skip_serializing_if = "UpdateConfig::is_default")]
+    pub update: UpdateConfig,
+    /// User-defined services (`[[services.custom]]`). See [`crate::custom`].
+    #[serde(skip_serializing_if = "crate::custom::ServicesSection::is_empty")]
+    pub services: crate::custom::ServicesSection,
+}
+
+/// `[update]` in the config file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateConfig {
+    /// `"stable"` (default) or `"beta"`. `None` = stable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+}
+
+impl UpdateConfig {
+    fn is_default(&self) -> bool {
+        self.channel.is_none()
+    }
 }
 
 /// Workers per pool when the config says nothing. Enough that a browser opening

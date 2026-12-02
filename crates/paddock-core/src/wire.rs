@@ -1,0 +1,959 @@
+//! `paddock wire`: plan and apply the `.env` keys that point a site at the
+//! local services and the mail catcher.
+//!
+//! Three layers, all pure (no daemon, no network):
+//!
+//! * [`EnvFile`], a line-preserving `.env` editor: comments, blank lines,
+//!   `export` prefixes, quoting and CRLF endings survive an edit;
+//! * [`build_plan`], which turns the running services into the keys a given
+//!   framework expects (names verified against the Laravel PHP, Go and Rust
+//!   docs, see the notes on each target);
+//! * [`diff`], which compares a plan with the file and masks secrets.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde::Serialize;
+
+use crate::catalog::{self, Conn};
+use crate::custom::CustomService;
+
+// ------------------------------------------------------------------ env file
+
+#[derive(Debug, Clone)]
+struct Line {
+    /// The line without its terminator.
+    text: String,
+    /// `"\n"`, `"\r\n"` or `""` (last line without a newline).
+    eol: String,
+}
+
+/// A parsed `.env` that round-trips byte for byte until edited.
+#[derive(Debug, Clone, Default)]
+pub struct EnvFile {
+    lines: Vec<Line>,
+}
+
+/// Where the pieces of an assignment sit inside a line.
+struct Span {
+    key: String,
+    /// Byte offset just after `=` and any spaces that follow it.
+    value_start: usize,
+    /// Byte offset one past the value (including closing quote).
+    value_end: usize,
+    /// `Some('"')` / `Some('\'')` when the value is quoted.
+    quote: Option<char>,
+    value: String,
+}
+
+fn span(text: &str) -> Option<Span> {
+    let t = text.trim_start();
+    if t.starts_with('#') || t.is_empty() {
+        return None;
+    }
+    let lead = text.len() - t.len();
+    let mut key_start = lead;
+    if let Some(rest) = t.strip_prefix("export") {
+        if rest.starts_with([' ', '\t']) {
+            key_start = lead + (t.len() - rest.trim_start().len());
+        }
+    }
+    let eq = text[key_start..].find('=')? + key_start;
+    let key = text[key_start..eq].trim();
+    if key.is_empty()
+        || !key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+    {
+        return None;
+    }
+    let after = &text[eq + 1..];
+    let value_start = eq + 1 + (after.len() - after.trim_start_matches([' ', '\t']).len());
+    let rest = &text[value_start..];
+    let (value, value_end, quote) = match rest.chars().next() {
+        Some(q @ ('"' | '\'')) => {
+            let mut val = String::new();
+            let mut end = None;
+            let mut chars = rest.char_indices().skip(1);
+            while let Some((i, c)) = chars.next() {
+                if q == '"' && c == '\\' {
+                    if let Some((_, n)) = chars.next() {
+                        match n {
+                            'n' => val.push('\n'),
+                            other => val.push(other),
+                        }
+                    }
+                } else if c == q {
+                    end = Some(i + 1);
+                    break;
+                } else {
+                    val.push(c);
+                }
+            }
+            match end {
+                Some(e) => (val, value_start + e, Some(q)),
+                // Unterminated quote: treat the rest as the raw value.
+                None => (rest.to_string(), text.len(), None),
+            }
+        }
+        _ => {
+            // Unquoted: ends at whitespace followed by `#`, trailing spaces trimmed.
+            let mut end = rest.len();
+            let bytes = rest.as_bytes();
+            for i in 0..bytes.len() {
+                if bytes[i] == b'#' && i > 0 && (bytes[i - 1] == b' ' || bytes[i - 1] == b'\t') {
+                    end = i;
+                    break;
+                }
+            }
+            let raw = rest[..end].trim_end();
+            (raw.to_string(), value_start + raw.len(), None)
+        }
+    };
+    Some(Span {
+        key: key.to_string(),
+        value_start,
+        value_end,
+        quote,
+        value,
+    })
+}
+
+/// Quote a value only when it needs it, keeping `existing` quote style.
+/// `$` and `\` go in single quotes (no interpolation, as the Laravel docs
+/// advise) unless the value itself holds a single quote.
+fn format_value(v: &str, existing: Option<char>) -> String {
+    let needs = v
+        .chars()
+        .any(|c| c.is_whitespace() || matches!(c, '#' | '"' | '\'' | '$' | '\\' | '`'));
+    let single_ok = !v.contains(['\'', '\n']);
+    if existing == Some('\'') && single_ok {
+        return format!("'{v}'");
+    }
+    if !needs && existing != Some('"') {
+        return v.to_string();
+    }
+    if existing != Some('"') && single_ok && v.contains(['$', '\\']) {
+        return format!("'{v}'");
+    }
+    let esc: String = v
+        .chars()
+        .flat_map(|c| match c {
+            '"' | '\\' => vec!['\\', c],
+            '\n' => vec!['\\', 'n'],
+            c => vec![c],
+        })
+        .collect();
+    format!("\"{esc}\"")
+}
+
+impl EnvFile {
+    pub fn parse(text: &str) -> EnvFile {
+        let lines = text
+            .split_inclusive('\n')
+            .map(|l| {
+                if let Some(s) = l.strip_suffix("\r\n") {
+                    Line {
+                        text: s.to_string(),
+                        eol: "\r\n".into(),
+                    }
+                } else if let Some(s) = l.strip_suffix('\n') {
+                    Line {
+                        text: s.to_string(),
+                        eol: "\n".into(),
+                    }
+                } else {
+                    Line {
+                        text: l.to_string(),
+                        eol: String::new(),
+                    }
+                }
+            })
+            .collect();
+        EnvFile { lines }
+    }
+
+    pub fn render(&self) -> String {
+        self.lines
+            .iter()
+            .map(|l| format!("{}{}", l.text, l.eol))
+            .collect()
+    }
+
+    /// The effective value of `key` (the last assignment wins, like dotenv).
+    pub fn get(&self, key: &str) -> Option<String> {
+        self.lines
+            .iter()
+            .filter_map(|l| span(&l.text))
+            .filter(|s| s.key == key)
+            .next_back()
+            .map(|s| s.value)
+    }
+
+    pub fn has(&self, key: &str) -> bool {
+        self.get(key).is_some()
+    }
+
+    /// The line ending new lines should use: the file's own, else `\n`.
+    fn default_eol(&self) -> String {
+        self.lines
+            .iter()
+            .map(|l| l.eol.as_str())
+            .find(|e| !e.is_empty())
+            .unwrap_or("\n")
+            .to_string()
+    }
+
+    /// Set `key`, editing the effective assignment in place (prefix, quote
+    /// style and trailing comment kept) or appending a new line.
+    pub fn set(&mut self, key: &str, value: &str) {
+        let idx = self
+            .lines
+            .iter()
+            .rposition(|l| span(&l.text).is_some_and(|s| s.key == key));
+        match idx {
+            Some(i) => {
+                let sp = span(&self.lines[i].text).expect("matched above");
+                let t = &self.lines[i].text;
+                let new = format!(
+                    "{}{}{}",
+                    &t[..sp.value_start],
+                    format_value(value, sp.quote),
+                    &t[sp.value_end..]
+                );
+                self.lines[i].text = new;
+            }
+            None => {
+                let eol = self.default_eol();
+                if let Some(last) = self.lines.last_mut() {
+                    if last.eol.is_empty() {
+                        last.eol = eol.clone();
+                    }
+                }
+                self.lines.push(Line {
+                    text: format!("{key}={}", format_value(value, None)),
+                    eol,
+                });
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------- masking
+
+/// Keys whose values are secrets and must never be printed.
+pub fn is_secret_key(key: &str) -> bool {
+    let k = key.to_uppercase();
+    ["PASSWORD", "SECRET", "TOKEN", "KEY"]
+        .iter()
+        .any(|w| k.contains(w))
+}
+
+/// `****` for a non-empty secret; `null`/empty are shown as-is (they carry no
+/// secret and tell the reader the key is unset). URL passwords are masked.
+pub fn mask(key: &str, value: &str) -> String {
+    let v = value.trim();
+    if let Some((scheme, rest)) = v.split_once("://") {
+        if let Some((cred, host)) = rest.split_once('@') {
+            if let Some((user, _pw)) = cred.split_once(':') {
+                return format!("{scheme}://{user}:****@{host}");
+            }
+        }
+    }
+    if is_secret_key(key) && !v.is_empty() && !v.eq_ignore_ascii_case("null") {
+        "****".to_string()
+    } else {
+        value.to_string()
+    }
+}
+
+// --------------------------------------------------------------------- plan
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Mail,
+    S3,
+    Redis,
+    Cache,
+    Search,
+    Database,
+    /// A `[[services.custom]]` service by name.
+    Custom(String),
+}
+
+impl Target {
+    pub fn label(&self) -> String {
+        match self {
+            Target::Mail => "mail".into(),
+            Target::S3 => "s3".into(),
+            Target::Redis => "redis".into(),
+            Target::Cache => "cache".into(),
+            Target::Search => "search".into(),
+            Target::Database => "database".into(),
+            Target::Custom(n) => n.clone(),
+        }
+    }
+}
+
+/// Parse `mail|s3|redis|cache|search|database|all` or a custom service name.
+/// `all` is everything except `cache` (cache/queue changes are suggestions,
+/// made only when asked for).
+pub fn parse_target(s: &str, custom: &[CustomService]) -> Result<Vec<Target>, String> {
+    match s.trim().to_lowercase().as_str() {
+        "all" => Ok(vec![
+            Target::Mail,
+            Target::S3,
+            Target::Redis,
+            Target::Search,
+            Target::Database,
+        ]),
+        "mail" => Ok(vec![Target::Mail]),
+        "s3" => Ok(vec![Target::S3]),
+        "redis" => Ok(vec![Target::Redis]),
+        "cache" => Ok(vec![Target::Cache]),
+        "search" => Ok(vec![Target::Search]),
+        "database" | "db" => Ok(vec![Target::Database]),
+        other => custom
+            .iter()
+            .find(|c| c.name == other)
+            .map(|c| vec![Target::Custom(c.name.clone())])
+            .ok_or_else(|| {
+                let mut names = vec!["mail", "s3", "redis", "cache", "search", "database", "all"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect::<Vec<_>>();
+                names.extend(custom.iter().map(|c| c.name.clone()));
+                format!("unknown target `{other}` (one of: {})", names.join(", "))
+            }),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Framework {
+    LaravelPhp,
+    LaravelGo,
+    LaravelRust,
+    WordPress,
+    /// Unrecognised; Laravel PHP key names are used.
+    Other,
+}
+
+impl Framework {
+    pub fn label(self) -> &'static str {
+        match self {
+            Framework::LaravelPhp => "Laravel (PHP)",
+            Framework::LaravelGo => "Laravel Go",
+            Framework::LaravelRust => "Laravel Rust",
+            Framework::WordPress => "WordPress",
+            Framework::Other => "unrecognised (using Laravel PHP key names)",
+        }
+    }
+}
+
+/// Identify the project from its manifests.
+pub fn detect_framework(dir: &Path) -> Framework {
+    let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
+    let gomod = read("go.mod");
+    if gomod.contains("go.laravel.com") {
+        return Framework::LaravelGo;
+    }
+    let cargo = read("Cargo.toml");
+    if cargo.lines().any(|l| {
+        let l = l.trim_start();
+        l.starts_with("laravel-rust") || l.starts_with("laravel ") || l.starts_with("laravel=")
+    }) {
+        return Framework::LaravelRust;
+    }
+    if dir.join("wp-config.php").exists() || dir.join("wp-config-sample.php").exists() {
+        return Framework::WordPress;
+    }
+    let composer = read("composer.json");
+    if composer.contains("\"laravel/framework\"") {
+        return Framework::LaravelPhp;
+    }
+    if composer.contains("johnpbloch/wordpress") || composer.contains("roots/wordpress") {
+        return Framework::WordPress;
+    }
+    Framework::Other
+}
+
+/// A service as the daemon reports it.
+#[derive(Debug, Clone)]
+pub struct Svc {
+    pub name: String,
+    pub engine: String,
+    pub port: u16,
+    pub running: bool,
+}
+
+/// What a plan wants in the file.
+#[derive(Debug, Clone, Default)]
+pub struct Plan {
+    /// `(target label, key, value)` in file order.
+    pub keys: Vec<(String, String, String)>,
+    /// Things to tell the user (nothing running, unsupported, suggestions).
+    pub notes: Vec<String>,
+    /// WordPress only: constants to put in `wp-config.php` by hand.
+    pub wp_constants: Vec<(String, String)>,
+}
+
+fn running_with<'a>(
+    services: &'a [Svc],
+    pred: impl Fn(Conn) -> bool,
+) -> (Vec<&'a Svc>, Vec<&'a Svc>) {
+    let matching: Vec<&Svc> = services
+        .iter()
+        .filter(|s| catalog::find(&s.engine).is_some_and(|d| pred(d.conn)))
+        .collect();
+    let running = matching.iter().copied().filter(|s| s.running).collect();
+    let stopped = matching.iter().copied().filter(|s| !s.running).collect();
+    (running, stopped)
+}
+
+/// Pick the first running service; note extras and stopped ones.
+fn pick<'a>(
+    services: &'a [Svc],
+    what: &str,
+    pred: impl Fn(Conn) -> bool,
+    notes: &mut Vec<String>,
+) -> Option<&'a Svc> {
+    let (running, stopped) = running_with(services, pred);
+    match running.first() {
+        Some(first) => {
+            if running.len() > 1 {
+                let others: Vec<_> = running[1..].iter().map(|s| s.name.as_str()).collect();
+                notes.push(format!(
+                    "{what}: using `{}`; also running: {}",
+                    first.name,
+                    others.join(", ")
+                ));
+            }
+            Some(first)
+        }
+        None => {
+            if stopped.is_empty() {
+                notes.push(format!("{what}: no such service is set up (see `paddock service create`)"));
+            } else {
+                let names: Vec<_> = stopped.iter().map(|s| s.name.as_str()).collect();
+                notes.push(format!(
+                    "{what}: not running ({}); start it with `paddock service start <name>`",
+                    names.join(", ")
+                ));
+            }
+            None
+        }
+    }
+}
+
+/// Database name: the file's `DB_DATABASE` when set, else the site name made
+/// safe for a SQL identifier.
+fn database_name(site: &str, env: &EnvFile) -> String {
+    match env.get("DB_DATABASE") {
+        Some(d) if !d.trim().is_empty() => d,
+        _ => site
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect(),
+    }
+}
+
+/// Build the plan for `targets`. `mail_port` is the daemon's SMTP sink port.
+pub fn build_plan(
+    site: &str,
+    fw: Framework,
+    targets: &[Target],
+    services: &[Svc],
+    mail_port: u16,
+    env: &EnvFile,
+    custom: &[CustomService],
+) -> Plan {
+    let mut plan = Plan::default();
+    let add = |plan: &mut Plan, t: &Target, k: &str, v: String| {
+        plan.keys.push((t.label(), k.to_string(), v));
+    };
+    let go_or_rust = matches!(fw, Framework::LaravelGo | Framework::LaravelRust);
+
+    for t in targets {
+        let mut notes = Vec::new();
+        match t {
+            Target::Mail => match fw {
+                Framework::LaravelGo | Framework::LaravelRust => notes.push(format!(
+                    "mail: {} has no built-in SMTP transport (only Resend, SES or a custom transport), so the mail catcher on 127.0.0.1:{mail_port} cannot receive its mail; keys left alone",
+                    fw.label()
+                )),
+                Framework::WordPress => {
+                    plan.wp_constants.push(("(mail)".into(), format!("SMTP 127.0.0.1:{mail_port}, no auth; WordPress needs an SMTP plugin or a phpmailer_init hook (not editable here)")));
+                }
+                _ => {
+                    add(&mut plan, t, "MAIL_MAILER", "smtp".into());
+                    add(&mut plan, t, "MAIL_HOST", "127.0.0.1".into());
+                    add(&mut plan, t, "MAIL_PORT", mail_port.to_string());
+                    // The username names the site's mailbox in `paddock mail`.
+                    add(&mut plan, t, "MAIL_USERNAME", site.to_lowercase());
+                    add(&mut plan, t, "MAIL_PASSWORD", "null".into());
+                    if env.has("MAIL_ENCRYPTION") {
+                        add(&mut plan, t, "MAIL_ENCRYPTION", "null".into());
+                    }
+                }
+            },
+            Target::S3 => {
+                if matches!(fw, Framework::WordPress) {
+                    notes.push("s3: WordPress has no .env; use an S3 offload plugin with the endpoint from `paddock services --json`".into());
+                } else if let Some(s) = pick(services, "s3", |c| c == Conn::S3, &mut notes) {
+                    if let Some(def) = catalog::find(&s.engine) {
+                        for (k, v) in catalog::env_vars(def, s.port, None) {
+                            add(&mut plan, t, &k, v);
+                        }
+                        notes.push("s3: the bucket `local` must exist (create it in the RustFS/MinIO console)".into());
+                        if matches!(fw, Framework::LaravelRust) {
+                            notes.push("s3: Laravel Rust needs the `s3` cargo feature enabled".into());
+                        }
+                    }
+                }
+            }
+            Target::Redis => {
+                if matches!(fw, Framework::WordPress) {
+                    notes.push("redis: WordPress object cache is configured with WP_REDIS_HOST/WP_REDIS_PORT in wp-config.php".into());
+                    if let Some(s) = pick(services, "redis", |c| c == Conn::Redis, &mut notes) {
+                        plan.wp_constants.push(("WP_REDIS_HOST".into(), "127.0.0.1".into()));
+                        plan.wp_constants.push(("WP_REDIS_PORT".into(), s.port.to_string()));
+                    }
+                } else if let Some(s) = pick(services, "redis", |c| c == Conn::Redis, &mut notes) {
+                    if go_or_rust {
+                        add(&mut plan, t, "REDIS_URL", format!("redis://127.0.0.1:{}", s.port));
+                    } else if let Some(def) = catalog::find(&s.engine) {
+                        for (k, v) in catalog::env_vars(def, s.port, None) {
+                            add(&mut plan, t, &k, v);
+                        }
+                    }
+                }
+            }
+            Target::Cache => {
+                if matches!(fw, Framework::WordPress) {
+                    notes.push("cache: WordPress has no .env cache driver; see the redis target".into());
+                } else if pick(services, "cache", |c| c == Conn::Redis, &mut notes).is_some() {
+                    add(&mut plan, t, "CACHE_STORE", "redis".into());
+                    // QUEUE_CONNECTION is documented for Laravel PHP and Go; the
+                    // Rust configuration page does not list it, so leave it.
+                    if !matches!(fw, Framework::LaravelRust) {
+                        add(&mut plan, t, "QUEUE_CONNECTION", "redis".into());
+                    }
+                    notes.push("cache: suggestion only; also run `paddock wire <site> redis` so the connection keys are set".into());
+                }
+            }
+            Target::Search => {
+                if go_or_rust || matches!(fw, Framework::WordPress) {
+                    notes.push(format!("search: {} has no documented .env keys for Meilisearch, Typesense or OpenSearch; keys left alone", fw.label()));
+                } else if let Some(s) = pick(
+                    services,
+                    "search",
+                    |c| matches!(c, Conn::Meilisearch | Conn::Typesense | Conn::OpenSearch),
+                    &mut notes,
+                ) {
+                    if let Some(def) = catalog::find(&s.engine) {
+                        for (k, v) in catalog::env_vars(def, s.port, None) {
+                            add(&mut plan, t, &k, v);
+                        }
+                    }
+                }
+            }
+            Target::Database => {
+                let db = database_name(site, env);
+                if let Some(s) = pick(
+                    services,
+                    "database",
+                    |c| matches!(c, Conn::Pgsql | Conn::Mysql(_)),
+                    &mut notes,
+                ) {
+                    if let Some(def) = catalog::find(&s.engine) {
+                        let vars = catalog::env_vars(def, s.port, Some(&db));
+                        if go_or_rust {
+                            let (scheme, user) = match def.conn {
+                                Conn::Pgsql => ("postgres", "postgres"),
+                                _ => ("mysql", "root"),
+                            };
+                            add(
+                                &mut plan,
+                                t,
+                                "DATABASE_URL",
+                                format!("{scheme}://{user}@127.0.0.1:{}/{db}", s.port),
+                            );
+                        } else if matches!(fw, Framework::WordPress) {
+                            plan.wp_constants.push(("DB_HOST".into(), format!("127.0.0.1:{}", s.port)));
+                            plan.wp_constants.push(("DB_NAME".into(), db.clone()));
+                            plan.wp_constants.push(("DB_USER".into(), vars.get("DB_USERNAME").cloned().unwrap_or_default()));
+                            plan.wp_constants.push(("DB_PASSWORD".into(), String::new()));
+                        } else {
+                            for (k, v) in vars {
+                                add(&mut plan, t, &k, v);
+                            }
+                        }
+                        notes.push(format!("database: `{db}` must exist (`paddock services create-db {} {db}`)", s.name));
+                    }
+                }
+            }
+            Target::Custom(name) => {
+                match custom.iter().find(|c| &c.name == name) {
+                    Some(c) => {
+                        for (k, v) in c.env_vars(c.port) {
+                            add(&mut plan, t, &k, v);
+                        }
+                        notes.push(format!("{name}: custom services are not supervised by the daemon yet; values assume port {}", c.port));
+                    }
+                    None => notes.push(format!("{name}: no such custom service")),
+                }
+            }
+        }
+        plan.notes.append(&mut notes);
+    }
+    if matches!(fw, Framework::WordPress) && !plan.keys.is_empty() {
+        plan.keys.clear();
+    }
+    plan
+}
+
+// --------------------------------------------------------------------- diff
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Add,
+    Update,
+    Unchanged,
+}
+
+/// One planned key. Real values are kept for applying but never serialised;
+/// `old`/`new` are the masked, printable forms.
+#[derive(Debug, Clone, Serialize)]
+pub struct Change {
+    pub target: String,
+    pub key: String,
+    pub status: Status,
+    pub secret: bool,
+    pub old: Option<String>,
+    pub new: String,
+    #[serde(skip)]
+    pub new_raw: String,
+}
+
+/// Compare a plan with the file. Later duplicates of a key in the plan win.
+pub fn diff(env: &EnvFile, keys: &[(String, String, String)]) -> Vec<Change> {
+    let mut last: BTreeMap<&str, usize> = BTreeMap::new();
+    for (i, (_, k, _)) in keys.iter().enumerate() {
+        last.insert(k, i);
+    }
+    keys.iter()
+        .enumerate()
+        .filter(|(i, (_, k, _))| last[k.as_str()] == *i)
+        .map(|(_, (target, key, value))| {
+            let old = env.get(key);
+            let status = match &old {
+                None => Status::Add,
+                Some(o) if o == value => Status::Unchanged,
+                Some(_) => Status::Update,
+            };
+            Change {
+                target: target.clone(),
+                key: key.clone(),
+                status,
+                secret: is_secret_key(key),
+                old: old.as_deref().map(|o| mask(key, o)),
+                new: mask(key, value),
+                new_raw: value.clone(),
+            }
+        })
+        .collect()
+}
+
+/// Write the changed keys into `env`; returns how many lines changed.
+pub fn apply(env: &mut EnvFile, changes: &[Change]) -> usize {
+    let mut n = 0;
+    for c in changes.iter().filter(|c| c.status != Status::Unchanged) {
+        env.set(&c.key, &c.new_raw);
+        n += 1;
+    }
+    n
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIXTURE: &str = "# App\nAPP_NAME=\"My App\"\nexport APP_ENV=local # keep\n\nMAIL_MAILER=log\nMAIL_HOST='mailhog'\nDB_PASSWORD=hunter2\nREDIS_HOST=127.0.0.1\n";
+
+    fn svc(name: &str, engine: &str, port: u16, running: bool) -> Svc {
+        Svc {
+            name: name.into(),
+            engine: engine.into(),
+            port,
+            running,
+        }
+    }
+
+    #[test]
+    fn round_trips_untouched() {
+        for s in [FIXTURE, "A=1\r\nB=2\r\n", "A=1", "", "\n\n# only comments\n"] {
+            assert_eq!(EnvFile::parse(s).render(), s);
+        }
+    }
+
+    #[test]
+    fn get_handles_quotes_export_and_comments() {
+        let e = EnvFile::parse(FIXTURE);
+        assert_eq!(e.get("APP_NAME").as_deref(), Some("My App"));
+        assert_eq!(e.get("APP_ENV").as_deref(), Some("local"));
+        assert_eq!(e.get("MAIL_HOST").as_deref(), Some("mailhog"));
+        assert_eq!(e.get("NOPE"), None);
+        // Commented-out assignments do not count.
+        assert_eq!(EnvFile::parse("# A=1\n").get("A"), None);
+    }
+
+    #[test]
+    fn set_edits_in_place_without_touching_other_lines() {
+        let mut e = EnvFile::parse(FIXTURE);
+        e.set("MAIL_MAILER", "smtp");
+        e.set("APP_ENV", "staging");
+        e.set("MAIL_HOST", "127.0.0.1");
+        e.set("APP_NAME", "Other App");
+        let out = e.render();
+        assert!(out.contains("MAIL_MAILER=smtp\n"));
+        // export prefix and the trailing comment survive.
+        assert!(out.contains("export APP_ENV=staging # keep\n"));
+        // Single quotes are kept when the value allows it, double stay double.
+        assert!(out.contains("MAIL_HOST='127.0.0.1'\n"));
+        assert!(out.contains("APP_NAME=\"Other App\"\n"));
+        assert!(out.starts_with("# App\n"));
+        assert!(out.contains("\n\nMAIL_MAILER"));
+        assert!(out.contains("DB_PASSWORD=hunter2\n"));
+    }
+
+    #[test]
+    fn set_appends_and_preserves_crlf() {
+        let mut e = EnvFile::parse("A=1\r\n# c\r\nB=2");
+        e.set("C", "3");
+        e.set("D", "has space");
+        assert_eq!(e.render(), "A=1\r\n# c\r\nB=2\r\nC=3\r\nD=\"has space\"\r\n");
+        let mut e = EnvFile::parse("A=1\r\n");
+        e.set("A", "9");
+        assert_eq!(e.render(), "A=9\r\n");
+    }
+
+    #[test]
+    fn set_edits_the_effective_duplicate() {
+        let mut e = EnvFile::parse("A=1\nA=2\n");
+        e.set("A", "3");
+        assert_eq!(e.render(), "A=1\nA=3\n");
+    }
+
+    #[test]
+    fn quoting_of_special_values() {
+        let mut e = EnvFile::new_for_test();
+        e.set("A", "p@ss$word");
+        e.set("B", "a#b");
+        e.set("C", "null");
+        e.set("D", "");
+        assert_eq!(e.render(), "A='p@ss$word'\nB=\"a#b\"\nC=null\nD=\n");
+    }
+
+    impl EnvFile {
+        fn new_for_test() -> EnvFile {
+            EnvFile::parse("")
+        }
+    }
+
+    #[test]
+    fn masking() {
+        assert_eq!(mask("DB_PASSWORD", "hunter2"), "****");
+        assert_eq!(mask("DB_PASSWORD", ""), "");
+        assert_eq!(mask("MAIL_PASSWORD", "null"), "null");
+        assert_eq!(mask("AWS_SECRET_ACCESS_KEY", "abc"), "****");
+        assert_eq!(mask("DB_HOST", "127.0.0.1"), "127.0.0.1");
+        assert_eq!(
+            mask("DATABASE_URL", "postgres://app:s3cr@127.0.0.1/app"),
+            "postgres://app:****@127.0.0.1/app"
+        );
+    }
+
+    #[test]
+    fn php_plan_covers_mail_s3_redis_search_database() {
+        let services = vec![
+            svc("pg", "postgres", 5433, true),
+            svc("cache", "redis", 6380, true),
+            svc("files", "rustfs", 9000, true),
+            svc("search", "meilisearch", 7700, true),
+        ];
+        let env = EnvFile::parse("DB_DATABASE=shop\n");
+        let plan = build_plan(
+            "Blog",
+            Framework::LaravelPhp,
+            &parse_target("all", &[]).unwrap(),
+            &services,
+            1025,
+            &env,
+            &[],
+        );
+        let get = |k: &str| {
+            plan.keys
+                .iter()
+                .find(|(_, key, _)| key == k)
+                .map(|(_, _, v)| v.as_str())
+        };
+        assert_eq!(get("MAIL_MAILER"), Some("smtp"));
+        assert_eq!(get("MAIL_PORT"), Some("1025"));
+        assert_eq!(get("MAIL_USERNAME"), Some("blog"));
+        assert_eq!(get("FILESYSTEM_DISK"), Some("s3"));
+        assert_eq!(get("AWS_USE_PATH_STYLE_ENDPOINT"), Some("true"));
+        assert_eq!(get("AWS_ENDPOINT"), Some("http://127.0.0.1:9000"));
+        assert_eq!(get("REDIS_PORT"), Some("6380"));
+        assert_eq!(get("SCOUT_DRIVER"), Some("meilisearch"));
+        assert_eq!(get("DB_CONNECTION"), Some("pgsql"));
+        assert_eq!(get("DB_PORT"), Some("5433"));
+        // The file's own database name is kept.
+        assert_eq!(get("DB_DATABASE"), Some("shop"));
+        // cache/queue are never part of `all`.
+        assert_eq!(get("CACHE_STORE"), None);
+        assert_eq!(get("QUEUE_CONNECTION"), None);
+    }
+
+    #[test]
+    fn cache_target_suggests_when_asked() {
+        let services = vec![svc("cache", "redis", 6379, true)];
+        let p = build_plan(
+            "x",
+            Framework::LaravelPhp,
+            &[Target::Cache],
+            &services,
+            1025,
+            &EnvFile::default(),
+            &[],
+        );
+        let keys: Vec<_> = p.keys.iter().map(|k| k.1.as_str()).collect();
+        assert_eq!(keys, vec!["CACHE_STORE", "QUEUE_CONNECTION"]);
+    }
+
+    #[test]
+    fn go_and_rust_use_documented_names() {
+        let services = vec![
+            svc("pg", "postgres", 5432, true),
+            svc("cache", "valkey", 6379, true),
+        ];
+        for fw in [Framework::LaravelGo, Framework::LaravelRust] {
+            let p = build_plan(
+                "api",
+                fw,
+                &[Target::Database, Target::Redis, Target::Mail, Target::Search, Target::Cache],
+                &services,
+                1025,
+                &EnvFile::default(),
+                &[],
+            );
+            let keys: Vec<_> = p.keys.iter().map(|k| (k.1.as_str(), k.2.as_str())).collect();
+            assert!(keys.contains(&("DATABASE_URL", "postgres://postgres@127.0.0.1:5432/api")));
+            assert!(keys.contains(&("REDIS_URL", "redis://127.0.0.1:6379")));
+            assert!(keys.contains(&("CACHE_STORE", "redis")));
+            assert!(!keys.iter().any(|k| k.0.starts_with("MAIL_") || k.0.starts_with("REDIS_HOST")));
+            assert!(p.notes.iter().any(|n| n.contains("no built-in SMTP")));
+            assert_eq!(keys.iter().any(|k| k.0 == "QUEUE_CONNECTION"), fw == Framework::LaravelGo);
+        }
+    }
+
+    #[test]
+    fn stopped_and_missing_services_become_notes() {
+        let services = vec![svc("pg", "postgres", 5432, false)];
+        let p = build_plan(
+            "x",
+            Framework::LaravelPhp,
+            &[Target::Database, Target::Redis],
+            &services,
+            1025,
+            &EnvFile::default(),
+            &[],
+        );
+        assert!(p.keys.is_empty());
+        assert!(p.notes.iter().any(|n| n.contains("not running")));
+        assert!(p.notes.iter().any(|n| n.contains("no such service")));
+    }
+
+    #[test]
+    fn wordpress_reports_constants_and_plans_no_env_keys() {
+        let services = vec![svc("my", "mysql", 3307, true)];
+        let p = build_plan(
+            "wp",
+            Framework::WordPress,
+            &[Target::Database, Target::Mail],
+            &services,
+            1025,
+            &EnvFile::default(),
+            &[],
+        );
+        assert!(p.keys.is_empty());
+        assert!(p.wp_constants.contains(&("DB_HOST".into(), "127.0.0.1:3307".into())));
+        assert!(p.wp_constants.contains(&("DB_NAME".into(), "wp".into())));
+    }
+
+    #[test]
+    fn custom_service_target() {
+        let c = CustomService {
+            name: "mailpit".into(),
+            versions: vec!["1".into()],
+            port: 8025,
+            start: vec!["mailpit".into()],
+            health: None,
+            env: BTreeMap::from([("MAILPIT_URL".into(), "http://{host}:{port}".into())]),
+        };
+        let t = parse_target("mailpit", std::slice::from_ref(&c)).unwrap();
+        let p = build_plan("x", Framework::Other, &t, &[], 1025, &EnvFile::default(), &[c]);
+        assert_eq!(p.keys[0].2, "http://127.0.0.1:8025");
+        assert!(parse_target("nope", &[]).is_err());
+    }
+
+    #[test]
+    fn diff_and_apply_preserve_unrelated_content() {
+        let mut env = EnvFile::parse(FIXTURE);
+        let keys = vec![
+            ("mail".to_string(), "MAIL_MAILER".to_string(), "smtp".to_string()),
+            ("mail".into(), "MAIL_HOST".into(), "mailhog".into()),
+            ("database".into(), "DB_PASSWORD".into(), "newpass".into()),
+            ("mail".into(), "MAIL_PORT".into(), "1025".into()),
+        ];
+        let changes = diff(&env, &keys);
+        let st = |k: &str| changes.iter().find(|c| c.key == k).unwrap();
+        assert_eq!(st("MAIL_MAILER").status, Status::Update);
+        assert_eq!(st("MAIL_HOST").status, Status::Unchanged);
+        assert_eq!(st("MAIL_PORT").status, Status::Add);
+        // Secrets are masked on both sides and absent from the JSON form.
+        assert_eq!(st("DB_PASSWORD").old.as_deref(), Some("****"));
+        assert_eq!(st("DB_PASSWORD").new, "****");
+        let json = serde_json::to_string(&changes).unwrap();
+        assert!(!json.contains("hunter2") && !json.contains("newpass"));
+
+        assert_eq!(apply(&mut env, &changes), 3);
+        let out = env.render();
+        assert!(out.contains("# App\n"));
+        assert!(out.contains("export APP_ENV=local # keep\n"));
+        assert!(out.contains("MAIL_MAILER=smtp\n"));
+        assert!(out.contains("DB_PASSWORD=newpass\n"));
+        assert!(out.ends_with("MAIL_PORT=1025\n"));
+    }
+
+    #[test]
+    fn framework_detection() {
+        let d = std::env::temp_dir().join(format!("pdk-wire-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(detect_framework(&d), Framework::Other);
+        std::fs::write(d.join("go.mod"), "module x\nrequire go.laravel.com v0\n").unwrap();
+        assert_eq!(detect_framework(&d), Framework::LaravelGo);
+        std::fs::remove_file(d.join("go.mod")).unwrap();
+        std::fs::write(d.join("Cargo.toml"), "[dependencies]\nlaravel-rust = \"0.1\"\n").unwrap();
+        assert_eq!(detect_framework(&d), Framework::LaravelRust);
+        std::fs::remove_file(d.join("Cargo.toml")).unwrap();
+        std::fs::write(d.join("composer.json"), r#"{"require":{"laravel/framework":"^12"}}"#).unwrap();
+        assert_eq!(detect_framework(&d), Framework::LaravelPhp);
+        std::fs::remove_file(d.join("composer.json")).unwrap();
+        std::fs::write(d.join("wp-config.php"), "<?php").unwrap();
+        assert_eq!(detect_framework(&d), Framework::WordPress);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
