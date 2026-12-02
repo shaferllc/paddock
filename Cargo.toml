@@ -8,6 +8,8 @@ members = [
     "crates/dpld",
     "crates/dpl-helper",
 ]
+# The Tauri GUI is a standalone crate (heavy deps, system webview libs).
+exclude = ["app/src-tauri"]
 
 [workspace.package]
 version = "0.5.3"
