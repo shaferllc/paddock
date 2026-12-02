@@ -18,7 +18,7 @@ use crate::daemon;
 use paddock_core::ipc::{Request, Response, SiteInfo};
 
 /// Categories in the order they're rendered.
-const CATEGORIES: [&str; 8] = [
+const CATEGORIES: [&str; 9] = [
     "System",
     "Daemon",
     "Networking",
@@ -26,6 +26,7 @@ const CATEGORIES: [&str; 8] = [
     "PHP",
     "Sites",
     "Services",
+    "Workflows",
     "Tooling",
 ];
 
@@ -62,6 +63,9 @@ pub fn build(home: Option<&str>) -> Report {
     check_php(&mut c, home);
     check_sites(&mut c, home, sites.as_ref().map(|(s, _, _)| s.as_slice()));
     check_services(&mut c, home);
+    if let Some((sites, _, _)) = sites.as_ref() {
+        crate::commands::workflow::doctor_checks(&mut c, home, sites);
+    }
     check_tooling(&mut c);
 
     Report::new("paddock doctor", None, &CATEGORIES, c.0)

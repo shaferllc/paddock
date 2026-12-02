@@ -24,6 +24,7 @@ pub mod share;
 pub mod site_types;
 pub mod tags;
 pub mod valet;
+pub mod workflow;
 pub mod worktree;
 pub mod xdebug;
 

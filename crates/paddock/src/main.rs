@@ -133,6 +133,26 @@ fn run() -> Result<()> {
                 commands::local::php_ext_uninstall(&version, &name)
             }
         },
+        Command::Workflow { cmd } => match cmd {
+            None => commands::workflow::status(home.as_deref(), None, args.json, true),
+            Some(cli::WorkflowCmd::Status { site, no_probe }) => {
+                commands::workflow::status(home.as_deref(), site, args.json, !no_probe)
+            }
+            Some(cli::WorkflowCmd::Up {
+                site,
+                run,
+                apply_env,
+            }) => commands::workflow::up(home.as_deref(), site, run, apply_env, args.json),
+            Some(cli::WorkflowCmd::Env { site, write }) => {
+                commands::workflow::env(home.as_deref(), site, write, args.json)
+            }
+            Some(cli::WorkflowCmd::Open { site }) => {
+                commands::workflow::open(home.as_deref(), site, args.json)
+            }
+            Some(cli::WorkflowCmd::ServerUrl { name, port }) => {
+                commands::workflow::server_url(&name, port, args.json)
+            }
+        },
         Command::Valet { cmd } => match cmd {
             cli::ValetCmd::List => commands::valet::list(args.json),
             cli::ValetCmd::Import {
