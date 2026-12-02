@@ -213,6 +213,7 @@ impl Pool {
     /// Replace idle workers so changed ini / extensions are picked up; busy
     /// ones finish their request first (they are recycled on next use).
     /// Returns how many were stopped. This is php-fpm's SIGUSR2 reload.
+    #[allow(dead_code)] // only the Windows fpm backend recycles workers
     pub fn recycle(&self) -> usize {
         let mut n = 0;
         for s in self.shared.slots.lock().unwrap().iter_mut() {

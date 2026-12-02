@@ -938,6 +938,9 @@ pub struct Site<'a> {
 pub struct CreateOpts<'a> {
     pub label: Option<&'a str>,
     pub include_storage: bool,
+    /// Read the project's `.env` into the snapshot. Off for hooks that have no
+    /// real project directory (never point `project` at a guessable path).
+    pub include_env: bool,
     pub now_unix: i64,
 }
 
@@ -972,9 +975,11 @@ pub fn create(root: &Path, site: &Site, opts: &CreateOpts, ops: &dyn DbOps) -> R
         let _ = std::fs::remove_file(&raw);
     }
 
-    let env = site.project.join(".env");
-    if env.is_file() {
-        b.add_file(EntryKind::Env, "dotenv", &env)?;
+    if opts.include_env {
+        let env = site.project.join(".env");
+        if env.is_file() {
+            b.add_file(EntryKind::Env, "dotenv", &env)?;
+        }
     }
 
     if opts.include_storage {
@@ -1085,6 +1090,7 @@ pub fn restore(
     let co = CreateOpts {
         label: Some("pre-restore"),
         include_storage: false,
+        include_env: true,
         now_unix: opts.now_unix,
     };
     match create(root, &pre_site, &co, ops) {
@@ -1305,6 +1311,38 @@ mod tests {
     }
 
     #[test]
+    fn create_without_include_env_never_reads_the_project_env() {
+        let home = tmp();
+        let root = home.join("snapshots");
+        // A dir that happens to hold a .env (e.g. planted at a guessable path).
+        let planted = home.join("planted");
+        std::fs::create_dir_all(&planted).unwrap();
+        std::fs::write(planted.join(".env"), "APP_KEY=base64:planted-secret\n").unwrap();
+        let site = Site {
+            name: "app",
+            project: &planted,
+            db: Some(DbTarget {
+                engine: "postgres".into(),
+                name: "app".into(),
+                port: None,
+            }),
+        };
+        let m = create(
+            &root,
+            &site,
+            &CreateOpts {
+                label: None,
+                include_storage: false,
+                include_env: false,
+                now_unix: 1_700_000_000,
+            },
+            &Fake::default(),
+        )
+        .unwrap();
+        assert!(m.entries.iter().all(|e| e.kind != EntryKind::Env));
+    }
+
+    #[test]
     fn create_verify_corrupt_restore_roundtrip() {
         let home = tmp();
         let root = home.join("snapshots");
@@ -1327,6 +1365,7 @@ mod tests {
             &CreateOpts {
                 label: Some("First One"),
                 include_storage: false,
+                include_env: true,
                 now_unix: 1_700_000_000,
             },
             &ops,
@@ -1437,6 +1476,7 @@ mod tests {
             &CreateOpts {
                 label: None,
                 include_storage: false,
+                include_env: true,
                 now_unix: 5,
             },
             &bad,
@@ -1470,6 +1510,7 @@ mod tests {
             &CreateOpts {
                 label: None,
                 include_storage: true,
+                include_env: true,
                 now_unix: 10,
             },
             &ops,
@@ -1525,6 +1566,7 @@ mod tests {
             &CreateOpts {
                 label: None,
                 include_storage: false,
+                include_env: true,
                 now_unix: 10,
             },
             &ops,

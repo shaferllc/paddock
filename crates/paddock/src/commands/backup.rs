@@ -135,6 +135,7 @@ pub fn snapshot(home: Option<&str>, cmd: SnapshotCmd, json: bool) -> Result<()> 
                 &snapshot::CreateOpts {
                     label: label.as_deref(),
                     include_storage: storage,
+                    include_env: true,
                     now_unix: snapshot::now_unix(),
                 },
                 &ops,
@@ -319,7 +320,7 @@ pub fn auto_snapshot_before_drop(
         return Ok(());
     }
     let ops = CliOps { home };
-    let scratch = std::env::temp_dir(); // only a placeholder project path: no .env is read
+    let scratch = std::env::temp_dir(); // placeholder only: include_env is false, so nothing under it is read
     let m = snapshot::create(
         &root,
         &snapshot::Site {
@@ -334,6 +335,7 @@ pub fn auto_snapshot_before_drop(
         &snapshot::CreateOpts {
             label: Some(&format!("pre-drop-{database}")),
             include_storage: false,
+            include_env: false,
             now_unix: snapshot::now_unix(),
         },
         &ops,

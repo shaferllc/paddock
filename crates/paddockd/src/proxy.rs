@@ -1163,10 +1163,10 @@ mod tests {
             loop {
                 let Ok((s, _)) = l.accept().await else { return };
                 tokio::spawn(async move {
-                    let svc = service_fn(move |req| async move {
+                    let svc = service_fn(move |req: Request<Incoming>| async move {
                         Ok::<_, Infallible>(
                             forward_proxy_idle(
-                                req,
+                                req.map(|b| b.boxed()),
                                 &format!("http://127.0.0.1:{backend}"),
                                 true,
                                 idle,

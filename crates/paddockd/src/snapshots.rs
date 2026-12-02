@@ -87,6 +87,7 @@ fn tick() {
         let opts = snapshot::CreateOpts {
             label: Some("scheduled"),
             include_storage: false,
+            include_env: true,
             now_unix: now,
         };
         match snapshot::create(&root, &s, &opts, &ops) {
