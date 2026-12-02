@@ -4,11 +4,15 @@
 import { DplError, type Row } from "./api";
 
 const params = new URLSearchParams(location.search);
-let daemonUp = params.get("daemon") !== "down";
+const fresh = params.get("setup") === "fresh";   // first run: nothing set up yet
+let daemonUp = params.get("daemon") !== "down" && !fresh;
+let setupDone = !fresh;
+let autostart = true;
+const tools = { laravel: false, goAir: true, rust: false };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const DOWN = () => new DplError("The dpl daemon isn't running.", true);
 
-const NEEDS_DAEMON = new Set(["status", "ping", "sites", "services", "service", "db", "mail", "tld", "proxies", "proxy", "unproxy", "tags", "xdebug", "profile", "preload", "node", "fpm", "octane", "dev", "share", "worktree", "logs", "link", "park", "unlink", "relink", "secure", "unsecure", "use", "runtime", "adapter", "laravel", "goravel", "reload", "restart", "repair", "open"]);
+const NEEDS_DAEMON = new Set(["status", "ping", "sites", "services", "service", "db", "mail", "tld", "proxies", "proxy", "unproxy", "tags", "xdebug", "profile", "preload", "node", "fpm", "octane", "dev", "share", "worktree", "logs", "link", "park", "unlink", "relink", "secure", "unsecure", "use", "runtime", "adapter", "goravel", "reload", "restart", "repair", "open"]);
 
 const mk = (name: string, o: Row = {}): Row => ({
   name, host: `${name}.test`, url: `http://${name}.test`, path: `/Users/tom/Projects/${name}`, docroot: `/Users/tom/Projects/${name}/public`,
@@ -99,14 +103,14 @@ const doctor = (): Row => ({
     { id: "system.logs", category: "System", title: "Log size", status: "warn", detail: "658 MB in ~/.dpl/logs", hint: "Old request logs add up.", fix: { label: "Trim logs", command: "dpl logs --trim", sudo: false, placeholder: false } },
     { id: "daemon.running", category: "Daemon", title: "Daemon", status: daemonUp ? "pass" : "fail", detail: daemonUp ? "running" : "not running", fix: daemonUp ? undefined : { label: "Start daemon", command: "dpl start", sudo: false, placeholder: false } },
     { id: "daemon.version", category: "Daemon", title: "Versions", status: "pass", detail: "dpl and dpld both 0.5.3" },
-    { id: "daemon.autostart", category: "Daemon", title: "Start at login", status: "warn", detail: "not installed", fix: { label: "Install autostart", command: "dpl daemon install", sudo: false, placeholder: false } },
-    { id: "net.proxy", category: "Networking", title: "Proxy", status: "pass", detail: "listening on port 80" },
-    { id: "net.privports", category: "Networking", title: "Ports 80/443", status: "pass", detail: "handed over by launchd" },
-    { id: "net.resolver.test", category: "Networking", title: "Resolver (.test)", status: "pass", detail: "/etc/resolver/test" },
-    { id: "net.dns", category: "Networking", title: "DNS", status: "pass", detail: "*.test -> 127.0.0.1 (:5333)" },
+    { id: "daemon.autostart", category: "Daemon", title: "Start at login", status: autostart ? "pass" : "warn", detail: autostart ? "installed" : "not installed", fix: { label: "Install autostart", command: "dpl daemon install", sudo: false, placeholder: false } },
+    { id: "net.proxy", category: "Networking", title: "Proxy", status: setupDone ? "pass" : "fail", detail: setupDone ? "listening on port 80" : "not listening" },
+    { id: "net.privports", category: "Networking", title: "Ports 80/443", status: setupDone ? "pass" : "warn", detail: setupDone ? "handed over by launchd" : "not claimed" },
+    { id: "net.resolver.test", category: "Networking", title: "Resolver (.test)", status: setupDone ? "pass" : "fail", detail: setupDone ? "/etc/resolver/test" : "missing" },
+    { id: "net.dns", category: "Networking", title: "DNS", status: setupDone ? "pass" : "warn", detail: setupDone ? "*.test -> 127.0.0.1 (:5333)" : "not answering" },
     { id: "net.mail", category: "Networking", title: "Mail sink", status: "pass", detail: "listening on :1025" },
-    { id: "tls.ca", category: "TLS", title: "Local CA", status: "pass", detail: "~/.dpl/certs/ca.pem" },
-    { id: "tls.trust", category: "TLS", title: "CA trust", status: "pass", detail: "trusted in the system keychain" },
+    { id: "tls.ca", category: "TLS", title: "Local CA", status: setupDone ? "pass" : "warn", detail: "~/.dpl/certs/ca.pem" },
+    { id: "tls.trust", category: "TLS", title: "CA trust", status: setupDone ? "pass" : "warn", detail: setupDone ? "trusted in the system keychain" : "not trusted" },
     { id: "php.versions", category: "PHP", title: "Installed versions", status: "pass", detail: "8.5, 8.4, 8.3, 8.2, 8.1" },
     { id: "php.broken", category: "PHP", title: "PHP 8.2", status: "fail", detail: "2 extensions fail to load (missing .so)", fix: { label: "Repair PHP 8.2", command: "dpl php repair 8.2", sudo: false, placeholder: false } },
     { id: "sites.registry", category: "Sites", title: "Registry", status: "pass", detail: "14 sites, 12 serving, 9 on HTTPS" },
@@ -178,7 +182,7 @@ export async function mockRun(args: string[]): Promise<string> {
     case "version": return "dpl 0.5.3\ndpld 0.5.3";
     case "start": case "restart": case "reload": case "repair": await sleep(700); daemonUp = true; return "ok";
     case "stop": daemonUp = false; return "stopped";
-    case "daemon": return b === "status" ? "dpld LaunchDaemon: installed (owns :80/:443)" : "ok";
+    case "daemon": if (b === "install") autostart = true; if (b === "uninstall") autostart = false; return b === "status" ? (autostart ? "dpld LaunchDaemon: installed (owns :80/:443)" : "dpld LaunchDaemon: not installed") : "ok";
     case "paths": return "config  ~/.dpl/config.toml\nsocket  ~/.dpl/run/dpld.sock\ncerts   ~/.dpl/certs\nlogs    ~/.dpl/logs";
     case "resolution": if (b) resolution = b; return `Resolution mode: ${resolution}`;
     case "tld": if (b === "add" && c) tlds.push(c); if (b === "remove") tlds = tlds.filter((t) => t !== c); if (b === "primary" && c) tlds = [c, ...tlds.filter((t) => t !== c)]; return "ok";
@@ -197,9 +201,18 @@ export async function mockRun(args: string[]): Promise<string> {
       return "ok";
     }
     case "laravel": case "goravel": case "go": case "rust": {
-      await sleep(500);
+      if (b === "status") {
+        // Real `dpl go|rust|laravel status` prints plain text, not JSON.
+        const lar = tools.laravel ? "laravel  /Users/tom/.laravel/bin/laravel" : "laravel  missing: run `dpl laravel install`";
+        if (a === "laravel") return lar;
+        if (a === "go") return `go       go version go1.26.4 darwin/arm64   (too old: Laravel needs 1.27+)\nair      ${tools.goAir ? "found" : "missing: run `dpl go install`"}\n${lar}`;
+        return `rustup   rustup 1.29.0 (28d1352db 2026-03-05)\nrustc    rustc ${tools.rust ? "1.99.0 (abcdef123 2026-06-01)" : "1.94.1 (e408947bf 2026-03-25)   (too old: Laravel needs 1.99+)"}\ncargo    cargo 1.94.1 (29ea6fb6a 2026-03-24)\ncargo-kit missing (community framework CLI)\nrnx       missing (community framework CLI)\n${lar}`;
+      }
+      await sleep(900);
+      if (a === "laravel" && b === "install") tools.laravel = true;
+      if (a === "go" && b === "install") tools.goAir = true;
+      if (a === "rust" && b === "install") tools.rust = true;
       if (b === "console" || b === "artisan" || b === "kit" || b === "rnx") { const cmd = args.slice(args.indexOf("--site") + 2).join(" "); return cmd.startsWith("route:list") ? "GET  /        home\nGET  /up      health\nPOST /login   auth.login" : cmd.startsWith("migrate") ? "Nothing to migrate." : "Available commands:\n  list\n  migrate\n  route:list\n  queue:work"; }
-      if (b === "status") return "laravel  /Users/tom/.laravel/bin/laravel (official CLI)";
       return "ok";
     }
     case "tags": { const x = s(c); if (x && b === "add") x.tags = [...new Set([...x.tags, ...args.slice(3)])]; if (x && b === "rm") x.tags = x.tags.filter((t: string) => !args.slice(3).includes(t)); return "ok"; }
@@ -228,7 +241,7 @@ export async function mockRun(args: string[]): Promise<string> {
     case "php": { if (b === "install") { const x = phpVersions.find((p) => p.version === c); if (x) x.installed = true; } if (b === "uninstall") { const x = phpVersions.find((p) => p.version === c); if (x) x.installed = false; } if (b === "repair" || b === "fix") phpVersions.forEach((p) => (p.broken = false)); return "ok"; }
     case "node": return "ok";
     case "valet": return "Imported 2 sites";
-    case "setup": case "trust": return "ok";
+    case "setup": case "trust": setupDone = true; daemonUp = true; return "ok";
     default: return "ok";
   }
 }

@@ -1,70 +1,143 @@
-import { h, btn, pill, toggle, select, input, field, card, pageHead, empty, tabs, dialog, confirmDialog, promptDialog, toast, sectionTitle, mono, type Kid } from "../lib/dom";
+import { h, btn, pill, toggle, select, input, field, card, empty, tabs, dialog, confirmDialog, promptDialog, toast, sectionTitle, mono, heroHead, listRow, listCard, footerCard, advanced, copy, type Kid } from "../lib/dom";
 import { icon } from "../lib/icons";
 import { json, run, toArray, friendly, type Row } from "../lib/api";
 import { act, app } from "../lib/ctx";
+import { goSummary, rustSummary, laravelSummary, NAMES, type ToolSummary, type ToolLine } from "../lib/tools";
+import { APP_NAME } from "../lib/brand";
 import type { Screen } from "../lib/types";
 
+const settled = <T,>(r: PromiseSettledResult<T>) => (r.status === "fulfilled" ? r.value : null);
+const toneOf = (l: ToolLine): "ok" | "warn" | "bad" => (l.state === "ok" ? "ok" : l.state === "old" ? "warn" : "bad");
+
+/* ========================== Runtimes hub ========================== */
+async function runtimesHub(): Promise<Node> {
+  const [phpR, nodeR, goR, rustR, larR] = await Promise.allSettled([json(["php", "available"]), json("node"), goSummary(), rustSummary(), laravelSummary()]);
+  const php = settled(phpR) ? toArray(settled(phpR)) : null, node = settled(nodeR) as Row | null, go = settled(goR), rust = settled(rustR), lar = settled(larR);
+  const inst = php?.filter((p) => p.installed) ?? [];
+  const def = inst.find((p) => p.active);
+  const broken = inst.filter((p) => p.broken);
+  const sites = toArray(node?.sites);
+  const pinned = sites.filter((s) => s.version).length;
+  const sum = (x: ToolSummary | null) => (x ? x.text : "Couldn't check");
+  const rows = [
+    listRow({ icon: "php", tone: broken.length ? "warn" : inst.length ? "on" : undefined, title: "PHP", go: () => app.go("rt-php"),
+      desc: php ? (inst.length ? `${inst.length} installed${def ? ` · default is ${def.version}` : ""}${broken.length ? ` · ${broken.length} needs repair` : ""}` : "Not installed yet") : "Couldn't check" }),
+    listRow({ icon: "node", tone: node ? "on" : undefined, title: "Node.js", go: () => app.go("rt-node"),
+      desc: node ? `Managed with ${node.manager ?? "nvm"} · ${pinned} of ${sites.length} projects pinned` : "Couldn't check" }),
+    listRow({ icon: "box", tone: rust ? (rust.tone === "ok" ? "on" : rust.tone) : undefined, title: "Rust", go: () => app.go("rt-rust"), desc: sum(rust) }),
+    listRow({ icon: "terminal", tone: go ? (go.tone === "ok" ? "on" : go.tone) : undefined, title: "Go", go: () => app.go("rt-go"), desc: sum(go) }),
+  ];
+  return h("div", {},
+    heroHead("cpu", "Runtimes", "The languages your sites run on. Pick one to install it or choose which version to use."),
+    listCard(...rows),
+    sectionTitle("Tools"),
+    listCard(listRow({ icon: "sparkle", tone: lar ? (lar.installed ? "on" : "bad") : undefined, title: "Laravel Installer", go: () => app.go("rt-laravel"),
+      desc: lar ? (lar.installed ? "Ready to create Laravel apps" : "Not installed. One click gets it.") : "Couldn't check" })),
+    lar ? footerCard(icon(lar.installed ? "check" : "info", 16), h("span", { class: "grow" }, lar.installed ? `The Laravel Installer is ready. ${lar.text}.` : "The Laravel Installer isn't installed yet."))
+      : footerCard(icon("alert", 16), h("span", { class: "grow" }, "Couldn't check the Laravel Installer right now.")));
+}
+
 /* ========================== PHP ========================== */
-async function phpScreen(): Promise<Node> {
+async function phpDetail(): Promise<Node> {
   const avail = toArray(await json(["php", "available"]));
   const inst = avail.filter((p) => p.installed), other = avail.filter((p) => !p.installed);
   const broken = inst.filter((p) => p.broken);
-  const row = (p: Row) => h("div", { class: "item" },
-    h("div", { class: `site-ico ${p.active ? "on" : ""}`, style: "width:40px" }, p.version),
-    h("div", { class: "main" },
-      h("div", { class: "t" }, h("span", {}, `PHP ${p.version}`), p.active ? pill("default", "accent") : null, p.broken ? pill("needs repair", "bad", true) : p.installed ? pill("ok", "ok", true) : null),
-      h("div", { class: "d mono" }, p.installed ? `${p.installed_version ?? ""}  ·  ${p.formula}` : `${p.formula}  ·  not installed`)),
-    h("div", { class: "acts" },
-      ...(p.installed ? [
-        p.active ? null : btn("Make default", () => act(() => run(["use", p.version, "--default"]), `PHP ${p.version} is now the default`), { small: true }),
-        p.broken ? btn("Repair", () => act(() => run(["php", "repair", p.version]), `PHP ${p.version} repaired`), { small: true, kind: "primary", icon: "wrench" }) : null,
-        btn("Extensions", () => extensions(p.version), { small: true, icon: "box" }),
-        btn(null, () => act(() => run(["php", "upgrade", p.version]), `PHP ${p.version} upgraded`), { icon: "refresh", aria: `Upgrade PHP ${p.version}`, title: "Upgrade to the newest patch", kind: "ghost", small: true }),
-        btn(null, async () => { if (await confirmDialog({ title: `Uninstall PHP ${p.version}?`, message: "Sites pinned to this version will need another one.", confirm: "Uninstall", danger: true })) act(() => run(["php", "uninstall", p.version]), `PHP ${p.version} removed`); }, { icon: "trash", aria: `Uninstall PHP ${p.version}`, kind: "ghost", small: true }),
-      ] : [btn("Install", () => act(() => run(["php", "install", p.version]), `PHP ${p.version} installed`), { small: true, kind: "primary", icon: "download" })])));
+  const def = inst.find((p) => p.active);
+  const newest = other[0];
+  const row = (p: Row) => listRow({ icon: h("div", { class: `row-ico ${p.active ? "on" : p.broken ? "warn" : ""}` }, p.version),
+    title: `PHP ${p.version}`, badge: p.active ? pill("Default", "accent") : p.broken ? pill("Needs repair", "bad", true) : null,
+    desc: p.installed ? (p.installed_version ? `Version ${p.installed_version}` : "Installed") : "Not installed",
+    trailing: p.installed ? [p.broken ? btn("Repair", () => act(() => run(["php", "repair", p.version]), `PHP ${p.version} repaired`), { small: true, kind: "soft", icon: "wrench" })
+      : p.active ? null : btn("Make default", () => act(() => run(["use", p.version, "--default"]), `PHP ${p.version} is now the default`), { small: true })]
+      : [btn("Install", () => act(() => run(["php", "install", p.version]), `PHP ${p.version} installed`), { small: true, icon: "download" })] });
+  const primary = !inst.length && newest ? btn(`Install PHP ${newest.version}`, () => act(() => run(["php", "install", newest.version]), `PHP ${newest.version} installed`), { kind: "primary", icon: "download", big: true }) : null;
   return h("div", {},
-    pageHead("PHP", "Versions managed through Homebrew. Pin per site from the Sites screen, or set the default here.",
-      btn("Fix extensions", () => act(() => run(["php", "fix"]), "Broken extensions disabled"), { icon: "wrench", title: "Disable extensions that fail to load" })),
-    broken.length ? h("div", { class: "card pad", style: "margin-bottom:12px;border-color:color-mix(in srgb,var(--bad) 40%,transparent)" }, h("div", { style: "display:flex;gap:10px;align-items:center" }, icon("alert", 16), h("span", {}, `PHP ${broken.map((b) => b.version).join(", ")} ${broken.length > 1 ? "have" : "has"} a broken install. Repair reinstalls the keg and disables extensions that can't load.`))) : null,
-    sectionTitle("Installed"), card(inst.length ? h("div", { class: "rows" }, inst.map(row)) : empty("php", "No PHP installed", "Install a version below. dpl uses Homebrew.")),
-    other.length ? [sectionTitle("Available"), card(h("div", { class: "rows" }, other.map(row)))] : null);
+    heroHead("php", "PHP", "Choose the PHP version your sites use by default. Any site can still pick its own.", primary),
+    broken.length ? footerCard(icon("alert", 16), h("span", { class: "grow" }, `PHP ${broken.map((b) => b.version).join(", ")} ${broken.length > 1 ? "need" : "needs"} a repair before ${broken.length > 1 ? "they" : "it"} can run sites.`)) : null,
+    sectionTitle("Installed"),
+    inst.length ? listCard(...inst.map(row)) : card(empty("php", "No PHP yet", `${APP_NAME} installs PHP through Homebrew.`, newest ? btn(`Install PHP ${newest.version}`, () => act(() => run(["php", "install", newest.version]), `PHP ${newest.version} installed`), { kind: "primary", icon: "download" }) : null)),
+    other.length ? [sectionTitle("Available"), listCard(...other.map(row))] : null,
+    footerCard(icon("check", 16), h("span", { class: "grow" }, def ? `PHP ${def.version} is your default.` : "No default chosen yet.")),
+    advanced("Advanced",
+      listCard(...inst.map((p) => listRow({ icon: h("div", { class: "row-ico" }, p.version), title: `PHP ${p.version}`, desc: p.formula,
+        trailing: [btn("Extensions", () => extensions(p.version), { small: true, icon: "box" }), btn("Upgrade", () => act(() => run(["php", "upgrade", p.version]), `PHP ${p.version} upgraded`), { small: true, icon: "refresh", title: "Get the newest patch release" }),
+          btn(null, async () => { if (await confirmDialog({ title: `Uninstall PHP ${p.version}?`, message: "Sites using this version will need another one.", confirm: "Uninstall", danger: true })) act(() => run(["php", "uninstall", p.version]), `PHP ${p.version} removed`); }, { icon: "trash", aria: `Uninstall PHP ${p.version}`, kind: "ghost", small: true })] }))),
+      btn("Turn off extensions that fail to load", () => act(() => run(["php", "fix"]), "Broken extensions turned off"), { icon: "wrench" })));
 }
 async function extensions(version: string) {
   let list: string[] = [];
   const box = h("div", { class: "rows", style: "max-height:46vh;overflow:auto" });
-  const q = input({ aria: "Filter extensions", placeholder: "Filter extensions", oninput: () => paint() });
+  const q = input({ aria: "Filter extensions", placeholder: "Find an extension", oninput: () => paint() });
   const paint = () => {
     const f = q.value.trim().toLowerCase();
     const rows = list.filter((n) => n.includes(f)).slice(0, 80);
-    box.replaceChildren(...(rows.length ? rows.map((n) => h("div", { class: "item", style: "min-height:38px" }, mono(n), h("span", { style: "flex:1" }),
+    box.replaceChildren(...(rows.length ? rows.map((n) => h("div", { class: "item", style: "min-height:40px" }, mono(n), h("span", { style: "flex:1" }),
       btn("Install", () => act(() => run(["php", "ext-install", version, n]), `${n} installed for PHP ${version}`, { reload: false }), { small: true, icon: "download" }))) : [empty("box", "Nothing matches")]));
   };
   const un = input({ aria: "Extension to uninstall", placeholder: "extension name", mono: true });
-  const d = dialog({ title: `PHP ${version} extensions`, sub: "Installable from the shivammathur/extensions tap.", wide: true,
-    body: h("div", { class: "grid" }, q, card(box), h("div", { class: "form-row" }, field("Uninstall an extension", un), btn("Uninstall", () => un.value.trim() && act(() => run(["php", "ext-uninstall", version, un.value.trim()]), "Extension removed", { reload: false }), { kind: "danger" }))) });
+  const d = dialog({ title: `PHP ${version} extensions`, sub: "Add-ons you can install for this version.", wide: true,
+    body: h("div", { class: "grid" }, q, card(box), advanced("Remove an extension", h("div", { class: "form-row" }, field("Extension name", un), btn("Uninstall", () => un.value.trim() && act(() => run(["php", "ext-uninstall", version, un.value.trim()]), "Extension removed", { reload: false }), { kind: "danger" })))) });
   try { list = toArray(await json(["php", "ext-available", version])).map((x) => x.name); paint(); } catch (e) { box.replaceChildren(empty("alert", "Couldn't list extensions", friendly(e).message)); }
   void d;
 }
 
 /* ========================== Node ========================== */
-async function nodeScreen(): Promise<Node> {
+async function nodeDetail(): Promise<Node> {
   const r = await json("node");
   const sites = toArray(r.sites);
-  const ver = input({ aria: "Node version to install", placeholder: "22", width: "100px" });
-  const script = input({ aria: "Script to run in every site", placeholder: "build", width: "140px", mono: true });
+  const pinned = sites.filter((s) => s.version);
+  const ver = select({ aria: "Node version to install", value: "22", options: [{ value: "24", label: "Node 24" }, { value: "22", label: "Node 22 (LTS)" }, { value: "20", label: "Node 20" }, { value: "18", label: "Node 18" }] });
+  const script = input({ aria: "Script to run in every project", placeholder: "build", width: "140px", mono: true });
+  const pinRow = (s: Row) => listRow({ icon: "node", title: s.name, badge: s.version ? pill(`v${s.version}`, "ok") : pill("not pinned", "dim"), desc: s.path,
+    trailing: [btn(s.version ? "Change" : "Pin", async () => { const v = await promptDialog({ title: `Choose Node for ${s.name}`, label: "Node version", placeholder: "22", confirm: "Save", value: s.version ?? "" }); if (v) act(() => run(["node", "use", v, s.name]), "Node version saved"); }, { small: true }),
+      btn(null, () => act(() => run(["node", "detect", s.name]), "Read from package.json"), { icon: "sparkle", aria: `Detect version for ${s.name}`, title: "Read it from package.json", kind: "ghost", small: true })] });
   return h("div", {},
-    pageHead("Node", `Per-project Node versions through ${r.manager ?? "fnm / nvm"}. Pin a site, or fan a command out across your whole fleet.`),
-    h("div", { class: "grid cols-2" },
-      card(h("div", { class: "card pad", style: "border:0;box-shadow:none" }, h("div", { class: "sec-title", style: "margin-top:0" }, h("h2", {}, "Install a version")), h("div", { class: "form-row" }, field("Version", ver), btn("Install", () => ver.value.trim() && act(() => run(["node", "install", ver.value.trim()]), `Node ${ver.value} installed`), { kind: "primary", icon: "download" })))),
-      card(h("div", { class: "card pad", style: "border:0;box-shadow:none" }, h("div", { class: "sec-title", style: "margin-top:0" }, h("h2", {}, "Across every site")),
-        h("div", { class: "form-row" }, btn("npm install everywhere", () => act(() => run(["node", "deps"]), "Dependencies installed", { reload: false }), { icon: "download" }),
-          field("Run script", script), btn("Run", () => script.value.trim() && act(() => run(["node", "run", script.value.trim()]), "Script finished", { reload: false }), { icon: "play" }))))),
-    sectionTitle("Sites", h("span", { class: "dim" }, `${sites.length} with a package.json`)),
-    card(sites.length ? h("div", { class: "rows" }, sites.map((s) => h("div", { class: "item" }, icon("node", 16),
-      h("div", { class: "main" }, h("div", { class: "t" }, h("span", {}, s.name), s.version ? pill(`v${s.version}`, "ok") : pill("unpinned", "dim")), h("div", { class: "d mono" }, s.path)),
-      h("div", { class: "acts" }, s.source ? pill(s.source, "dim") : null,
-        btn(s.version ? "Change" : "Pin", async () => { const v = await promptDialog({ title: `Pin Node for ${s.name}`, label: "Node version", placeholder: "22", confirm: "Pin", value: s.version ?? "" }); if (v) act(() => run(["node", "use", v, s.name]), "Node pinned"); }, { small: true }),
-        btn(null, () => act(() => run(["node", "detect", s.name]), "Read from package.json"), { icon: "sparkle", aria: `Detect version for ${s.name}`, title: "Detect from package.json", kind: "ghost", small: true }))))) : empty("node", "No Node projects", "Sites with a package.json show up here.")));
+    heroHead("node", "Node.js", "Install a Node version, then choose which one each project uses.",
+      ver, btn("Install", () => act(() => run(["node", "install", ver.value]), `Node ${ver.value} installed`), { kind: "primary", icon: "download", big: true })),
+    listCard(
+      listRow({ icon: "check", tone: "ok", title: "Version manager", desc: `${r.manager ?? "nvm"} switches Node for each project automatically.` }),
+      listRow({ icon: "folder", title: "Projects", desc: `${pinned.length} of ${sites.length} projects have a pinned Node version.` })),
+    footerCard(icon("info", 16), h("span", { class: "grow" }, "Each project can pin its own Node version. Open it under Sites for a quick pin.")),
+    advanced("Advanced",
+      h("div", { class: "form-row" }, btn("Install packages in every project", () => act(() => run(["node", "deps"]), "Packages installed", { reload: false }), { icon: "download" }),
+        field("Run a script in every project", script), btn("Run", () => script.value.trim() && act(() => run(["node", "run", script.value.trim()]), "Script finished", { reload: false }), { icon: "play" })),
+      sites.length ? listCard(...sites.slice(0, 60).map(pinRow)) : card(empty("node", "No Node projects", "Projects with a package.json show up here."))));
+}
+
+/* ========================== Rust / Go / Laravel ========================== */
+const confirmRun = async (title: string, message: string, confirm: string, args: string[], ok: string) => { if (await confirmDialog({ title, message, confirm })) await act(() => run(args), ok); };
+function toolRows(lines: ToolLine[], extra: (l: ToolLine) => Node | null = () => null) {
+  return listCard(...lines.map((l) => listRow({ icon: l.state === "ok" ? "check" : l.state === "old" ? "alert" : "x", tone: toneOf(l), title: NAMES[l.key] ?? l.key,
+    desc: l.state === "missing" ? "Not installed" : l.note ? `${l.value.replace(/^go version /, "")}  ·  ${l.note.replace(/^too old: /, "needs a newer version: ")}` : l.value.replace(/^go version /, ""), trailing: [extra(l)] })));
+}
+async function rustDetail(): Promise<Node> {
+  const s = await rustSummary();
+  const ok = s.installed && s.tone === "ok";
+  const install = () => confirmRun("Install Rust?", "This downloads and runs the official rustup installer, then installs the stable toolchain. It can take a few minutes.", "Install", ["rust", "install"], "Rust is ready");
+  return h("div", {},
+    heroHead("box", "Rust", "Build and serve Rust sites like Laravel Rust, Ruskit and Renox.", btn(ok ? "Update Rust" : "Install Rust", install, { kind: ok ? undefined : "primary", icon: "download", big: true })),
+    toolRows(s.lines, (l) => l.key === "cargo-kit" && l.state === "missing" ? btn("Install", () => confirmRun("Install Ruskit?", "Installs the Ruskit command-line tool with cargo.", "Install", ["rust", "install", "--with", "ruskit"], "Ruskit installed"), { small: true })
+      : l.key === "rnx" && l.state === "missing" ? btn("Install", () => confirmRun("Install Renox?", "Installs the Renox command-line tool with cargo.", "Install", ["rust", "install", "--with", "renox"], "Renox installed"), { small: true })
+      : l.key === "laravel" && l.state === "missing" ? btn("Install", () => app.go("rt-laravel"), { small: true }) : null),
+    footerCard(icon(ok ? "check" : "info", 16), h("span", { class: "grow" }, s.text + ".")));
+}
+async function goDetail(): Promise<Node> {
+  const s = await goSummary();
+  const ok = s.installed && s.tone === "ok";
+  const setup = () => confirmRun("Set up the Go tools?", "Checks your Go install and adds air, the tool that reloads your app when you save.", "Set up", ["go", "install"], "Go tools are ready");
+  return h("div", {},
+    heroHead("terminal", "Go", "Build and serve Go sites like Laravel Go and Goravel.", btn(ok ? "Check Go tools" : "Set up Go tools", setup, { kind: ok ? undefined : "primary", icon: "download", big: true })),
+    toolRows(s.lines, (l) => l.key === "laravel" && l.state === "missing" ? btn("Install", () => app.go("rt-laravel"), { small: true }) : null),
+    footerCard(icon(ok ? "check" : "info", 16), h("span", { class: "grow" }, s.text + ".")),
+    !ok ? advanced("Advanced", h("p", { class: "dim" }, "The Go compiler itself comes from go.dev or Homebrew. Install or update it, then run Set up again."), h("div", { class: "cmd-block" }, h("code", {}, "brew install go"), btn("Copy", () => copy("brew install go", "Command copied"), { small: true, icon: "copy" }))) : null);
+}
+async function laravelDetail(): Promise<Node> {
+  const s = await laravelSummary();
+  const install = () => confirmRun(s.installed ? "Reinstall the Laravel Installer?" : "Install the Laravel Installer?", "This runs Laravel's official installer from laravel.com. It adds the laravel command to your Mac.", s.installed ? "Reinstall" : "Install", ["laravel", "install", "--yes"], "Laravel Installer is ready");
+  return h("div", {},
+    heroHead("sparkle", "Laravel Installer", "Create new Laravel apps, including Laravel Go and Laravel Rust, in one step.", btn(s.installed ? "Reinstall" : "Install", install, { kind: s.installed ? undefined : "primary", icon: "download", big: true })),
+    listCard(...s.lines.map((l) => listRow({ icon: l.state === "ok" ? "check" : "x", tone: toneOf(l), title: "Laravel Installer", desc: l.state === "missing" ? "Not installed" : l.value }))),
+    footerCard(icon(s.installed ? "check" : "info", 16), h("span", { class: "grow" }, s.installed ? `The Laravel Installer is installed. ${s.text}.` : "Not installed yet. One click sets it up.")));
 }
 
 /* ========================== Tuning ========================== */
@@ -116,11 +189,16 @@ async function tuningScreen(): Promise<Node> {
       toggle(!!s.preload, `Preload for ${s.name}`, (on) => act(() => run(["preload", on ? "on" : "off", s.name]), on ? "Preload on" : "Preload off", { reload: false }))]),
   };
   paint();
-  return h("div", {}, pageHead("Performance", "php-fpm pools, Octane servers, supervised dev servers and the debuggers, in one place."), wrap);
+  return h("div", {}, heroHead("gauge", "Performance", "Worker pools, Octane servers, dev servers and debuggers for the nerds. Nothing here is needed day to day."), wrap);
 }
 void app;
+void toggle; void toast; void tabs; void promptDialog;
 export const runtimeScreens: Screen[] = [
-  { id: "php", title: "PHP", group: "Runtimes", icon: "php", keywords: "versions install extensions homebrew", render: phpScreen },
-  { id: "node", title: "Node", group: "Runtimes", icon: "node", keywords: "fnm nvm npm pnpm", render: nodeScreen },
-  { id: "tuning", title: "Performance", group: "Runtimes", icon: "gauge", keywords: "fpm octane xdebug profiler preload dev servers", render: tuningScreen },
+  { id: "runtimes", title: "Runtimes", home: "runtimes", icon: "cpu", keywords: "php node rust go laravel installer versions install", render: runtimesHub },
+  { id: "rt-php", title: "PHP", home: "runtimes", parent: "runtimes", icon: "php", keywords: "versions install extensions homebrew default", render: phpDetail },
+  { id: "rt-node", title: "Node.js", home: "runtimes", parent: "runtimes", icon: "node", keywords: "fnm nvm npm pnpm versions", render: nodeDetail },
+  { id: "rt-rust", title: "Rust", home: "runtimes", parent: "runtimes", icon: "box", keywords: "cargo rustup ruskit renox", render: rustDetail },
+  { id: "rt-go", title: "Go", home: "runtimes", parent: "runtimes", icon: "terminal", keywords: "golang air goravel", render: goDetail },
+  { id: "rt-laravel", title: "Laravel Installer", home: "runtimes", parent: "runtimes", icon: "sparkle", keywords: "laravel new installer cli update", render: laravelDetail },
+  { id: "tuning", title: "Performance", home: "settings", parent: "advanced", icon: "gauge", keywords: "fpm octane xdebug profiler preload dev servers workers", render: tuningScreen },
 ];

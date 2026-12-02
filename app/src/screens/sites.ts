@@ -1,95 +1,89 @@
-import { h, btn, pill, toggle, select, input, field, card, pageHead, empty, tabs, dialog, confirmDialog, promptDialog, toast, copy, sectionTitle, mono, type Kid } from "../lib/dom";
+import { h, btn, pill, toggle, select, input, field, card, empty, tabs, dialog, confirmDialog, promptDialog, toast, copy, sectionTitle, mono, heroHead, listRow, listCard, footerCard, advanced, type Kid } from "../lib/dom";
 import { icon } from "../lib/icons";
-import { json, run, toArray, lines, has, type Row, friendly } from "../lib/api";
-import { act, app, daemonDown } from "../lib/ctx";
+import { json, run, toArray, lines, has, IN_TAURI, type Row, friendly } from "../lib/api";
+import { act, app } from "../lib/ctx";
+import { setupState, getStarted } from "../lib/onboarding";
+import { APP_NAME } from "../lib/brand";
 import type { Screen } from "../lib/types";
 
 let cache: Row[] = [];
 export const sitesCache = () => cache;
 export const primeSites = () => json("sites").then((l) => { cache = toArray(l); }).catch(() => {});
 
-const PHP_MODES = ["off", "debug", "debug,develop", "profile", "trace"];
-const RUNTIMES = [{ value: "fpm", label: "PHP-FPM" }, { value: "octane-swoole", label: "Octane (Swoole)" }, { value: "octane-roadrunner", label: "Octane (RoadRunner)" }, { value: "octane-frankenphp", label: "Octane (FrankenPHP)" }];
+const PHP_MODES = [{ value: "off", label: "Off" }, { value: "debug", label: "Step debugging" }, { value: "debug,develop", label: "Debugging + develop" }, { value: "profile", label: "Profiling" }, { value: "trace", label: "Tracing" }];
+const RUNTIMES = [{ value: "fpm", label: "Standard (PHP-FPM)" }, { value: "octane-swoole", label: "Laravel Octane (Swoole)" }, { value: "octane-roadrunner", label: "Laravel Octane (RoadRunner)" }, { value: "octane-frankenphp", label: "Laravel Octane (FrankenPHP)" }];
 const initials = (n: string) => n.replace(/[^a-z0-9]/gi, "").slice(0, 2) || "?";
 const isPhp = (s: Row) => !!s.php;
+/** Plain-English second line for a site. */
+const describe = (s: Row) => {
+  const bits = [s.host, s.site_type_label ?? s.framework].filter(Boolean) as string[];
+  if (!s.serving) bits.push("paused");
+  else if (s.site_type || s.kind === "node") bits.push("starts when you open it");
+  return bits.join("  ·  ");
+};
 
 /* ========================== Sites list ========================== */
 async function sitesScreen(): Promise<Node> {
-  const [list, phps] = await Promise.all([json("sites").then(toArray), json("php").then(toArray).catch(() => [] as Row[])]);
-  cache = list;
+  const [setup, listRes, phps] = await Promise.all([setupState(), json("sites").then(toArray).catch((e) => e as Error), json("php").then(toArray).catch(() => [] as Row[])]);
+  const down = listRes instanceof Error;
+  const list: Row[] = down ? [] : (listRes as Row[]);
+  if (!down) cache = list;
   const versions: string[] = phps.map((p) => p.version);
-  let q = "", filter = "all";
-  const rowsEl = h("div", { class: "rows" });
-  const matches = (s: Row) => {
-    if (q && !`${s.name} ${s.host} ${s.framework ?? ""} ${(s.tags ?? []).join(" ")}`.toLowerCase().includes(q)) return false;
-    if (filter === "serving") return s.serving;
-    if (filter === "secure") return s.secure;
-    if (filter === "php") return s.kind === "php";
-    if (filter === "node") return s.kind === "node" || s.dev;
-    if (filter === "stopped") return !s.serving;
-    return true;
-  };
+  let q = "";
+  const rowsEl = h("div", {});
+  const row = (s: Row) => listRow({
+    icon: h("div", { class: `row-ico ${s.serving ? "on" : ""}` }, initials(s.name)),
+    title: s.name, desc: describe(s), label: s.name, go: () => openSite(s.name),
+    badge: s.dev_running ? pill(s.dev_port ? `running :${s.dev_port}` : "running", "ok", true) : null,
+    trailing: [
+      isPhp(s) && versions.length ? select({ aria: `PHP version for ${s.name}`, value: s.php, options: versions.map((v) => ({ value: v, label: `PHP ${v}` })), onchange: (v) => act(() => run(["use", v, s.name]), `${s.name} now uses PHP ${v}`, { reload: false }) }) : null,
+      h("label", { class: "mini" }, "HTTPS", toggle(!!s.secure, `Secure ${s.name} with HTTPS`, (on) => act(() => run([on ? "secure" : "unsecure", s.name]), on ? "HTTPS is on" : "HTTPS is off", { reload: false }).then((ok) => { if (!ok) throw new Error("x"); }))),
+    ],
+  });
   const paint = () => {
-    const rows = list.filter(matches);
-    rowsEl.replaceChildren(...(rows.length ? rows.map(row) : [empty("search", "No matching sites", "Try a different search or clear the filter.", btn("Clear filters", () => { q = ""; filter = "all"; search.value = ""; segPaint(); paint(); }))]));
+    const rows = list.filter((s) => !q || `${s.name} ${s.host} ${s.framework ?? ""} ${(s.tags ?? []).join(" ")}`.toLowerCase().includes(q));
+    rowsEl.replaceChildren(rows.length ? listCard(...rows.map(row)) : card(empty("search", "No sites match", "Try a different word.", btn("Clear search", () => { q = ""; search.value = ""; paint(); }))));
   };
-  const row = (s: Row) => h("div", { class: "item click", tabindex: "0", role: "button", "aria-label": `${s.name}, open details`,
-    onclick: (e: Event) => { if (!(e.target as HTMLElement).closest(".acts")) openSite(s.name); },
-    onkeydown: (e: KeyboardEvent) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); openSite(s.name); } } },
-    h("div", { class: `site-ico ${s.serving ? "on" : ""}` }, initials(s.name)),
-    h("div", { class: "main" },
-      h("div", { class: "t" }, h("span", {}, s.name), s.secure ? h("span", { title: "HTTPS", style: "color:var(--ok);display:inline-flex" }, icon("lock", 13)) : null,
-        ...(s.tags ?? []).slice(0, 3).map((t: string) => h("span", { class: "chip" }, t))),
-      h("div", { class: "d mono" }, s.host + (s.source === "parked" ? "  ·  parked" : ""))),
-    h("div", { class: "meta" },
-      s.site_type_label ? pill(s.site_type_label, "accent") : s.framework ? pill(s.framework, "dim") : null,
-      s.suggested_type ? pill(`${s.suggested_label}? not enabled`, "dim") : null,
-      s.php ? pill(`PHP ${s.php}`, "info", false) : null,
-      s.runtime ? pill(String(s.runtime).replace("octane-", "octane "), "accent") : null,
-      s.dev_running ? pill(s.dev_port ? `dev :${s.dev_port}` : "dev", "ok", true) : null,
-      s.serving ? pill("serving", "ok", true) : pill("stopped", "dim", true)),
-    h("div", { class: "acts" },
-      btn(null, () => act(() => run(["open", s.name]), undefined, { reload: false }), { icon: "external", aria: `Open ${s.name} in browser`, kind: "ghost", small: true }),
-      btn(null, () => openSite(s.name), { icon: "chevron", aria: `Details for ${s.name}`, kind: "ghost", small: true })));
-  const search = input({ aria: "Search sites", placeholder: "Search by name, framework or tag", oninput: (v) => { q = v.trim().toLowerCase(); paint(); } });
-  const seg = h("div", { class: "seg", role: "group", "aria-label": "Filter sites" });
-  const FILTERS: [string, string][] = [["all", "All"], ["serving", "Serving"], ["stopped", "Stopped"], ["secure", "HTTPS"], ["php", "PHP"], ["node", "Node"]];
-  const segPaint = () => seg.replaceChildren(...FILTERS.map(([id, l]) => h("button", { type: "button", "aria-pressed": String(filter === id), onclick: () => { filter = id; segPaint(); paint(); } }, l)));
-  segPaint(); paint();
+  const search = input({ aria: "Search sites", placeholder: "Find a site", oninput: (v) => { q = v.trim().toLowerCase(); paint(); } });
+  paint();
 
-  const link = () => linkDialog(versions);
-  document.addEventListener("dpl:link", link, { once: true });
-  app.onLeave(() => document.removeEventListener("dpl:link", link));
+  const add = () => addSiteDialog();
+  document.addEventListener("dpl:link", add, { once: true });
+  app.onLeave(() => document.removeEventListener("dpl:link", add));
 
-  const serving = list.filter((s) => s.serving).length, secure = list.filter((s) => s.secure).length;
-  const stats = h("div", { class: "stats" },
-    stat("Sites", String(list.length)), stat("Serving", String(serving), `of ${list.length}`), stat("HTTPS", String(secure)), stat("PHP versions", String(new Set(list.map((s) => s.php).filter(Boolean)).size)));
+  const serving = list.filter((s) => s.serving).length;
   return h("div", {},
-    pageHead("Sites", "Every project dpl serves on a .test domain. Click a site for runtime, debugging, worktrees and logs.",
-      btn("Park folder", () => parkDialog(), { icon: "folder" }), btn("Link project", link, { kind: "primary", icon: "plus" })),
-    list.length ? stats : null,
-    list.length ? h("div", { class: "toolbar" }, h("div", { class: "search-wrap grow" }, icon("search", 14), search), seg) : null,
-    list.length ? card(rowsEl) : card(empty("globe", "No sites yet", "Link a project directory to serve it at name.test, or park a folder and every project inside becomes a site.",
-      btn("Link project", link, { kind: "primary", icon: "plus" }), btn("Park folder", () => parkDialog(), { icon: "folder" }))));
+    setup && !setup.complete ? getStarted(setup) : null,
+    heroHead("globe", "Sites", "Every project you add gets its own address ending in .test. Turn on HTTPS and pick a PHP version right here.",
+      btn("Add site", add, { kind: setup && !setup.complete ? undefined : "primary", icon: "plus", big: true })),
+    list.length > 6 ? h("div", { class: "toolbar" }, h("div", { class: "search-wrap grow" }, icon("search", 14), search)) : null,
+    list.length ? rowsEl : card(empty("globe", down ? "Your sites will show up here" : "Add your first site",
+      down ? `Finish the setup above and ${APP_NAME} starts serving your projects.` : "Pick the folder your project lives in. Laravel, WordPress, Node and plain HTML sites all work.",
+      down ? null : btn("Add site", add, { kind: "primary", icon: "plus" }))),
+    list.length ? footerCard(icon("check", 16), h("span", { class: "grow" }, `${serving} of ${list.length} sites are up.`), h("span", { class: "dim" }, "Click a site for more options.")) : null);
 }
-const stat = (k: string, v: string, sub?: string) => h("div", { class: "stat" }, h("div", { class: "k" }, k), h("div", { class: "v" }, v, sub ? h("small", {}, sub) : null));
 
-function linkDialog(_versions: string[]) {
-  const path = input({ aria: "Project directory", placeholder: "/Users/you/Projects/my-app", mono: true });
-  const name = input({ aria: "Site name", placeholder: "defaults to the folder name" });
-  const d = dialog({ title: "Link a project", sub: "Serve one directory as <name>.test.", body: h("div", { class: "grid" },
-    field("Project directory", path, "Absolute path to the project root."), field("Site name (optional)", name)),
-    actions: [btn("Cancel", () => d.close(), { kind: "ghost" }), btn("Link", async () => {
-      if (!path.value.trim()) { toast("Enter a project directory.", "bad"); return; }
-      if (await act(() => run(["link", path.value.trim(), ...(name.value.trim() ? ["--name", name.value.trim()] : [])]), "Project linked")) d.close();
-    }, { kind: "primary" })] });
+/** Add a site: choose the project folder, optionally name it. Whole-folder "park" lives under Advanced. */
+function addSiteDialog() {
+  const path = input({ aria: "Project folder", placeholder: "/Users/you/Projects/my-app", mono: true });
+  const name = input({ aria: "Site name", placeholder: "Uses the folder name" });
+  let park = false;
+  const drop = h("div", { class: "dim", style: "font-size:12px" }, IN_TAURI ? "Tip: drag a folder from Finder onto this window to fill it in." : "Paste the full path of the folder.");
+  const submit = async () => {
+    const p = path.value.trim();
+    if (!p) { toast("Choose a folder first.", "bad"); path.focus(); return; }
+    const ok = park ? await act(() => run(["park", p]), "Folder added. Each project inside is now a site.")
+      : await act(() => run(["link", p, ...(name.value.trim() ? ["--name", name.value.trim()] : [])]), "Site added");
+    if (ok) d.close();
+  };
+  path.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
+  const d = dialog({ title: "Add a site", sub: "Pick the folder where your project lives.", body: h("div", { class: "grid" },
+    field("Project folder", path), drop,
+    advanced("Advanced", field("Site name", name, "Your site opens at this name followed by .test."),
+      h("div", { class: "row-trail", style: "justify-content:space-between" }, h("span", {}, "This folder holds many projects"), toggle(false, "Treat each folder inside as its own site", (v) => { park = v; })))),
+    actions: [btn("Cancel", () => d.close(), { kind: "ghost" }), btn("Add site", submit, { kind: "primary" })] });
   path.focus();
-}
-function parkDialog() {
-  const path = input({ aria: "Folder to park", placeholder: "/Users/you/Sites", mono: true });
-  const d = dialog({ title: "Park a folder", sub: "Each subdirectory becomes a <name>.test site automatically.", body: field("Folder", path),
-    actions: [btn("Cancel", () => d.close(), { kind: "ghost" }), btn("Park", async () => { if (path.value.trim() && await act(() => run(["park", path.value.trim()]), "Folder parked")) d.close(); }, { kind: "primary" })] });
-  path.focus();
+  if (IN_TAURI) import("@tauri-apps/api/webview").then((m) => m.getCurrentWebview().onDragDropEvent((e) => { if (e.payload.type === "drop" && e.payload.paths[0]) path.value = e.payload.paths[0]; }).then((un) => d.el.addEventListener("close", () => un(), { once: true }))).catch(() => {});
 }
 
 /* ========================== Site detail drawer ========================== */
@@ -101,10 +95,10 @@ export function openSite(name: string, startTab = "overview") {
   const paint = async () => {
     let s: Row | undefined;
     try { s = toArray(await json(["sites"])).find((x) => x.name === name); }
-    catch (e) { const err = friendly(e); body.replaceChildren(err.down ? daemonDown("Site details") : empty("alert", "Couldn't load site", err.message, btn("Retry", paint))); return; }
-    if (!s) { body.replaceChildren(empty("globe", "Site not found", "It may have been unlinked.", btn("Close", () => dlg.close()))); return; }
+    catch (e) { const err = friendly(e); body.replaceChildren(empty("alert", "Couldn't load this site", err.down ? `${APP_NAME} isn't running yet. Start it from the Sites page.` : err.message, btn("Try again", paint))); return; }
+    if (!s) { body.replaceChildren(empty("globe", "Site not found", "It may have been removed.", btn("Close", () => dlg.close()))); return; }
     titleEl.replaceChildren(h("h2", {}, s.name), h("p", { class: "sub mono" }, s.url));
-    const tabEl = tabs([{ id: "overview", label: "Overview" }, { id: "tools", label: "Tools" }, { id: "worktrees", label: "Worktrees" }, { id: "logs", label: "Logs" }], tab, (id) => { tab = id; paint(); });
+    const tabEl = tabs([{ id: "overview", label: "Overview" }, { id: "tools", label: "Share & tools" }, { id: "worktrees", label: "Branches" }, { id: "logs", label: "Requests" }], tab, (id) => { tab = id; paint(); });
     const panel = h("div", { class: "grid" });
     body.replaceChildren(tabEl, panel);
     const dact = async (fn: () => Promise<unknown>, msg?: string) => { if (await act(fn, msg, { reload: false })) { await paint(); app.reload(); } };
@@ -125,71 +119,67 @@ async function overview(s: Row, dact: DAct): Promise<Node[]> {
   // Detected by the daemon from the project's files. Never enabled for you: a site type runs the repo's own commands.
   const suggested = s.suggested_type ? adapters.find((a) => a.name === s.suggested_type) ?? { name: s.suggested_type, label: s.suggested_label, command: "" } : undefined;
   const enable = async (a: Row) => {
-    if (await confirmDialog({ title: `Enable ${a.label} for ${s.name}?`, message: `dpl will run this project's own start command on the first visit: ${a.command || a.name}. Only enable it for code you trust.`, confirm: "Enable" })) dact(() => run(["adapter", "set", s.name, a.name]), `Type set to ${a.label}`);
+    if (await confirmDialog({ title: `Run ${s.name} as ${a.label}?`, message: `${APP_NAME} will run this project's own start command the first time you open it: ${a.command || a.name}. Only do this for code you trust.`, confirm: "Turn on" })) dact(() => run(["adapter", "set", s.name, a.name]), `${s.name} now runs as ${a.label}`);
   };
   const tagInput = input({ aria: "Add tag", placeholder: "add tag", width: "110px", onenter: () => addTag() });
   const addTag = () => { const t = tagInput.value.trim(); if (t) dact(() => run(["tags", "add", s.name, t]), `Tagged ${t}`); };
   const typeVal = s.site_type ?? "";
   return [
-    h("div", { class: "toolbar", style: "margin:0" },
-      btn("Open in browser", () => act(() => run(["open", s.name]), undefined, { reload: false }), { icon: "external", kind: "primary" }),
-      btn("Copy tinker command", () => copy(`dpl tinker ${s.name}`, "Tinker command copied"), { icon: "terminal", title: "Tinker needs a terminal; paste it there" }),
-      btn("Relink", async () => { const p = await promptDialog({ title: "Relink site", label: "New project directory", value: s.path, mono: true, confirm: "Relink" }); if (p) dact(() => run(["relink", s.name, p]), "Site relinked"); }, { icon: "link" }),
-      btn("Unlink", async () => { if (await confirmDialog({ title: `Unlink ${s.name}?`, message: "dpl stops serving it. Your project files are untouched.", confirm: "Unlink", danger: true })) { await act(() => run(["unlink", s.name]), "Site unlinked"); document.querySelector<HTMLDialogElement>("dialog.side")?.close(); } }, { icon: "unlink", kind: "danger" })),
-    card(h("div", { class: "kv" },
-      h("div", { class: "k" }, "Status"), h("div", { class: "v" }, s.serving ? pill("serving", "ok", true) : pill("stopped", "dim", true), pill(s.source, "dim"), s.site_type_label ? pill(s.site_type_label, "accent") : s.framework ? pill(s.framework, "dim") : null),
-      h("div", { class: "k" }, "HTTPS"), h("div", { class: "v" }, toggle(!!s.secure, `HTTPS for ${s.name}`, (on) => dact(() => run([on ? "secure" : "unsecure", s.name]), on ? "HTTPS enabled" : "HTTPS disabled")), h("span", { class: "dim" }, s.secure ? "Served over TLS with the local CA" : "Plain HTTP")),
-      ...(isPhp(s) ? [
-        h("div", { class: "k" }, "PHP"), h("div", { class: "v" }, select({ aria: "PHP version", value: s.php, options: phps.map((p) => p.version), onchange: (v) => dact(() => run(["use", v, s.name]), `PHP ${v} pinned`) }), s.requires_php ? h("span", { class: "dim" }, `requires ${s.requires_php}`) : null),
-        h("div", { class: "k" }, "Runtime"), h("div", { class: "v" }, select({ aria: "Runtime", value: s.runtime ?? "fpm", options: RUNTIMES, onchange: (v) => dact(() => run(["runtime", s.name, v]), "Runtime changed") })),
-      ] : []),
-      h("div", { class: "k" }, "Site type"), h("div", { class: "v" },
-        select({ aria: "Site type", value: typeVal, options: [{ value: "", label: isPhp(s) ? "PHP / static (default)" : "Choose type" }, ...adapters.map((a) => ({ value: a.name, label: a.label }))],
-          onchange: (v) => dact(() => run(v ? ["adapter", "set", s.name, v] : ["adapter", "clear", s.name]), v ? `Type set to ${v}` : "Type cleared") }),
-        suggested && typeVal !== suggested.name ? btn(`Enable ${suggested.label}`, () => enable(suggested), { small: true, icon: "sparkle", kind: "primary", title: "Detected from the project; not enabled until you choose it" }) : null,
-        suggested && typeVal !== suggested.name ? h("span", { class: "dim" }, `Looks like ${suggested.label}`) : null),
-      h("div", { class: "k" }, "Tags"), h("div", { class: "v", style: "flex-wrap:wrap" },
-        ...(s.tags ?? []).map((t: string) => h("span", { class: "chip" }, t, h("button", { type: "button", "aria-label": `Remove tag ${t}`, onclick: () => dact(() => run(["tags", "rm", s.name, t])) }, icon("x", 11)))), tagInput, btn(null, addTag, { icon: "plus", aria: "Add tag", small: true, kind: "ghost" })),
-      ...pathRow("Directory", s.path), ...pathRow("Docroot", s.docroot))),
-    ...(s.node_agent || s.node ? [sectionTitle("Node"), card(h("div", { class: "kv" },
-      h("div", { class: "k" }, "Version"), h("div", { class: "v" }, s.node ? mono(s.node) : h("span", { class: "dim" }, "not pinned"), s.node_source ? pill(s.node_source, "dim") : null,
-        btn("Pin version", async () => { const v = await promptDialog({ title: `Pin Node for ${s.name}`, label: "Node version", placeholder: "22", confirm: "Pin", hint: "Writes .nvmrc in the project." }); if (v) dact(() => run(["node", "use", v, s.name]), "Node pinned"); }, { small: true })),
-      h("div", { class: "k" }, "Package manager"), h("div", { class: "v" }, s.node_agent ? mono(s.node_agent) : "none", s.node_framework ? pill(s.node_framework, "dim") : null)))] : []),
-    ...(s.database || s.db_branch ? [sectionTitle("Branch database"), card(h("div", { class: "kv" },
-      h("div", { class: "k" }, "Database"), h("div", { class: "v" }, mono(s.database ?? "none"), s.db_branch ? pill(`branch ${s.db_branch}`, "accent") : null),
-      h("div", { class: "k" }, "Actions"), h("div", { class: "v" },
-        btn("Switch to branch", () => dact(() => run(["db", "switch", s.name]), "Switched database to current branch"), { small: true, icon: "branch" }),
-        btn("Detach", () => dact(() => run(["db", "detach", s.name]), "Branch database detached"), { small: true, kind: "ghost" }))))]
-      : [sectionTitle("Branch database"), card(h("div", { class: "kv" }, h("div", { class: "k" }, "Database"), h("div", { class: "v" }, h("span", { class: "dim" }, "Give every git branch its own database copy."),
-        btn("Attach", () => dact(() => run(["db", "attach", s.name]), "Branch database attached"), { small: true, icon: "branch" }))))]),
+    h("div", { class: "toolbar", style: "margin:0" }, btn("Open in browser", () => act(() => run(["open", s.name]), undefined, { reload: false }), { icon: "external", kind: "primary", big: true })),
+    listCard(
+      listRow({ icon: s.serving ? "check" : "stop", tone: s.serving ? "ok" : undefined, title: s.serving ? "Running" : "Paused", desc: s.serving ? "Opens instantly at the address above." : "Turned off right now.", trailing: [s.site_type_label ? pill(s.site_type_label, "accent") : s.framework ? pill(s.framework, "dim") : null] }),
+      listRow({ icon: "lock", title: "Secure with HTTPS", desc: s.secure ? "Opens with a padlock, no browser warnings." : "Opens over plain http.", trailing: [toggle(!!s.secure, `HTTPS for ${s.name}`, (on) => dact(() => run([on ? "secure" : "unsecure", s.name]), on ? "HTTPS is on" : "HTTPS is off"))] }),
+      ...(isPhp(s) ? [listRow({ icon: "php", title: "PHP version", desc: s.requires_php ? `This project asks for ${s.requires_php}.` : "The version this site runs on.",
+        trailing: [select({ aria: "PHP version", value: s.php, options: phps.map((p) => ({ value: p.version, label: `PHP ${p.version}` })), onchange: (v) => dact(() => run(["use", v, s.name]), `PHP ${v} selected`) })] })] : []),
+      ...(suggested && typeVal !== suggested.name ? [listRow({ icon: "sparkle", title: `Looks like a ${suggested.label} project`, desc: "Turn it on so it starts when you open the site.", trailing: [btn(`Turn on ${suggested.label}`, () => enable(suggested), { kind: "soft", small: true })] })] : [])),
+    advanced("Advanced",
+      card(h("div", { class: "kv" },
+        ...(isPhp(s) ? [h("div", { class: "k" }, "How PHP runs"), h("div", { class: "v" }, select({ aria: "How PHP runs", value: s.runtime ?? "fpm", options: RUNTIMES, onchange: (v) => dact(() => run(["runtime", s.name, v]), "PHP setup changed") }))] : []),
+        h("div", { class: "k" }, "Project type"), h("div", { class: "v" },
+          select({ aria: "Project type", value: typeVal, options: [{ value: "", label: isPhp(s) ? "PHP or static (default)" : "Choose a type" }, ...adapters.map((a) => ({ value: a.name, label: a.label }))],
+            onchange: (v) => dact(() => run(v ? ["adapter", "set", s.name, v] : ["adapter", "clear", s.name]), v ? "Project type saved" : "Project type cleared") })),
+        h("div", { class: "k" }, "Tags"), h("div", { class: "v", style: "flex-wrap:wrap" },
+          ...(s.tags ?? []).map((t: string) => h("span", { class: "chip" }, t, h("button", { type: "button", "aria-label": `Remove tag ${t}`, onclick: () => dact(() => run(["tags", "rm", s.name, t])) }, icon("x", 11)))), tagInput, btn(null, addTag, { icon: "plus", aria: "Add tag", small: true, kind: "ghost" })),
+        ...pathRow("Folder", s.path), ...pathRow("Public folder", s.docroot))),
+      ...(s.node_agent || s.node ? [card(h("div", { class: "kv" },
+        h("div", { class: "k" }, "Node"), h("div", { class: "v" }, s.node ? mono(s.node) : h("span", { class: "dim" }, "not pinned"), s.node_source ? pill(s.node_source, "dim") : null,
+          btn("Pin version", async () => { const v = await promptDialog({ title: `Pin Node for ${s.name}`, label: "Node version", placeholder: "22", confirm: "Pin", hint: "Saved to .nvmrc in the project." }); if (v) dact(() => run(["node", "use", v, s.name]), "Node version saved"); }, { small: true })),
+        h("div", { class: "k" }, "Packages"), h("div", { class: "v" }, s.node_agent ? mono(s.node_agent) : "none", s.node_framework ? pill(s.node_framework, "dim") : null)))] : []),
+      card(h("div", { class: "kv" },
+        h("div", { class: "k" }, "Database per branch"), h("div", { class: "v", style: "flex-wrap:wrap" },
+          s.database || s.db_branch ? [mono(s.database ?? "none"), s.db_branch ? pill(`branch ${s.db_branch}`, "accent") : null,
+            btn("Use this branch's copy", () => dact(() => run(["db", "switch", s.name]), "Switched to this branch's database"), { small: true, icon: "branch" }), btn("Turn off", () => dact(() => run(["db", "detach", s.name]), "Branch databases turned off"), { small: true, kind: "ghost" })]
+            : [h("span", { class: "dim" }, "Give every git branch its own copy of the database."), btn("Turn on", () => dact(() => run(["db", "attach", s.name]), "Branch databases turned on"), { small: true, icon: "branch" })]),
+        h("div", { class: "k" }, "Terminal"), h("div", { class: "v" }, h("span", { class: "dim" }, "Tinker needs a terminal."), btn("Copy command", () => copy(`dpl tinker ${s.name}`, "Command copied"), { small: true, icon: "terminal" })))),
+      listCard(
+        listRow({ icon: "link", title: "Move to another folder", desc: "Point this site at a different project folder.", go: async () => { const p = await promptDialog({ title: "Move site", label: "New project folder", value: s.path, mono: true, confirm: "Move" }); if (p) dact(() => run(["relink", s.name, p]), "Site moved"); } }),
+        listRow({ icon: "unlink", title: "Remove site", desc: `${APP_NAME} stops serving it. Your files stay exactly where they are.`, tone: "bad", go: async () => { if (await confirmDialog({ title: `Remove ${s.name}?`, message: `${APP_NAME} stops serving it. Your project files are untouched.`, confirm: "Remove site", danger: true })) { await act(() => run(["unlink", s.name]), "Site removed"); document.querySelector<HTMLDialogElement>("dialog.side")?.close(); } } }))),
   ];
 }
 
 async function tools(s: Row, dact: DAct): Promise<Node[]> {
   const sections: Node[] = [];
-  if (isPhp(s)) {
-    sections.push(sectionTitle("PHP debugging"), card(h("div", { class: "kv" },
-      h("div", { class: "k" }, "Xdebug"), h("div", { class: "v" }, select({ aria: "Xdebug mode", value: s.xdebug, options: PHP_MODES, onchange: (v) => dact(() => run(["xdebug", "mode", v, s.name]), `Xdebug: ${v}`) }), !s.xdebug_installed ? h("span", { class: "dim" }, "extension installs on first enable") : null),
-      h("div", { class: "k" }, "SPX profiler"), h("div", { class: "v" }, toggle(!!s.profile, "SPX profiler", (on) => dact(() => run(["profile", on ? "on" : "off", s.name]), on ? "Profiler on" : "Profiler off")),
-        s.profile ? btn("Open flame graphs", () => act(() => run(["profile", "open", s.name]), undefined, { reload: false }), { small: true, icon: "external" }) : null),
-      h("div", { class: "k" }, "Opcache preload"), h("div", { class: "v" }, toggle(!!s.preload, "Opcache preload", (on) => dact(() => run(["preload", on ? "on" : "off", s.name]), on ? "Preload on" : "Preload off")), s.preload ? mono(s.preload) : h("span", { class: "dim" }, "off")),
-      h("div", { class: "k" }, "Octane watch"), h("div", { class: "v" }, s.runtime?.startsWith("octane") ? toggle(!!s.watch, "Reload on save", (on) => dact(() => run(["octane", "watch", s.name, on ? "on" : "off"]), "Updated")) : h("span", { class: "dim" }, "Only for Octane runtimes")))));
-  }
-  if (s.site_type && FRAMEWORKS[s.site_type]) sections.push(...(await frameworkTools(s, dact)));
-  if (s.node_agent) {
-    sections.push(sectionTitle("Dev server"), card(h("div", { class: "kv" },
-      h("div", { class: "k" }, "Supervised"), h("div", { class: "v" }, toggle(!!s.dev_running, "Run dev server", (on) => dact(() => run(["dev", on ? "on" : "off", s.name]), on ? "Dev server started" : "Dev server stopped")),
-        s.dev_running ? pill(s.dev_port ? `listening :${s.dev_port}` : "running", "ok", true) : h("span", { class: "dim" }, s.dev ? `npm run ${s.dev}` : "no dev script"),
-        s.dev_running ? btn("Restart", () => dact(() => run(["dev", "restart", s.name]), "Dev server restarted"), { small: true, icon: "refresh" }) : null))));
-  }
-  const label = input({ aria: "Share label", placeholder: `${s.name}-you`, value: "", width: "170px" });
+  const label = input({ aria: "Public link name", placeholder: `${s.name}-you`, value: "", width: "170px" });
   let share: Row | undefined;
   try { share = toArray((await json(["share"])).shares).find((x) => x.site === s.name); } catch { /* optional */ }
-  sections.push(sectionTitle("Share"), card(h("div", { class: "kv" },
-    h("div", { class: "k" }, "Public URL"), h("div", { class: "v", style: "flex-wrap:wrap" },
-      share?.running ? [pill("live", "ok", true), h("a", { class: "link mono", href: share.url, target: "_blank", rel: "noreferrer" }, share.url), btn("Stop", () => dact(() => run(["share", "off", s.name]), "Sharing stopped"), { small: true })]
-        : [label, btn("Share via Jetty", () => label.value.trim() ? dact(() => run(["share", "on", s.name, label.value.trim()]), "Sharing started") : toast("Pick a label for the public URL.", "bad"), { small: true, icon: "share" }),
-          share?.detail ? h("div", { class: "dim", style: "flex-basis:100%;font-size:12px" }, share.detail) : null]))));
+  sections.push(listCard(listRow({ icon: "share", tone: share?.running ? "ok" : undefined, title: "Share a public link", desc: share?.running ? share.url : (share?.detail ?? "Let someone outside your Mac open this site."),
+    trailing: share?.running ? [btn("Stop sharing", () => dact(() => run(["share", "off", s.name]), "Sharing stopped"), { small: true })]
+      : [label, btn("Share", () => label.value.trim() ? dact(() => run(["share", "on", s.name, label.value.trim()]), "Sharing started") : toast("Pick a name for the link first.", "bad"), { small: true, kind: "soft" })] })));
+  if (s.node_agent) {
+    sections.push(listCard(listRow({ icon: "terminal", tone: s.dev_running ? "ok" : undefined, title: "Run the dev server", desc: s.dev_running ? (s.dev_port ? `Running on port ${s.dev_port}.` : "Running.") : s.dev ? `Starts npm run ${s.dev}.` : "This project has no dev script.",
+      trailing: [s.dev_running ? btn("Restart", () => dact(() => run(["dev", "restart", s.name]), "Dev server restarted"), { small: true, icon: "refresh" }) : null, toggle(!!s.dev_running, "Run dev server", (on) => dact(() => run(["dev", on ? "on" : "off", s.name]), on ? "Dev server started" : "Dev server stopped"))] })));
+  }
+  const adv: Node[] = [];
+  if (isPhp(s)) {
+    adv.push(card(h("div", { class: "kv" },
+      h("div", { class: "k" }, "Xdebug"), h("div", { class: "v" }, select({ aria: "Xdebug mode", value: s.xdebug, options: PHP_MODES, onchange: (v) => dact(() => run(["xdebug", "mode", v, s.name]), "Debugging updated") }), !s.xdebug_installed ? h("span", { class: "dim" }, "installs the first time you turn it on") : null),
+      h("div", { class: "k" }, "Profiler"), h("div", { class: "v" }, toggle(!!s.profile, "SPX profiler", (on) => dact(() => run(["profile", on ? "on" : "off", s.name]), on ? "Profiler on" : "Profiler off")),
+        s.profile ? btn("Open flame graphs", () => act(() => run(["profile", "open", s.name]), undefined, { reload: false }), { small: true, icon: "external" }) : null),
+      h("div", { class: "k" }, "Preload"), h("div", { class: "v" }, toggle(!!s.preload, "Opcache preload", (on) => dact(() => run(["preload", on ? "on" : "off", s.name]), on ? "Preload on" : "Preload off")), s.preload ? mono(s.preload) : h("span", { class: "dim" }, "off")),
+      h("div", { class: "k" }, "Reload on save"), h("div", { class: "v" }, s.runtime?.startsWith("octane") ? toggle(!!s.watch, "Reload on save", (on) => dact(() => run(["octane", "watch", s.name, on ? "on" : "off"]), "Updated")) : h("span", { class: "dim" }, "Only with Octane")))));
+  }
+  if (s.site_type && FRAMEWORKS[s.site_type]) adv.push(...(await frameworkTools(s, dact)));
+  if (adv.length) sections.push(advanced("Advanced", ...adv));
   return sections;
 }
 
@@ -283,64 +273,58 @@ function logs(s: Row): Node[] {
     h("span", { class: "grow" }), h("span", { class: "dim" }, "Live"), toggle(false, "Follow log", (on) => { follow = on; clearInterval(timer); if (follow) timer = window.setInterval(load, 2500); })), view];
 }
 
-/* ========================== Proxies ========================== */
+/* ========================== Hostnames (proxies) ========================== */
 async function proxiesScreen(): Promise<Node> {
   const list = toArray(await json("proxies"));
-  const name = input({ aria: "Host name", placeholder: "api" }), target = input({ aria: "Target", placeholder: "3000 or http://localhost:3000", mono: true });
-  const cmd = input({ aria: "Start command", placeholder: "npm run dev -- --port {port}  (optional, starts on first visit)", mono: true });
+  const name = input({ aria: "Name", placeholder: "api", onenter: () => add() }), target = input({ aria: "Where it runs", placeholder: "3000  or  http://localhost:3000", mono: true, onenter: () => add() });
+  const cmd = input({ aria: "Start command", placeholder: "npm run dev -- --port {port}", mono: true });
   let secure = false;
-  const add = () => name.value.trim() && target.value.trim() && act(() => run(["proxy", name.value.trim(), target.value.trim(), ...(secure ? ["--secure"] : []), ...(cmd.value.trim() ? ["--command", cmd.value.trim()] : [])]), "Proxy added");
+  const add = () => { if (!name.value.trim() || !target.value.trim()) { toast("Fill in a name and where the app runs.", "bad"); return; } return act(() => run(["proxy", name.value.trim(), target.value.trim(), ...(secure ? ["--secure"] : []), ...(cmd.value.trim() ? ["--command", cmd.value.trim()] : [])]), "Hostname added"); };
   return h("div", {},
-    pageHead("Proxies", "Point a .test hostname at any local service: Docker, Vite, a bare port. Optionally start it on the first visit."),
-    card(h("div", { class: "card pad", style: "border:0;box-shadow:none" }, h("div", { class: "form-row" }, field("Host (name.test)", name), field("Target", target), btn("Add proxy", add, { kind: "primary", icon: "plus" })),
-      h("div", { class: "form-row", style: "margin-top:12px" }, field("Start command", cmd), h("label", { class: "field" }, h("span", { class: "label" }, "HTTPS"), toggle(false, "Serve over HTTPS", (v) => { secure = v; }))))),
-    sectionTitle("Active proxies"),
-    card(list.length ? h("div", { class: "rows" }, list.map((p) => h("div", { class: "item" }, icon("route", 18),
-      h("div", { class: "main" }, h("div", { class: "t" }, h("span", {}, p.host ?? `${p.name}.test`), p.secure ? pill("HTTPS", "ok") : null), h("div", { class: "d mono" }, `→ ${p.target ?? p.url ?? ""}${p.command ? `  ·  starts: ${p.command}` : ""}`)),
-      btn(null, () => act(() => run(["unproxy", p.name ?? String(p.host).replace(/\.\w+$/, "")]), "Proxy removed"), { icon: "trash", aria: `Remove proxy ${p.host ?? p.name}`, kind: "ghost", small: true })))) :
-      empty("route", "No proxies", "Add one above, e.g. send storybook.test to port 6006.")));
+    heroHead("route", "Hostnames", "Give an app that's already running on your Mac a friendly address, like api.test, instead of a port number.", btn("Add hostname", add, { kind: "primary", icon: "plus", big: true })),
+    card(h("div", { class: "card pad", style: "border:0;box-shadow:none" }, h("div", { class: "form-row" }, field("Name", name, "Becomes name.test"), field("Where it runs", target, "A port or a full address")),
+      advanced("Advanced", h("div", { class: "form-row" }, field("Start it automatically with", cmd, "Optional. Runs the first time someone visits."),
+        h("label", { class: "field" }, h("span", { class: "label" }, "Use HTTPS"), toggle(false, "Serve over HTTPS", (v) => { secure = v; })))))),
+    list.length ? [sectionTitle("Your hostnames"), listCard(...list.map((p) => listRow({ icon: "route", tone: "ok", title: p.host ?? `${p.name}.test`, badge: p.secure ? pill("HTTPS", "ok") : null, desc: `Goes to ${p.target ?? p.url ?? ""}${p.command ? `  ·  starts with ${p.command}` : ""}`,
+      trailing: [btn(null, () => act(() => run(["unproxy", p.name ?? String(p.host).replace(/\.\w+$/, "")]), "Hostname removed"), { icon: "trash", aria: `Remove ${p.host ?? p.name}`, kind: "ghost" })] })))]
+      : card(empty("route", "No hostnames yet", "Add one above, for example send storybook.test to port 6006.")));
 }
 
 /* ========================== Sharing ========================== */
 async function sharingScreen(): Promise<Node> {
   const [shares, ss] = await Promise.all([json("share").then((r) => toArray(r.shares)), json("sites").then(toArray)]);
-  const site = select({ aria: "Site to share", options: ss.map((s) => s.name) }), label = input({ aria: "Public label", placeholder: "my-demo" });
+  const site = select({ aria: "Site to share", options: ss.map((s) => s.name) }), label = input({ aria: "Link name", placeholder: "my-demo", onenter: () => start() });
+  const start = () => { if (!label.value.trim()) { toast("Pick a name for the link first.", "bad"); label.focus(); return; } return act(() => run(["share", "on", site.value, label.value.trim()]), "Sharing started"); };
   return h("div", {},
-    pageHead("Sharing", "Give a site a permanent public URL through a Jetty tunnel. The label stays reserved so the URL is stable."),
-    card(h("div", { class: "card pad", style: "border:0;box-shadow:none" }, h("div", { class: "form-row" }, field("Site", site), field("Public label", label, "label.tunnels.usejetty.online"),
-      btn("Start sharing", () => label.value.trim() && act(() => run(["share", "on", site.value, label.value.trim()]), "Sharing started"), { kind: "primary", icon: "share" })))),
-    sectionTitle("Tunnels"),
-    card(shares.length ? h("div", { class: "rows" }, shares.map((s) => h("div", { class: "item" }, icon("share", 18),
-      h("div", { class: "main" }, h("div", { class: "t" }, h("span", {}, s.site), s.running ? pill("live", "ok", true) : pill("stopped", "bad", true)),
-        s.url ? h("a", { class: "d mono link", href: s.url, target: "_blank", rel: "noreferrer" }, s.url) : h("div", { class: "d" }, s.detail ?? `Reserved: ${s.label}`)),
-      h("div", { class: "acts" }, s.running ? btn("Stop", () => act(() => run(["share", "off", s.site]), "Sharing stopped"), { small: true }) : btn("Restart", () => act(() => run(["share", "restart", s.site]), "Tunnel restarted"), { small: true, icon: "refresh" }),
-        s.url ? btn(null, () => copy(s.url, "URL copied"), { icon: "copy", aria: "Copy URL", kind: "ghost", small: true }) : null)))) :
-      empty("share", "Nothing is shared", "Start a tunnel above to get a public URL for any local site.")));
+    heroHead("share", "Sharing", "Give a site a public link so a teammate, a client or a webhook can reach it from outside your Mac.", btn("Share a site", start, { kind: "primary", icon: "share", big: true, disabled: !ss.length })),
+    ss.length ? card(h("div", { class: "card pad", style: "border:0;box-shadow:none" }, h("div", { class: "form-row" }, field("Which site", site), field("Link name", label, "Becomes name.tunnels.usejetty.online")))) : null,
+    shares.length ? [sectionTitle("Shared right now"), listCard(...shares.map((s) => listRow({ icon: "share", tone: s.running ? "ok" : "bad", title: s.site, badge: s.running ? pill("live", "ok", true) : pill("stopped", "bad", true),
+      desc: s.url ?? s.detail ?? `Reserved name: ${s.label}`,
+      trailing: [s.url ? btn(null, () => copy(s.url, "Link copied"), { icon: "copy", aria: "Copy link", kind: "ghost" }) : null,
+        s.running ? btn("Stop", () => act(() => run(["share", "off", s.site]), "Sharing stopped"), { small: true }) : btn("Start again", () => act(() => run(["share", "restart", s.site]), "Sharing restarted"), { small: true, icon: "refresh" })] })))]
+      : card(empty("share", "Nothing is shared", ss.length ? "Choose a site, name the link and press Share a site." : "Add a site first, then you can share it here.")));
 }
 
 /* ========================== Import ========================== */
 async function importScreen(): Promise<Node> {
   const valet = await json(["valet", "list"]).catch(() => null);
-  const body: Kid[] = [pageHead("Import", "Bring existing sites into dpl.")];
-  if (valet?.installed) {
-    const parked: string[] = valet.parked ?? [], linked: Row[] = valet.linked ?? [];
-    body.push(sectionTitle("Laravel Valet"), card(
-      h("div", { class: "step" }, h("div", { class: "badge-ico ok" }, icon("check", 18)), h("div", { class: "main" }, h("h3", {}, "Valet found"),
-        h("p", {}, `${parked.length} parked ${parked.length === 1 ? "directory" : "directories"} and ${linked.length} linked sites on .${valet.tld ?? "test"}.`),
-        h("div", { class: "toolbar", style: "margin:4px 0 0" }, btn("Import everything", async () => { if (await confirmDialog({ title: "Import from Valet?", message: "Parked directories and linked sites are added to dpl. Valet itself isn't changed.", confirm: "Import" })) act(() => run(["valet", "import"]), "Imported from Valet"); }, { kind: "primary", icon: "download" }),
-          btn("Links only", () => act(() => run(["valet", "import", "--links-only"]), "Linked sites imported")), btn("Parks only", () => act(() => run(["valet", "import", "--parks-only"]), "Parked folders imported"))))),
-      ...linked.slice(0, 40).map((l) => h("div", { class: "item" }, icon("link", 16), h("div", { class: "main" }, h("div", { class: "t" }, h("span", {}, l.name), l.exists ? null : pill("missing", "warn")), h("div", { class: "d mono" }, l.path))))));
-  } else body.push(card(empty("download", "No Valet install found", "If you use Laravel Valet, its parked folders and links can be imported here.")));
-  if (await has("import")) {
-    body.push(sectionTitle("Other sources"), card(h("div", { class: "step" }, h("div", { class: "badge-ico" }, icon("download", 18)), h("div", { class: "main" }, h("h3", {}, "dpl import"), h("p", {}, "Detect and import sites from other local-dev tools."),
-      h("div", { class: "toolbar", style: "margin:4px 0 0" }, btn("Run import", () => act(() => run(["import"]), "Import finished"), { kind: "primary" }))))));
-  }
+  const body: Kid[] = [];
+  const found = valet?.installed;
+  const parked: string[] = valet?.parked ?? [], linked: Row[] = valet?.linked ?? [];
+  body.push(heroHead("download", "Import", found ? "Bring the sites you already set up in Laravel Valet over to " + APP_NAME + ". Valet itself isn't changed." : "Moving from another tool? Existing sites can come along.",
+    found ? btn("Import everything", async () => { if (await confirmDialog({ title: "Import from Valet?", message: `Parked folders and linked sites are added to ${APP_NAME}. Valet itself isn't changed.`, confirm: "Import" })) act(() => run(["valet", "import"]), "Imported from Valet"); }, { kind: "primary", icon: "download", big: true }) : null));
+  if (found) {
+    body.push(listCard(listRow({ icon: "check", tone: "ok", title: "Laravel Valet found", desc: `${parked.length} parked ${parked.length === 1 ? "folder" : "folders"} and ${linked.length} linked ${linked.length === 1 ? "site" : "sites"}.` })),
+      linked.length ? [sectionTitle("Linked sites"), listCard(...linked.slice(0, 40).map((l) => listRow({ icon: "link", title: l.name, badge: l.exists ? null : pill("folder missing", "warn"), desc: l.path })))] : null,
+      advanced("Advanced", h("div", { class: "toolbar", style: "margin:0" }, btn("Import links only", () => act(() => run(["valet", "import", "--links-only"]), "Linked sites imported")), btn("Import parked folders only", () => act(() => run(["valet", "import", "--parks-only"]), "Parked folders imported")))));
+  } else body.push(card(empty("download", "Nothing to import", "If you used Laravel Valet before, its sites show up here automatically.", btn("Add a site instead", () => app.go("sites"), { icon: "plus" }))));
+  if (await has("import")) body.push(advanced("More sources", btn("Look for other tools", () => act(() => run(["import"]), "Import finished"), { icon: "search" })));
   return h("div", {}, ...body);
 }
 
 export const siteScreens: Screen[] = [
-  { id: "sites", title: "Sites", group: "Sites", icon: "globe", keywords: "projects link park", render: sitesScreen },
-  { id: "proxies", title: "Proxies", group: "Sites", icon: "route", keywords: "reverse proxy port docker vite", render: proxiesScreen },
-  { id: "sharing", title: "Sharing", group: "Sites", icon: "share", keywords: "jetty tunnel public url", render: sharingScreen },
-  { id: "import", title: "Import", group: "Sites", icon: "download", keywords: "valet migrate", render: importScreen },
+  { id: "sites", title: "Sites", home: "sites", tab: "Sites", icon: "globe", keywords: "projects link park add folder", render: sitesScreen },
+  { id: "proxies", title: "Hostnames", home: "sites", tab: "Hostnames", icon: "route", keywords: "proxy reverse port docker vite", render: proxiesScreen },
+  { id: "import", title: "Import", home: "sites", tab: "Import", icon: "download", keywords: "valet migrate", render: importScreen },
+  { id: "sharing", title: "Sharing", home: "sharing", icon: "share", keywords: "jetty tunnel public url", render: sharingScreen },
 ];
