@@ -983,6 +983,7 @@ version = "0.5.3"
 dependencies = [
  "chrono",
  "directories",
+ "getrandom 0.2.17",
  "qrcode",
  "serde",
  "serde_json",

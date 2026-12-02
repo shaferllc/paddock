@@ -661,6 +661,13 @@ fn sanitize_lan_headers(h: &mut hyper::HeaderMap, peer: std::net::IpAddr, cookie
     let doomed: Vec<_> = h
         .keys()
         .filter(|k| {
+            // Normalise like CGI/PHP and many frameworks do: `X_Forwarded_For` and
+            // `x-forwarded-for` are the same header downstream, so match on the
+            // underscore-folded name, and drop underscore-named headers outright
+            // on this untrusted LAN path (nginx and Apache do the same by default).
+            if k.as_str().contains('_') {
+                return true;
+            }
             let k = k.as_str();
             k == "forwarded"
                 || k.starts_with("x-forwarded-")
@@ -787,6 +794,7 @@ mod tests {
             ("x-forwarded-ssl", "on"),
             ("forwarded", "for=127.0.0.1;proto=https"),
             ("x-real-ip", "127.0.0.1"),
+            ("x_forwarded_for", "127.0.0.1"),
             ("cf-connecting-ip", "127.0.0.1"),
             ("cookie", "app=1; paddock_device_8766=SECRET; other=2"),
             ("accept", "*/*"),
@@ -808,6 +816,7 @@ mod tests {
             "x-forwarded-ssl",
             "forwarded",
             "x-real-ip",
+            "x_forwarded_for",
             "cf-connecting-ip",
         ] {
             assert!(!h.contains_key(gone), "{gone}");

@@ -127,28 +127,15 @@ pub fn upsert_env(text: &str, pairs: &[(String, String)]) -> String {
     out
 }
 
-/// A random lowercase-hex string of `len` chars from the OS entropy source.
-pub fn random_hex(len: usize) -> String {
-    use std::io::Read;
+/// A random lowercase-hex string of `len` chars from the OS CSPRNG. Fails (never
+/// falls back to something guessable) if the OS cannot provide randomness.
+pub fn random_hex(len: usize) -> std::io::Result<String> {
     let mut bytes = vec![0u8; len.div_ceil(2)];
-    let ok = std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut bytes))
-        .is_ok();
-    if !ok {
-        // No /dev/urandom (Windows): time + pid are not a secret worth guarding
-        // for a local dev credential, but are still distinct per project.
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-            ^ ((std::process::id() as u128) << 64);
-        for (i, b) in bytes.iter_mut().enumerate() {
-            *b = (seed.rotate_left((i as u32 * 7) % 128) >> (i % 8)) as u8;
-        }
-    }
+    getrandom::getrandom(&mut bytes)
+        .map_err(|e| std::io::Error::other(format!("OS randomness unavailable: {e}")))?;
     let mut s: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     s.truncate(len);
-    s
+    Ok(s)
 }
 
 /// What `merge_env` did.
@@ -191,13 +178,13 @@ pub fn merge_env(
             change.generated.push(key.to_string());
         }
     };
-    let id: String = random_hex(8)
+    let id: String = random_hex(8)?
         .chars()
         .map(|c| char::from(b'0' + (c.to_digit(16).unwrap_or(0) % 10) as u8))
         .collect();
     cred("REVERB_APP_ID", id, &mut pairs);
-    cred("REVERB_APP_KEY", random_hex(20), &mut pairs);
-    cred("REVERB_APP_SECRET", random_hex(20), &mut pairs);
+    cred("REVERB_APP_KEY", random_hex(20)?, &mut pairs);
+    cred("REVERB_APP_SECRET", random_hex(20)?, &mut pairs);
     for (k, v) in [
         ("REVERB_HOST", host.to_string()),
         ("REVERB_PORT", public_port.to_string()),
@@ -303,7 +290,7 @@ mod tests {
         merge_env(&d, "a.test", false, 80).unwrap();
         let out = std::fs::read_to_string(d.join(".env")).unwrap();
         assert!(out.contains("REVERB_SCHEME=http\n") && out.contains("REVERB_PORT=80\n"));
-        assert_eq!(random_hex(20).len(), 20);
-        assert_ne!(random_hex(20), random_hex(20));
+        assert_eq!(random_hex(20).unwrap().len(), 20);
+        assert_ne!(random_hex(20).unwrap(), random_hex(20).unwrap());
     }
 }
