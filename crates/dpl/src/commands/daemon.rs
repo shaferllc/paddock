@@ -124,10 +124,13 @@ fn start() -> Result<()> {
         return Ok(());
     }
     let path = plist_path()?;
+    if !path.exists() {
+        bail!("dpld isn't installed — run `sudo dpl setup` (or `dpl daemon install` for :8080 only)");
+    }
     // Load the agent (KeepAlive + RunAtLoad start it); if it's already loaded,
     // kick it with `start`.
     if run("launchctl", &["load", &path.to_string_lossy()]).is_err() {
-        let _ = run("launchctl", &["start", LABEL]);
+        run("launchctl", &["start", LABEL])?;
     }
     println!("✓ Started dpld.");
     Ok(())

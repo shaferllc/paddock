@@ -87,6 +87,11 @@ fn valid_port(p: &str) -> Result<u16, String> {
 
 #[cfg(target_os = "macos")]
 fn trust_ca(pem: String) -> Result<String, String> {
+    // Re-trusting needs an interactive keychain prompt, which the GUI's root
+    // authorization sheet can't show — so don't ask when trust is already in place.
+    if run("security", &["verify-cert", "-c", &pem]).is_ok() {
+        return Ok("Local CA already trusted.".into());
+    }
     run("security", &[
         "add-trusted-cert", "-d", "-r", "trustRoot",
         "-k", "/Library/Keychains/System.keychain", &pem,

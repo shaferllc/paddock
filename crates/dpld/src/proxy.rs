@@ -306,8 +306,12 @@ fn resolve_target(docroot: &Path, url_path: &str) -> Target {
     let rel = sanitize(url_path);
     let candidate = docroot.join(&rel);
 
-    if url_path.ends_with('/') || candidate.is_dir() {
-        let dir = if candidate.is_dir() { candidate.clone() } else { docroot.to_path_buf() };
+    // Only a real directory gets its own index. A trailing slash on a route
+    // (`/projects/abc/`) must reach the front controller with SCRIPT_NAME
+    // `/index.php`; claiming `/projects/abc/index.php` makes Symfony treat
+    // `/projects/abc` as the base URL and route the request as `/`.
+    if candidate.is_dir() {
+        let dir = candidate.clone();
         let php = dir.join("index.php");
         if php.is_file() {
             return Target::Php {
@@ -713,6 +717,19 @@ mod tests {
         let root = Docroot::new("pretty");
         root.file("index.php");
         assert!(is_php(&resolve_target(&root.0, "/dashboard/settings")));
+    }
+
+    #[test]
+    fn a_trailing_slash_route_reaches_the_front_controller_as_index_php() {
+        let root = Docroot::new("trailing-slash");
+        root.file("index.php");
+        match resolve_target(&root.0, "/projects/abc/") {
+            Target::Php { script_name, path_info, .. } => {
+                assert_eq!(script_name, "/index.php");
+                assert_eq!(path_info, "/projects/abc/");
+            }
+            other => panic!("expected the front controller, got {other:?}"),
+        }
     }
 
     /// `/buildings` starts with "/build" but is not inside `/build/`.

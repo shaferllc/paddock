@@ -2093,16 +2093,46 @@ final class Store: ObservableObject {
         _ = await background { try cli.runRaw(["restart"]) }
     }
 
+    /// The system LaunchDaemon `dpl setup` installs; launchd binds :80/:443 for it.
+    private static let socketdPlist = "/Library/LaunchDaemons/com.dply.dpld.plist"
+    private static let agentPlist = NSHomeDirectory() + "/Library/LaunchAgents/com.tomshafer.dpld.plist"
+
     /// Start the dpld daemon.
+    ///
+    /// `dpl start` drives the system job with interactive `sudo`, which has no TTY
+    /// under the GUI — so the system job goes through the authorization sheet, and
+    /// with nothing installed at all, setup is the only thing that can start it.
     func startDaemon() async {
-        let cli = self.cli
-        _ = await background { try cli.runRaw(["start"]) }
+        let fm = FileManager.default
+        if fm.fileExists(atPath: Self.socketdPlist) {
+            let plist = PrivilegedTask.shellQuote(Self.socketdPlist)
+            await runPrivileged("launchctl bootstrap system \(plist) 2>/dev/null || launchctl kickstart system/com.dply.dpld")
+        } else if fm.fileExists(atPath: Self.agentPlist) {
+            let cli = self.cli
+            _ = await background { try cli.runRaw(["start"]) }
+        } else {
+            await runSetup()
+        }
     }
 
     /// Stop the dpld daemon.
     func stopDaemon() async {
-        let cli = self.cli
-        _ = await background { try cli.runRaw(["stop"]) }
+        if FileManager.default.fileExists(atPath: Self.socketdPlist) {
+            await runPrivileged("launchctl bootout system/com.dply.dpld")
+        } else {
+            let cli = self.cli
+            _ = await background { try cli.runRaw(["stop"]) }
+        }
+    }
+
+    private func runPrivileged(_ command: String) async {
+        do {
+            try PrivilegedTask.run(command)
+        } catch let failure as PrivilegedTask.Failure {
+            if !failure.cancelled { lastError = failure.errorDescription }
+        } catch {
+            lastError = error.localizedDescription
+        }
     }
 
     /// Hot-reload config + reconcile backends without restarting the daemon.
