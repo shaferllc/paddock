@@ -161,11 +161,150 @@ pub fn sha256_file(path: &Path) -> Res<String> {
     Ok(s.finish_hex())
 }
 
+// ------------------------------------------------------- hardened file ops
+
+/// 16 hex chars of OS randomness (falls back to time+pid+counter).
+fn random_suffix() -> String {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut b = [0u8; 8];
+    let ok = std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut b))
+        .is_ok();
+    if !ok {
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        b = (t ^ (u64::from(std::process::id()) << 32) ^ n.rotate_left(17)).to_le_bytes();
+    }
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Create a brand-new file, mode 0600. `create_new` is O_CREAT|O_EXCL, which
+/// fails on anything already at the path, including a symlink (dangling or not)
+/// — so a planted link is never followed.
+fn create_private_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(path)
+}
+
+/// A fresh 0700 staging directory inside `parent` (which must be ours). Fails
+/// rather than reusing a directory that already exists; verifies owner/mode.
+fn make_staging(parent: &Path) -> Res<PathBuf> {
+    for _ in 0..8 {
+        let dir = parent.join(format!(".restore-{}", random_suffix()));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => {
+                chmod(&dir, 0o700);
+                let md = std::fs::symlink_metadata(&dir).map_err(|e| io_err(&dir, e))?;
+                if !md.is_dir() {
+                    return Err(format!("{} is not a directory", dir.display()));
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+                    let pmd = std::fs::metadata(parent).map_err(|e| io_err(parent, e))?;
+                    if md.uid() != pmd.uid() || md.permissions().mode() & 0o777 != 0o700 {
+                        let _ = std::fs::remove_dir(&dir);
+                        return Err(format!(
+                            "staging dir {} has unexpected owner/mode",
+                            dir.display()
+                        ));
+                    }
+                }
+                return Ok(dir);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(io_err(&dir, e)),
+        }
+    }
+    Err("could not create a staging directory".into())
+}
+
+/// Refuse a destination that isn't lexically inside `project`, contains `..`,
+/// or has a symlink at any component below `project` (including the final one).
+pub fn check_dest_in_project(project: &Path, dest: &Path) -> Res<()> {
+    let rel = dest.strip_prefix(project).map_err(|_| {
+        format!(
+            "{} is outside the project {}",
+            dest.display(),
+            project.display()
+        )
+    })?;
+    let mut cur = project.to_path_buf();
+    for c in rel.components() {
+        match c {
+            std::path::Component::Normal(n) => cur.push(n),
+            _ => {
+                return Err(format!(
+                    "{} contains a non-normal path component",
+                    dest.display()
+                ))
+            }
+        }
+        match std::fs::symlink_metadata(&cur) {
+            Ok(md) if md.file_type().is_symlink() => {
+                return Err(format!(
+                    "{} is a symlink; refusing to write through it",
+                    cur.display()
+                ))
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io_err(&cur, e)),
+        }
+    }
+    Ok(())
+}
+
+/// Write `bytes` to `dest` (inside `project`) via a fresh random 0600 sibling
+/// and a rename, after [`check_dest_in_project`].
+fn write_in_project(project: &Path, dest: &Path, bytes: &[u8]) -> Res<()> {
+    use std::io::Write;
+    check_dest_in_project(project, dest)?;
+    let name = dest
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp = dest.with_file_name(format!(".{name}.pdk-{}", random_suffix()));
+    let mut f = create_private_file(&tmp).map_err(|e| io_err(&tmp, e))?;
+    let r = f.write_all(bytes).and_then(|_| f.sync_all());
+    drop(f);
+    if let Err(e) = r {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(io_err(&tmp, e));
+    }
+    // Re-check right before the swap to narrow the window.
+    if let Err(e) = check_dest_in_project(project, dest) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    std::fs::rename(&tmp, dest).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        io_err(dest, e)
+    })
+}
+
 // -------------------------------------------------------------------- gzip
+
+/// Copy `src` to a *new* 0600 file `dst` (fails if `dst` exists).
+fn copy_into_new(src: &Path, dst: &Path) -> Res<()> {
+    let mut i = std::fs::File::open(src).map_err(|e| io_err(src, e))?;
+    let mut o = create_private_file(dst).map_err(|e| io_err(dst, e))?;
+    std::io::copy(&mut i, &mut o).map_err(|e| io_err(dst, e))?;
+    Ok(())
+}
 
 /// `gzip -c src > dst`. Returns false (and copies raw) when `gzip` isn't runnable.
 pub fn gzip_file(src: &Path, dst: &Path) -> Res<bool> {
-    let out = std::fs::File::create(dst).map_err(|e| io_err(dst, e))?;
+    let out = create_private_file(dst).map_err(|e| io_err(dst, e))?;
     let status = Command::new("gzip")
         .args(["-c", "-n"])
         .arg(src)
@@ -175,7 +314,7 @@ pub fn gzip_file(src: &Path, dst: &Path) -> Res<bool> {
     match status {
         Ok(s) if s.success() => Ok(true),
         _ => {
-            std::fs::copy(src, dst).map_err(|e| io_err(dst, e))?;
+            copy_into_new(src, dst)?;
             Ok(false)
         }
     }
@@ -184,10 +323,10 @@ pub fn gzip_file(src: &Path, dst: &Path) -> Res<bool> {
 /// `gzip -dc src > dst`, or a plain copy for an uncompressed entry.
 pub fn gunzip_file(src: &Path, dst: &Path, compressed: bool) -> Res<()> {
     if !compressed {
-        std::fs::copy(src, dst).map_err(|e| io_err(dst, e))?;
-        return Ok(());
+        // `dst` must not exist (fresh staging file).
+        return copy_into_new(src, dst);
     }
-    let out = std::fs::File::create(dst).map_err(|e| io_err(dst, e))?;
+    let out = create_private_file(dst).map_err(|e| io_err(dst, e))?;
     let st = Command::new("gzip")
         .args(["-d", "-c"])
         .arg(src)
@@ -941,8 +1080,8 @@ pub fn restore(
         }
     }
 
-    let tmp = std::env::temp_dir().join(format!("paddock-restore-{}", std::process::id()));
-    private_dir(&tmp)?;
+    // Stage inside the (0700, user-owned) snapshot store, never the shared temp dir.
+    let tmp = make_staging(&site_dir(root, site.name))?;
     let result = (|| -> Res<()> {
         for e in &db_entries {
             let raw = tmp.join("db.restore");
@@ -950,13 +1089,22 @@ pub fn restore(
             let engine = e.engine.clone().unwrap_or_default();
             if engine == "sqlite" {
                 let target = PathBuf::from(resolve_db(site.project, e));
-                let staged = PathBuf::from(format!("{}.pdk-restore", target.display()));
-                std::fs::copy(&raw, &staged).map_err(|er| io_err(&staged, er))?;
+                // The target must stay inside the project with no symlinked parts.
+                check_dest_in_project(site.project, &target)?;
+                let staged = PathBuf::from(format!("{}.pdk-{}", target.display(), random_suffix()));
+                copy_into_new(&raw, &staged)?;
+                if let Err(er) = check_dest_in_project(site.project, &target) {
+                    let _ = std::fs::remove_file(&staged);
+                    return Err(er);
+                }
                 // A stale WAL would be replayed over the restored file.
                 for ext in ["-wal", "-shm"] {
                     let _ = std::fs::remove_file(format!("{}{ext}", target.display()));
                 }
-                std::fs::rename(&staged, &target).map_err(|er| io_err(&target, er))?;
+                if let Err(er) = std::fs::rename(&staged, &target) {
+                    let _ = std::fs::remove_file(&staged);
+                    return Err(io_err(&target, er));
+                }
                 out.messages
                     .push(format!("restored sqlite database {}", target.display()));
             } else {
@@ -973,8 +1121,7 @@ pub fn restore(
             let raw = tmp.join("dotenv.restore");
             gunzip_file(&dir.join(&e.file), &raw, m.compressed())?;
             let bytes = std::fs::read(&raw).map_err(|er| io_err(&raw, er))?;
-            crate::config::atomic_write(&site.project.join(".env"), &bytes)
-                .map_err(|er| er.to_string())?;
+            write_in_project(site.project, &site.project.join(".env"), &bytes)?;
             out.messages.push("restored .env (mode 0600)".into());
         }
         Ok(())
@@ -1237,7 +1384,10 @@ mod tests {
 
         // Id resolution.
         assert_eq!(resolve_id(&root, "app", "latest").unwrap(), pre);
-        assert!(resolve_id(&root, "app", &m.id[..12]).is_err(), "ambiguous prefix");
+        assert!(
+            resolve_id(&root, "app", &m.id[..12]).is_err(),
+            "ambiguous prefix"
+        );
         assert_eq!(resolve_id(&root, "app", &m.id).unwrap(), m.id);
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -1329,6 +1479,125 @@ mod tests {
         assert_eq!(std::fs::read(&db).unwrap(), b"v1");
         assert!(!PathBuf::from(format!("{}-wal", db.display())).exists());
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_never_writes_through_symlinks_and_cleans_staging() {
+        use std::os::unix::fs::symlink;
+        let home = tmp();
+        let root = home.join("snapshots");
+        let project = home.join("app");
+        let outside = home.join("outside");
+        std::fs::create_dir_all(project.join("database")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let db = project.join("database/database.sqlite");
+        std::fs::write(&db, b"v1").unwrap();
+        std::fs::write(project.join(".env"), "DB_CONNECTION=sqlite\nK=1\n").unwrap();
+        let site = Site {
+            name: "app",
+            project: &project,
+            db: detect_db(&project, None, None),
+        };
+        let ops = Fake::default();
+        let m = create(
+            &root,
+            &site,
+            &CreateOpts {
+                label: None,
+                include_storage: false,
+                now_unix: 10,
+            },
+            &ops,
+        )
+        .unwrap();
+        let ro = RestoreOpts {
+            restore_db: true,
+            restore_env: true,
+            force: false,
+            now_unix: 20,
+        };
+        let staging_left = || {
+            std::fs::read_dir(root.join("app"))
+                .unwrap()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with(".restore-"))
+        };
+
+        // .env is a symlink to a file outside the project.
+        let victim = outside.join("victim");
+        std::fs::write(&victim, "ORIGINAL").unwrap();
+        std::fs::remove_file(project.join(".env")).unwrap();
+        symlink(&victim, project.join(".env")).unwrap();
+        let err = restore(&root, &site, &m.id, &ro, &ops).unwrap_err();
+        assert!(err.contains("symlink"), "{err}");
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "ORIGINAL");
+        assert!(!staging_left(), "staging dir must be cleaned on failure");
+        std::fs::remove_file(project.join(".env")).unwrap();
+        std::fs::write(project.join(".env"), "DB_CONNECTION=sqlite\n").unwrap();
+
+        // The sqlite file itself is a symlink out of the project.
+        std::fs::remove_file(&db).unwrap();
+        symlink(outside.join("target.sqlite"), &db).unwrap();
+        let ro = RestoreOpts { force: true, ..ro };
+        let err = restore(&root, &site, &m.id, &ro, &ops).unwrap_err();
+        assert!(err.contains("symlink"), "{err}");
+        assert!(!outside.join("target.sqlite").exists());
+        assert_eq!(
+            std::fs::read_dir(&outside).unwrap().count(),
+            1,
+            "nothing new outside"
+        );
+        std::fs::remove_file(&db).unwrap();
+
+        // A parent directory of the sqlite file is a symlink.
+        std::fs::remove_dir_all(project.join("database")).unwrap();
+        symlink(&outside, project.join("database")).unwrap();
+        std::fs::write(project.join(".env"), "DB_CONNECTION=sqlite\n").unwrap();
+        assert!(restore(&root, &site, &m.id, &ro, &ops).is_err());
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 1);
+        assert!(!staging_left());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hardened_primitives() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let d = tmp();
+        // create_private_file refuses an existing symlink, even a dangling one.
+        let victim = d.join("victim");
+        std::fs::write(&victim, "keep").unwrap();
+        symlink(&victim, d.join("link")).unwrap();
+        assert!(create_private_file(&d.join("link")).is_err());
+        symlink(d.join("nowhere"), d.join("dangling")).unwrap();
+        assert!(create_private_file(&d.join("dangling")).is_err());
+        assert!(!d.join("nowhere").exists());
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+        let f = d.join("new");
+        drop(create_private_file(&f).unwrap());
+        assert_eq!(
+            std::fs::metadata(&f).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        // Staging dirs are fresh, 0700, distinct, and live in the given parent.
+        let a = make_staging(&d).unwrap();
+        let b = make_staging(&d).unwrap();
+        assert_ne!(a, b);
+        assert!(a.starts_with(&d));
+        assert_eq!(
+            std::fs::metadata(&a).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+
+        // Destination checks.
+        let proj = d.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        assert!(check_dest_in_project(&proj, &proj.join(".env")).is_ok());
+        assert!(check_dest_in_project(&proj, &d.join("elsewhere")).is_err());
+        assert!(check_dest_in_project(&proj, &proj.join("../x")).is_err());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

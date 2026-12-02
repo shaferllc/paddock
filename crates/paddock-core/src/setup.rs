@@ -1,0 +1,785 @@
+//! Whole-setup export/import (`paddock export`, `paddock import-setup`).
+//!
+//! The document is built from the existing config structs ([`LocalConfig`],
+//! [`Link`], [`ServiceInstance`], [`SiteSpec`]) so it stays in step with them, but
+//! it is a *portable* projection: paths under the home directory become `~/...`
+//! tokens, and anything that could carry a secret is stripped. It never contains
+//! `.env` contents, service passwords, dply tokens, or a proxy URL's credentials.
+//!
+//! Pure: [`build`] and [`plan`] read nothing but the project folders they are
+//! handed (for Node pins); applying the plan is the CLI's job.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::adapter::Adapter;
+use crate::config::{LocalConfig, ServiceInstance, ServicesConfig};
+use crate::spec::SiteSpec;
+
+pub const FORMAT: u32 = 1;
+pub const REDACTED: &str = "<redacted>";
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SiteEntry {
+    pub name: String,
+    /// Project root, `~/`-relative when under the home directory.
+    pub path: String,
+    pub tags: Vec<String>,
+    /// PHP / HTTPS / runtime / Xdebug / profiler / preload / branch database / dev
+    /// script — the same record `paddock.toml` uses.
+    pub spec: SiteSpec,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProxyEntry {
+    pub name: String,
+    /// Target URL with any credentials and query string removed.
+    pub target: String,
+    pub secure: bool,
+    pub cwd: Option<String>,
+    /// Start command with secret-looking `KEY=value` pairs redacted.
+    pub command: Option<String>,
+    pub idle_timeout: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NodePin {
+    pub site: String,
+    pub version: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SetupDoc {
+    pub format: u32,
+    pub paddock_version: String,
+    pub exported_at: String,
+    pub tlds: Vec<String>,
+    pub resolution: Option<String>,
+    pub default_php: Option<String>,
+    pub parked: Vec<String>,
+    pub sites: Vec<SiteEntry>,
+    /// Tags for every site, including parked ones (which have no link).
+    pub tags: BTreeMap<String, Vec<String>>,
+    pub proxies: Vec<ProxyEntry>,
+    /// User-defined site types; their `env` is omitted (it may hold secrets).
+    pub adapters: BTreeMap<String, Adapter>,
+    /// Installed PHP versions (`major.minor`).
+    pub php: Vec<String>,
+    pub node: Vec<NodePin>,
+    /// Engine, version and port only — never credentials or data.
+    pub services: Vec<ServiceInstance>,
+    /// Tool name -> version string, for `doctor`-style comparison on import.
+    pub tools: BTreeMap<String, String>,
+    /// Things that won't travel cleanly (e.g. a path outside the home directory).
+    pub warnings: Vec<String>,
+}
+
+/// What the exporting machine contributes beyond the config files.
+pub struct ExportEnv {
+    pub home: PathBuf,
+    pub php_versions: Vec<String>,
+    pub tools: BTreeMap<String, String>,
+    pub exported_at: String,
+}
+
+// ------------------------------------------------------------ path tokens
+
+/// `/Users/me/Code/x` -> `~/Code/x` when under `home` (on a path-component
+/// boundary: `/Users/me` does not match `/Users/mem/x`). The flag is false when
+/// the path is outside home and stays absolute.
+pub fn tokenize_path(path: &Path, home: &Path) -> (String, bool) {
+    if let Ok(rel) = path.strip_prefix(home) {
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        return if rel.is_empty() {
+            ("~".into(), true)
+        } else {
+            (format!("~/{rel}"), true)
+        };
+    }
+    (path.to_string_lossy().replace('\\', "/"), false)
+}
+
+/// The inverse: `~` / `~/x` -> under `home`; anything else is returned as is.
+pub fn expand_path(token: &str, home: &Path) -> PathBuf {
+    if token == "~" {
+        return home.to_path_buf();
+    }
+    match token.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None => PathBuf::from(token),
+    }
+}
+
+// -------------------------------------------------------------- redaction
+
+fn secret_key(name: &str) -> bool {
+    let n = name.to_uppercase();
+    [
+        "KEY", "SECRET", "TOKEN", "PASS", "CRED", "AUTH", "DSN", "URL",
+    ]
+    .iter()
+    .any(|k| n.contains(k))
+}
+
+/// Remove credentials and the query/fragment from a URL: `http://u:p@h:3000/x?t=1`
+/// -> `http://h:3000/x`.
+pub fn redact_url(url: &str) -> String {
+    let (scheme, rest) = match url.split_once("://") {
+        Some((s, r)) => (format!("{s}://"), r),
+        None => (String::new(), url),
+    };
+    let (authority_path, _) = rest.split_once(['?', '#']).unwrap_or((rest, ""));
+    let (authority, path) = match authority_path.find('/') {
+        Some(i) => authority_path.split_at(i),
+        None => (authority_path, ""),
+    };
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    format!("{scheme}{host}{path}")
+}
+
+/// Redact secrets in a shell command: `NAME=value` where NAME looks secret,
+/// `--password=x`-style flags (and the argument after a bare `--token`), and
+/// URL credentials.
+pub fn redact_command(cmd: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut redact_next = false;
+    for word in cmd.split(' ') {
+        if redact_next {
+            out.push(REDACTED.into());
+            redact_next = false;
+            continue;
+        }
+        if let Some(rest) = word.strip_prefix("--") {
+            match rest.split_once('=') {
+                Some((k, _)) if secret_key(k) => {
+                    out.push(format!("--{k}={REDACTED}"));
+                    continue;
+                }
+                None if secret_key(rest) => {
+                    out.push(word.to_string());
+                    redact_next = true;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if let Some((k, _)) = word.split_once('=') {
+            let is_name = !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if is_name && secret_key(k) {
+                out.push(format!("{k}={REDACTED}"));
+                continue;
+            }
+        }
+        if word.contains("://") && word.contains('@') {
+            out.push(redact_url(word));
+            continue;
+        }
+        out.push(word.to_string());
+    }
+    out.join(" ")
+}
+
+// ------------------------------------------------------------------ build
+
+/// Project a config into a portable, secret-free document.
+pub fn build(config: &LocalConfig, services: &ServicesConfig, env: &ExportEnv) -> SetupDoc {
+    let mut warnings = Vec::new();
+    let mut tok = |p: &Path, what: &str| -> String {
+        let (s, portable) = tokenize_path(p, &env.home);
+        if !portable {
+            warnings.push(format!(
+                "{what} {s} is outside your home directory and will only import onto a machine with the same path"
+            ));
+        }
+        s
+    };
+
+    let parked: Vec<String> = config.parked.iter().map(|p| tok(p, "parked dir")).collect();
+
+    let mut sites = Vec::new();
+    let mut node = Vec::new();
+    for (name, link) in &config.links {
+        let spec = SiteSpec {
+            name: None,
+            php: link.php.clone(),
+            secure: link.secure,
+            runtime: link.runtime.clone(),
+            watch: link.watch,
+            xdebug: link.xdebug.clone(),
+            profile: link.profile,
+            preload: link
+                .preload
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
+            database: link.database.clone(),
+            db_port: link.db_port,
+            services: Vec::new(),
+            dev: link.dev.clone(),
+        };
+        if let Some(pin) = crate::node::read_pin(&link.path) {
+            node.push(NodePin {
+                site: name.clone(),
+                version: pin.version,
+                source: pin.source.as_str().into(),
+            });
+        }
+        sites.push(SiteEntry {
+            name: name.clone(),
+            path: tok(&link.path, &format!("site `{name}`:")),
+            tags: config.tags.get(name).cloned().unwrap_or_default(),
+            spec,
+        });
+    }
+
+    let proxies = config
+        .proxies
+        .iter()
+        .map(|(name, target)| {
+            let o = config.proxy_opts.get(name).cloned().unwrap_or_default();
+            ProxyEntry {
+                name: name.clone(),
+                target: redact_url(target),
+                secure: o.secure,
+                cwd: o
+                    .cwd
+                    .as_ref()
+                    .map(|c| tok(c, &format!("proxy `{name}` cwd:"))),
+                command: o.command.as_deref().map(redact_command),
+                idle_timeout: o.idle_timeout,
+            }
+        })
+        .collect();
+
+    let adapters = config
+        .adapters
+        .iter()
+        .map(|(n, a)| {
+            let mut a = a.clone();
+            a.command = redact_command(&a.command);
+            a.env.clear();
+            (n.clone(), a)
+        })
+        .collect();
+
+    SetupDoc {
+        format: FORMAT,
+        paddock_version: env!("CARGO_PKG_VERSION").into(),
+        exported_at: env.exported_at.clone(),
+        tlds: config.tlds.clone(),
+        resolution: config.resolution.clone(),
+        default_php: config.default_php.clone(),
+        parked,
+        sites,
+        tags: config.tags.clone(),
+        proxies,
+        adapters,
+        php: env.php_versions.clone(),
+        node,
+        services: services.instances.clone(),
+        tools: env.tools.clone(),
+        warnings,
+    }
+}
+
+pub fn to_toml(doc: &SetupDoc) -> Result<String, String> {
+    let body = toml::to_string_pretty(doc).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "# paddock-setup.toml — portable Paddock setup. Contains no secrets.\n\
+         # Import with `paddock import-setup <file>` (dry run) then `--apply`.\n{body}"
+    ))
+}
+
+pub fn from_str(text: &str, json: bool) -> Result<SetupDoc, String> {
+    let doc: SetupDoc = if json {
+        serde_json::from_str(text).map_err(|e| e.to_string())?
+    } else {
+        toml::from_str(text).map_err(|e| e.to_string())?
+    };
+    if doc.format == 0 || doc.format > FORMAT {
+        return Err(format!(
+            "setup file format {} is not supported (this paddock reads format {FORMAT})",
+            doc.format
+        ));
+    }
+    Ok(doc)
+}
+
+// ------------------------------------------------------------------- plan
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum Action {
+    AddTld {
+        name: String,
+    },
+    SetDefaultPhp {
+        version: String,
+    },
+    Park {
+        path: String,
+    },
+    Link {
+        name: String,
+        path: String,
+    },
+    ApplySpec {
+        name: String,
+        path: String,
+    },
+    SetTags {
+        site: String,
+        tags: Vec<String>,
+    },
+    AddProxy {
+        name: String,
+        target: String,
+    },
+    CreateService {
+        name: String,
+        engine: String,
+        version: String,
+        port: u16,
+    },
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Plan {
+    pub actions: Vec<Action>,
+    /// Things the user must do (or that can't be recreated), phrased as actions.
+    pub missing: Vec<String>,
+    /// Facts worth knowing that need no action.
+    pub notes: Vec<String>,
+}
+
+/// What this machine already has.
+pub struct LocalState {
+    pub home: PathBuf,
+    pub config: LocalConfig,
+    pub services: ServicesConfig,
+    pub php_installed: Vec<String>,
+    /// Tool name -> present.
+    pub tools_present: BTreeMap<String, bool>,
+}
+
+/// Decide what importing `doc` would do here, and what's missing for it to be
+/// complete. Idempotent: anything already in place yields no action.
+pub fn plan(doc: &SetupDoc, here: &LocalState) -> Plan {
+    let mut p = Plan::default();
+    let cfg = &here.config;
+
+    for t in &doc.tlds {
+        if !cfg.tlds().iter().any(|x| x == t) {
+            p.actions.push(Action::AddTld { name: t.clone() });
+        }
+    }
+    if let Some(mode) = &doc.resolution {
+        if cfg.resolution.as_deref() != Some(mode) {
+            p.missing.push(format!(
+                "set resolution to `{mode}` (needs your approval: `paddock resolution {mode}`)"
+            ));
+        }
+    }
+    if let Some(v) = &doc.default_php {
+        if cfg.default_php.as_ref() != Some(v) {
+            p.actions.push(Action::SetDefaultPhp { version: v.clone() });
+        }
+    }
+
+    for v in &doc.php {
+        if !here.php_installed.iter().any(|i| i == v) {
+            p.missing
+                .push(format!("install PHP {v} (`paddock php install {v}`)"));
+        }
+    }
+    // A site pinned to a PHP that isn't installed is called out even if the
+    // exporter didn't list that version.
+    for s in &doc.sites {
+        if let Some(v) = &s.spec.php {
+            if !here.php_installed.iter().any(|i| i == v) && !doc.php.contains(v) {
+                p.missing
+                    .push(format!("install PHP {v} (pinned by site `{}`)", s.name));
+            }
+        }
+    }
+
+    for dir in &doc.parked {
+        let path = expand_path(dir, &here.home);
+        if cfg.parked.contains(&path) {
+            continue;
+        }
+        if path.is_dir() {
+            p.actions.push(Action::Park {
+                path: path.to_string_lossy().into_owned(),
+            });
+        } else {
+            p.missing.push(format!(
+                "create or clone the parked folder {dir}, then re-run"
+            ));
+        }
+    }
+
+    for s in &doc.sites {
+        let path = expand_path(&s.path, &here.home);
+        let path_s = path.to_string_lossy().into_owned();
+        if !path.is_dir() {
+            p.missing.push(format!(
+                "clone the project for site `{}` to {} (not found here), then re-run",
+                s.name, s.path
+            ));
+            continue;
+        }
+        let existing = cfg.links.get(&s.name);
+        if existing.map(|l| l.path != path).unwrap_or(false) {
+            p.missing.push(format!(
+                "site `{}` is already linked to {} here; unlink it first if you want {}",
+                s.name,
+                existing.unwrap().path.display(),
+                path_s
+            ));
+            continue;
+        }
+        if existing.is_none() {
+            p.actions.push(Action::Link {
+                name: s.name.clone(),
+                path: path_s.clone(),
+            });
+        }
+        if s.spec != SiteSpec::default() {
+            p.actions.push(Action::ApplySpec {
+                name: s.name.clone(),
+                path: path_s,
+            });
+        }
+    }
+
+    for (site, tags) in &doc.tags {
+        if !tags.is_empty() && cfg.tags.get(site) != Some(tags) {
+            // Tags on a site that won't exist here are skipped silently.
+            let known = doc.sites.iter().any(|s| &s.name == site)
+                || doc
+                    .parked
+                    .iter()
+                    .any(|d| expand_path(d, &here.home).join(site).is_dir());
+            if known {
+                p.actions.push(Action::SetTags {
+                    site: site.clone(),
+                    tags: tags.clone(),
+                });
+            }
+        }
+    }
+
+    for pr in &doc.proxies {
+        if cfg.proxies.contains_key(&pr.name) {
+            continue;
+        }
+        if pr.command.as_deref().is_some_and(|c| c.contains(REDACTED)) {
+            p.missing.push(format!(
+                "proxy `{}` had secrets in its start command; re-add it with `paddock proxy`",
+                pr.name
+            ));
+        } else {
+            p.actions.push(Action::AddProxy {
+                name: pr.name.clone(),
+                target: pr.target.clone(),
+            });
+        }
+    }
+
+    for sv in &doc.services {
+        if here.services.instances.iter().any(|i| i.name == sv.name) {
+            continue;
+        }
+        p.actions.push(Action::CreateService {
+            name: sv.name.clone(),
+            engine: sv.engine.clone(),
+            version: sv.version.clone(),
+            port: sv.port,
+        });
+        p.missing.push(format!(
+            "install {} {} if absent (`paddock service install {}@{}`); data is not exported",
+            sv.engine, sv.version, sv.engine, sv.version
+        ));
+    }
+
+    for n in &doc.node {
+        p.notes.push(format!(
+            "site `{}` pins Node {} via {} (travels with the project; install it with your Node manager)",
+            n.site, n.version, n.source
+        ));
+    }
+    for (tool, version) in &doc.tools {
+        if here.tools_present.get(tool) == Some(&false) {
+            p.missing
+                .push(format!("install {tool} (exporter had {version})"));
+        }
+    }
+    if !doc.adapters.is_empty() {
+        p.notes.push(format!(
+            "{} custom adapter(s) in the file are not applied automatically; copy [adapters.*] into config.toml if wanted (their env was not exported)",
+            doc.adapters.len()
+        ));
+    }
+    for w in &doc.warnings {
+        p.notes.push(w.clone());
+    }
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Link, ProxyOpts};
+
+    fn env(home: &str) -> ExportEnv {
+        ExportEnv {
+            home: PathBuf::from(home),
+            php_versions: vec!["8.3".into(), "8.4".into()],
+            tools: BTreeMap::from([("composer".to_string(), "2.7.1".to_string())]),
+            exported_at: "2026-01-01T00:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn tokenises_on_component_boundaries() {
+        let home = Path::new("/Users/tom");
+        assert_eq!(
+            tokenize_path(Path::new("/Users/tom/Code/a"), home),
+            ("~/Code/a".into(), true)
+        );
+        assert_eq!(
+            tokenize_path(Path::new("/Users/tom"), home),
+            ("~".into(), true)
+        );
+        // A longer sibling must not match.
+        assert_eq!(
+            tokenize_path(Path::new("/Users/tomshafer/Code"), home),
+            ("/Users/tomshafer/Code".into(), false)
+        );
+        assert_eq!(
+            tokenize_path(Path::new("/srv/www"), home),
+            ("/srv/www".into(), false)
+        );
+        let other = Path::new("/home/ann");
+        assert_eq!(
+            expand_path("~/Code/a", other),
+            PathBuf::from("/home/ann/Code/a")
+        );
+        assert_eq!(expand_path("~", other), PathBuf::from("/home/ann"));
+        assert_eq!(expand_path("/srv/www", other), PathBuf::from("/srv/www"));
+    }
+
+    #[test]
+    fn redacts_urls_and_commands() {
+        assert_eq!(
+            redact_url("http://u:pw@localhost:3000/api?token=abc#x"),
+            "http://localhost:3000/api"
+        );
+        assert_eq!(redact_url("http://localhost:3000"), "http://localhost:3000");
+        assert_eq!(
+            redact_command("API_TOKEN=abc123 PORT=3000 npm run dev --password=hunter2 --secret topsecret"),
+            format!("API_TOKEN={REDACTED} PORT=3000 npm run dev --password={REDACTED} --secret {REDACTED}")
+        );
+        assert_eq!(
+            redact_command("curl https://user:pw@host/x"),
+            "curl https://host/x"
+        );
+        assert_eq!(redact_command("cargo run --release"), "cargo run --release");
+    }
+
+    #[test]
+    fn export_is_portable_and_secret_free() {
+        let home = std::env::temp_dir().join(format!("paddock-setup-test-{}", std::process::id()));
+        let proj = home.join("Code/blog");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::write(
+            proj.join(".env"),
+            "DB_PASSWORD=hunter2\nAPP_KEY=base64:zzz\n",
+        )
+        .unwrap();
+        std::fs::write(proj.join(".nvmrc"), "20\n").unwrap();
+
+        let mut cfg = LocalConfig::default();
+        cfg.tlds = vec!["test".into()];
+        cfg.parked = vec![home.join("Sites"), PathBuf::from("/srv/www")];
+        cfg.resolution = Some("hosts".into());
+        cfg.links.insert(
+            "blog".into(),
+            Link {
+                path: proj.clone(),
+                php: Some("8.3".into()),
+                secure: true,
+                runtime: Some("octane-swoole".into()),
+                watch: None,
+                dev: Some("dev".into()),
+                share: Some("my-label".into()),
+                xdebug: None,
+                profile: false,
+                preload: None,
+                database: Some("blog".into()),
+                db_branch: Some("main".into()),
+                db_port: Some(5433),
+            },
+        );
+        cfg.tags.insert("blog".into(), vec!["client-x".into()]);
+        cfg.proxies
+            .insert("api".into(), "http://svc:pw@localhost:4000/?k=1".into());
+        cfg.proxy_opts.insert(
+            "api".into(),
+            ProxyOpts {
+                secure: true,
+                cwd: Some(home.join("Code/api")),
+                command: Some("SECRET_KEY=abc node server.js".into()),
+                idle_timeout: Some(60),
+            },
+        );
+        let svc = ServicesConfig {
+            instances: vec![ServiceInstance {
+                name: "pg".into(),
+                engine: "postgres".into(),
+                version: "17.0".into(),
+                port: 5433,
+            }],
+        };
+        let doc = build(&cfg, &svc, &env(home.to_str().unwrap()));
+        let text = to_toml(&doc).unwrap();
+
+        for leak in [
+            "hunter2",
+            "base64:zzz",
+            "svc:pw",
+            "SECRET_KEY=abc",
+            "my-label",
+            home.to_str().unwrap(),
+        ] {
+            assert!(!text.contains(leak), "leaked {leak}:\n{text}");
+        }
+        assert!(text.contains("~/Code/blog"));
+        assert!(text.contains("~/Sites"));
+        assert!(text.contains("/srv/www"));
+        assert!(doc.warnings.iter().any(|w| w.contains("/srv/www")));
+        assert_eq!(doc.node[0].version, "20");
+        assert_eq!(doc.sites[0].spec.php.as_deref(), Some("8.3"));
+        assert_eq!(doc.proxies[0].target, "http://localhost:4000/");
+
+        // Round trips through both formats.
+        let back = from_str(&text, false).unwrap();
+        assert_eq!(back.sites[0].spec, doc.sites[0].spec);
+        let json = serde_json::to_string(&doc).unwrap();
+        assert_eq!(from_str(&json, true).unwrap().services.len(), 1);
+        assert!(from_str("format = 99", false).is_err());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn plan_reports_whats_missing_and_is_idempotent() {
+        let src_home = PathBuf::from("/Users/tom");
+        let dst_home =
+            std::env::temp_dir().join(format!("paddock-plan-test-{}", std::process::id()));
+        std::fs::create_dir_all(dst_home.join("Code/blog")).unwrap();
+
+        let doc = SetupDoc {
+            format: FORMAT,
+            tlds: vec!["test".into(), "localhost".into()],
+            resolution: Some("hosts".into()),
+            php: vec!["8.3".into(), "8.4".into()],
+            parked: vec!["~/Sites".into()],
+            sites: vec![
+                SiteEntry {
+                    name: "blog".into(),
+                    path: "~/Code/blog".into(),
+                    tags: vec![],
+                    spec: SiteSpec {
+                        php: Some("8.3".into()),
+                        secure: true,
+                        ..Default::default()
+                    },
+                },
+                SiteEntry {
+                    name: "gone".into(),
+                    path: "~/Code/gone".into(),
+                    ..Default::default()
+                },
+            ],
+            tags: BTreeMap::from([("blog".to_string(), vec!["x".to_string()])]),
+            services: vec![ServiceInstance {
+                name: "pg".into(),
+                engine: "postgres".into(),
+                version: "17.0".into(),
+                port: 5433,
+            }],
+            tools: BTreeMap::from([("composer".to_string(), "2".to_string())]),
+            ..Default::default()
+        };
+        let _ = src_home;
+        let here = LocalState {
+            home: dst_home.clone(),
+            config: LocalConfig::default(),
+            services: ServicesConfig::default(),
+            php_installed: vec!["8.4".into()],
+            tools_present: BTreeMap::from([("composer".to_string(), false)]),
+        };
+        let p = plan(&doc, &here);
+        let missing = p.missing.join("\n");
+        assert!(missing.contains("install PHP 8.3"), "{missing}");
+        assert!(!missing.contains("install PHP 8.4"));
+        assert!(missing.contains("clone the project for site `gone`"));
+        assert!(missing.contains("parked folder ~/Sites"));
+        assert!(missing.contains("resolution"));
+        assert!(missing.contains("install composer"));
+        assert!(p.actions.contains(&Action::AddTld {
+            name: "localhost".into()
+        }));
+        assert!(p
+            .actions
+            .iter()
+            .any(|a| matches!(a, Action::Link { name, .. } if name == "blog")));
+        assert!(p
+            .actions
+            .iter()
+            .any(|a| matches!(a, Action::ApplySpec { name, .. } if name == "blog")));
+        assert!(p
+            .actions
+            .iter()
+            .any(|a| matches!(a, Action::SetTags { .. })));
+        assert!(p
+            .actions
+            .iter()
+            .any(|a| matches!(a, Action::CreateService { .. })));
+
+        // Once the link exists, it is not planned again.
+        let mut cfg = LocalConfig::default();
+        cfg.links.insert(
+            "blog".into(),
+            Link {
+                path: dst_home.join("Code/blog"),
+                php: None,
+                secure: false,
+                runtime: None,
+                watch: None,
+                dev: None,
+                share: None,
+                xdebug: None,
+                profile: false,
+                preload: None,
+                database: None,
+                db_branch: None,
+                db_port: None,
+            },
+        );
+        let here2 = LocalState {
+            config: cfg,
+            ..here
+        };
+        let p2 = plan(&doc, &here2);
+        assert!(!p2.actions.iter().any(|a| matches!(a, Action::Link { .. })));
+        let _ = std::fs::remove_dir_all(&dst_home);
+    }
+}
