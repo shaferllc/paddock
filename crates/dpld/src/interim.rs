@@ -26,7 +26,12 @@ pub struct Interim {
 pub fn render(i: &Interim) -> (u16, String) {
     let (status, heading, body, refresh) = match &i.phase {
         Phase::Ready => (200, "Ready".to_string(), "Reload this page.".to_string(), 1),
-        Phase::Starting { output } => (503, format!("Starting {}…", esc(&i.label)), starting_body(i, output), 1),
+        Phase::Starting { output } => (
+            503,
+            format!("Starting {}…", esc(&i.label)),
+            starting_body(i, output),
+            1,
+        ),
         Phase::Failed { detail, output } => (
             502,
             format!("{} did not start", esc(&i.label)),
@@ -55,7 +60,10 @@ fn starting_body(i: &Interim, output: &str) -> String {
                 out.push_str(&format!(
                     "<p>Compiling — {} crate(s) so far{}.</p>",
                     p.compiled,
-                    p.current.as_deref().map(|c| format!(", now <code>{}</code>", esc(c))).unwrap_or_default()
+                    p.current
+                        .as_deref()
+                        .map(|c| format!(", now <code>{}</code>", esc(c)))
+                        .unwrap_or_default()
                 ));
             } else {
                 out.push_str("<p>Waiting for the build to begin…</p>");
@@ -66,7 +74,10 @@ fn starting_body(i: &Interim, output: &str) -> String {
             out.push_str(&tail_block(output));
             out
         }
-        Progress::None => format!("<p>Waiting for the app to listen…</p>{}", tail_block(output)),
+        Progress::None => format!(
+            "<p>Waiting for the app to listen…</p>{}",
+            tail_block(output)
+        ),
     }
 }
 
@@ -81,7 +92,10 @@ fn failed_body(i: &Interim, detail: &str, output: &str) -> String {
     if let Some(hint) = &i.hint {
         let missing = output.contains("not found") || detail.contains("could not start");
         if missing {
-            out.push_str(&format!("<p>If the tool is missing, try <code>{}</code>.</p>", esc(hint)));
+            out.push_str(&format!(
+                "<p>If the tool is missing, try <code>{}</code>.</p>",
+                esc(hint)
+            ));
         }
     }
     out.push_str(&tail_block(output));
@@ -90,7 +104,11 @@ fn failed_body(i: &Interim, detail: &str, output: &str) -> String {
 }
 
 fn errors_block(errors: &[String]) -> String {
-    let joined = errors.iter().map(|e| esc(e)).collect::<Vec<_>>().join("\n\n");
+    let joined = errors
+        .iter()
+        .map(|e| esc(e))
+        .collect::<Vec<_>>()
+        .join("\n\n");
     format!("<h2 style=\"font-size:1rem\">Compiler errors</h2><pre class=err>{joined}</pre>")
 }
 
@@ -106,7 +124,10 @@ fn tail_block(output: &str) -> String {
 }
 
 fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 #[cfg(test)]
@@ -126,7 +147,9 @@ mod tests {
     #[test]
     fn starting_shows_compile_progress_and_refreshes() {
         let (status, html) = page(
-            Phase::Starting { output: "   Compiling serde v1\n   Compiling app v0.1.0\n".into() },
+            Phase::Starting {
+                output: "   Compiling serde v1\n   Compiling app v0.1.0\n".into(),
+            },
             Progress::Cargo,
         );
         assert_eq!(status, 503);
@@ -139,7 +162,10 @@ mod tests {
     fn compiler_errors_surface_escaped() {
         let output = "   Compiling app v0.1.0\nerror[E0308]: mismatched <types>\n --> src/main.rs:3:5\n\nerror: could not compile `app`\n";
         let (status, html) = page(
-            Phase::Failed { detail: "exited (exit status: 101) — restarting".into(), output: output.into() },
+            Phase::Failed {
+                detail: "exited (exit status: 101) — restarting".into(),
+                output: output.into(),
+            },
             Progress::Cargo,
         );
         assert_eq!(status, 502);
@@ -152,12 +178,18 @@ mod tests {
     #[test]
     fn install_hint_only_when_the_tool_looks_missing() {
         let (_, missing) = page(
-            Phase::Failed { detail: "exited".into(), output: "sh: laravel: command not found\n".into() },
+            Phase::Failed {
+                detail: "exited".into(),
+                output: "sh: laravel: command not found\n".into(),
+            },
             Progress::Cargo,
         );
         assert!(missing.contains("dpl rust install"));
         let (_, other) = page(
-            Phase::Failed { detail: "exited".into(), output: "panic\n".into() },
+            Phase::Failed {
+                detail: "exited".into(),
+                output: "panic\n".into(),
+            },
             Progress::Cargo,
         );
         assert!(!other.contains("dpl rust install"));

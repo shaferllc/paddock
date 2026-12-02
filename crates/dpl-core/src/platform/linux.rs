@@ -50,7 +50,10 @@ fn system_installed() -> bool {
 /// Escape a value for a quoted systemd word: backslash, quote, and the two
 /// substitution characters (`%` specifiers, `$` env expansion).
 fn unit_escape(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%").replace('$', "$$")
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('%', "%%")
+        .replace('$', "$$")
 }
 
 /// The per-user unit: dpld on the fallback ports.
@@ -166,9 +169,20 @@ pub fn parse_listen_fds(
         return Vec::new();
     }
     let count: i32 = listen_fds.and_then(|n| n.trim().parse().ok()).unwrap_or(0);
-    let names: Vec<&str> = listen_fdnames.map(|n| n.split(':').collect()).unwrap_or_default();
+    let names: Vec<&str> = listen_fdnames
+        .map(|n| n.split(':').collect())
+        .unwrap_or_default();
     (0..count.max(0))
-        .map(|i| (names.get(i as usize).copied().unwrap_or("unknown").to_string(), FIRST_FD + i))
+        .map(|i| {
+            (
+                names
+                    .get(i as usize)
+                    .copied()
+                    .unwrap_or("unknown")
+                    .to_string(),
+                FIRST_FD + i,
+            )
+        })
         .collect()
 }
 
@@ -189,7 +203,9 @@ fn nss_dirs(home: &Path) -> Vec<PathBuf> {
         "snap/firefox/common/.mozilla/firefox",
         ".var/app/org.mozilla.firefox/.mozilla/firefox",
     ] {
-        let Ok(entries) = std::fs::read_dir(home.join(root)) else { continue };
+        let Ok(entries) = std::fs::read_dir(home.join(root)) else {
+            continue;
+        };
         for e in entries.flatten() {
             if e.path().join("cert9.db").exists() {
                 dirs.push(e.path());
@@ -201,7 +217,10 @@ fn nss_dirs(home: &Path) -> Vec<PathBuf> {
 
 fn certutil_available() -> bool {
     // Spawning at all means it's on PATH; its exit status for -H varies by build.
-    std::process::Command::new("certutil").arg("-H").output().is_ok()
+    std::process::Command::new("certutil")
+        .arg("-H")
+        .output()
+        .is_ok()
 }
 
 const NO_CERTUTIL: &str = "Skipped the browser trust stores: `certutil` not found. Install it \
@@ -242,7 +261,10 @@ impl PlatformOps for Linux {
 
     fn service_start(&self) -> PlatformResult<String> {
         if system_installed() {
-            run_interactive("sudo", &["systemctl", "start", HTTP_SOCKET, HTTPS_SOCKET, UNIT])?;
+            run_interactive(
+                "sudo",
+                &["systemctl", "start", HTTP_SOCKET, HTTPS_SOCKET, UNIT],
+            )?;
             return Ok("✓ Started dpld (system service, owns :80/:443).".into());
         }
         run("systemctl", &["--user", "start", UNIT])?;
@@ -252,7 +274,10 @@ impl PlatformOps for Linux {
     fn service_stop(&self) -> PlatformResult<String> {
         if system_installed() {
             // Stop the sockets too, or the next connection would just start it again.
-            run_interactive("sudo", &["systemctl", "stop", HTTP_SOCKET, HTTPS_SOCKET, UNIT])?;
+            run_interactive(
+                "sudo",
+                &["systemctl", "stop", HTTP_SOCKET, HTTPS_SOCKET, UNIT],
+            )?;
             return Ok("✓ Stopped dpld (system service).".into());
         }
         run("systemctl", &["--user", "stop", UNIT])?;
@@ -290,7 +315,10 @@ impl PlatformOps for Linux {
         // Replace any running copy, then start it.
         let _ = run("systemctl", &["stop", HTTP_SOCKET, HTTPS_SOCKET, UNIT]);
         run("systemctl", &["daemon-reload"])?;
-        run("systemctl", &["enable", "--now", HTTP_SOCKET, HTTPS_SOCKET, UNIT])?;
+        run(
+            "systemctl",
+            &["enable", "--now", HTTP_SOCKET, HTTPS_SOCKET, UNIT],
+        )?;
         Ok(format!(
             ":80 and :443 are now bound by systemd and handed to dpld as {user}. \
              Sites are reachable at http://<name>.test with no port."
@@ -298,7 +326,10 @@ impl PlatformOps for Linux {
     }
 
     fn low_ports_remove(&self) -> PlatformResult<String> {
-        let _ = run("systemctl", &["disable", "--now", HTTP_SOCKET, HTTPS_SOCKET, UNIT]);
+        let _ = run(
+            "systemctl",
+            &["disable", "--now", HTTP_SOCKET, HTTPS_SOCKET, UNIT],
+        );
         for name in [HTTP_SOCKET, HTTPS_SOCKET, UNIT] {
             let _ = std::fs::remove_file(system_unit(name));
         }
@@ -316,18 +347,25 @@ impl PlatformOps for Linux {
                  Start it, or use per-site hosts entries instead: `dpl resolution hosts`."
             )));
         }
-        let path = self.resolver_location(tld).expect("linux always has a drop-in path");
+        let path = self
+            .resolver_location(tld)
+            .expect("linux always has a drop-in path");
         std::fs::create_dir_all(RESOLVED_DROPIN_DIR)
             .map_err(|e| PlatformError::Failed(format!("mkdir {RESOLVED_DROPIN_DIR}: {e}")))?;
         std::fs::write(&path, render_resolved_dropin(tld, port))
             .map_err(|e| PlatformError::Failed(format!("writing {}: {e}", path.display())))?;
         run("systemctl", &["restart", "systemd-resolved"])?;
-        Ok(format!("Installed {} — *.{tld} now resolves to 127.0.0.1.", path.display()))
+        Ok(format!(
+            "Installed {} — *.{tld} now resolves to 127.0.0.1.",
+            path.display()
+        ))
     }
 
     fn resolver_remove(&self, tld: &str) -> PlatformResult<String> {
         valid_tld(tld)?;
-        let path = self.resolver_location(tld).expect("linux always has a drop-in path");
+        let path = self
+            .resolver_location(tld)
+            .expect("linux always has a drop-in path");
         let existed = std::fs::remove_file(&path).is_ok();
         if existed {
             let _ = run("systemctl", &["restart", "systemd-resolved"]);
@@ -364,7 +402,15 @@ impl PlatformOps for Linux {
         // Chromium reads ~/.pki/nssdb and won't create it for us; make an empty one.
         let shared = home.join(".pki/nssdb");
         if !shared.join("cert9.db").exists() && std::fs::create_dir_all(&shared).is_ok() {
-            let _ = run("certutil", &["-N", "-d", &format!("sql:{}", shared.display()), "--empty-password"]);
+            let _ = run(
+                "certutil",
+                &[
+                    "-N",
+                    "-d",
+                    &format!("sql:{}", shared.display()),
+                    "--empty-password",
+                ],
+            );
         }
         let dbs = nss_dirs(home);
         let mut added = 0;
@@ -372,11 +418,28 @@ impl PlatformOps for Linux {
             let dir = format!("sql:{}", db.display());
             // Replace rather than stack duplicates when the CA was regenerated.
             let _ = run("certutil", &["-D", "-n", NSS_NICKNAME, "-d", &dir]);
-            if run("certutil", &["-A", "-n", NSS_NICKNAME, "-t", "C,,", "-i", &pem.to_string_lossy(), "-d", &dir]).is_ok() {
+            if run(
+                "certutil",
+                &[
+                    "-A",
+                    "-n",
+                    NSS_NICKNAME,
+                    "-t",
+                    "C,,",
+                    "-i",
+                    &pem.to_string_lossy(),
+                    "-d",
+                    &dir,
+                ],
+            )
+            .is_ok()
+            {
                 added += 1;
             }
         }
-        Ok(format!("Local CA added to {added} browser trust store(s) (restart the browser to pick it up)."))
+        Ok(format!(
+            "Local CA added to {added} browser trust store(s) (restart the browser to pick it up)."
+        ))
     }
 
     fn ca_trust_remove_user(&self, _pem: &Path, home: &Path) -> PlatformResult<String> {
@@ -384,7 +447,16 @@ impl PlatformOps for Linux {
             return Ok(String::new());
         }
         for db in nss_dirs(home) {
-            let _ = run("certutil", &["-D", "-n", NSS_NICKNAME, "-d", &format!("sql:{}", db.display())]);
+            let _ = run(
+                "certutil",
+                &[
+                    "-D",
+                    "-n",
+                    NSS_NICKNAME,
+                    "-d",
+                    &format!("sql:{}", db.display()),
+                ],
+            );
         }
         Ok("Local CA removed from the browser trust stores.".into())
     }
@@ -416,7 +488,10 @@ mod tests {
 
     #[test]
     fn listen_fds_default_name_when_unnamed() {
-        assert_eq!(parse_listen_fds(Some("7"), Some("1"), None, 7), vec![("unknown".to_string(), 3)]);
+        assert_eq!(
+            parse_listen_fds(Some("7"), Some("1"), None, 7),
+            vec![("unknown".to_string(), 3)]
+        );
     }
 
     #[test]
@@ -449,7 +524,10 @@ mod tests {
         let debian = pick_ca_layout(|d| d == "/usr/local/share/ca-certificates").unwrap();
         assert_eq!(debian.update, "update-ca-certificates");
         let fedora = pick_ca_layout(|d| d == "/etc/pki/ca-trust/source/anchors").unwrap();
-        assert_eq!((fedora.update, fedora.file), ("update-ca-trust", "dpl-ca.pem"));
+        assert_eq!(
+            (fedora.update, fedora.file),
+            ("update-ca-trust", "dpl-ca.pem")
+        );
         assert!(pick_ca_layout(|_| false).is_none());
     }
 }

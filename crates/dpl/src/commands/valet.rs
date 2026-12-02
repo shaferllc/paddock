@@ -36,7 +36,9 @@ pub struct ValetInfo {
 fn valet_dir() -> Option<PathBuf> {
     let home = dirs_home()?;
     let candidates = [home.join(".config/valet"), home.join(".valet")];
-    candidates.into_iter().find(|d| d.join("config.json").is_file())
+    candidates
+        .into_iter()
+        .find(|d| d.join("config.json").is_file())
 }
 
 fn dirs_home() -> Option<PathBuf> {
@@ -52,7 +54,10 @@ pub fn parse_config(text: &str) -> (String, Vec<String>) {
             tld = t.trim_start_matches('.').to_string();
         }
         if let Some(arr) = cfg.get("paths").and_then(|v| v.as_array()) {
-            paths = arr.iter().filter_map(|v| v.as_str().map(String::from)).collect();
+            paths = arr
+                .iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect();
         }
     }
     (tld, paths)
@@ -62,7 +67,12 @@ pub fn parse_config(text: &str) -> (String, Vec<String>) {
 pub fn discover() -> ValetInfo {
     match valet_dir() {
         Some(dir) => discover_at(&dir),
-        None => ValetInfo { installed: false, tld: "test".into(), parked: vec![], linked: vec![] },
+        None => ValetInfo {
+            installed: false,
+            tld: "test".into(),
+            parked: vec![],
+            linked: vec![],
+        },
     }
 }
 
@@ -85,11 +95,18 @@ pub fn discover_at(dir: &Path) -> ValetInfo {
         for entry in entries.flatten() {
             let link_path = entry.path();
             // Only real symlinks (Valet links); skip stray files.
-            let Ok(meta) = std::fs::symlink_metadata(&link_path) else { continue };
+            let Ok(meta) = std::fs::symlink_metadata(&link_path) else {
+                continue;
+            };
             if !meta.file_type().is_symlink() {
                 continue;
             }
-            let Some(name) = link_path.file_name().map(|f| f.to_string_lossy().into_owned()) else { continue };
+            let Some(name) = link_path
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+            else {
+                continue;
+            };
             // Resolve the target (canonicalize follows the symlink).
             let target = std::fs::read_link(&link_path).ok();
             let resolved = std::fs::canonicalize(&link_path).ok();
@@ -103,7 +120,12 @@ pub fn discover_at(dir: &Path) -> ValetInfo {
     }
     linked.sort_by(|a, b| a.name.cmp(&b.name));
 
-    ValetInfo { installed: true, tld, parked, linked }
+    ValetInfo {
+        installed: true,
+        tld,
+        parked,
+        linked,
+    }
 }
 
 /// List what Valet has (table or `--json`).
@@ -127,7 +149,12 @@ pub fn list(json: bool) -> Result<()> {
     }
     println!("\nLinked sites ({}):", info.linked.len());
     for l in &info.linked {
-        println!("  {:<28} {}{}", l.name, l.path, if l.exists { "" } else { "  (missing)" });
+        println!(
+            "  {:<28} {}{}",
+            l.name,
+            l.path,
+            if l.exists { "" } else { "  (missing)" }
+        );
     }
     println!("\nImport them with: dpl valet import");
     Ok(())
@@ -138,7 +165,13 @@ pub fn list(json: bool) -> Result<()> {
 /// once each and take minutes). `manifest`, if given, is a JSON file with an
 /// explicit `{parked:[…], links:[{name,path}]}` selection (used by the GUI);
 /// otherwise everything Valet has is imported, filtered by `parks`/`links`.
-pub fn import(home: Option<&str>, parks: bool, links: bool, match_tld: bool, manifest: Option<&str>) -> Result<()> {
+pub fn import(
+    home: Option<&str>,
+    parks: bool,
+    links: bool,
+    match_tld: bool,
+    manifest: Option<&str>,
+) -> Result<()> {
     let tld = discover().tld;
 
     let (parked, link_pairs): (Vec<String>, Vec<(String, String)>) = if let Some(path) = manifest {
@@ -146,11 +179,17 @@ pub fn import(home: Option<&str>, parks: bool, links: bool, match_tld: bool, man
     } else {
         let info = discover();
         if !info.installed {
-            anyhow::bail!("No Laravel Valet install found (looked in ~/.config/valet and ~/.valet).");
+            anyhow::bail!(
+                "No Laravel Valet install found (looked in ~/.config/valet and ~/.valet)."
+            );
         }
         let parked = if parks { info.parked.clone() } else { vec![] };
         let link_pairs = if links {
-            info.linked.iter().filter(|l| l.exists).map(|l| (l.name.clone(), l.path.clone())).collect()
+            info.linked
+                .iter()
+                .filter(|l| l.exists)
+                .map(|l| (l.name.clone(), l.path.clone()))
+                .collect()
         } else {
             vec![]
         };
@@ -159,11 +198,29 @@ pub fn import(home: Option<&str>, parks: bool, links: bool, match_tld: bool, man
 
     // Optionally adopt Valet's TLD so hosts match (best-effort).
     if match_tld {
-        let _ = daemon::call(Request::Tld { action: "add".into(), name: Some(tld.clone()) }, home);
-        let _ = daemon::call(Request::Tld { action: "primary".into(), name: Some(tld.clone()) }, home);
+        let _ = daemon::call(
+            Request::Tld {
+                action: "add".into(),
+                name: Some(tld.clone()),
+            },
+            home,
+        );
+        let _ = daemon::call(
+            Request::Tld {
+                action: "primary".into(),
+                name: Some(tld.clone()),
+            },
+            home,
+        );
     }
 
-    match daemon::call(Request::ImportSites { parked, links: link_pairs }, home)? {
+    match daemon::call(
+        Request::ImportSites {
+            parked,
+            links: link_pairs,
+        },
+        home,
+    )? {
         Response::Message { text } => {
             println!("{text}");
             Ok(())
@@ -181,7 +238,11 @@ pub fn remove(home: Option<&str>, manifest: Option<&str>) -> Result<()> {
         read_manifest(path)?
     } else {
         let info = discover();
-        let links = info.linked.iter().map(|l| (l.name.clone(), l.path.clone())).collect();
+        let links = info
+            .linked
+            .iter()
+            .map(|l| (l.name.clone(), l.path.clone()))
+            .collect();
         (info.parked, links)
     };
     let links: Vec<String> = link_pairs.into_iter().map(|(name, _)| name).collect();
@@ -198,18 +259,29 @@ pub fn remove(home: Option<&str>, manifest: Option<&str>) -> Result<()> {
 
 /// Parse a GUI manifest: `{"parked":[…], "links":[{"name","path"}]}`.
 fn read_manifest(path: &str) -> Result<(Vec<String>, Vec<(String, String)>)> {
-    let text = std::fs::read_to_string(path)
-        .with_context(|| format!("reading manifest {path}"))?;
+    let text = std::fs::read_to_string(path).with_context(|| format!("reading manifest {path}"))?;
     let v: serde_json::Value = serde_json::from_str(&text).context("parsing manifest JSON")?;
-    let parked = v.get("parked").and_then(|p| p.as_array()).map(|a| {
-        a.iter().filter_map(|x| x.as_str().map(String::from)).collect()
-    }).unwrap_or_default();
-    let links = v.get("links").and_then(|l| l.as_array()).map(|a| {
-        a.iter().filter_map(|x| {
-            let name = x.get("name")?.as_str()?.to_string();
-            let path = x.get("path")?.as_str()?.to_string();
-            Some((name, path))
-        }).collect()
-    }).unwrap_or_default();
+    let parked = v
+        .get("parked")
+        .and_then(|p| p.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    let links = v
+        .get("links")
+        .and_then(|l| l.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| {
+                    let name = x.get("name")?.as_str()?.to_string();
+                    let path = x.get("path")?.as_str()?.to_string();
+                    Some((name, path))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     Ok((parked, links))
 }

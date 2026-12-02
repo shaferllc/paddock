@@ -89,7 +89,11 @@ impl Ready {
         let s = s.trim();
         if let Some(p) = s.strip_prefix("http:") {
             let p = p.trim();
-            return Ready::Http(if p.starts_with('/') { p.to_string() } else { format!("/{p}") });
+            return Ready::Http(if p.starts_with('/') {
+                p.to_string()
+            } else {
+                format!("/{p}")
+            });
         }
         if let Some(t) = s.strip_prefix("log:") {
             if !t.trim().is_empty() {
@@ -200,8 +204,14 @@ impl Adapter {
         if self.command.trim().is_empty() {
             return Err(format!("adapter `{name}` has no `command`"));
         }
-        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-            return Err(format!("adapter name `{name}` must be letters, digits, `-` or `_`"));
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(format!(
+                "adapter name `{name}` must be letters, digits, `-` or `_`"
+            ));
         }
         Ok(())
     }
@@ -326,8 +336,10 @@ pub fn detect<'a>(
     project: &Path,
     adapters: &'a BTreeMap<String, Adapter>,
 ) -> Option<(&'a str, &'a Adapter)> {
-    let mut hits: Vec<(&String, &Adapter)> =
-        adapters.iter().filter(|(_, a)| a.detect.matches(project)).collect();
+    let mut hits: Vec<(&String, &Adapter)> = adapters
+        .iter()
+        .filter(|(_, a)| a.detect.matches(project))
+        .collect();
     hits.sort_by(|a, b| b.1.priority.cmp(&a.1.priority).then_with(|| a.0.cmp(b.0)));
     hits.first().map(|(k, v)| (k.as_str(), *v))
 }
@@ -348,7 +360,11 @@ pub fn normalize_target(target: &str) -> Result<String, String> {
         }
         return Ok(format!("http://127.0.0.1:{port}"));
     }
-    let t = if t.contains("://") { t.to_string() } else { format!("http://{t}") };
+    let t = if t.contains("://") {
+        t.to_string()
+    } else {
+        format!("http://{t}")
+    };
     match t.split("://").nth(1) {
         Some(h) if !h.is_empty() => Ok(t.trim_end_matches('/').to_string()),
         _ => Err(format!("invalid proxy target: {target}")),
@@ -416,7 +432,10 @@ pub fn cargo_progress(output: &str) -> CargoProgress {
 
     for line in text.lines() {
         let t = line.trim_start();
-        if let Some(rest) = t.strip_prefix("Compiling ").or_else(|| t.strip_prefix("Checking ")) {
+        if let Some(rest) = t
+            .strip_prefix("Compiling ")
+            .or_else(|| t.strip_prefix("Checking "))
+        {
             flush(&mut block, &mut p);
             p.compiled += 1;
             p.current = Some(rest.trim().to_string());
@@ -471,7 +490,13 @@ pub fn rust_install_steps(have_rustup: bool, toolchain: &str, laravel_crate: &st
     steps.push(Step {
         label: format!("Install the {toolchain} toolchain"),
         program: "rustup".into(),
-        args: vec!["toolchain".into(), "install".into(), toolchain.into(), "--profile".into(), "minimal".into()],
+        args: vec![
+            "toolchain".into(),
+            "install".into(),
+            toolchain.into(),
+            "--profile".into(),
+            "minimal".into(),
+        ],
     });
     steps.push(Step {
         label: format!("Make {toolchain} the default"),
@@ -494,8 +519,11 @@ mod tests {
     fn project(files: &[(&str, &str)]) -> PathBuf {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static N: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir()
-            .join(format!("dpl-adapter-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let dir = std::env::temp_dir().join(format!(
+            "dpl-adapter-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for (name, body) in files {
@@ -529,15 +557,33 @@ mod tests {
     #[test]
     fn rust_needs_a_laravel_marker_not_just_cargo() {
         assert_eq!(
-            detected(&[("Cargo.toml", "[package]\nname=\"x\"\n[dependencies]\nlaravel = \"1\"\n")]).as_deref(),
+            detected(&[(
+                "Cargo.toml",
+                "[package]\nname=\"x\"\n[dependencies]\nlaravel = \"1\"\n"
+            )])
+            .as_deref(),
             Some("rust")
         );
         assert_eq!(
-            detected(&[("Cargo.toml", "[package]\nname=\"x\"\n"), ("laravel.toml", "")]).as_deref(),
+            detected(&[
+                ("Cargo.toml", "[package]\nname=\"x\"\n"),
+                ("laravel.toml", "")
+            ])
+            .as_deref(),
             Some("rust")
         );
-        assert_eq!(detected(&[("Cargo.toml", "[package]\nname=\"x\"\n[dependencies]\naxum=\"0.7\"\n")]), None);
-        assert_eq!(detected(&[("laravel.toml", "")]), None, "marker without Cargo.toml");
+        assert_eq!(
+            detected(&[(
+                "Cargo.toml",
+                "[package]\nname=\"x\"\n[dependencies]\naxum=\"0.7\"\n"
+            )]),
+            None
+        );
+        assert_eq!(
+            detected(&[("laravel.toml", "")]),
+            None,
+            "marker without Cargo.toml"
+        );
     }
 
     #[test]
@@ -548,9 +594,18 @@ mod tests {
             detected(&[("main.py", ""), ("requirements.txt", "FastAPI\nuvicorn")]).as_deref(),
             Some("fastapi")
         );
-        assert_eq!(detected(&[("main.py", ""), ("requirements.txt", "requests")]), None);
-        assert_eq!(detected(&[("Gemfile", ""), ("config/application.rb", "")]).as_deref(), Some("rails"));
-        assert_eq!(detected(&[("Gemfile", ""), ("config.ru", "")]).as_deref(), Some("rack"));
+        assert_eq!(
+            detected(&[("main.py", ""), ("requirements.txt", "requests")]),
+            None
+        );
+        assert_eq!(
+            detected(&[("Gemfile", ""), ("config/application.rb", "")]).as_deref(),
+            Some("rails")
+        );
+        assert_eq!(
+            detected(&[("Gemfile", ""), ("config.ru", "")]).as_deref(),
+            Some("rack")
+        );
         assert_eq!(detected(&[("bun.lock", "")]).as_deref(), Some("bun"));
         assert_eq!(detected(&[("package.json", "{}")]), None);
     }
@@ -563,8 +618,19 @@ mod tests {
         assert_eq!(detect(&dir, &a).unwrap().0, "go");
         a.get_mut("rack").unwrap().priority = 5;
         assert_eq!(detect(&dir, &a).unwrap().0, "rack");
-        a.insert("blank".into(), Adapter { command: "x".into(), priority: 999, ..Default::default() });
-        assert_eq!(detect(&dir, &a).unwrap().0, "rack", "an empty detector must not match");
+        a.insert(
+            "blank".into(),
+            Adapter {
+                command: "x".into(),
+                priority: 999,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            detect(&dir, &a).unwrap().0,
+            "rack",
+            "an empty detector must not match"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -592,7 +658,10 @@ mod tests {
         // Defaults fill in everything not mentioned.
         assert_eq!(a.progress_kind(), Progress::None);
 
-        let dir = project(&[("go.mod", "module x\nrequire github.com/laravel-go/framework v1\n")]);
+        let dir = project(&[(
+            "go.mod",
+            "module x\nrequire github.com/laravel-go/framework v1\n",
+        )]);
         let merged = all(&user);
         assert_eq!(detect(&dir, &merged).unwrap().0, "laravel-go");
         let _ = std::fs::remove_dir_all(&dir);
@@ -600,7 +669,9 @@ mod tests {
 
     #[test]
     fn bad_user_config_is_rejected_with_a_name() {
-        assert!(parse("[x]\nlabel = \"no command\"").unwrap_err().contains("`x`"));
+        assert!(parse("[x]\nlabel = \"no command\"")
+            .unwrap_err()
+            .contains("`x`"));
         assert!(parse("[\"bad name\"]\ncommand = \"x\"").is_err());
         assert!(parse("[x]\ncommand = 5").is_err());
     }
@@ -629,7 +700,10 @@ mod tests {
         assert_eq!(Ready::parse("tcp"), Ready::Tcp);
         assert_eq!(Ready::parse("nonsense"), Ready::Tcp);
         assert_eq!(Ready::parse("http:health"), Ready::Http("/health".into()));
-        assert_eq!(Ready::parse("log:listening on"), Ready::Log("listening on".into()));
+        assert_eq!(
+            Ready::parse("log:listening on"),
+            Ready::Log("listening on".into())
+        );
         assert_eq!(Ready::parse("log:"), Ready::Tcp);
         let b = builtin();
         assert_eq!(from_runtime("adapter:go", &b).unwrap().0, "go");
@@ -641,7 +715,10 @@ mod tests {
     fn proxy_targets_normalise() {
         assert_eq!(normalize_target("3000").unwrap(), "http://127.0.0.1:3000");
         assert_eq!(normalize_target(":3000").unwrap(), "http://127.0.0.1:3000");
-        assert_eq!(normalize_target("localhost:3000/").unwrap(), "http://localhost:3000");
+        assert_eq!(
+            normalize_target("localhost:3000/").unwrap(),
+            "http://localhost:3000"
+        );
         assert_eq!(normalize_target("https://x.dev").unwrap(), "https://x.dev");
         assert!(normalize_target("0").is_err());
         assert!(normalize_target("99999").is_err());
@@ -670,7 +747,8 @@ error: could not compile `app` (bin \"app\") due to 1 previous error\n";
         let p = cargo_progress(log);
         assert!(p.finished);
         assert!(p.errors.is_empty());
-        let colored = cargo_progress("\u{1b}[1;31merror[E0425]\u{1b}[0m: cannot find value\n --> a.rs:1:1\n");
+        let colored =
+            cargo_progress("\u{1b}[1;31merror[E0425]\u{1b}[0m: cannot find value\n --> a.rs:1:1\n");
         assert_eq!(colored.errors.len(), 1);
         assert!(colored.errors[0].starts_with("error[E0425]"));
     }
@@ -682,6 +760,9 @@ error: could not compile `app` (bin \"app\") due to 1 previous error\n";
         let without = rust_install_steps(false, "stable", "laravel");
         assert_eq!(without.len(), with.len() + 1);
         assert!(without[0].args[1].contains("sh.rustup.rs"));
-        assert_eq!(with.last().unwrap().args, vec!["install", "--locked", "laravel"]);
+        assert_eq!(
+            with.last().unwrap().args,
+            vec!["install", "--locked", "laravel"]
+        );
     }
 }

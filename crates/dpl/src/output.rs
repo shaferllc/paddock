@@ -42,7 +42,10 @@ pub fn table(value: &Value, columns: &[Column]) {
         cells.push(line);
     }
 
-    print_row(&headers.iter().map(|h| h.to_string()).collect::<Vec<_>>(), &widths);
+    print_row(
+        &headers.iter().map(|h| h.to_string()).collect::<Vec<_>>(),
+        &widths,
+    );
     println!(
         "{}",
         widths

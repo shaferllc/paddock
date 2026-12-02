@@ -107,7 +107,13 @@ pub fn detach_for_service(log: &std::path::Path) {
     if let Some(dir) = log.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let Ok(file) = std::fs::OpenOptions::new().create(true).append(true).open(log) else { return };
+    let Ok(file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
+    else {
+        return;
+    };
     let handle = file.into_raw_handle();
     unsafe {
         SetStdHandle(STD_OUTPUT_HANDLE, handle);

@@ -17,13 +17,18 @@ use tokio::net::UdpSocket;
 pub const DEFAULT_PORT: u16 = dpl_core::platform::DNS_PORT;
 
 pub fn port() -> u16 {
-    std::env::var("DPL_DNS_PORT").ok().and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_PORT)
+    std::env::var("DPL_DNS_PORT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(DEFAULT_PORT)
 }
 
 pub async fn serve() -> Result<()> {
     let port = port();
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let sock = UdpSocket::bind(addr).await.with_context(|| format!("binding DNS on {addr}"))?;
+    let sock = UdpSocket::bind(addr)
+        .await
+        .with_context(|| format!("binding DNS on {addr}"))?;
     tracing::info!(port, "dns responder listening (*.test → 127.0.0.1)");
 
     let mut buf = [0u8; 512];

@@ -8,7 +8,7 @@
 //! contracts now keeps that platform code from leaking into the shared
 //! vocabulary later.
 
-use std::path::PathBuf;
+use std::path::Path;
 
 /// Which host OS a concrete seam targets. Handy for `doctor` output and for
 /// picking an implementation at runtime when `#[cfg]` isn't enough.
@@ -63,7 +63,7 @@ pub trait Resolver {
 /// `dpl-helper`.
 pub trait TrustStore {
     type Error;
-    fn trust_ca(&self, ca_pem: &PathBuf) -> Result<(), Self::Error>;
-    fn untrust_ca(&self, ca_pem: &PathBuf) -> Result<(), Self::Error>;
-    fn is_trusted(&self, ca_pem: &PathBuf) -> Result<bool, Self::Error>;
+    fn trust_ca(&self, ca_pem: &Path) -> Result<(), Self::Error>;
+    fn untrust_ca(&self, ca_pem: &Path) -> Result<(), Self::Error>;
+    fn is_trusted(&self, ca_pem: &Path) -> Result<bool, Self::Error>;
 }

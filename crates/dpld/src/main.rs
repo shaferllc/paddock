@@ -11,8 +11,8 @@ mod branchdb;
 mod ca;
 #[cfg(any(windows, test))]
 mod cgipool;
-mod dns;
 mod devserver;
+mod dns;
 mod dumps;
 mod fastcgi;
 mod fpm;
@@ -45,10 +45,15 @@ fn redirect_logs() {
     if std::env::var_os("DPLD_SELF_LOG").is_none() {
         return;
     }
-    let Ok(dir) = dpl_core::paths::logs_dir(None) else { return };
+    let Ok(dir) = dpl_core::paths::logs_dir(None) else {
+        return;
+    };
     let _ = std::fs::create_dir_all(&dir);
     let Ok(f) = std::fs::OpenOptions::new()
-        .create(true).append(true).mode(0o600).custom_flags(nix::libc::O_NOFOLLOW)
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .custom_flags(nix::libc::O_NOFOLLOW)
         .open(dir.join("dpld.err.log"))
     else {
         return;

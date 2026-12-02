@@ -41,7 +41,10 @@ pub const DEFAULT_PORT: u16 = 9912;
 
 /// Receiver port; php-fpm is told the same via env injection.
 pub fn port() -> u16 {
-    std::env::var("DPL_DUMPS_PORT").ok().and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_PORT)
+    std::env::var("DPL_DUMPS_PORT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(DEFAULT_PORT)
 }
 
 /// Shared buffer + broadcast for received dumps.
@@ -87,7 +90,10 @@ impl Dumps {
     /// the oldest past the cap), and broadcast it to live viewers.
     fn push(&self, mut payload: Value) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
         if let Value::Object(map) = &mut payload {
             map.insert("id".into(), Value::from(id));
             map.insert("received_at".into(), Value::from(now));
@@ -114,13 +120,18 @@ impl Dumps {
 /// Serve the receiver forever.
 pub async fn serve(dumps: Arc<Dumps>) -> Result<()> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port()));
-    let listener = TcpListener::bind(addr).await.with_context(|| format!("binding dumps on {addr}"))?;
+    let listener = TcpListener::bind(addr)
+        .await
+        .with_context(|| format!("binding dumps on {addr}"))?;
     tracing::info!(port = port(), "dumps receiver listening");
 
     loop {
         let (stream, _peer) = match listener.accept().await {
             Ok(p) => p,
-            Err(e) => { tracing::warn!(error = %e, "dumps accept failed"); continue; }
+            Err(e) => {
+                tracing::warn!(error = %e, "dumps accept failed");
+                continue;
+            }
         };
         let io = TokioIo::new(stream);
         let dumps = dumps.clone();
@@ -132,7 +143,10 @@ pub async fn serve(dumps: Arc<Dumps>) -> Result<()> {
     }
 }
 
-async fn handle(req: Request<Incoming>, dumps: Arc<Dumps>) -> Result<Response<DumpsBody>, std::convert::Infallible> {
+async fn handle(
+    req: Request<Incoming>,
+    dumps: Arc<Dumps>,
+) -> Result<Response<DumpsBody>, std::convert::Infallible> {
     let method = req.method().clone();
     let path = req.uri().path().to_string();
     let query = req.uri().query().unwrap_or("").to_string();
@@ -145,7 +159,11 @@ async fn handle(req: Request<Incoming>, dumps: Arc<Dumps>) -> Result<Response<Du
     }
     if method == Method::POST {
         if let Some(token) = path.strip_prefix("/dumps/resume/") {
-            let action = if query.contains("action=stop") { "stop" } else { "continue" };
+            let action = if query.contains("action=stop") {
+                "stop"
+            } else {
+                "continue"
+            };
             dumps.resume(token, action.to_string());
             return Ok(text(StatusCode::OK, "ok"));
         }
@@ -153,7 +171,10 @@ async fn handle(req: Request<Incoming>, dumps: Arc<Dumps>) -> Result<Response<Du
 
     let resp = match (&method, path.as_str()) {
         (&Method::GET, "/dumps/stream") => stream_response(dumps),
-        (&Method::POST, "/dumps/clear") => { dumps.clear(); text(StatusCode::OK, "cleared") }
+        (&Method::POST, "/dumps/clear") => {
+            dumps.clear();
+            text(StatusCode::OK, "cleared")
+        }
         (&Method::POST, "/") | (&Method::POST, "/dumps") => ingest(req, dumps).await,
         (&Method::GET, "/") | (&Method::GET, "/health") => text(StatusCode::OK, "dumps ok"),
         _ => text(StatusCode::NOT_FOUND, "not found"),
@@ -181,7 +202,10 @@ async fn ingest(req: Request<Incoming>, dumps: Arc<Dumps>) -> Response<DumpsBody
         Err(_) => return text(StatusCode::BAD_REQUEST, "bad body"),
     };
     match serde_json::from_slice::<Value>(&body) {
-        Ok(payload) => { dumps.push(payload); text(StatusCode::OK, "ok") }
+        Ok(payload) => {
+            dumps.push(payload);
+            text(StatusCode::OK, "ok")
+        }
         Err(e) => text(StatusCode::BAD_REQUEST, &format!("invalid json: {e}")),
     }
 }
@@ -189,8 +213,11 @@ async fn ingest(req: Request<Incoming>, dumps: Arc<Dumps>) -> Response<DumpsBody
 /// Backfill the ring, then live-tail — one NDJSON line per dump.
 fn stream_response(dumps: Arc<Dumps>) -> Response<DumpsBody> {
     let rx = dumps.tx.subscribe();
-    let backfill: Vec<Result<Frame<Bytes>, Box<dyn std::error::Error + Send + Sync>>> =
-        dumps.snapshot().into_iter().map(|v| Ok(Frame::data(ndjson(&v)))).collect();
+    let backfill: Vec<Result<Frame<Bytes>, Box<dyn std::error::Error + Send + Sync>>> = dumps
+        .snapshot()
+        .into_iter()
+        .map(|v| Ok(Frame::data(ndjson(&v))))
+        .collect();
 
     let live = BroadcastStream::new(rx).filter_map(|item| match item {
         Ok(v) => Some(Ok(Frame::data(ndjson(&v)))),
@@ -218,6 +245,10 @@ fn text(status: StatusCode, msg: &str) -> Response<DumpsBody> {
     Response::builder()
         .status(status)
         .header("content-type", "text/plain")
-        .body(Full::new(Bytes::from(msg.to_string())).map_err(|e: std::convert::Infallible| match e {}).boxed())
+        .body(
+            Full::new(Bytes::from(msg.to_string()))
+                .map_err(|e: std::convert::Infallible| match e {})
+                .boxed(),
+        )
         .unwrap()
 }

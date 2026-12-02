@@ -41,11 +41,17 @@ impl Services {
     pub fn new() -> Self {
         let config_path = dpl_core::paths::services_config(None).unwrap_or_default();
         let config = ServicesConfig::load(&config_path).unwrap_or_default();
-        Services { config, config_path, running: BTreeMap::new() }
+        Services {
+            config,
+            config_path,
+            running: BTreeMap::new(),
+        }
     }
 
     fn save(&self) -> Result<()> {
-        self.config.save(&self.config_path).context("saving services.toml")
+        self.config
+            .save(&self.config_path)
+            .context("saving services.toml")
     }
 
     /// Installed engine versions we can create instances from.
@@ -119,9 +125,18 @@ impl Services {
 
     /// Start managed instances that should be running; stop removed ones.
     pub fn reconcile(&mut self) -> usize {
-        let names: std::collections::BTreeSet<String> =
-            self.config.instances.iter().map(|i| i.name.clone()).collect();
-        let stale: Vec<String> = self.running.keys().filter(|n| !names.contains(*n)).cloned().collect();
+        let names: std::collections::BTreeSet<String> = self
+            .config
+            .instances
+            .iter()
+            .map(|i| i.name.clone())
+            .collect();
+        let stale: Vec<String> = self
+            .running
+            .keys()
+            .filter(|n| !names.contains(*n))
+            .cloned()
+            .collect();
         for n in stale {
             if let Some(mut c) = self.running.remove(&n) {
                 let _ = c.start_kill();
@@ -140,7 +155,13 @@ impl Services {
 
     // ---- instance lifecycle ----
 
-    pub fn create(&mut self, name: &str, engine: &str, version: Option<&str>, port: Option<u16>) -> Result<String> {
+    pub fn create(
+        &mut self,
+        name: &str,
+        engine: &str,
+        version: Option<&str>,
+        port: Option<u16>,
+    ) -> Result<String> {
         valid_name(name)?;
         let e = engine_by_name(engine).with_context(|| format!("unknown engine: {engine}"))?;
         if self.config.instances.iter().any(|i| i.name == name) {
@@ -149,13 +170,28 @@ impl Services {
         // Pick a version: the requested one, else the newest available.
         let versions = self.available_versions(Some(e.name));
         if versions.is_empty() {
-            bail!("no {} versions found (install one via DBngin or Homebrew)", e.name);
+            bail!(
+                "no {} versions found (install one via DBngin or Homebrew)",
+                e.name
+            );
         }
         let version = match version {
-            Some(v) => versions.iter().find(|x| x.version == v)
-                .with_context(|| format!("{} {v} not installed. Available: {}", e.name,
-                    versions.iter().map(|x| x.version.as_str()).collect::<Vec<_>>().join(", ")))?
-                .version.clone(),
+            Some(v) => versions
+                .iter()
+                .find(|x| x.version == v)
+                .with_context(|| {
+                    format!(
+                        "{} {v} not installed. Available: {}",
+                        e.name,
+                        versions
+                            .iter()
+                            .map(|x| x.version.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                })?
+                .version
+                .clone(),
             None => versions[0].version.clone(),
         };
         // Pick a port: the requested one (must be free, else we say which is
@@ -171,17 +207,31 @@ impl Services {
                 .context("no free port available")?,
         };
 
-        let inst = ServiceInstance { name: name.to_string(), engine: e.name.to_string(), version, port };
+        let inst = ServiceInstance {
+            name: name.to_string(),
+            engine: e.name.to_string(),
+            version,
+            port,
+        };
         self.spawn_instance(&inst)?;
         self.config.instances.push(inst.clone());
         self.save()?;
         let health = wait_healthy(e, port);
-        Ok(format!("Created {} instance `{name}` ({} {}) on port {port}{health}.", e.name, e.name, inst.version))
+        Ok(format!(
+            "Created {} instance `{name}` ({} {}) on port {port}{health}.",
+            e.name, e.name, inst.version
+        ))
     }
 
     pub fn start(&mut self, name: &str) -> Result<String> {
         // Instance name?
-        if let Some(inst) = self.config.instances.iter().find(|i| i.name == name).cloned() {
+        if let Some(inst) = self
+            .config
+            .instances
+            .iter()
+            .find(|i| i.name == name)
+            .cloned()
+        {
             if self.running.contains_key(name) {
                 return Ok(format!("`{name}` is already running."));
             }
@@ -197,20 +247,30 @@ impl Services {
             return Ok(format!("Started `{name}` on port {}{health}.", inst.port));
         }
         // Else an engine name → external default port.
-        let e = engine_by_name(name).with_context(|| format!("no instance or engine named `{name}`"))?;
+        let e = engine_by_name(name)
+            .with_context(|| format!("no instance or engine named `{name}`"))?;
         if port_open(e.default_port) {
-            return Ok(format!("{} is already running on port {} (managed externally).", e.name, e.default_port));
+            return Ok(format!(
+                "{} is already running on port {} (managed externally).",
+                e.name, e.default_port
+            ));
         }
         bail!("no managed instance `{name}` — create one with `dpl service create {name} --engine {name}`")
     }
 
     pub fn stop(&mut self, name: &str) -> Result<String> {
         match self.running.remove(name) {
-            Some(mut c) => { let _ = c.start_kill(); Ok(format!("Stopped `{name}`.")) }
+            Some(mut c) => {
+                let _ = c.start_kill();
+                Ok(format!("Stopped `{name}`."))
+            }
             None => {
                 if let Some(e) = engine_by_name(name) {
                     if port_open(e.default_port) {
-                        return Ok(format!("{} is managed externally (e.g. DBngin) — stop it there.", e.name));
+                        return Ok(format!(
+                            "{} is managed externally (e.g. DBngin) — stop it there.",
+                            e.name
+                        ));
                     }
                 }
                 Ok(format!("`{name}` was not running."))
@@ -234,21 +294,28 @@ impl Services {
             bail!("no managed instance `{name}`");
         }
         self.save()?;
-        Ok(format!("Deleted instance `{name}` (data dir left under ~/.dpl/services/{name})."))
+        Ok(format!(
+            "Deleted instance `{name}` (data dir left under ~/.dpl/services/{name})."
+        ))
     }
 
     /// A port something already listens on, or another instance owns.
     fn port_taken(&self, port: u16) -> bool {
-        port_open(port) || self.config.instances.iter().any(|i| {
-            engine_by_name(&i.engine).map_or(vec![i.port], |e| e.ports(i.port)).contains(&port)
-        })
+        port_open(port)
+            || self.config.instances.iter().any(|i| {
+                engine_by_name(&i.engine)
+                    .map_or(vec![i.port], |e| e.ports(i.port))
+                    .contains(&port)
+            })
     }
 
     fn spawn_instance(&mut self, inst: &ServiceInstance) -> Result<()> {
         let e = engine_by_name(&inst.engine).context("bad engine")?;
         let bin_dir = bin_dir_for(e, &inst.version)
             .with_context(|| format!("{} {} binaries not found", inst.engine, inst.version))?;
-        let data = dpl_core::paths::services_dir(None)?.join(&inst.name).join("data");
+        let data = dpl_core::paths::services_dir(None)?
+            .join(&inst.name)
+            .join("data");
         std::fs::create_dir_all(&data).ok();
         init_instance(e, &bin_dir, &data)?;
         let child = spawn_server(e, &bin_dir, &data, inst.port, &inst.name)?;
@@ -259,7 +326,14 @@ impl Services {
 
     // ---- databases ----
 
-    pub fn db(&self, action: &str, engine: &str, name: Option<&str>, port: Option<u16>, file: Option<&str>) -> Result<String> {
+    pub fn db(
+        &self,
+        action: &str,
+        engine: &str,
+        name: Option<&str>,
+        port: Option<u16>,
+        file: Option<&str>,
+    ) -> Result<String> {
         let e = engine_by_name(engine)
             .with_context(|| format!("db engine must be mysql or postgres, got {engine}"))?;
         if e.sql.is_none() {
@@ -274,7 +348,12 @@ impl Services {
             "create" => db_create(e, port, name.context("database name required")?),
             "drop" => db_drop(e, port, name.context("database name required")?),
             "backup" => db_backup(e, port, name.context("database name required")?, file),
-            "restore" => db_restore(e, port, name.context("database name required")?, file.context("--file required")?),
+            "restore" => db_restore(
+                e,
+                port,
+                name.context("database name required")?,
+                file.context("--file required")?,
+            ),
             other => bail!("unknown db action: {other}"),
         }
     }
@@ -285,7 +364,14 @@ impl Services {
     /// stdout: CSV for Postgres, tab-separated batch output for MySQL/MariaDB.
     /// Read-only unless `write`: the session itself is put in read-only mode,
     /// so the guard holds even if the caller's own SQL check is bypassed.
-    pub fn db_query(&self, engine: &str, port: u16, database: &str, sql: &str, write: bool) -> Result<String> {
+    pub fn db_query(
+        &self,
+        engine: &str,
+        port: u16,
+        database: &str,
+        sql: &str,
+        write: bool,
+    ) -> Result<String> {
         let e = engine_by_name(engine).with_context(|| format!("unknown engine {engine}"))?;
         valid_db_name(database)?;
         if !port_open(port) {
@@ -301,10 +387,19 @@ impl Services {
         match e.sql {
             Some(Sql::Postgres) => {
                 cmd = std::process::Command::new(client(e, "psql")?);
-                cmd.args(["-X", "-q", "--csv", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-p"])
-                    .arg(port.to_string())
-                    .args(["-U", if write { "postgres" } else { "dpl_ro" }])
-                    .arg(format!("--dbname={database}"));
+                cmd.args([
+                    "-X",
+                    "-q",
+                    "--csv",
+                    "-v",
+                    "ON_ERROR_STOP=1",
+                    "-h",
+                    "127.0.0.1",
+                    "-p",
+                ])
+                .arg(port.to_string())
+                .args(["-U", if write { "postgres" } else { "dpl_ro" }])
+                .arg(format!("--dbname={database}"));
                 if !write {
                     ensure_ro_role(e, port)?;
                 }
@@ -318,10 +413,16 @@ impl Services {
             }
             Some(Sql::Mysql) => {
                 cmd = std::process::Command::new(client(e, "mysql")?);
-                cmd.args(["--batch", "--default-character-set=utf8mb4", "-h", "127.0.0.1", "-P"])
-                    .arg(port.to_string())
-                    .args(["-u", if write { "root" } else { "dpl_ro" }])
-                    .arg(format!("--database={database}"));
+                cmd.args([
+                    "--batch",
+                    "--default-character-set=utf8mb4",
+                    "-h",
+                    "127.0.0.1",
+                    "-P",
+                ])
+                .arg(port.to_string())
+                .args(["-u", if write { "root" } else { "dpl_ro" }])
+                .arg(format!("--database={database}"));
                 if !write {
                     ensure_ro_role(e, port)?;
                     input.push_str("SET SESSION TRANSACTION READ ONLY;\n");
@@ -341,7 +442,12 @@ impl Services {
             .context("starting the database client")?;
         {
             use std::io::Write;
-            child.stdin.take().context("no stdin")?.write_all(input.as_bytes()).context("sending SQL")?;
+            child
+                .stdin
+                .take()
+                .context("no stdin")?
+                .write_all(input.as_bytes())
+                .context("sending SQL")?;
         }
         let out = child.wait_with_output()?;
         if !out.status.success() {
@@ -358,7 +464,10 @@ fn ensure_ro_role(e: Engine, port: u16) -> Result<()> {
     let run = |mut cmd: std::process::Command| -> Result<()> {
         let out = cmd.output().context("preparing the read-only role")?;
         if !out.status.success() {
-            bail!("couldn't set up the read-only role: {}", String::from_utf8_lossy(&out.stderr).trim());
+            bail!(
+                "couldn't set up the read-only role: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
         }
         Ok(())
     };
@@ -388,11 +497,28 @@ fn ensure_ro_role(e: Engine, port: u16) -> Result<()> {
 /// client meta-command, a second statement, a session-setting change, or a
 /// server-side file/process primitive. False positives are fine (use --write).
 fn read_only_check(sql: &str) -> Result<()> {
-    const START: [&str; 8] = ["select", "show", "explain", "describe", "desc", "with", "table", "values"];
+    const START: [&str; 8] = [
+        "select", "show", "explain", "describe", "desc", "with", "table", "values",
+    ];
     const DENY: [&str; 18] = [
-        "set_config", "pg_read_file", "pg_read_binary_file", "pg_ls_dir", "pg_stat_file", "lo_import", "lo_export",
-        "lo_get", "pg_terminate_backend", "pg_cancel_backend", "pg_reload_conf", "dblink", "copy ", "into outfile",
-        "into dumpfile", "load_file", "sys_exec", "sys_eval",
+        "set_config",
+        "pg_read_file",
+        "pg_read_binary_file",
+        "pg_ls_dir",
+        "pg_stat_file",
+        "lo_import",
+        "lo_export",
+        "lo_get",
+        "pg_terminate_backend",
+        "pg_cancel_backend",
+        "pg_reload_conf",
+        "dblink",
+        "copy ",
+        "into outfile",
+        "into dumpfile",
+        "load_file",
+        "sys_exec",
+        "sys_eval",
     ];
     let t = sql.trim();
     if t.contains('\\') {
@@ -402,7 +528,10 @@ fn read_only_check(sql: &str) -> Result<()> {
         bail!("read-only queries must be a single statement");
     }
     let lower = t.to_ascii_lowercase();
-    let first = lower.split(|c: char| !c.is_ascii_alphabetic()).find(|w| !w.is_empty()).unwrap_or("");
+    let first = lower
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .find(|w| !w.is_empty())
+        .unwrap_or("");
     if !START.contains(&first) {
         bail!("read-only queries must start with SELECT, SHOW, EXPLAIN, DESCRIBE, WITH, TABLE or VALUES");
     }
@@ -415,34 +544,16 @@ fn read_only_check(sql: &str) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod read_only_tests {
-    use super::read_only_check as ok;
-    #[test]
-    fn allows_plain_reads() {
-        assert!(ok("SELECT * FROM users LIMIT 5;").is_ok());
-        assert!(ok("  with a as (select 1) select * from a").is_ok());
-        assert!(ok("show tables").is_ok());
-    }
-    #[test]
-    fn blocks_escapes_and_writes() {
-        for q in [
-            "\\! id", "select 1; \\! id", "select 1\n\\! id", "system id", "delete from t", "select 1; drop table t",
-            "select set_config('default_transaction_read_only','off',false)", "select pg_read_file('/etc/passwd')",
-            "select lo_import('/etc/passwd')", "select load_file('/etc/passwd')", "select 1 into outfile '/tmp/x'",
-            "/* x */ select 1", "copy t to program 'id'",
-        ] {
-            assert!(ok(q).is_err(), "should reject: {q}");
-        }
-    }
-}
-
 // ---- binary discovery ----
 
 pub(crate) fn port_open(port: u16) -> bool {
     use std::net::{SocketAddr, TcpStream};
     use std::time::Duration;
-    TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_millis(250)).is_ok()
+    TcpStream::connect_timeout(
+        &SocketAddr::from(([127, 0, 0, 1], port)),
+        Duration::from_millis(250),
+    )
+    .is_ok()
 }
 
 /// True once the engine answers its catalog health check.
@@ -469,16 +580,22 @@ fn http_ok(port: u16, path: &str) -> bool {
     use std::io::{Read, Write};
     use std::net::{SocketAddr, TcpStream};
     use std::time::Duration;
-    let Ok(mut s) = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_millis(250)) else {
+    let Ok(mut s) = TcpStream::connect_timeout(
+        &SocketAddr::from(([127, 0, 0, 1], port)),
+        Duration::from_millis(250),
+    ) else {
         return false;
     };
     let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
-    if s.write_all(format!("GET {path} HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n").as_bytes()).is_err() {
+    if s.write_all(format!("GET {path} HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n").as_bytes())
+        .is_err()
+    {
         return false;
     }
     let mut buf = [0u8; 16];
     let n = s.read(&mut buf).unwrap_or(0);
-    std::str::from_utf8(&buf[..n]).is_ok_and(|h| h.starts_with("HTTP/") && h.as_bytes().get(9) == Some(&b'2'))
+    std::str::from_utf8(&buf[..n])
+        .is_ok_and(|h| h.starts_with("HTTP/") && h.as_bytes().get(9) == Some(&b'2'))
 }
 
 /// Candidate `bin` dirs for an engine, newest-version first: Homebrew kegs then
@@ -489,9 +606,11 @@ fn engine_bin_dirs(engine: Engine) -> Vec<PathBuf> {
     // Binaries `dpl service install` downloaded: <engines>/<engine>/<version>/bin.
     if let Ok(root) = dpl_core::paths::engines_dir(None) {
         if let Ok(entries) = std::fs::read_dir(root.join(engine.name)) {
-            let mut vers: Vec<String> = entries.flatten()
+            let mut vers: Vec<String> = entries
+                .flatten()
                 .filter(|e| e.path().is_dir())
-                .map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
             vers.sort_by(|a, b| version_key(b).cmp(&version_key(a)));
             for v in vers {
                 dirs.push(root.join(engine.name).join(v).join("bin"));
@@ -499,13 +618,16 @@ fn engine_bin_dirs(engine: Engine) -> Vec<PathBuf> {
         }
     }
 
-    let keg_matches = |dir: &str| dir.starts_with(engine.keg_prefix)
-        && !engine.keg_exclude.iter().any(|x| dir.contains(x));
+    let keg_matches = |dir: &str| {
+        dir.starts_with(engine.keg_prefix) && !engine.keg_exclude.iter().any(|x| dir.contains(x))
+    };
     for prefix in ["/opt/homebrew/opt", "/usr/local/opt"] {
         if let Ok(entries) = std::fs::read_dir(prefix) {
-            let mut kegs: Vec<String> = entries.flatten()
+            let mut kegs: Vec<String> = entries
+                .flatten()
                 .map(|e| e.file_name().to_string_lossy().into_owned())
-                .filter(|d| keg_matches(d)).collect();
+                .filter(|d| keg_matches(d))
+                .collect();
             kegs.sort();
             kegs.reverse();
             for keg in kegs {
@@ -518,9 +640,11 @@ fn engine_bin_dirs(engine: Engine) -> Vec<PathBuf> {
     for sub in dbngin_subs.iter() {
         let base = PathBuf::from("/Users/Shared/DBngin").join(sub);
         if let Ok(entries) = std::fs::read_dir(&base) {
-            let mut vers: Vec<String> = entries.flatten()
+            let mut vers: Vec<String> = entries
+                .flatten()
                 .filter(|e| e.path().is_dir())
-                .map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
             vers.sort_by(|a, b| version_key(b).cmp(&version_key(a)));
             for v in vers {
                 dirs.push(base.join(v).join("bin"));
@@ -539,13 +663,21 @@ fn bin_dir_for(engine: Engine, version: &str) -> Option<PathBuf> {
 /// The version label for a bin dir: the parent folder name, keeping the part
 /// after `@` for Homebrew kegs (`postgresql@17` → `17`; DBngin `17.0` → `17.0`).
 fn version_of_bindir(bin_dir: &Path) -> String {
-    let ver = bin_dir.parent().and_then(|p| p.file_name())
-        .map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ver = bin_dir
+        .parent()
+        .and_then(|p| p.file_name())
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let label = ver.rsplit('@').next().unwrap_or(&ver).to_string();
     if !label.chars().next().is_some_and(|c| c.is_ascii_digit()) && !ver.contains('@') {
         // `/opt/homebrew/opt/valkey` -> `.../Cellar/valkey/8.1.3`: take the real version.
-        if let Some(real) = std::fs::canonicalize(bin_dir).ok()
-            .and_then(|p| p.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().into_owned()))
+        if let Some(real) = std::fs::canonicalize(bin_dir)
+            .ok()
+            .and_then(|p| {
+                p.parent()
+                    .and_then(|p| p.file_name())
+                    .map(|s| s.to_string_lossy().into_owned())
+            })
             .filter(|v| v.chars().next().is_some_and(|c| c.is_ascii_digit()))
         {
             return real;
@@ -556,17 +688,28 @@ fn version_of_bindir(bin_dir: &Path) -> String {
 
 fn source_of(bin_dir: &Path) -> &'static str {
     let p = bin_dir.to_string_lossy();
-    if p.contains("/DBngin/") { "dbngin" } else if p.contains("/.dpl/engines/") { "dpl" } else { "homebrew" }
+    if p.contains("/DBngin/") {
+        "dbngin"
+    } else if p.contains("/.dpl/engines/") {
+        "dpl"
+    } else {
+        "homebrew"
+    }
 }
 
 fn version_key(v: &str) -> Vec<u32> {
-    v.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).filter_map(|s| s.parse().ok()).collect()
+    v.split(|c: char| !c.is_ascii_digit())
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| s.parse().ok())
+        .collect()
 }
 
 // ---- init + spawn ----
 
 fn init_instance(engine: Engine, bin_dir: &Path, data: &Path) -> Result<()> {
-    let populated = std::fs::read_dir(data).map(|mut d| d.next().is_some()).unwrap_or(false);
+    let populated = std::fs::read_dir(data)
+        .map(|mut d| d.next().is_some())
+        .unwrap_or(false);
     if populated {
         return Ok(());
     }
@@ -575,26 +718,57 @@ fn init_instance(engine: Engine, bin_dir: &Path, data: &Path) -> Result<()> {
         Init::None => Ok(()),
         Init::Postgres => {
             let initdb = bin_dir.join("initdb");
-            run(&initdb, &["-D", &data.to_string_lossy(), "-U", "postgres", "--auth=trust", "-E", "UTF8"])
-                .context("initialising PostgreSQL data dir")
+            run(
+                &initdb,
+                &[
+                    "-D",
+                    &data.to_string_lossy(),
+                    "-U",
+                    "postgres",
+                    "--auth=trust",
+                    "-E",
+                    "UTF8",
+                ],
+            )
+            .context("initialising PostgreSQL data dir")
         }
         Init::MysqlLike => {
-            let installer = ["mariadb-install-db", "mysql_install_db"].iter()
-                .map(|t| bin_dir.join(t)).find(|p| p.is_file());
+            let installer = ["mariadb-install-db", "mysql_install_db"]
+                .iter()
+                .map(|t| bin_dir.join(t))
+                .find(|p| p.is_file());
             if let Some(installer) = installer {
-                run(&installer, &[&format!("--datadir={}", data.display()), "--auth-root-authentication-method=normal"])
-                    .or_else(|_| run(&installer, &[&format!("--datadir={}", data.display())]))
-                    .context("initialising MariaDB/MySQL data dir")
+                run(
+                    &installer,
+                    &[
+                        &format!("--datadir={}", data.display()),
+                        "--auth-root-authentication-method=normal",
+                    ],
+                )
+                .or_else(|_| run(&installer, &[&format!("--datadir={}", data.display())]))
+                .context("initialising MariaDB/MySQL data dir")
             } else {
                 let server = bin_dir.join(server_bin_name(engine, bin_dir));
-                run(&server, &["--initialize-insecure", &format!("--datadir={}", data.display())])
-                    .context("initialising MySQL data dir")
+                run(
+                    &server,
+                    &[
+                        "--initialize-insecure",
+                        &format!("--datadir={}", data.display()),
+                    ],
+                )
+                .context("initialising MySQL data dir")
             }
         }
     }
 }
 
-fn spawn_server(engine: Engine, bin_dir: &Path, data: &Path, port: u16, name: &str) -> Result<Child> {
+fn spawn_server(
+    engine: Engine,
+    bin_dir: &Path,
+    data: &Path,
+    port: u16,
+    name: &str,
+) -> Result<Child> {
     let server = bin_dir.join(server_bin_name(engine, bin_dir));
     let log = log_file(name)?;
     let errlog = log.try_clone().ok();
@@ -605,14 +779,23 @@ fn spawn_server(engine: Engine, bin_dir: &Path, data: &Path, port: u16, name: &s
     // Some engines write relative paths (logs, pid files) next to the cwd.
     cmd.current_dir(data);
     cmd.stdout(std::process::Stdio::from(log))
-        .stderr(errlog.map(std::process::Stdio::from).unwrap_or_else(std::process::Stdio::null))
+        .stderr(
+            errlog
+                .map(std::process::Stdio::from)
+                .unwrap_or_else(std::process::Stdio::null),
+        )
         .kill_on_drop(true);
-    cmd.spawn().with_context(|| format!("spawning {}", server.display()))
+    cmd.spawn()
+        .with_context(|| format!("spawning {}", server.display()))
 }
 
 /// Which server binary name exists in this bin dir.
 fn server_bin_name(engine: Engine, bin_dir: &Path) -> &'static str {
-    engine.server_bins.iter().copied().find(|n| bin_dir.join(n).is_file())
+    engine
+        .server_bins
+        .iter()
+        .copied()
+        .find(|n| bin_dir.join(n).is_file())
         .unwrap_or(engine.server_bins[0])
 }
 
@@ -628,12 +811,35 @@ fn db_list(engine: Engine, port: u16) -> Result<String> {
     match engine.sql {
         Some(Sql::Postgres) => {
             let psql = client(engine, "psql")?;
-            output(&psql, &["-h", "127.0.0.1", "-p", &port.to_string(), "-U", "postgres",
-                "-Atc", "SELECT datname FROM pg_database WHERE datistemplate=false ORDER BY datname"])
+            output(
+                &psql,
+                &[
+                    "-h",
+                    "127.0.0.1",
+                    "-p",
+                    &port.to_string(),
+                    "-U",
+                    "postgres",
+                    "-Atc",
+                    "SELECT datname FROM pg_database WHERE datistemplate=false ORDER BY datname",
+                ],
+            )
         }
         Some(Sql::Mysql) => {
             let mysql = client(engine, "mysql")?;
-            output(&mysql, &["-h", "127.0.0.1", "-P", &port.to_string(), "-uroot", "-N", "-e", "SHOW DATABASES"])
+            output(
+                &mysql,
+                &[
+                    "-h",
+                    "127.0.0.1",
+                    "-P",
+                    &port.to_string(),
+                    "-uroot",
+                    "-N",
+                    "-e",
+                    "SHOW DATABASES",
+                ],
+            )
         }
         None => bail!("this service has no SQL databases"),
     }
@@ -644,11 +850,33 @@ fn db_create(engine: Engine, port: u16, name: &str) -> Result<String> {
     match engine.sql {
         Some(Sql::Postgres) => {
             let createdb = client(engine, "createdb")?;
-            run(&createdb, &["-h", "127.0.0.1", "-p", &port.to_string(), "-U", "postgres", name])?;
+            run(
+                &createdb,
+                &[
+                    "-h",
+                    "127.0.0.1",
+                    "-p",
+                    &port.to_string(),
+                    "-U",
+                    "postgres",
+                    name,
+                ],
+            )?;
         }
         Some(Sql::Mysql) => {
             let mysql = client(engine, "mysql")?;
-            run(&mysql, &["-h", "127.0.0.1", "-P", &port.to_string(), "-uroot", "-e", &format!("CREATE DATABASE `{name}`")])?;
+            run(
+                &mysql,
+                &[
+                    "-h",
+                    "127.0.0.1",
+                    "-P",
+                    &port.to_string(),
+                    "-uroot",
+                    "-e",
+                    &format!("CREATE DATABASE `{name}`"),
+                ],
+            )?;
         }
         None => bail!("this service has no SQL databases"),
     }
@@ -660,11 +888,34 @@ fn db_drop(engine: Engine, port: u16, name: &str) -> Result<String> {
     match engine.sql {
         Some(Sql::Postgres) => {
             let dropdb = client(engine, "dropdb")?;
-            run(&dropdb, &["-h", "127.0.0.1", "-p", &port.to_string(), "-U", "postgres", "--if-exists", name])?;
+            run(
+                &dropdb,
+                &[
+                    "-h",
+                    "127.0.0.1",
+                    "-p",
+                    &port.to_string(),
+                    "-U",
+                    "postgres",
+                    "--if-exists",
+                    name,
+                ],
+            )?;
         }
         Some(Sql::Mysql) => {
             let mysql = client(engine, "mysql")?;
-            run(&mysql, &["-h", "127.0.0.1", "-P", &port.to_string(), "-uroot", "-e", &format!("DROP DATABASE IF EXISTS `{name}`")])?;
+            run(
+                &mysql,
+                &[
+                    "-h",
+                    "127.0.0.1",
+                    "-P",
+                    &port.to_string(),
+                    "-uroot",
+                    "-e",
+                    &format!("DROP DATABASE IF EXISTS `{name}`"),
+                ],
+            )?;
         }
         None => bail!("this service has no SQL databases"),
     }
@@ -684,12 +935,29 @@ fn db_backup(engine: Engine, port: u16, db: &str, file: Option<&str>) -> Result<
         }
     };
     let (tool, args): (&str, Vec<String>) = match engine.sql {
-        Some(Sql::Postgres) => ("pg_dump", vec![
-            "-h".into(), "127.0.0.1".into(), "-p".into(), port.to_string(),
-            "-U".into(), "postgres".into(), db.into()]),
-        Some(Sql::Mysql) => ("mysqldump", vec![
-            "-h".into(), "127.0.0.1".into(), "-P".into(), port.to_string(),
-            "-uroot".into(), db.into()]),
+        Some(Sql::Postgres) => (
+            "pg_dump",
+            vec![
+                "-h".into(),
+                "127.0.0.1".into(),
+                "-p".into(),
+                port.to_string(),
+                "-U".into(),
+                "postgres".into(),
+                db.into(),
+            ],
+        ),
+        Some(Sql::Mysql) => (
+            "mysqldump",
+            vec![
+                "-h".into(),
+                "127.0.0.1".into(),
+                "-P".into(),
+                port.to_string(),
+                "-uroot".into(),
+                db.into(),
+            ],
+        ),
         None => bail!("backup not supported for this service"),
     };
     let bin = client(engine, tool)?;
@@ -698,10 +966,18 @@ fn db_backup(engine: Engine, port: u16, db: &str, file: Option<&str>) -> Result<
         .output()
         .with_context(|| format!("running {tool}"))?;
     if !dump.status.success() {
-        bail!("{tool} failed: {}", String::from_utf8_lossy(&dump.stderr).trim());
+        bail!(
+            "{tool} failed: {}",
+            String::from_utf8_lossy(&dump.stderr).trim()
+        );
     }
-    std::fs::write(&out_path, &dump.stdout).with_context(|| format!("writing {}", out_path.display()))?;
-    Ok(format!("Backed up `{db}` to {} ({} KB).", out_path.display(), dump.stdout.len() / 1024))
+    std::fs::write(&out_path, &dump.stdout)
+        .with_context(|| format!("writing {}", out_path.display()))?;
+    Ok(format!(
+        "Backed up `{db}` to {} ({} KB).",
+        out_path.display(),
+        dump.stdout.len() / 1024
+    ))
 }
 
 /// Restore a database from a `.sql` dump (creates the DB if needed).
@@ -712,12 +988,30 @@ fn db_restore(engine: Engine, port: u16, db: &str, file: &str) -> Result<String>
     let _ = db_create(engine, port, db);
 
     let (tool, args): (&str, Vec<String>) = match engine.sql {
-        Some(Sql::Postgres) => ("psql", vec![
-            "-h".into(), "127.0.0.1".into(), "-p".into(), port.to_string(),
-            "-U".into(), "postgres".into(), "-d".into(), db.into()]),
-        Some(Sql::Mysql) => ("mysql", vec![
-            "-h".into(), "127.0.0.1".into(), "-P".into(), port.to_string(),
-            "-uroot".into(), db.into()]),
+        Some(Sql::Postgres) => (
+            "psql",
+            vec![
+                "-h".into(),
+                "127.0.0.1".into(),
+                "-p".into(),
+                port.to_string(),
+                "-U".into(),
+                "postgres".into(),
+                "-d".into(),
+                db.into(),
+            ],
+        ),
+        Some(Sql::Mysql) => (
+            "mysql",
+            vec![
+                "-h".into(),
+                "127.0.0.1".into(),
+                "-P".into(),
+                port.to_string(),
+                "-uroot".into(),
+                db.into(),
+            ],
+        ),
         None => bail!("restore not supported for this service"),
     };
     let bin = client(engine, tool)?;
@@ -729,10 +1023,18 @@ fn db_restore(engine: Engine, port: u16, db: &str, file: &str) -> Result<String>
         .spawn()
         .with_context(|| format!("running {tool}"))?;
     use std::io::Write;
-    child.stdin.take().context("no stdin")?.write_all(&sql).context("piping dump")?;
+    child
+        .stdin
+        .take()
+        .context("no stdin")?
+        .write_all(&sql)
+        .context("piping dump")?;
     let out = child.wait_with_output()?;
     if !out.status.success() {
-        bail!("{tool} restore failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "{tool} restore failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     Ok(format!("Restored `{db}` from {file}."))
 }
@@ -751,30 +1053,54 @@ pub(crate) fn default_port_of(engine: &str) -> Option<u16> {
 
 /// Run one SQL statement against the maintenance DB, returning stdout.
 fn pg_admin(port: u16, sql: &str) -> Result<String> {
-    let psql = client(catalog::find("postgres").context("postgres missing from catalog")?, "psql")?;
+    let psql = client(
+        catalog::find("postgres").context("postgres missing from catalog")?,
+        "psql",
+    )?;
     let out = std::process::Command::new(&psql)
-        .args(["-h", "127.0.0.1", "-p", &port.to_string(), "-U", "postgres",
-               "-v", "ON_ERROR_STOP=1", "-d", "postgres", "-Atc", sql])
+        .args([
+            "-h",
+            "127.0.0.1",
+            "-p",
+            &port.to_string(),
+            "-U",
+            "postgres",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-d",
+            "postgres",
+            "-Atc",
+            sql,
+        ])
         .output()
         .with_context(|| format!("running {}", psql.display()))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     } else {
-        bail!("psql failed: {}", String::from_utf8_lossy(&out.stderr).trim())
+        bail!(
+            "psql failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )
     }
 }
 
 fn pg_db_exists(port: u16, name: &str) -> Result<bool> {
-    Ok(pg_admin(port, &format!("SELECT 1 FROM pg_database WHERE datname = '{name}'"))? == "1")
+    Ok(pg_admin(
+        port,
+        &format!("SELECT 1 FROM pg_database WHERE datname = '{name}'"),
+    )? == "1")
 }
 
 /// Kick every session off a database so it can be renamed or templated.
 /// In a dev environment this is safe: php-fpm reconnects on the next request.
 fn pg_terminate(port: u16, name: &str) -> Result<()> {
-    pg_admin(port, &format!(
-        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+    pg_admin(
+        port,
+        &format!(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
          WHERE datname = '{name}' AND pid <> pg_backend_pid()"
-    ))?;
+        ),
+    )?;
     Ok(())
 }
 
@@ -818,16 +1144,25 @@ pub fn pg_branch_switch(port: u16, base: &str, from: &str, to: &str) -> Result<S
     if pg_db_exists(port, park_from)? {
         pg_admin(port, &format!("DROP DATABASE \"{park_from}\""))?;
     }
-    pg_admin(port, &format!("ALTER DATABASE \"{base}\" RENAME TO \"{park_from}\""))?;
+    pg_admin(
+        port,
+        &format!("ALTER DATABASE \"{base}\" RENAME TO \"{park_from}\""),
+    )?;
 
     // Bring `to`'s data live: instant rename when the branch was visited
     // before, one-time template copy when it's new.
     let created = if pg_db_exists(port, park_to)? {
         pg_terminate(port, park_to)?;
-        pg_admin(port, &format!("ALTER DATABASE \"{park_to}\" RENAME TO \"{base}\""))?;
+        pg_admin(
+            port,
+            &format!("ALTER DATABASE \"{park_to}\" RENAME TO \"{base}\""),
+        )?;
         false
     } else {
-        pg_admin(port, &format!("CREATE DATABASE \"{base}\" TEMPLATE \"{park_from}\""))?;
+        pg_admin(
+            port,
+            &format!("CREATE DATABASE \"{base}\" TEMPLATE \"{park_from}\""),
+        )?;
         true
     };
 
@@ -842,11 +1177,17 @@ pub fn pg_branch_switch(port: u16, base: &str, from: &str, to: &str) -> Result<S
 pub fn pg_branch_list(port: u16, base: &str) -> Result<Vec<String>> {
     let base = pg_ident(base)?;
     // Escape LIKE wildcards in the base name (`my_app` contains `_`).
-    let pattern = base.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
-    let out = pg_admin(port, &format!(
-        "SELECT datname || E'\\t' || pg_size_pretty(pg_database_size(datname)) \
+    let pattern = base
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    let out = pg_admin(
+        port,
+        &format!(
+            "SELECT datname || E'\\t' || pg_size_pretty(pg_database_size(datname)) \
          FROM pg_database WHERE datname LIKE '{pattern}@%' ESCAPE '\\' ORDER BY datname"
-    ))?;
+        ),
+    )?;
     Ok(out
         .lines()
         .filter_map(|l| {
@@ -874,7 +1215,10 @@ pub fn pg_branch_drop(port: u16, base: &str, branch: &str) -> Result<String> {
 /// The size of one database, human-formatted (for `branches` output).
 pub fn pg_db_size(port: u16, name: &str) -> Result<String> {
     let name = pg_ident(name)?;
-    pg_admin(port, &format!("SELECT pg_size_pretty(pg_database_size('{name}'))"))
+    pg_admin(
+        port,
+        &format!("SELECT pg_size_pretty(pg_database_size('{name}'))"),
+    )
 }
 
 fn client(engine: Engine, tool: &str) -> Result<PathBuf> {
@@ -888,7 +1232,11 @@ fn client(engine: Engine, tool: &str) -> Result<PathBuf> {
 }
 
 fn valid_name(name: &str) -> Result<()> {
-    if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+    if !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
         Ok(())
     } else {
         bail!("instance name must be alphanumeric/-/_: {name}")
@@ -904,21 +1252,67 @@ fn valid_db_name(name: &str) -> Result<()> {
 }
 
 fn run(program: &Path, args: &[&str]) -> Result<()> {
-    let out = std::process::Command::new(program).args(args).output()
+    let out = std::process::Command::new(program)
+        .args(args)
+        .output()
         .with_context(|| format!("running {}", program.display()))?;
-    if out.status.success() { Ok(()) }
-    else { bail!("{} failed: {}", program.display(), String::from_utf8_lossy(&out.stderr).trim()) }
+    if out.status.success() {
+        Ok(())
+    } else {
+        bail!(
+            "{} failed: {}",
+            program.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )
+    }
 }
 
 fn output(program: &Path, args: &[&str]) -> Result<String> {
-    let out = std::process::Command::new(program).args(args).output()
+    let out = std::process::Command::new(program)
+        .args(args)
+        .output()
         .with_context(|| format!("running {}", program.display()))?;
     if out.status.success() {
         let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
         Ok(if s.is_empty() { "(none)".into() } else { s })
     } else {
-        bail!("{} failed: {}", program.display(), String::from_utf8_lossy(&out.stderr).trim())
+        bail!(
+            "{} failed: {}",
+            program.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )
     }
 }
 
 use dpl_core::tools::which;
+
+#[cfg(test)]
+mod read_only_tests {
+    use super::read_only_check as ok;
+    #[test]
+    fn allows_plain_reads() {
+        assert!(ok("SELECT * FROM users LIMIT 5;").is_ok());
+        assert!(ok("  with a as (select 1) select * from a").is_ok());
+        assert!(ok("show tables").is_ok());
+    }
+    #[test]
+    fn blocks_escapes_and_writes() {
+        for q in [
+            "\\! id",
+            "select 1; \\! id",
+            "select 1\n\\! id",
+            "system id",
+            "delete from t",
+            "select 1; drop table t",
+            "select set_config('default_transaction_read_only','off',false)",
+            "select pg_read_file('/etc/passwd')",
+            "select lo_import('/etc/passwd')",
+            "select load_file('/etc/passwd')",
+            "select 1 into outfile '/tmp/x'",
+            "/* x */ select 1",
+            "copy t to program 'id'",
+        ] {
+            assert!(ok(q).is_err(), "should reject: {q}");
+        }
+    }
+}

@@ -33,11 +33,16 @@ pub fn env_database(project: &Path) -> Option<String> {
         if line.starts_with('#') {
             continue;
         }
-        let Some(rest) = line.strip_prefix("DB_DATABASE") else { continue };
-        let Some(value) = rest.trim_start().strip_prefix('=') else { continue };
+        let Some(rest) = line.strip_prefix("DB_DATABASE") else {
+            continue;
+        };
+        let Some(value) = rest.trim_start().strip_prefix('=') else {
+            continue;
+        };
         let value = value.trim();
         let value = value
-            .strip_prefix('"').and_then(|v| v.strip_suffix('"'))
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
             .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
             .unwrap_or(value);
         if !value.is_empty() {

@@ -13,8 +13,8 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine as _;
 use mail_parser::{MessageParser, MimeHeaders, PartType};
 
 /// The mailbox name for mail that arrived without an SMTP username, and the
@@ -25,7 +25,10 @@ const MAILBOX_HEADER: &str = "x-dpl-mailbox";
 
 /// The port the daemon's sink listens on.
 fn smtp_port() -> u16 {
-    std::env::var("DPL_SMTP_PORT").ok().and_then(|s| s.parse().ok()).unwrap_or(1025)
+    std::env::var("DPL_SMTP_PORT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1025)
 }
 
 // ---------------------------------------------------------------- parsed model
@@ -70,8 +73,15 @@ pub struct Message {
 
 impl Message {
     fn preview(&self) -> String {
-        let source = self.text.clone().or_else(|| self.html.as_deref().map(strip_tags));
-        let flat = source.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+        let source = self
+            .text
+            .clone()
+            .or_else(|| self.html.as_deref().map(strip_tags));
+        let flat = source
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         truncate(&flat, 120)
     }
 
@@ -91,7 +101,10 @@ impl Message {
         }
         // Search the rendered HTML text, not its markup: a query for "reset"
         // shouldn't match a CSS class named `reset`.
-        self.html.as_deref().map(strip_tags).is_some_and(|t| t.to_lowercase().contains(&q))
+        self.html
+            .as_deref()
+            .map(strip_tags)
+            .is_some_and(|t| t.to_lowercase().contains(&q))
     }
 }
 
@@ -99,7 +112,11 @@ impl Message {
 pub fn parse(path: &Path) -> Result<Message> {
     let raw = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let size = raw.len() as u64;
-    let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
+    let id = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_string();
 
     let parsed = MessageParser::default()
         .parse(&raw)
@@ -128,7 +145,9 @@ pub fn parse(path: &Path) -> Result<Message> {
                     None => ct.ctype().to_string(),
                 })
                 .unwrap_or_else(|| "application/octet-stream".into());
-            let cid = part.content_id().map(|c| c.trim_matches(['<', '>']).to_string());
+            let cid = part
+                .content_id()
+                .map(|c| c.trim_matches(['<', '>']).to_string());
             let inline = cid.is_some()
                 || part
                     .content_disposition()
@@ -187,7 +206,9 @@ pub fn parse(path: &Path) -> Result<Message> {
 /// Read one attachment's bytes back out of a message.
 fn attachment_bytes(path: &Path, index: usize) -> Result<(String, Vec<u8>)> {
     let raw = std::fs::read(path)?;
-    let parsed = MessageParser::default().parse(&raw).context("unparsable message")?;
+    let parsed = MessageParser::default()
+        .parse(&raw)
+        .context("unparsable message")?;
     let part = parsed
         .attachments()
         .nth(index)
@@ -197,7 +218,9 @@ fn attachment_bytes(path: &Path, index: usize) -> Result<(String, Vec<u8>)> {
 }
 
 fn address_of(addr: Option<&mail_parser::Address<'_>>) -> String {
-    let Some(addr) = addr else { return String::new() };
+    let Some(addr) = addr else {
+        return String::new();
+    };
     addr.iter()
         .filter_map(|a| a.address.as_deref())
         .collect::<Vec<_>>()
@@ -260,7 +283,9 @@ fn extract_links(html: Option<&str>, text: Option<&str>) -> Vec<String> {
                 Some(q @ ('"' | '\'')) => (q, &rest[1..]),
                 _ => (' ', rest), // unquoted attribute
             };
-            let end = rest.find(quote).unwrap_or_else(|| rest.find('>').unwrap_or(rest.len()));
+            let end = rest
+                .find(quote)
+                .unwrap_or_else(|| rest.find('>').unwrap_or(rest.len()));
             let url = rest[..end].trim();
             if url.starts_with("http://") || url.starts_with("https://") {
                 push(decode_entities(url));
@@ -280,7 +305,9 @@ fn extract_links(html: Option<&str>, text: Option<&str>) -> Vec<String> {
 
 /// The handful of entities that actually show up inside URLs.
 fn decode_entities(s: &str) -> String {
-    s.replace("&amp;", "&").replace("&#38;", "&").replace("&quot;", "\"")
+    s.replace("&amp;", "&")
+        .replace("&#38;", "&")
+        .replace("&quot;", "\"")
 }
 
 /// Crude tag stripper, for previews and body search only — never for display.
@@ -309,7 +336,11 @@ fn truncate(s: &str, n: usize) -> String {
 // ------------------------------------------------------------------- discovery
 
 /// Every captured message, newest first, optionally filtered.
-pub(crate) fn load_all(dir: &Path, mailbox: Option<&str>, search: Option<&str>) -> Result<Vec<Message>> {
+pub(crate) fn load_all(
+    dir: &Path,
+    mailbox: Option<&str>,
+    search: Option<&str>,
+) -> Result<Vec<Message>> {
     let mut files: Vec<PathBuf> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(dir) {
         for e in entries.flatten() {
@@ -391,7 +422,10 @@ pub fn list(
         }
         let n = m.attachments.iter().filter(|a| !a.inline).count();
         if n > 0 {
-            flags.push_str(&format!(" [{n} attachment{}]", if n == 1 { "" } else { "s" }));
+            flags.push_str(&format!(
+                " [{n} attachment{}]",
+                if n == 1 { "" } else { "s" }
+            ));
         }
         println!(
             "{:<24}  {:<14}  {:<26}  {}{}",
@@ -428,7 +462,11 @@ pub fn mailboxes(home: Option<&str>, json: bool) -> Result<()> {
     println!("{:<20}  MESSAGES", "MAILBOX");
     println!("{:<20}  {}", "(all)", messages.len());
     for (name, count) in counts {
-        let label = if name == UNATTRIBUTED { "(no username)" } else { &name };
+        let label = if name == UNATTRIBUTED {
+            "(no username)"
+        } else {
+            &name
+        };
         println!("{label:<20}  {count}");
     }
     Ok(())
@@ -470,7 +508,8 @@ pub fn show(home: Option<&str>, id: &str, part: Part, json: bool) -> Result<()> 
 
     match part {
         Part::Raw => {
-            let body = std::fs::read_to_string(&path).with_context(|| format!("no message {id}"))?;
+            let body =
+                std::fs::read_to_string(&path).with_context(|| format!("no message {id}"))?;
             println!("{body}");
         }
         Part::Html => {
@@ -509,7 +548,10 @@ pub fn attachments(home: Option<&str>, id: &str, json: bool) -> Result<()> {
         println!("No attachments.");
         return Ok(());
     }
-    println!("{:<3}  {:<32}  {:<28}  {:>9}  KIND", "#", "NAME", "TYPE", "SIZE");
+    println!(
+        "{:<3}  {:<32}  {:<28}  {:>9}  KIND",
+        "#", "NAME", "TYPE", "SIZE"
+    );
     for a in &m.attachments {
         println!(
             "{:<3}  {:<32}  {:<28}  {:>9}  {}",
@@ -533,7 +575,11 @@ pub fn save(home: Option<&str>, id: &str, index: usize, out: Option<String>) -> 
     let target = match out {
         Some(p) => {
             let p = PathBuf::from(p);
-            if p.is_dir() { p.join(&name) } else { p }
+            if p.is_dir() {
+                p.join(&name)
+            } else {
+                p
+            }
         }
         None => std::env::current_dir()?.join(&name),
     };
@@ -541,7 +587,12 @@ pub fn save(home: Option<&str>, id: &str, index: usize, out: Option<String>) -> 
         std::fs::create_dir_all(parent).ok();
     }
     std::fs::write(&target, &bytes).with_context(|| format!("writing {}", target.display()))?;
-    println!("Saved {} ({}) → {}", name, human_size(bytes.len() as u64), target.display());
+    println!(
+        "Saved {} ({}) → {}",
+        name,
+        human_size(bytes.len() as u64),
+        target.display()
+    );
     Ok(())
 }
 
@@ -634,7 +685,11 @@ pub fn send(
     let data = compose(&to, &from, &subject, html, body.as_deref());
     // Dot-stuffing: a line that is just "." would end the DATA section early.
     for line in data.lines() {
-        let line = if line.starts_with('.') { format!(".{line}") } else { line.to_string() };
+        let line = if line.starts_with('.') {
+            format!(".{line}")
+        } else {
+            line.to_string()
+        };
         writeln!(writer, "{line}\r")?;
     }
     write!(writer, ".\r\n")?;
@@ -645,7 +700,9 @@ pub fn send(
 
     println!(
         "Sent `{subject}` → {to}{}.\nRun `dpl mail list` to see it.",
-        mailbox.map(|m| format!(" (mailbox `{m}`)")).unwrap_or_default()
+        mailbox
+            .map(|m| format!(" (mailbox `{m}`)"))
+            .unwrap_or_default()
     );
     Ok(())
 }
@@ -732,15 +789,24 @@ mod tests {
     #[test]
     fn counts_resources_not_anchors() {
         // An <a href> is only fetched if clicked, so it isn't a tracking risk.
-        assert_eq!(count_remote_resources("<a href=\"https://x.test\">hi</a>"), 0);
-        assert_eq!(count_remote_resources("<img src=\"https://x.test/p.gif\">"), 1);
+        assert_eq!(
+            count_remote_resources("<a href=\"https://x.test\">hi</a>"),
+            0
+        );
+        assert_eq!(
+            count_remote_resources("<img src=\"https://x.test/p.gif\">"),
+            1
+        );
         assert_eq!(count_remote_resources("<img src='http://x.test/p.gif'>"), 1);
         assert_eq!(
             count_remote_resources("<div style=\"background:url(https://x.test/b.png)\">"),
             1
         );
         // data: and cid: URIs are local and must not be counted.
-        assert_eq!(count_remote_resources("<img src=\"data:image/gif;base64,AA\">"), 0);
+        assert_eq!(
+            count_remote_resources("<img src=\"data:image/gif;base64,AA\">"),
+            0
+        );
         assert_eq!(count_remote_resources("<img src=\"cid:logo\">"), 0);
     }
 
@@ -748,27 +814,39 @@ mod tests {
     fn extracts_and_dedupes_links_in_document_order() {
         let html = "<a href=\"https://a.test/1\">a</a><a href='https://b.test/2'>b</a>\
                     <a href=\"https://a.test/1\">dup</a>";
-        assert_eq!(extract_links(Some(html), None), vec!["https://a.test/1", "https://b.test/2"]);
+        assert_eq!(
+            extract_links(Some(html), None),
+            vec!["https://a.test/1", "https://b.test/2"]
+        );
     }
 
     #[test]
     fn decodes_entities_in_reset_urls() {
         // Laravel's HTML-escaped reset links are the main reason this exists.
         let html = "<a href=\"https://x.test/reset?token=1&amp;email=a%40b.test\">Reset</a>";
-        assert_eq!(extract_links(Some(html), None), vec!["https://x.test/reset?token=1&email=a%40b.test"]);
+        assert_eq!(
+            extract_links(Some(html), None),
+            vec!["https://x.test/reset?token=1&email=a%40b.test"]
+        );
     }
 
     #[test]
     fn finds_bare_urls_in_plain_text_and_strips_trailing_punctuation() {
         let text = "Go to https://x.test/verify?t=9, then log in.";
-        assert_eq!(extract_links(None, Some(text)), vec!["https://x.test/verify?t=9"]);
+        assert_eq!(
+            extract_links(None, Some(text)),
+            vec!["https://x.test/verify?t=9"]
+        );
     }
 
     #[test]
     fn html_links_win_and_text_adds_only_new_ones() {
         let html = "<a href=\"https://a.test\">a</a>";
         let text = "https://a.test and https://b.test";
-        assert_eq!(extract_links(Some(html), Some(text)), vec!["https://a.test", "https://b.test"]);
+        assert_eq!(
+            extract_links(Some(html), Some(text)),
+            vec!["https://a.test", "https://b.test"]
+        );
     }
 
     #[test]
@@ -794,7 +872,10 @@ mod tests {
 
     #[test]
     fn strip_tags_drops_markup_for_search() {
-        assert_eq!(strip_tags("<p class=\"reset\">Hello <b>world</b></p>").trim(), "Hello world");
+        assert_eq!(
+            strip_tags("<p class=\"reset\">Hello <b>world</b></p>").trim(),
+            "Hello world"
+        );
     }
 
     #[test]
@@ -835,9 +916,7 @@ mod tests {
 
     #[test]
     fn an_html_only_mail_has_no_text_body() {
-        let m = parse_str(
-            "From: a@b.test\nSubject: Hi\nContent-Type: text/html\n\n<p>hello</p>\n",
-        );
+        let m = parse_str("From: a@b.test\nSubject: Hi\nContent-Type: text/html\n\n<p>hello</p>\n");
         assert!(m.html.is_some());
         assert!(m.text.is_none());
     }

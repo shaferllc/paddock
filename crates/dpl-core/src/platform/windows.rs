@@ -78,8 +78,16 @@ fn base64(bytes: &[u8]) -> String {
             | u32::from(*chunk.get(2).unwrap_or(&0));
         out.push(T[(n >> 18) as usize & 63] as char);
         out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if chunk.len() > 2 { T[n as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -93,7 +101,9 @@ pub fn encode_command(script: &str) -> String {
 
 fn reject_control(what: &str, s: &str) -> PlatformResult<()> {
     if s.is_empty() || s.chars().any(char::is_control) {
-        return Err(PlatformError::Invalid(format!("{what} is empty or has control characters")));
+        return Err(PlatformError::Invalid(format!(
+            "{what} is empty or has control characters"
+        )));
     }
     Ok(())
 }
@@ -160,7 +170,9 @@ pub(crate) fn describe_port_owners(rows: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in rows.lines() {
         let mut f = line.split_whitespace();
-        let (Some(port), Some(pid)) = (f.next(), f.next()) else { continue };
+        let (Some(port), Some(pid)) = (f.next(), f.next()) else {
+            continue;
+        };
         let name = f.next().unwrap_or("?");
         if name.eq_ignore_ascii_case("dpld") {
             continue;
@@ -193,7 +205,13 @@ fn command(program: &str) -> std::process::Command {
 /// Run a PowerShell script, returning stdout; failure carries stderr.
 fn ps(script: &str) -> PlatformResult<String> {
     let out = command("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand"])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-EncodedCommand",
+        ])
         .arg(encode_command(script))
         .output()
         .map_err(|e| PlatformError::Failed(format!("running powershell: {e}")))?;
@@ -212,7 +230,9 @@ fn ps(script: &str) -> PlatformResult<String> {
 
 fn certutil(args: &[&str]) -> Option<String> {
     let out = command("certutil.exe").args(args).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// Whether this process holds an elevated token. `net session` needs admin and
@@ -241,7 +261,11 @@ fn dpld_running() -> bool {
     command("tasklist.exe")
         .args(["/fi", "imagename eq dpld.exe", "/nh"])
         .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_ascii_lowercase().contains("dpld.exe"))
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .to_ascii_lowercase()
+                .contains("dpld.exe")
+        })
         .unwrap_or(false)
 }
 
@@ -269,10 +293,12 @@ fn spawn_detached(dpld: &Path) -> PlatformResult<()> {
 }
 
 fn listener_rows() -> Option<String> {
-    ps("Get-NetTCPConnection -State Listen -LocalPort 80,443 -ErrorAction SilentlyContinue | \
+    ps(
+        "Get-NetTCPConnection -State Listen -LocalPort 80,443 -ErrorAction SilentlyContinue | \
         ForEach-Object { $p = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue; \
-        \"$($_.LocalPort) $($_.OwningProcess) $($p.ProcessName)\" }")
-        .ok()
+        \"$($_.LocalPort) $($_.OwningProcess) $($p.ProcessName)\" }",
+    )
+    .ok()
 }
 
 impl PlatformOps for Windows {
@@ -303,12 +329,16 @@ impl PlatformOps for Windows {
         let dpld_s = dpld.to_string_lossy();
         reject_control("dpld path", &dpld_s)?;
         if !dpld.is_absolute() {
-            return Err(PlatformError::Invalid(format!("dpld path must be absolute: {dpld_s}")));
+            return Err(PlatformError::Invalid(format!(
+                "dpld path must be absolute: {dpld_s}"
+            )));
         }
         match ps(&task_script(&dpld_s, "")) {
             Ok(_) => {
                 // A leftover Run entry from an earlier fallback would start a second copy.
-                let _ = command("reg.exe").args(["delete", RUN_KEY, "/v", "dpld", "/f"]).output();
+                let _ = command("reg.exe")
+                    .args(["delete", RUN_KEY, "/v", "dpld", "/f"])
+                    .output();
                 Ok(format!("Scheduled Task '{TASK}' registered: dpld starts at logon and restarts on failure."))
             }
             Err(task_err) => {
@@ -316,7 +346,9 @@ impl PlatformOps for Windows {
                 // per-user Run key needs no privilege.
                 let data = format!("\"{dpld_s}\" --service");
                 let out = command("reg.exe")
-                    .args(["add", RUN_KEY, "/v", "dpld", "/t", "REG_SZ", "/d", &data, "/f"])
+                    .args([
+                        "add", RUN_KEY, "/v", "dpld", "/t", "REG_SZ", "/d", &data, "/f",
+                    ])
                     .output()
                     .map_err(|e| PlatformError::Failed(format!("running reg: {e}")))?;
                 if out.status.success() {
@@ -325,7 +357,9 @@ impl PlatformOps for Windows {
                          added a Run-at-logon entry instead (no automatic restart)."
                     ))
                 } else {
-                    Err(PlatformError::Failed(format!("registering the dpld task: {task_err}")))
+                    Err(PlatformError::Failed(format!(
+                        "registering the dpld task: {task_err}"
+                    )))
                 }
             }
         }
@@ -333,8 +367,13 @@ impl PlatformOps for Windows {
 
     fn service_uninstall(&self) -> PlatformResult<String> {
         let _ = self.service_stop();
-        let _ = ps(&format!("Unregister-ScheduledTask -TaskName {} -Confirm:$false -ErrorAction SilentlyContinue", ps_quote(TASK)));
-        let _ = command("reg.exe").args(["delete", RUN_KEY, "/v", "dpld", "/f"]).output();
+        let _ = ps(&format!(
+            "Unregister-ScheduledTask -TaskName {} -Confirm:$false -ErrorAction SilentlyContinue",
+            ps_quote(TASK)
+        ));
+        let _ = command("reg.exe")
+            .args(["delete", RUN_KEY, "/v", "dpld", "/f"])
+            .output();
         Ok("dpld autostart removed.".into())
     }
 
@@ -347,7 +386,9 @@ impl PlatformOps for Windows {
             return Ok(format!("Started Scheduled Task '{TASK}'."));
         }
         let dpld = sibling_dpld().ok_or_else(|| {
-            PlatformError::Failed("dpld.exe not found next to dpl.exe; run `dpl setup` or start it by hand".into())
+            PlatformError::Failed(
+                "dpld.exe not found next to dpl.exe; run `dpl setup` or start it by hand".into(),
+            )
         })?;
         spawn_detached(&dpld)?;
         Ok(format!("Started {}.", dpld.display()))
@@ -357,9 +398,14 @@ impl PlatformOps for Windows {
         // The task's process, or a hand-started one: either way it is dpld.exe,
         // and its children go with it (dpld puts itself in a kill-on-close job).
         if task_exists() {
-            let _ = ps(&format!("Stop-ScheduledTask -TaskName {} -ErrorAction SilentlyContinue", ps_quote(TASK)));
+            let _ = ps(&format!(
+                "Stop-ScheduledTask -TaskName {} -ErrorAction SilentlyContinue",
+                ps_quote(TASK)
+            ));
         }
-        let _ = command("taskkill.exe").args(["/im", "dpld.exe", "/f", "/t"]).output();
+        let _ = command("taskkill.exe")
+            .args(["/im", "dpld.exe", "/f", "/t"])
+            .output();
         Ok("Stopped dpld.".into())
     }
 
@@ -368,8 +414,16 @@ impl PlatformOps for Windows {
         let installed = task_exists();
         Ok(format!(
             "dpld {} ({})",
-            if running { "is running" } else { "is not running" },
-            if installed { "Scheduled Task registered" } else { "no Scheduled Task" }
+            if running {
+                "is running"
+            } else {
+                "is not running"
+            },
+            if installed {
+                "Scheduled Task registered"
+            } else {
+                "no Scheduled Task"
+            }
         ))
     }
 
@@ -386,7 +440,9 @@ impl PlatformOps for Windows {
     fn low_ports_install(&self, user: &str, _home: &str, dpld: &str) -> PlatformResult<String> {
         reject_control("dpld path", dpld)?;
         if !Path::new(dpld).is_absolute() {
-            return Err(PlatformError::Invalid(format!("dpld path must be absolute: {dpld}")));
+            return Err(PlatformError::Invalid(format!(
+                "dpld path must be absolute: {dpld}"
+            )));
         }
         if user.chars().any(char::is_control) {
             return Err(PlatformError::Invalid("user has control characters".into()));
@@ -421,7 +477,9 @@ impl PlatformOps for Windows {
             )));
         }
         ps(&nrpt_install_script(tld))?;
-        Ok(format!("NRPT rule added: *.{tld} -> 127.0.0.1 (dpld's DNS responder)."))
+        Ok(format!(
+            "NRPT rule added: *.{tld} -> 127.0.0.1 (dpld's DNS responder)."
+        ))
     }
     fn resolver_remove(&self, tld: &str) -> PlatformResult<String> {
         valid_tld(tld)?;
@@ -510,13 +568,19 @@ mod tests {
 
     #[test]
     fn single_quotes_are_doubled() {
-        assert_eq!(ps_quote(r"C:\Users\o'neil\dpld.exe"), r"'C:\Users\o''neil\dpld.exe'");
+        assert_eq!(
+            ps_quote(r"C:\Users\o'neil\dpld.exe"),
+            r"'C:\Users\o''neil\dpld.exe'"
+        );
     }
 
     #[test]
     fn task_script_quotes_the_path_and_runs_in_service_mode() {
         let s = task_script(r"C:\Program Files\dpl\dpld.exe", "");
-        assert!(s.contains(r"-Execute 'C:\Program Files\dpl\dpld.exe' -Argument '--service'"), "{s}");
+        assert!(
+            s.contains(r"-Execute 'C:\Program Files\dpl\dpld.exe' -Argument '--service'"),
+            "{s}"
+        );
         assert!(s.contains("-RunLevel Limited"));
         assert!(s.contains("-AtLogOn"));
         let s = task_script(r"C:\x\dpld.exe", "tom");
@@ -557,6 +621,8 @@ mod tests {
     #[test]
     fn paths_live_under_localappdata() {
         let h = Path::new(r"C:\Users\tom");
-        assert!(Windows.log_dir(h).ends_with("dpl/logs") || Windows.log_dir(h).ends_with(r"dpl\logs"));
+        assert!(
+            Windows.log_dir(h).ends_with("dpl/logs") || Windows.log_dir(h).ends_with(r"dpl\logs")
+        );
     }
 }

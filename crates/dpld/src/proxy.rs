@@ -48,11 +48,18 @@ pub async fn bind_preferred() -> Result<(TcpListener, u16)> {
 }
 
 fn preferred_port() -> u16 {
-    std::env::var("DPL_HTTP_PORT").ok().and_then(|s| s.parse().ok()).unwrap_or(80)
+    std::env::var("DPL_HTTP_PORT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(80)
 }
 
 /// Serve HTTP forever. `server_port` is reported to PHP as `SERVER_PORT`.
-pub async fn serve(listener: TcpListener, registry: Arc<Mutex<Registry>>, server_port: u16) -> Result<()> {
+pub async fn serve(
+    listener: TcpListener,
+    registry: Arc<Mutex<Registry>>,
+    server_port: u16,
+) -> Result<()> {
     accept_loop(listener, registry, server_port, false).await
 }
 
@@ -98,7 +105,11 @@ pub(crate) async fn handle(
     // Captured before `req` is consumed downstream, for the access log.
     let start = std::time::Instant::now();
     let method = req.method().to_string();
-    let target = req.uri().path_and_query().map(|p| p.as_str().to_string()).unwrap_or_else(|| "/".into());
+    let target = req
+        .uri()
+        .path_and_query()
+        .map(|p| p.as_str().to_string())
+        .unwrap_or_else(|| "/".into());
 
     // One lock: look up the site name, a reverse-proxy target, and a route.
     let (site_name, proxy, route, interim, proxy_secure) = {
@@ -111,7 +122,11 @@ pub(crate) async fn handle(
                 // A secure site is redirected before its process is woken: a
                 // cleartext hit shouldn't start a compile just to be bounced.
                 let wants_https = secure || route.as_ref().map(|r| r.secure).unwrap_or(false);
-                let interim = if wants_https && !https { None } else { reg.gate(&name) };
+                let interim = if wants_https && !https {
+                    None
+                } else {
+                    reg.gate(&name)
+                };
                 (Some(name), proxy, route, interim, secure)
             }
             None => (None, None, None, None, false),
@@ -119,13 +134,21 @@ pub(crate) async fn handle(
     };
 
     let response = if proxy_secure && !https {
-        let pq = req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("/");
+        let pq = req
+            .uri()
+            .path_and_query()
+            .map(|p| p.as_str())
+            .unwrap_or("/");
         redirect_to(https_target(&host, server_port, pq))
     } else if let Some(page) = interim {
         // The site's process is starting (or failed): say what it's doing.
         let (status, body) = crate::interim::render(&page);
-        let mut resp = html(StatusCode::from_u16(status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE), body.into_bytes());
-        resp.headers_mut().insert("cache-control", HeaderValue::from_static("no-store"));
+        let mut resp = html(
+            StatusCode::from_u16(status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE),
+            body.into_bytes(),
+        );
+        resp.headers_mut()
+            .insert("cache-control", HeaderValue::from_static("no-store"));
         resp
     } else if let Some(target) = proxy {
         forward_proxy(req, &target, https).await
@@ -158,16 +181,16 @@ pub(crate) async fn handle(
 /// a fresh scrape because a pool with no free worker cannot serve its own
 /// status page either — asking now would time out too, and say nothing.
 fn fpm_failure_detail(port: u16, err: &str) -> String {
-    describe_fpm_failure(crate::fpm::cached_stats(port), crate::fpm::cached_max_children(), err)
+    describe_fpm_failure(
+        crate::fpm::cached_stats(port),
+        crate::fpm::cached_max_children(),
+        err,
+    )
 }
 
 /// The wording, split from the cache lookup so it can be tested directly rather
 /// than by arranging a saturated pool on a live machine.
-fn describe_fpm_failure(
-    stats: Option<dpl_core::ipc::FpmPoolStats>,
-    max: u32,
-    err: &str,
-) -> String {
+fn describe_fpm_failure(stats: Option<dpl_core::ipc::FpmPoolStats>, max: u32, err: &str) -> String {
     let Some(stats) = stats else {
         return format!("php-fpm did not respond ({err})");
     };
@@ -203,7 +226,11 @@ fn http_client() -> &'static HttpClient {
 /// original Host header (like Valet) and adds X-Forwarded-* hints.
 async fn forward_proxy(req: Request<Incoming>, target: &str, https: bool) -> Response<ProxyBody> {
     let (mut parts, body) = req.into_parts();
-    let pq = parts.uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
+    let pq = parts
+        .uri
+        .path_and_query()
+        .map(|p| p.as_str())
+        .unwrap_or("/");
     let uri: Uri = match format!("{}{pq}", target.trim_end_matches('/')).parse() {
         Ok(u) => u,
         Err(_) => return error_page(StatusCode::BAD_GATEWAY, "invalid proxy target"),
@@ -217,7 +244,10 @@ async fn forward_proxy(req: Request<Incoming>, target: &str, https: bool) -> Res
     }
     parts.uri = uri;
 
-    match http_client().request(Request::from_parts(parts, body)).await {
+    match http_client()
+        .request(Request::from_parts(parts, body))
+        .await
+    {
         Ok(resp) => resp.map(|b| b.map_err(boxed).boxed()),
         Err(e) => error_page(
             StatusCode::BAD_GATEWAY,
@@ -239,7 +269,11 @@ async fn serve_site(
     // silently serving cleartext. 307 keeps the method and body intact, and being
     // temporary it won't stick in the browser cache if the site is later un-secured.
     if route.secure && !https {
-        let pq = req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("/");
+        let pq = req
+            .uri()
+            .path_and_query()
+            .map(|p| p.as_str())
+            .unwrap_or("/");
         return redirect_to(https_target(host, server_port, pq));
     }
 
@@ -260,15 +294,31 @@ async fn serve_site(
     match target {
         Target::Static(file) => serve_static(&file),
         Target::NotFound => error_page(StatusCode::NOT_FOUND, "Not found."),
-        Target::Php { script, script_name, path_info } => {
+        Target::Php {
+            script,
+            script_name,
+            path_info,
+        } => {
             // Buffer the request body for FastCGI STDIN.
             let body = match req.into_body().collect().await {
                 Ok(c) => c.to_bytes(),
-                Err(_) => return error_page(StatusCode::BAD_REQUEST, "could not read request body"),
+                Err(_) => {
+                    return error_page(StatusCode::BAD_REQUEST, "could not read request body")
+                }
             };
             let params = build_params(
-                &route, host, server_port, https, &method, &uri, &query, &script,
-                &script_name, &path_info, &headers, body.len(),
+                &route,
+                host,
+                server_port,
+                https,
+                &method,
+                &uri,
+                &query,
+                &script,
+                &script_name,
+                &path_info,
+                &headers,
+                body.len(),
             );
             // Bound the whole exchange: a request whose PHP app hangs (e.g. an
             // unreachable DB) must not hold a worker — and the connection —
@@ -293,7 +343,11 @@ async fn serve_site(
 #[derive(Debug)]
 enum Target {
     Static(PathBuf),
-    Php { script: PathBuf, script_name: String, path_info: String },
+    Php {
+        script: PathBuf,
+        script_name: String,
+        path_info: String,
+    },
     NotFound,
 }
 
@@ -310,7 +364,9 @@ const STATIC_ONLY_PREFIXES: &[&str] = &["/build/", "/storage/"];
 
 /// Whether a miss at `url_path` should 404 rather than boot the front controller.
 fn is_static_only(url_path: &str) -> bool {
-    STATIC_ONLY_PREFIXES.iter().any(|prefix| url_path.starts_with(prefix))
+    STATIC_ONLY_PREFIXES
+        .iter()
+        .any(|prefix| url_path.starts_with(prefix))
 }
 
 /// `try_files`-style resolution: real file → serve/execute it; a directory →
@@ -325,7 +381,11 @@ fn resolve_target(docroot: &Path, url_path: &str) -> Target {
     let candidate = docroot.join(&rel);
 
     if url_path.ends_with('/') || candidate.is_dir() {
-        let dir = if candidate.is_dir() { candidate.clone() } else { docroot.to_path_buf() };
+        let dir = if candidate.is_dir() {
+            candidate.clone()
+        } else {
+            docroot.to_path_buf()
+        };
         let php = dir.join("index.php");
         if php.is_file() {
             return Target::Php {
@@ -340,7 +400,11 @@ fn resolve_target(docroot: &Path, url_path: &str) -> Target {
         }
     } else if candidate.is_file() {
         return if candidate.extension().and_then(|e| e.to_str()) == Some("php") {
-            Target::Php { script: candidate, script_name: url_path.to_string(), path_info: String::new() }
+            Target::Php {
+                script: candidate,
+                script_name: url_path.to_string(),
+                path_info: String::new(),
+            }
         } else {
             Target::Static(candidate)
         };
@@ -388,8 +452,14 @@ fn build_params(
         ("REQUEST_METHOD".into(), method.to_string()),
         ("REQUEST_URI".into(), request_uri.to_string()),
         ("QUERY_STRING".into(), query.to_string()),
-        ("DOCUMENT_ROOT".into(), route.docroot.to_string_lossy().into_owned()),
-        ("SCRIPT_FILENAME".into(), script.to_string_lossy().into_owned()),
+        (
+            "DOCUMENT_ROOT".into(),
+            route.docroot.to_string_lossy().into_owned(),
+        ),
+        (
+            "SCRIPT_FILENAME".into(),
+            script.to_string_lossy().into_owned(),
+        ),
         ("SCRIPT_NAME".into(), script_name.to_string()),
         ("DOCUMENT_URI".into(), script_name.to_string()),
         ("REMOTE_ADDR".into(), "127.0.0.1".into()),
@@ -397,7 +467,10 @@ fn build_params(
         ("SERVER_ADDR".into(), "127.0.0.1".into()),
         ("SERVER_NAME".into(), host.to_string()),
         ("SERVER_PORT".into(), server_port.to_string()),
-        ("REQUEST_SCHEME".into(), if https { "https".into() } else { "http".into() }),
+        (
+            "REQUEST_SCHEME".into(),
+            if https { "https".into() } else { "http".into() },
+        ),
     ];
     if https {
         p.push(("HTTPS".into(), "on".into()));
@@ -408,7 +481,10 @@ fn build_params(
     if content_length > 0 {
         p.push(("CONTENT_LENGTH".into(), content_length.to_string()));
     }
-    if let Some(ct) = headers.get(hyper::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) {
+    if let Some(ct) = headers
+        .get(hyper::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+    {
         p.push(("CONTENT_TYPE".into(), ct.to_string()));
     }
     // Forward request headers as HTTP_*.
@@ -437,23 +513,36 @@ fn parse_cgi(stdout: &[u8]) -> Response<ProxyBody> {
         if line.is_empty() {
             continue;
         }
-        let Some((key, value)) = line.split_once(':') else { continue };
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
         let key = key.trim();
         let value = value.trim();
         if key.eq_ignore_ascii_case("Status") {
-            if let Some(code) = value.split_whitespace().next().and_then(|c| c.parse::<u16>().ok()) {
+            if let Some(code) = value
+                .split_whitespace()
+                .next()
+                .and_then(|c| c.parse::<u16>().ok())
+            {
                 status = StatusCode::from_u16(code).unwrap_or(StatusCode::OK);
             }
             continue;
         }
-        if let (Ok(name), Ok(val)) = (HeaderName::from_bytes(key.as_bytes()), HeaderValue::from_str(value)) {
+        if let (Ok(name), Ok(val)) = (
+            HeaderName::from_bytes(key.as_bytes()),
+            HeaderValue::from_str(value),
+        ) {
             builder = builder.header(name, val);
         }
     }
 
     builder
         .status(status)
-        .body(Full::new(Bytes::copy_from_slice(body)).map_err(boxed).boxed())
+        .body(
+            Full::new(Bytes::copy_from_slice(body))
+                .map_err(boxed)
+                .boxed(),
+        )
         .unwrap_or_else(|_| error_page(StatusCode::INTERNAL_SERVER_ERROR, "bad CGI response"))
 }
 
@@ -476,7 +565,9 @@ async fn fallback_index(registry: &Arc<Mutex<Registry>>, host: &str) -> Response
     for s in sites.iter().filter(|s| s.serving) {
         list.push_str(&format!(
             "<li><a href=\"{url}\">{host}</a> <small>({src})</small></li>",
-            url = s.url, host = s.host, src = s.source
+            url = s.url,
+            host = s.host,
+            src = s.source
         ));
     }
     if list.is_empty() {
@@ -500,7 +591,9 @@ fn strip_port(host: &str) -> String {
 
 /// Percent-decode a URL path.
 fn percent_decode(path: &str) -> String {
-    percent_encoding::percent_decode_str(path).decode_utf8_lossy().into_owned()
+    percent_encoding::percent_decode_str(path)
+        .decode_utf8_lossy()
+        .into_owned()
 }
 
 /// Turn a URL path into a safe relative path (drops `.`/`..`/empty segments).
@@ -516,7 +609,11 @@ fn sanitize(url_path: &str) -> PathBuf {
 }
 
 fn ensure_trailing_slash(s: &str) -> String {
-    if s.ends_with('/') { s.to_string() } else { format!("{s}/") }
+    if s.ends_with('/') {
+        s.to_string()
+    } else {
+        format!("{s}/")
+    }
 }
 
 /// Find the end of the CGI header block (`\r\n\r\n` or `\n\n`).
@@ -533,7 +630,13 @@ fn find_header_end(buf: &[u8]) -> Option<(usize, usize)> {
 }
 
 fn content_type(file: &Path) -> &'static str {
-    match file.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase().as_str() {
+    match file
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase()
+        .as_str()
+    {
         "html" | "htm" => "text/html; charset=utf-8",
         "css" => "text/css; charset=utf-8",
         "js" | "mjs" => "text/javascript; charset=utf-8",
@@ -561,7 +664,11 @@ fn content_type(file: &Path) -> &'static str {
 /// survive). The port follows the http listener: on the privileged :80 (setup
 /// done) https is :443 and omitted; on the :8080 fallback it's :8443.
 fn https_target(host: &str, http_port: u16, path_and_query: &str) -> String {
-    let authority = if http_port == 80 { host.to_string() } else { format!("{host}:8443") };
+    let authority = if http_port == 80 {
+        host.to_string()
+    } else {
+        format!("{host}:8443")
+    };
     format!("https://{authority}{path_and_query}")
 }
 
@@ -629,7 +736,10 @@ mod tests {
         assert!(msg.contains("no free workers"), "{msg}");
         assert!(msg.contains("40/40"), "{msg}");
         assert!(msg.contains("12 request(s) queued"), "{msg}");
-        assert!(msg.contains("fpm_max_children"), "should point at the actual remedy: {msg}");
+        assert!(
+            msg.contains("fpm_max_children"),
+            "should point at the actual remedy: {msg}"
+        );
     }
 
     #[test]
@@ -663,7 +773,8 @@ mod tests {
 
     impl Docroot {
         fn new(tag: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("dpld-proxy-{}-{}", std::process::id(), tag));
+            let dir =
+                std::env::temp_dir().join(format!("dpld-proxy-{}-{}", std::process::id(), tag));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).expect("create docroot");
             Docroot(dir)
@@ -697,14 +808,20 @@ mod tests {
         let root = Docroot::new("build-miss");
         root.file("index.php").dir("build/assets");
         let target = resolve_target(&root.0, "/build/assets/app-abc123.js");
-        assert!(matches!(target, Target::NotFound), "expected 404, got a PHP boot");
+        assert!(
+            matches!(target, Target::NotFound),
+            "expected 404, got a PHP boot"
+        );
     }
 
     #[test]
     fn a_missing_storage_file_is_a_plain_404() {
         let root = Docroot::new("storage-miss");
         root.file("index.php");
-        assert!(matches!(resolve_target(&root.0, "/storage/nope.png"), Target::NotFound));
+        assert!(matches!(
+            resolve_target(&root.0, "/storage/nope.png"),
+            Target::NotFound
+        ));
     }
 
     /// The whole point of keying on directories: a missing `.js` elsewhere may be a
@@ -743,7 +860,10 @@ mod tests {
             "https://dplyi.test/dashboard?tab=x&y=1"
         );
         // Fallback: http on 8080 → https on 8443.
-        assert_eq!(https_target("dplyi.test", 8080, "/"), "https://dplyi.test:8443/");
+        assert_eq!(
+            https_target("dplyi.test", 8080, "/"),
+            "https://dplyi.test:8443/"
+        );
     }
 
     #[test]
@@ -760,6 +880,9 @@ mod tests {
         // must not escape, and the static-only prefix still applies.
         let root = Docroot::new("traversal");
         root.file("index.php");
-        assert!(matches!(resolve_target(&root.0, "/build/../secret.php"), Target::NotFound));
+        assert!(matches!(
+            resolve_target(&root.0, "/build/../secret.php"),
+            Target::NotFound
+        ));
     }
 }

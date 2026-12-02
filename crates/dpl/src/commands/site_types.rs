@@ -8,7 +8,9 @@ use dpl_core::ipc::Request;
 
 use crate::daemon;
 
-fn user_adapters(home: Option<&str>) -> Result<std::collections::BTreeMap<String, adapter::Adapter>> {
+fn user_adapters(
+    home: Option<&str>,
+) -> Result<std::collections::BTreeMap<String, adapter::Adapter>> {
     let path = dpl_core::paths::local_config(home)?;
     Ok(dpl_core::config::LocalConfig::load(&path)?.adapters)
 }
@@ -37,8 +39,19 @@ pub fn list(home: Option<&str>, json: bool) -> Result<()> {
     }
     let w = all.keys().map(|k| k.len()).max().unwrap_or(4);
     for (name, a) in &all {
-        let origin = if user.contains_key(name) { "custom" } else { "built-in" };
-        println!("{:<w$}  {:<9} {}  ({})", name, origin, a.command, if a.label.is_empty() { name } else { &a.label }, w = w);
+        let origin = if user.contains_key(name) {
+            "custom"
+        } else {
+            "built-in"
+        };
+        println!(
+            "{:<w$}  {:<9} {}  ({})",
+            name,
+            origin,
+            a.command,
+            if a.label.is_empty() { name } else { &a.label },
+            w = w
+        );
     }
     println!("\nLinking a matching project suggests a type; choose it with `dpl adapter set <site> <type>`.");
     Ok(())
@@ -57,7 +70,8 @@ pub fn set(home: Option<&str>, site: String, adapter: Option<String>) -> Result<
 }
 
 fn on_path(program: &str) -> bool {
-    let cargo_bin = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cargo/bin").join(program));
+    let cargo_bin = std::env::var_os("HOME")
+        .map(|h| std::path::PathBuf::from(h).join(".cargo/bin").join(program));
     if cargo_bin.map(|p| p.is_file()).unwrap_or(false) {
         return true;
     }
@@ -81,7 +95,9 @@ fn run(step: &adapter::Step) -> Result<()> {
         let path = std::env::var("PATH").unwrap_or_default();
         cmd.env("PATH", format!("{}:{path}", bin.display()));
     }
-    let status = cmd.status().with_context(|| format!("running {}", step.program))?;
+    let status = cmd
+        .status()
+        .with_context(|| format!("running {}", step.program))?;
     if !status.success() {
         bail!("`{}` failed ({status})", step.program);
     }
@@ -103,8 +119,16 @@ pub fn rust_install(toolchain: &str, laravel_crate: &str, skip_cli: bool) -> Res
 
 /// `dpl rust status`.
 pub fn rust_status() -> Result<()> {
-    for (label, program) in [("rustup", "rustup"), ("cargo", "cargo"), ("laravel", "laravel")] {
-        println!("{:<8} {}", label, if on_path(program) { "found" } else { "missing" });
+    for (label, program) in [
+        ("rustup", "rustup"),
+        ("cargo", "cargo"),
+        ("laravel", "laravel"),
+    ] {
+        println!(
+            "{:<8} {}",
+            label,
+            if on_path(program) { "found" } else { "missing" }
+        );
     }
     if !on_path("rustup") {
         println!("\nRun `dpl rust install`.");

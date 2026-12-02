@@ -85,7 +85,9 @@ pub struct Tunnels {
 
 impl Tunnels {
     pub fn new() -> Self {
-        Tunnels { tunnels: BTreeMap::new() }
+        Tunnels {
+            tunnels: BTreeMap::new(),
+        }
     }
 
     /// Ensure `site` has a tunnel on `label`, starting one if it isn't running.
@@ -104,19 +106,22 @@ impl Tunnels {
             }
         }
 
-        let entry = self.tunnels.entry(site.to_string()).or_insert_with(|| Tunnel {
-            label: label.to_string(),
-            host: host.to_string(),
-            port,
-            child: None,
-            pgid: None,
-            started: Instant::now(),
-            failures: 0,
-            retry_at: None,
-            url: None,
-            detail: None,
-            log: log_path(site),
-        });
+        let entry = self
+            .tunnels
+            .entry(site.to_string())
+            .or_insert_with(|| Tunnel {
+                label: label.to_string(),
+                host: host.to_string(),
+                port,
+                child: None,
+                pgid: None,
+                started: Instant::now(),
+                failures: 0,
+                retry_at: None,
+                url: None,
+                detail: None,
+                log: log_path(site),
+            });
         entry.label = label.to_string();
         entry.host = host.to_string();
         entry.port = port;
@@ -156,8 +161,9 @@ impl Tunnels {
 
     #[cfg(unix)]
     fn kill_orphans_unix() {
-        let Ok(out) =
-            std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid=,command="]).output()
+        let Ok(out) = std::process::Command::new("ps")
+            .args(["-A", "-o", "pid=,ppid=,command="])
+            .output()
         else {
             return;
         };
@@ -166,8 +172,12 @@ impl Tunnels {
                 continue;
             }
             let mut fields = line.split_whitespace();
-            let (Some(pid), Some("1")) = (fields.next(), fields.next()) else { continue };
-            let Ok(pid) = pid.parse::<u32>() else { continue };
+            let (Some(pid), Some("1")) = (fields.next(), fields.next()) else {
+                continue;
+            };
+            let Ok(pid) = pid.parse::<u32>() else {
+                continue;
+            };
             if pid <= 1 {
                 continue;
             }
@@ -178,8 +188,12 @@ impl Tunnels {
 
     /// Stop tunnels for sites that no longer want one.
     pub fn retain(&mut self, keep: &BTreeSet<String>) {
-        let stale: Vec<String> =
-            self.tunnels.keys().filter(|k| !keep.contains(*k)).cloned().collect();
+        let stale: Vec<String> = self
+            .tunnels
+            .keys()
+            .filter(|k| !keep.contains(*k))
+            .cloned()
+            .collect();
         for site in stale {
             if let Some(mut t) = self.tunnels.remove(&site) {
                 t.stop();
@@ -193,7 +207,9 @@ impl Tunnels {
     pub fn supervise(&mut self) {
         let names: Vec<String> = self.tunnels.keys().cloned().collect();
         for site in names {
-            let Some(t) = self.tunnels.get_mut(&site) else { continue };
+            let Some(t) = self.tunnels.get_mut(&site) else {
+                continue;
+            };
             if t.is_alive() {
                 if t.url.is_none() {
                     t.url = scrape_url(&t.log).or_else(|| Some(predicted_url(&t.label)));
@@ -219,7 +235,9 @@ impl Tunnels {
     /// The reset matters: a tunnel that gave up (an expired token, say) must be
     /// recoverable without toggling sharing off and on.
     pub fn restart(&mut self, site: &str) -> bool {
-        let Some(t) = self.tunnels.get_mut(site) else { return false };
+        let Some(t) = self.tunnels.get_mut(site) else {
+            return false;
+        };
         t.stop();
         t.failures = 0;
         t.retry_at = None;
@@ -263,7 +281,9 @@ impl Tunnels {
 
 impl Tunnel {
     fn is_alive(&mut self) -> bool {
-        let Some(child) = self.child.as_mut() else { return false };
+        let Some(child) = self.child.as_mut() else {
+            return false;
+        };
         match child.try_wait() {
             Ok(None) => true,
             Ok(Some(status)) => {
@@ -441,9 +461,12 @@ fn jetty_launcher() -> Option<(PathBuf, Vec<String>)> {
     let home = dpl_core::paths::home(None).ok();
     let cpx = dpl_core::tools::which("cpx").or_else(|| {
         home.as_ref().and_then(|h| {
-            [h.join(".composer/vendor/bin/cpx"), h.join(".config/composer/vendor/bin/cpx")]
-                .into_iter()
-                .find(|p| p.is_file())
+            [
+                h.join(".composer/vendor/bin/cpx"),
+                h.join(".config/composer/vendor/bin/cpx"),
+            ]
+            .into_iter()
+            .find(|p| p.is_file())
         })
     })?;
     // `-n` so a fetch never stops on a prompt no one is there to answer.
@@ -542,7 +565,10 @@ mod tests {
         );
         // A label we don't hold must not be claimed, or one dpl would answer
         // for another user's tunnel.
-        assert_eq!(t.site_for_tunnel_host("someone-else.tunnels.usejetty.online"), None);
+        assert_eq!(
+            t.site_for_tunnel_host("someone-else.tunnels.usejetty.online"),
+            None
+        );
         // Ordinary local traffic is none of this code's business.
         assert_eq!(t.site_for_tunnel_host("dply.test"), None);
     }
@@ -571,7 +597,10 @@ mod tests {
             "live at https://old.tunnels.usejetty.online\nreconnected: https://new.tunnels.usejetty.online\n",
         )
         .unwrap();
-        assert_eq!(scrape_url(&log).as_deref(), Some("https://new.tunnels.usejetty.online"));
+        assert_eq!(
+            scrape_url(&log).as_deref(),
+            Some("https://new.tunnels.usejetty.online")
+        );
 
         // Unrelated URLs in the output are not tunnel URLs.
         std::fs::write(&log, "see https://usejetty.online/docs for help\n").unwrap();

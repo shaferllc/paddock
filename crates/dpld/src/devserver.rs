@@ -65,9 +65,14 @@ pub struct CommandSpec {
 pub enum Phase {
     Ready,
     /// Up (or about to be) but not yet taking traffic — typically compiling.
-    Starting { output: String },
+    Starting {
+        output: String,
+    },
     /// Not running, with the reason and what it last said.
-    Failed { detail: String, output: String },
+    Failed {
+        detail: String,
+        output: String,
+    },
 }
 
 struct Dev {
@@ -127,14 +132,19 @@ pub struct DevServers {
 
 impl DevServers {
     pub fn new() -> Self {
-        DevServers { servers: BTreeMap::new() }
+        DevServers {
+            servers: BTreeMap::new(),
+        }
     }
 
     /// Ensure a dev server is configured for `site` and start it if it isn't
     /// running. Idempotent: called on every reconcile and on every supervise
     /// tick, so it must be cheap and must not restart a healthy server.
     pub fn ensure(&mut self, site: &str, script: &str, project: &Path) {
-        let agent = dpl_core::node::detect_agent(project).agent.as_str().to_string();
+        let agent = dpl_core::node::detect_agent(project)
+            .agent
+            .as_str()
+            .to_string();
 
         if let Some(dev) = self.servers.get_mut(site) {
             let same = dev.cmd.is_none()
@@ -185,8 +195,12 @@ impl DevServers {
 
     /// Stop and forget dev servers for sites that no longer want one.
     pub fn retain(&mut self, keep: &BTreeSet<String>) {
-        let stale: Vec<String> =
-            self.servers.keys().filter(|k| !keep.contains(*k)).cloned().collect();
+        let stale: Vec<String> = self
+            .servers
+            .keys()
+            .filter(|k| !keep.contains(*k))
+            .cloned()
+            .collect();
         for site in stale {
             if let Some(mut dev) = self.servers.remove(&site) {
                 dev.stop();
@@ -200,7 +214,9 @@ impl DevServers {
     pub fn supervise(&mut self) {
         let names: Vec<String> = self.servers.keys().cloned().collect();
         for site in names {
-            let Some(dev) = self.servers.get_mut(&site) else { continue };
+            let Some(dev) = self.servers.get_mut(&site) else {
+                continue;
+            };
             if dev.is_alive() {
                 if dev.port.is_none() {
                     dev.port = scrape_port(&dev.log);
@@ -209,7 +225,8 @@ impl DevServers {
                     tracing::info!(site = %site, "dev server idle — stopping");
                     dev.stop();
                     dev.wanted = false;
-                    dev.detail = Some("stopped after idling; starts again on the next visit".into());
+                    dev.detail =
+                        Some("stopped after idling; starts again on the next visit".into());
                     continue;
                 }
                 // A run that has stayed up has earned a clean slate.
@@ -234,7 +251,9 @@ impl DevServers {
     /// The reset is the point: a server that gave up must be recoverable without
     /// toggling the feature off and on.
     pub fn restart(&mut self, site: &str) -> bool {
-        let Some(dev) = self.servers.get_mut(site) else { return false };
+        let Some(dev) = self.servers.get_mut(site) else {
+            return false;
+        };
         dev.stop();
         dev.wanted = true;
         dev.last_hit = Instant::now();
@@ -310,13 +329,18 @@ impl DevServers {
 
     /// Whether `site` is a command-based server.
     pub fn is_command(&self, site: &str) -> bool {
-        self.servers.get(site).map(|d| d.cmd.is_some()).unwrap_or(false)
+        self.servers
+            .get(site)
+            .map(|d| d.cmd.is_some())
+            .unwrap_or(false)
     }
 
     /// Record a visit: resets the idle clock and starts the server if it isn't
     /// up. Cheap when it already is.
     pub fn touch(&mut self, site: &str) {
-        let Some(dev) = self.servers.get_mut(site) else { return };
+        let Some(dev) = self.servers.get_mut(site) else {
+            return;
+        };
         dev.last_hit = Instant::now();
         if dev.is_alive() {
             return;
@@ -356,7 +380,11 @@ impl DevServers {
 
     /// The label and progress parser for a command-based server.
     pub fn display(&self, site: &str) -> Option<(String, Progress)> {
-        self.servers.get(site)?.cmd.as_ref().map(|c| (c.label.clone(), c.progress))
+        self.servers
+            .get(site)?
+            .cmd
+            .as_ref()
+            .map(|c| (c.label.clone(), c.progress))
     }
 
     pub fn statuses(&self) -> Vec<DevInfo> {
@@ -381,7 +409,10 @@ impl DevServers {
     }
 
     pub fn is_running(&self, site: &str) -> bool {
-        self.servers.get(site).map(|d| d.child.is_some()).unwrap_or(false)
+        self.servers
+            .get(site)
+            .map(|d| d.child.is_some())
+            .unwrap_or(false)
     }
 }
 
@@ -389,7 +420,9 @@ impl Dev {
     /// Whether the child is still up, reaping it (and recording why it went) if
     /// it has exited since the last check.
     fn is_alive(&mut self) -> bool {
-        let Some(child) = self.child.as_mut() else { return false };
+        let Some(child) = self.child.as_mut() else {
+            return false;
+        };
         match child.try_wait() {
             Ok(None) => true,
             Ok(Some(status)) => {
@@ -439,7 +472,9 @@ impl Dev {
         if self.ready {
             return true;
         }
-        let Some(cmd) = self.cmd.as_ref() else { return false };
+        let Some(cmd) = self.cmd.as_ref() else {
+            return false;
+        };
         let ok = match &cmd.ready {
             Ready::Tcp => probe_tcp(cmd.port),
             Ready::Http(path) => probe_http(cmd.port, path),
@@ -454,8 +489,7 @@ impl Dev {
             return self.start_command(site);
         }
         let pin = dpl_core::node::read_pin(&self.project);
-        let agent = dpl_core::node::Agent::parse(&self.agent)
-            .unwrap_or(dpl_core::node::Agent::Npm);
+        let agent = dpl_core::node::Agent::parse(&self.agent).unwrap_or(dpl_core::node::Agent::Npm);
         let args = dpl_core::node::run_args(&self.script, &[]);
         // The same invocation `dpl node run` builds, so a dev server starts on
         // the site's pinned Node version rather than whatever the daemon
@@ -569,7 +603,10 @@ fn scrape_port(log: &Path) -> Option<u16> {
         let mut from = 0;
         while let Some(at) = text[from..].find(marker) {
             let start = from + at + marker.len();
-            let digits: String = text[start..].chars().take_while(|c| c.is_ascii_digit()).collect();
+            let digits: String = text[start..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
             if let Ok(port) = digits.parse::<u16>() {
                 if port > 0 {
                     found = Some((start, port));
@@ -599,7 +636,10 @@ fn path_with_toolchains() -> String {
         #[cfg(unix)]
         parts.extend(["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(PathBuf::from));
     }
-    std::env::join_paths(parts).unwrap_or_default().to_string_lossy().into_owned()
+    std::env::join_paths(parts)
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn probe_tcp(port: u16) -> bool {
@@ -668,7 +708,10 @@ fn open_log(path: &Path) -> std::fs::File {
         .append(true)
         .open(path)
         .unwrap_or_else(|_| {
-            std::fs::OpenOptions::new().write(true).open("/dev/null").expect("null")
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/null")
+                .expect("null")
         })
 }
 
@@ -709,7 +752,15 @@ mod tests {
         let site = format!("dpl-lazy-{}", std::process::id());
         let mut d = DevServers::new();
         let dir = std::env::temp_dir();
-        d.ensure_command(&site, spec("echo ready!; sleep 30", true, Some(Duration::from_millis(600))), &dir);
+        d.ensure_command(
+            &site,
+            spec(
+                "echo ready!; sleep 30",
+                true,
+                Some(Duration::from_millis(600)),
+            ),
+            &dir,
+        );
         // Registered, not running.
         assert!(d.is_command(&site));
         assert!(!d.is_running(&site));
@@ -778,8 +829,11 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let log = dir.join("vite.log");
 
-        std::fs::write(&log, "  VITE v5.0.0  ready in 300 ms\n\n  ➜  Local:   http://localhost:5173/\n")
-            .unwrap();
+        std::fs::write(
+            &log,
+            "  VITE v5.0.0  ready in 300 ms\n\n  ➜  Local:   http://localhost:5173/\n",
+        )
+        .unwrap();
         assert_eq!(scrape_port(&log), Some(5173));
 
         // Port already taken → the tool retries and prints the one it got. The
@@ -791,8 +845,11 @@ mod tests {
         .unwrap();
         assert_eq!(scrape_port(&log), Some(5174));
 
-        std::fs::write(&log, "- ready started server on 0.0.0.0:3000, url: http://localhost:3000\n")
-            .unwrap();
+        std::fs::write(
+            &log,
+            "- ready started server on 0.0.0.0:3000, url: http://localhost:3000\n",
+        )
+        .unwrap();
         assert_eq!(scrape_port(&log), Some(3000));
 
         std::fs::write(&log, "no address here\n").unwrap();

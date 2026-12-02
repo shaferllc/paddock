@@ -160,7 +160,9 @@ pub fn validate_service_args(user: &str, home: &str, dpld: &str) -> PlatformResu
     let bad = |m: String| Err(PlatformError::Invalid(m));
     let user_ok = !user.is_empty()
         && user.len() <= 32
-        && user.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.');
+        && user
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.');
     if !user_ok {
         return bad(format!("invalid user: {user}"));
     }
@@ -169,11 +171,15 @@ pub fn validate_service_args(user: &str, home: &str, dpld: &str) -> PlatformResu
     }
     let home_path = Path::new(home);
     if !home_path.is_absolute() || !home_path.is_dir() {
-        return bad(format!("home must be an absolute existing directory: {home}"));
+        return bad(format!(
+            "home must be an absolute existing directory: {home}"
+        ));
     }
     let dpld_path = Path::new(dpld);
     if !dpld_path.is_absolute() || !dpld_path.is_file() {
-        return bad(format!("dpld path must be an absolute existing file: {dpld}"));
+        return bad(format!(
+            "dpld path must be an absolute existing file: {dpld}"
+        ));
     }
     // The service definition is re-read as root forever; a newline or a stray
     // quote in a path is the difference between a config value and an injected key.
@@ -211,14 +217,22 @@ pub(crate) fn run_interactive(program: &str, args: &[&str]) -> PlatformResult<()
     if status.success() {
         Ok(())
     } else {
-        Err(PlatformError::Failed(format!("{program} {} failed", args.join(" "))))
+        Err(PlatformError::Failed(format!(
+            "{program} {} failed",
+            args.join(" ")
+        )))
     }
 }
 
 /// Stdout of a command, or `None` if it didn't run or failed.
 pub(crate) fn capture(program: &str, args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new(program).args(args).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    let out = std::process::Command::new(program)
+        .args(args)
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 #[cfg(test)]
@@ -242,7 +256,9 @@ mod tests {
 
     #[test]
     fn windows_refuses_a_relative_dpld_path() {
-        let e = windows::Windows.service_install(Path::new("dpld")).unwrap_err();
+        let e = windows::Windows
+            .service_install(Path::new("dpld"))
+            .unwrap_err();
         assert!(e.to_string().contains("must be absolute"), "{e}");
     }
 }

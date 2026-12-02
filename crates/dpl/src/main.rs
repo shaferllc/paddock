@@ -51,20 +51,27 @@ fn run() -> Result<()> {
         Command::Secure { name } => commands::local::secure(home.as_deref(), name, true),
         Command::Unsecure { name } => commands::local::secure(home.as_deref(), name, false),
         Command::Open { name } => commands::local::open(home.as_deref(), name),
-        Command::Proxy { name, target, secure, command } => {
-            commands::local::proxy_set(home.as_deref(), name, target, secure, command)
-        }
+        Command::Proxy {
+            name,
+            target,
+            secure,
+            command,
+        } => commands::local::proxy_set(home.as_deref(), name, target, secure, command),
         Command::Adapters => commands::site_types::list(home.as_deref(), args.json),
         Command::Adapter { cmd } => match cmd {
             cli::AdapterCmd::Set { site, adapter } => {
                 commands::site_types::set(home.as_deref(), site, Some(adapter))
             }
-            cli::AdapterCmd::Clear { site } => commands::site_types::set(home.as_deref(), site, None),
+            cli::AdapterCmd::Clear { site } => {
+                commands::site_types::set(home.as_deref(), site, None)
+            }
         },
         Command::Rust { cmd } => match cmd {
-            cli::RustCmd::Install { toolchain, laravel_crate, no_cli } => {
-                commands::site_types::rust_install(&toolchain, &laravel_crate, no_cli)
-            }
+            cli::RustCmd::Install {
+                toolchain,
+                laravel_crate,
+                no_cli,
+            } => commands::site_types::rust_install(&toolchain, &laravel_crate, no_cli),
             cli::RustCmd::Status => commands::site_types::rust_status(),
         },
         Command::Unproxy { name } => commands::local::proxy_remove(home.as_deref(), name),
@@ -77,30 +84,61 @@ fn run() -> Result<()> {
             Some(cli::PhpCmd::Uninstall { version }) => commands::local::php_uninstall(&version),
             Some(cli::PhpCmd::Repair { version }) => commands::local::php_repair(&version),
             Some(cli::PhpCmd::Fix { version }) => commands::local::php_fix(&version),
-            Some(cli::PhpCmd::ExtAvailable { version }) => commands::local::php_ext_available(&version, args.json),
-            Some(cli::PhpCmd::ExtInstall { version, name }) => commands::local::php_ext_install(&version, &name),
-            Some(cli::PhpCmd::ExtUninstall { version, name }) => commands::local::php_ext_uninstall(&version, &name),
+            Some(cli::PhpCmd::ExtAvailable { version }) => {
+                commands::local::php_ext_available(&version, args.json)
+            }
+            Some(cli::PhpCmd::ExtInstall { version, name }) => {
+                commands::local::php_ext_install(&version, &name)
+            }
+            Some(cli::PhpCmd::ExtUninstall { version, name }) => {
+                commands::local::php_ext_uninstall(&version, &name)
+            }
         },
         Command::Valet { cmd } => match cmd {
             cli::ValetCmd::List => commands::valet::list(args.json),
-            cli::ValetCmd::Import { links_only, parks_only, match_tld, manifest } => {
+            cli::ValetCmd::Import {
+                links_only,
+                parks_only,
+                match_tld,
+                manifest,
+            } => {
                 let parks = !links_only;
                 let links = !parks_only;
-                commands::valet::import(home.as_deref(), parks, links, match_tld, manifest.as_deref())
+                commands::valet::import(
+                    home.as_deref(),
+                    parks,
+                    links,
+                    match_tld,
+                    manifest.as_deref(),
+                )
             }
             cli::ValetCmd::Remove { manifest } => {
                 commands::valet::remove(home.as_deref(), manifest.as_deref())
             }
         },
-        Command::Import { tool, apply, path, match_tld } => {
-            commands::import::run(home.as_deref(), &tool, apply, path.as_deref(), match_tld, args.json)
-        }
-        Command::Use { version, name, default } => {
-            commands::local::use_php(home.as_deref(), version, name, default)
-        }
-        Command::Logs { name, lines, follow } => {
-            commands::local::logs(home.as_deref(), name, lines, follow)
-        }
+        Command::Import {
+            tool,
+            apply,
+            path,
+            match_tld,
+        } => commands::import::run(
+            home.as_deref(),
+            &tool,
+            apply,
+            path.as_deref(),
+            match_tld,
+            args.json,
+        ),
+        Command::Use {
+            version,
+            name,
+            default,
+        } => commands::local::use_php(home.as_deref(), version, name, default),
+        Command::Logs {
+            name,
+            lines,
+            follow,
+        } => commands::local::logs(home.as_deref(), name, lines, follow),
         Command::Tinker { site } => commands::local::tinker(home.as_deref(), site),
         Command::Start => commands::daemon::manage(home.as_deref(), "start".into()),
         Command::Stop => commands::daemon::manage(home.as_deref(), "stop".into()),
@@ -110,13 +148,19 @@ fn run() -> Result<()> {
         Command::Paths => commands::local::paths(home.as_deref()),
         Command::Doctor => commands::doctor::run(home.as_deref(), args.json),
         #[cfg(feature = "dply")]
-        Command::Parity { site, remote } => {
-            commands::parity::run(home.as_deref(), args.host.as_deref(), site, remote, args.json)
-        }
+        Command::Parity { site, remote } => commands::parity::run(
+            home.as_deref(),
+            args.host.as_deref(),
+            site,
+            remote,
+            args.json,
+        ),
         Command::Setup { no_ports, as_user } => {
             commands::local::setup(home.as_deref(), !no_ports, as_user.as_deref())
         }
-        Command::Runtime { site, runtime } => commands::local::set_runtime(home.as_deref(), site, runtime),
+        Command::Runtime { site, runtime } => {
+            commands::local::set_runtime(home.as_deref(), site, runtime)
+        }
         Command::Share { command } => match command {
             None | Some(cli::ShareCmd::Status) => {
                 commands::share::status(home.as_deref(), args.json)
@@ -129,16 +173,20 @@ fn run() -> Result<()> {
                 commands::share::restart(home.as_deref(), &site)
             }
             Some(cli::ShareCmd::Quick { site }) => commands::local::share(home.as_deref(), site),
-            Some(cli::ShareCmd::Logs { site, lines, follow }) => {
-                commands::share::logs(home.as_deref(), &site, lines, follow)
-            }
+            Some(cli::ShareCmd::Logs {
+                site,
+                lines,
+                follow,
+            }) => commands::share::logs(home.as_deref(), &site, lines, follow),
         },
         Command::Mcp { command } => {
             use cli::McpCmd;
             let home = home.as_deref();
             match command {
                 None => commands::mcp::serve(home),
-                Some(McpCmd::Install { client, command }) => commands::mcp::install(home, client, command),
+                Some(McpCmd::Install { client, command }) => {
+                    commands::mcp::install(home, client, command)
+                }
                 Some(McpCmd::Uninstall { client }) => commands::mcp::uninstall(home, client),
                 Some(McpCmd::Status { client }) => commands::mcp::status(home, client, args.json),
             }
@@ -147,14 +195,22 @@ fn run() -> Result<()> {
             use cli::WorktreeCmd;
             let home = home.as_deref();
             match command {
-                WorktreeCmd::Add { branch, site, base, path, db, open } => {
-                    commands::worktree::add(home, branch, site, base, path, db, open)
-                }
+                WorktreeCmd::Add {
+                    branch,
+                    site,
+                    base,
+                    path,
+                    db,
+                    open,
+                } => commands::worktree::add(home, branch, site, base, path, db, open),
                 WorktreeCmd::List { site } => commands::worktree::list(home, site, args.json),
                 WorktreeCmd::Open { branch, site } => commands::worktree::open(home, branch, site),
-                WorktreeCmd::Remove { branch, site, force, drop_db } => {
-                    commands::worktree::remove(home, branch, site, force, drop_db)
-                }
+                WorktreeCmd::Remove {
+                    branch,
+                    site,
+                    force,
+                    drop_db,
+                } => commands::worktree::remove(home, branch, site, force, drop_db),
             }
         }
         Command::Fpm { command } => match command {
@@ -172,16 +228,20 @@ fn run() -> Result<()> {
             Some(cli::OctaneCmd::Install { site, server }) => {
                 commands::octane::install(home.as_deref(), &site, &server)
             }
-            Some(cli::OctaneCmd::Reload { site }) => commands::octane::reload(home.as_deref(), site),
+            Some(cli::OctaneCmd::Reload { site }) => {
+                commands::octane::reload(home.as_deref(), site)
+            }
             Some(cli::OctaneCmd::Restart { site }) => {
                 commands::octane::restart(home.as_deref(), site)
             }
             Some(cli::OctaneCmd::Watch { site, state }) => {
                 commands::octane::watch(home.as_deref(), site, state)
             }
-            Some(cli::OctaneCmd::Logs { site, lines, follow }) => {
-                commands::octane::logs(home.as_deref(), site, lines, follow)
-            }
+            Some(cli::OctaneCmd::Logs {
+                site,
+                lines,
+                follow,
+            }) => commands::octane::logs(home.as_deref(), site, lines, follow),
         },
         Command::Profile { command } => match command {
             None | Some(cli::ProfileCmd::Status) => {
@@ -224,9 +284,7 @@ fn run() -> Result<()> {
             Some(cli::TagsCmd::Rename { from, to }) => {
                 commands::tags::rename(home.as_deref(), from, to)
             }
-            Some(cli::TagsCmd::Delete { tag }) => {
-                commands::tags::delete(home.as_deref(), tag)
-            }
+            Some(cli::TagsCmd::Delete { tag }) => commands::tags::delete(home.as_deref(), tag),
         },
         Command::Dev { command } => match command {
             None | Some(cli::DevCmd::Status) => commands::dev::status(home.as_deref(), args.json),
@@ -235,9 +293,11 @@ fn run() -> Result<()> {
             }
             Some(cli::DevCmd::Off { site }) => commands::dev::off(home.as_deref(), site),
             Some(cli::DevCmd::Restart { site }) => commands::dev::restart(home.as_deref(), site),
-            Some(cli::DevCmd::Logs { site, lines, follow }) => {
-                commands::dev::logs(home.as_deref(), site, lines, follow)
-            }
+            Some(cli::DevCmd::Logs {
+                site,
+                lines,
+                follow,
+            }) => commands::dev::logs(home.as_deref(), site, lines, follow),
         },
         Command::Node { command } => match command {
             None | Some(cli::NodeCmd::Status) => commands::node::status(home.as_deref(), args.json),
@@ -251,10 +311,17 @@ fn run() -> Result<()> {
                 fan.into(),
                 commands::node::Job::Install { frozen },
             ),
-            Some(cli::NodeCmd::Run { fan, script, args: extra }) => commands::node::fan_out(
+            Some(cli::NodeCmd::Run {
+                fan,
+                script,
+                args: extra,
+            }) => commands::node::fan_out(
                 home.as_deref(),
                 fan.into(),
-                commands::node::Job::Script { name: script, extra },
+                commands::node::Job::Script {
+                    name: script,
+                    extra,
+                },
             ),
             Some(cli::NodeCmd::Exec { fan, args: words }) => commands::node::fan_out(
                 home.as_deref(),
@@ -263,7 +330,10 @@ fn run() -> Result<()> {
             ),
             // `npm` is `exec` with the agent nailed down, so the fan-out never
             // detects its way to pnpm on a site the user asked npm for.
-            Some(cli::NodeCmd::Npm { mut fan, args: words }) => {
+            Some(cli::NodeCmd::Npm {
+                mut fan,
+                args: words,
+            }) => {
                 fan.agent = Some("npm".to_string());
                 commands::node::fan_out(
                     home.as_deref(),
@@ -288,7 +358,9 @@ fn run() -> Result<()> {
             Some(cli::XdebugCmd::Mode { mode, site }) => {
                 commands::xdebug::set_mode(home.as_deref(), &mode, site)
             }
-            Some(cli::XdebugCmd::Port { port }) => commands::xdebug::set_port(home.as_deref(), port),
+            Some(cli::XdebugCmd::Port { port }) => {
+                commands::xdebug::set_port(home.as_deref(), port)
+            }
             Some(cli::XdebugCmd::Ide { key }) => commands::xdebug::set_ide(home.as_deref(), key),
         },
         Command::Resolution { mode } => commands::local::resolution(home.as_deref(), mode),
@@ -298,14 +370,34 @@ fn run() -> Result<()> {
         Command::Trust => commands::local::trust(home.as_deref(), true),
         Command::Untrust => commands::local::trust(home.as_deref(), false),
         Command::Services { cmd: None } => commands::local::services(home.as_deref(), args.json),
-        Command::Services { cmd: Some(cli::ServicesCmd::CreateDb { service, name }) } => {
-            commands::local::services_create_db(home.as_deref(), &service, &name)
-        }
-        Command::Service { action, name, engine, version, port } => {
-            commands::local::service(home.as_deref(), action, name, engine, version, port, args.json)
-        }
+        Command::Services {
+            cmd: Some(cli::ServicesCmd::CreateDb { service, name }),
+        } => commands::local::services_create_db(home.as_deref(), &service, &name),
+        Command::Service {
+            action,
+            name,
+            engine,
+            version,
+            port,
+        } => commands::local::service(
+            home.as_deref(),
+            action,
+            name,
+            engine,
+            version,
+            port,
+            args.json,
+        ),
         Command::Up { path, save } => commands::local::up(home.as_deref(), path, save),
-        Command::Db { action, name: Some(service), branch: Some(db), rest, limit, write, .. } if action == "browse" => {
+        Command::Db {
+            action,
+            name: Some(service),
+            branch: Some(db),
+            rest,
+            limit,
+            write,
+            ..
+        } if action == "browse" => {
             use commands::dbbrowse::Verb;
             let usage = "usage: dpl db browse <service> <database> tables | describe <table> | rows <table> [--limit N] | query \"<sql>\" [--write]";
             let arg = |i: usize| rest.get(i).cloned().ok_or_else(|| anyhow::anyhow!(usage));
@@ -318,13 +410,32 @@ fn run() -> Result<()> {
             };
             commands::dbbrowse::browse(home.as_deref(), &service, &db, verb, args.json)
         }
-        Command::Db { action, name, branch, engine, port, file, database, .. } => {
-            commands::local::db(home.as_deref(), action, engine, name, branch, port, file, database)
-        }
+        Command::Db {
+            action,
+            name,
+            branch,
+            engine,
+            port,
+            file,
+            database,
+            ..
+        } => commands::local::db(
+            home.as_deref(),
+            action,
+            engine,
+            name,
+            branch,
+            port,
+            file,
+            database,
+        ),
         Command::Mail { command } => {
             use cli::MailCmd;
             let home = home.as_deref();
-            match command.unwrap_or(MailCmd::List { mailbox: None, search: None }) {
+            match command.unwrap_or(MailCmd::List {
+                mailbox: None,
+                search: None,
+            }) {
                 MailCmd::List { mailbox, search } => {
                     commands::mail::list(home, mailbox, search, args.json)
                 }
@@ -335,14 +446,21 @@ fn run() -> Result<()> {
                 MailCmd::Attachments { id } => commands::mail::attachments(home, &id, args.json),
                 MailCmd::Save { id, index, out } => commands::mail::save(home, &id, index, out),
                 MailCmd::Links { id } => commands::mail::links(home, &id, args.json),
-                MailCmd::Send { to, from, subject, mailbox, html, body } => {
-                    commands::mail::send(to, from, subject, mailbox, html, body)
-                }
+                MailCmd::Send {
+                    to,
+                    from,
+                    subject,
+                    mailbox,
+                    html,
+                    body,
+                } => commands::mail::send(to, from, subject, mailbox, html, body),
                 MailCmd::Clear { mailbox } => commands::mail::clear(home, mailbox),
             }
         }
         Command::Daemon { action } => commands::daemon::manage(home.as_deref(), action),
-        Command::Tld { action, name } => commands::local::tld(home.as_deref(), action, name, args.json),
+        Command::Tld { action, name } => {
+            commands::local::tld(home.as_deref(), action, name, args.json)
+        }
         Command::Version => {
             println!("dpl {}", env!("CARGO_PKG_VERSION"));
             // Best-effort: also report the daemon's version if it's up.
@@ -385,7 +503,14 @@ fn daemon_status(home: Option<&str>) -> Result<()> {
         Response::Status { status } => {
             println!("dpld {}", status.version);
             println!("uptime      {}s", status.uptime_secs);
-            println!("proxy       {}", if status.proxy_running { "running" } else { "stopped" });
+            println!(
+                "proxy       {}",
+                if status.proxy_running {
+                    "running"
+                } else {
+                    "stopped"
+                }
+            );
             println!("sites       {}", status.site_count);
             Ok(())
         }

@@ -114,10 +114,19 @@ mod tests {
 
     #[test]
     fn defaults_are_omitted_from_output() {
-        let text = SiteSpec { php: Some("8.4".into()), ..Default::default() }.to_toml();
+        let text = SiteSpec {
+            php: Some("8.4".into()),
+            ..Default::default()
+        }
+        .to_toml();
         assert!(text.contains("php = \"8.4\""));
-        for absent in ["secure", "profile", "runtime", "watch", "database", "services", "name", "dev"] {
-            assert!(!text.contains(absent), "default field `{absent}` leaked into output:\n{text}");
+        for absent in [
+            "secure", "profile", "runtime", "watch", "database", "services", "name", "dev",
+        ] {
+            assert!(
+                !text.contains(absent),
+                "default field `{absent}` leaked into output:\n{text}"
+            );
         }
     }
 

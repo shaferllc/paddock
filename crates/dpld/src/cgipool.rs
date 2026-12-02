@@ -145,7 +145,11 @@ impl Pool {
         let mut slots = Vec::with_capacity(workers);
         for _ in 0..workers {
             let l = StdListener::bind("127.0.0.1:0")?;
-            slots.push(Slot { port: l.local_addr()?.port(), child: None, busy: false });
+            slots.push(Slot {
+                port: l.local_addr()?.port(),
+                child: None,
+                busy: false,
+            });
         }
 
         let shared = Arc::new(Shared {
@@ -157,7 +161,10 @@ impl Pool {
             accepted: AtomicU64::new(0),
             started: Instant::now(),
         });
-        pools().lock().unwrap().insert(port, Arc::downgrade(&shared));
+        pools()
+            .lock()
+            .unwrap()
+            .insert(port, Arc::downgrade(&shared));
 
         let task = {
             let shared = shared.clone();
@@ -172,7 +179,11 @@ impl Pool {
                 }
             })
         };
-        Ok(Pool { port, shared, front: task })
+        Ok(Pool {
+            port,
+            shared,
+            front: task,
+        })
     }
 
     pub fn port(&self) -> u16 {
@@ -284,11 +295,16 @@ mod tests {
                     tokio::spawn(async move {
                         let mut buf = [0u8; 64];
                         let n = s.read(&mut buf).await.unwrap_or(0);
-                        let _ = s.write_all(format!("worker:{}:{}", port, n).as_bytes()).await;
+                        let _ = s
+                            .write_all(format!("worker:{}:{}", port, n).as_bytes())
+                            .await;
                     });
                 }
             });
-            tokio::process::Command::new("sleep").arg("30").kill_on_drop(true).spawn()
+            tokio::process::Command::new("sleep")
+                .arg("30")
+                .kill_on_drop(true)
+                .spawn()
         })
     }
 
@@ -305,9 +321,16 @@ mod tests {
     async fn requests_are_forwarded_and_workers_start_lazily() {
         let spawned = Arc::new(AtomicU32::new(0));
         let pool = Pool::start(3, fake_spawner(spawned.clone())).unwrap();
-        assert_eq!(spawned.load(Ordering::SeqCst), 0, "no worker before the first request");
+        assert_eq!(
+            spawned.load(Ordering::SeqCst),
+            0,
+            "no worker before the first request"
+        );
         let reply = ask(pool.port()).await;
-        assert!(reply.starts_with("worker:") && reply.ends_with(":5"), "{reply}");
+        assert!(
+            reply.starts_with("worker:") && reply.ends_with(":5"),
+            "{reply}"
+        );
         assert_eq!(spawned.load(Ordering::SeqCst), 1);
         // Sequential requests reuse the one live worker rather than spawning more.
         ask(pool.port()).await;
@@ -332,7 +355,8 @@ mod tests {
         // respawn's bind fails — which surfaces as a spawn error, not a hang.
         if let Ok(mut s) = TcpStream::connect(("127.0.0.1", pool.port())).await {
             let _ = s.write_all(b"hello").await;
-            let _ = tokio::time::timeout(Duration::from_secs(2), s.read_to_end(&mut Vec::new())).await;
+            let _ =
+                tokio::time::timeout(Duration::from_secs(2), s.read_to_end(&mut Vec::new())).await;
         }
         assert_eq!(spawned.load(Ordering::SeqCst), 2);
     }

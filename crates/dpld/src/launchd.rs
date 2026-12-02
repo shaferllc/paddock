@@ -22,7 +22,11 @@ pub fn activated(name: &str) -> Option<Vec<std::net::TcpListener>> {
 
     // Both live in libSystem, which every macOS binary links already.
     unsafe extern "C" {
-        fn launch_activate_socket(name: *const c_char, fds: *mut *mut c_int, count: *mut usize) -> c_int;
+        fn launch_activate_socket(
+            name: *const c_char,
+            fds: *mut *mut c_int,
+            count: *mut usize,
+        ) -> c_int;
         fn free(ptr: *mut c_void);
     }
 
@@ -42,11 +46,40 @@ pub fn activated(name: &str) -> Option<Vec<std::net::TcpListener>> {
 
     // The array is malloc'd by launchd; the descriptors in it are ours to own.
     let slice = unsafe { std::slice::from_raw_parts(fds, count) };
-    let listeners: Vec<std::net::TcpListener> =
-        slice.iter().map(|&fd| unsafe { std::net::TcpListener::from_raw_fd(fd) }).collect();
+    let listeners: Vec<std::net::TcpListener> = slice
+        .iter()
+        .map(|&fd| unsafe { std::net::TcpListener::from_raw_fd(fd) })
+        .collect();
     unsafe { free(fds.cast::<c_void>()) };
 
     Some(listeners)
+}
+
+/// The single activated listener for `name`, ready for tokio.
+///
+/// Our plist pins each socket to one `SockNodeName`, so launchd hands back
+/// exactly one descriptor. If a hand-edited plist widens that, we serve the
+/// first and close the rest rather than leave them bound but never accepted —
+/// a listening socket nobody accepts on hangs clients instead of refusing them.
+pub fn activated_listener(name: &str) -> Option<(tokio::net::TcpListener, u16)> {
+    let mut listeners = activated(name)?;
+    if listeners.len() > 1 {
+        tracing::warn!(
+            name,
+            count = listeners.len(),
+            "launchd passed several sockets; using the first"
+        );
+    }
+    let std_listener = listeners.drain(..).next()?;
+    std_listener.set_nonblocking(true).ok()?;
+    let port = std_listener.local_addr().ok()?.port();
+    match tokio::net::TcpListener::from_std(std_listener) {
+        Ok(l) => Some((l, port)),
+        Err(e) => {
+            tracing::warn!(name, error = %e, "adopting the launchd socket failed");
+            None
+        }
+    }
 }
 
 /// systemd's flavour of the same thing (`sd_listen_fds(3)`): the socket units
@@ -95,28 +128,5 @@ mod tests {
     #[test]
     fn declines_for_an_unknown_socket_name() {
         assert!(super::activated("no-such-socket").is_none());
-    }
-}
-
-/// The single activated listener for `name`, ready for tokio.
-///
-/// Our plist pins each socket to one `SockNodeName`, so launchd hands back
-/// exactly one descriptor. If a hand-edited plist widens that, we serve the
-/// first and close the rest rather than leave them bound but never accepted —
-/// a listening socket nobody accepts on hangs clients instead of refusing them.
-pub fn activated_listener(name: &str) -> Option<(tokio::net::TcpListener, u16)> {
-    let mut listeners = activated(name)?;
-    if listeners.len() > 1 {
-        tracing::warn!(name, count = listeners.len(), "launchd passed several sockets; using the first");
-    }
-    let std_listener = listeners.drain(..).next()?;
-    std_listener.set_nonblocking(true).ok()?;
-    let port = std_listener.local_addr().ok()?.port();
-    match tokio::net::TcpListener::from_std(std_listener) {
-        Ok(l) => Some((l, port)),
-        Err(e) => {
-            tracing::warn!(name, error = %e, "adopting the launchd socket failed");
-            None
-        }
     }
 }

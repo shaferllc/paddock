@@ -19,7 +19,11 @@ fn connect(path: &std::path::Path) -> std::io::Result<std::os::unix::net::UnixSt
 fn connect(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     let mut tries = 0;
     loop {
-        match std::fs::OpenOptions::new().read(true).write(true).open(path) {
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+        {
             Err(e) if e.raw_os_error() == Some(231) && tries < 20 => {
                 tries += 1;
                 std::thread::sleep(std::time::Duration::from_millis(25));
@@ -62,12 +66,16 @@ fn write_frame<T: serde::Serialize>(stream: &mut impl Write, value: &T) -> anyho
 
 fn read_frame<T: serde::de::DeserializeOwned>(stream: &mut impl Read) -> anyhow::Result<T> {
     let mut len_buf = [0u8; 4];
-    stream.read_exact(&mut len_buf).context("reading response length")?;
+    stream
+        .read_exact(&mut len_buf)
+        .context("reading response length")?;
     let len = u32::from_be_bytes(len_buf);
     if len > MAX_FRAME {
         bail!("response frame too large: {len} bytes");
     }
     let mut buf = vec![0u8; len as usize];
-    stream.read_exact(&mut buf).context("reading response body")?;
+    stream
+        .read_exact(&mut buf)
+        .context("reading response body")?;
     serde_json::from_slice(&buf).context("decoding response")
 }

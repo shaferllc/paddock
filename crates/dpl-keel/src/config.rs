@@ -29,7 +29,9 @@ impl KeelConfig {
     pub fn new(home_override: Option<String>) -> Result<Self> {
         let home = dpl_core::paths::home(home_override.as_deref())
             .map_err(|e| KeelApiError::Config(e.to_string()))?;
-        Ok(KeelConfig { path: home.join(".keel/cloud.json") })
+        Ok(KeelConfig {
+            path: home.join(".keel/cloud.json"),
+        })
     }
 
     fn read(&self) -> FileShape {
@@ -73,7 +75,8 @@ impl KeelConfig {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
         }
-        let body = serde_json::to_string_pretty(&shape).map_err(|e| KeelApiError::Config(e.to_string()))?;
+        let body = serde_json::to_string_pretty(&shape)
+            .map_err(|e| KeelApiError::Config(e.to_string()))?;
         std::fs::write(&self.path, body).map_err(|e| KeelApiError::Config(e.to_string()))?;
         #[cfg(unix)]
         {
@@ -88,7 +91,8 @@ impl KeelConfig {
     pub fn logout(&self) -> Result<()> {
         let mut shape = self.read();
         shape.token = None;
-        let body = serde_json::to_string_pretty(&shape).map_err(|e| KeelApiError::Config(e.to_string()))?;
+        let body = serde_json::to_string_pretty(&shape)
+            .map_err(|e| KeelApiError::Config(e.to_string()))?;
         if self.path.exists() {
             std::fs::write(&self.path, body).map_err(|e| KeelApiError::Config(e.to_string()))?;
         }

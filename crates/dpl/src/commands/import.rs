@@ -49,7 +49,7 @@ pub struct Plan {
 pub fn normalize_php(s: &str) -> Option<String> {
     let t = s.trim().trim_matches(|c| c == '"' || c == '\'');
     let t = t.strip_prefix("php").unwrap_or(t);
-    let t = t.trim_start_matches(|c| c == '@' || c == '-' || c == '_' || c == 'v');
+    let t = t.trim_start_matches(['@', '-', '_', 'v']);
     if t.contains('.') {
         let mut it = t.split('.');
         let (a, b) = (it.next()?, it.next()?);
@@ -87,23 +87,32 @@ pub fn find_php_version(text: &str) -> Option<String> {
 /// Valet/Herd per-site nginx file: HTTPS if it has an SSL listener, PHP pin
 /// from the isolation marker or the FPM socket name.
 pub fn parse_valet_nginx(text: &str) -> (bool, Option<String>) {
-    let secure = text.contains("ssl_certificate") || text.lines().any(|l| {
-        let l = l.trim();
-        l.starts_with("listen") && l.contains("443")
-    });
+    let secure = text.contains("ssl_certificate")
+        || text.lines().any(|l| {
+            let l = l.trim();
+            l.starts_with("listen") && l.contains("443")
+        });
     let mut php = None;
     for line in text.lines() {
         let low = line.to_lowercase();
-        if let Some(i) = low.find("isolated php version").or_else(|| low.find("isolated_php_version")) {
+        if let Some(i) = low
+            .find("isolated php version")
+            .or_else(|| low.find("isolated_php_version"))
+        {
             let after = &line[i..];
             if let Some(j) = after.find([':', '=']) {
-                php = find_php_version(&format!("php{}", &after[j + 1..])).or_else(|| normalize_php(after[j + 1..].trim()));
+                php = find_php_version(&format!("php{}", &after[j + 1..]))
+                    .or_else(|| normalize_php(after[j + 1..].trim()));
             }
         }
         if php.is_none() && low.contains("fastcgi_pass") {
             // valet82.sock / herd82.sock / php@8.2
             let tail = low.rsplit('/').next().unwrap_or("");
-            let digits: String = tail.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect();
+            let digits: String = tail
+                .chars()
+                .skip_while(|c| !c.is_ascii_digit())
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
             if tail.contains(".sock") && !digits.is_empty() {
                 php = normalize_php(&digits);
             }
@@ -114,7 +123,9 @@ pub fn parse_valet_nginx(text: &str) -> (bool, Option<String>) {
 
 /// `isolated_versions` style map in a config.json: `{"site.test": "8.2"}`.
 pub fn parse_isolated_map(config: &str) -> Vec<(String, String)> {
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(config) else { return vec![] };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(config) else {
+        return vec![];
+    };
     for key in ["isolated_versions", "isolatedVersions", "isolated"] {
         if let Some(m) = v.get(key).and_then(|m| m.as_object()) {
             return m
@@ -148,14 +159,22 @@ pub fn plan_valet_like(
         }
         let (secure, php) = parse_valet_nginx(text);
         if secure || php.is_some() {
-            settings.push(SiteSetting { name: site.to_string(), php, secure });
+            settings.push(SiteSetting {
+                name: site.to_string(),
+                php,
+                secure,
+            });
         }
     }
     for (host, php) in parse_isolated_map(config_text) {
         let site = strip_tld(&host, &tld).to_string();
         match settings.iter_mut().find(|s| s.name == site) {
             Some(s) => s.php = s.php.take().or(Some(php)),
-            None => settings.push(SiteSetting { name: site, php: Some(php), secure: false }),
+            None => settings.push(SiteSetting {
+                name: site,
+                php: Some(php),
+                secure: false,
+            }),
         }
     }
     settings.sort_by(|a, b| a.name.cmp(&b.name));
@@ -193,7 +212,10 @@ pub fn parse_apache_vhosts(text: &str) -> Vec<Vhost> {
         }
         let low = line.to_lowercase();
         if low.starts_with("<virtualhost") {
-            cur = Some(Vhost { secure: low.contains(":443"), ..Default::default() });
+            cur = Some(Vhost {
+                secure: low.contains(":443"),
+                ..Default::default()
+            });
         } else if low.starts_with("</virtualhost") {
             if let Some(v) = cur.take() {
                 if !v.server_name.is_empty() && !v.docroot.is_empty() {
@@ -205,13 +227,15 @@ pub fn parse_apache_vhosts(text: &str) -> Vec<Vhost> {
             let val = val.trim().trim_matches('"');
             match key.to_lowercase().as_str() {
                 "servername" => v.server_name = val.to_string(),
-                "documentroot" => v.docroot = val.replace('\\', "/").trim_end_matches('/').to_string(),
+                "documentroot" => {
+                    v.docroot = val.replace('\\', "/").trim_end_matches('/').to_string()
+                }
                 "sslengine" => v.secure |= val.eq_ignore_ascii_case("on"),
                 "sslcertificatefile" => v.secure = true,
-                "fcgidwrapper" | "sethandler" | "addhandler" | "phpinidir" | "define" => {
-                    if v.php.is_none() {
-                        v.php = find_php_version(val);
-                    }
+                "fcgidwrapper" | "sethandler" | "addhandler" | "phpinidir" | "define"
+                    if v.php.is_none() =>
+                {
+                    v.php = find_php_version(val);
                 }
                 _ => {}
             }
@@ -234,7 +258,9 @@ fn base_name(p: &str) -> &str {
 }
 
 fn parent_of(p: &str) -> &str {
-    p.trim_end_matches('/').rsplit_once('/').map_or("", |(a, _)| a)
+    p.trim_end_matches('/')
+        .rsplit_once('/')
+        .map_or("", |(a, _)| a)
 }
 
 fn same_path(a: &str, b: &str) -> bool {
@@ -244,7 +270,13 @@ fn same_path(a: &str, b: &str) -> bool {
 
 /// Turn parsed vhosts into a plan. A vhost that merely re-describes a child of
 /// a parked dir adds no link (parking covers it) but still carries settings.
-pub fn plan_from_vhosts(tool: &str, root: &Path, parked: Vec<String>, vhosts: &[Vhost], tld: &str) -> Plan {
+pub fn plan_from_vhosts(
+    tool: &str,
+    root: &Path,
+    parked: Vec<String>,
+    vhosts: &[Vhost],
+    tld: &str,
+) -> Plan {
     let mut links: Vec<PlanLink> = Vec::new();
     let mut settings: Vec<SiteSetting> = Vec::new();
     for v in vhosts {
@@ -257,12 +289,21 @@ pub fn plan_from_vhosts(tool: &str, root: &Path, parked: Vec<String>, vhosts: &[
             _ => host.clone(),
         };
         let path = project_root(&v.docroot);
-        let covered = parked.iter().any(|p| same_path(p, parent_of(&path))) && base_name(&path).eq_ignore_ascii_case(&name);
+        let covered = parked.iter().any(|p| same_path(p, parent_of(&path)))
+            && base_name(&path).eq_ignore_ascii_case(&name);
         if !covered && !links.iter().any(|l| l.name == name) {
-            links.push(PlanLink { name: name.clone(), path, exists: false });
+            links.push(PlanLink {
+                name: name.clone(),
+                path,
+                exists: false,
+            });
         }
         if (v.secure || v.php.is_some()) && !settings.iter().any(|s| s.name == name) {
-            settings.push(SiteSetting { name, php: v.php.clone(), secure: v.secure });
+            settings.push(SiteSetting {
+                name,
+                php: v.php.clone(),
+                secure: v.secure,
+            });
         }
     }
     Plan {
@@ -307,15 +348,31 @@ const SECURE_KEYS: [&str; 6] = ["secure", "secured", "tls", "ssl", "https", "iso
 const PARK_KEYS: [&str; 4] = ["parked", "park", "paths", "parked_paths"];
 
 fn truthy(s: &str) -> bool {
-    matches!(s.trim().trim_matches('"').to_lowercase().as_str(), "true" | "yes" | "on" | "1")
+    matches!(
+        s.trim().trim_matches('"').to_lowercase().as_str(),
+        "true" | "yes" | "on" | "1"
+    )
 }
 
-fn site_from_pairs(default_name: &str, pairs: &[(String, String)], tld: &str) -> Option<GenericSite> {
-    let get = |keys: &[&str]| pairs.iter().find(|(k, _)| keys.contains(&k.to_lowercase().as_str())).map(|(_, v)| v.clone());
+fn site_from_pairs(
+    default_name: &str,
+    pairs: &[(String, String)],
+    tld: &str,
+) -> Option<GenericSite> {
+    let get = |keys: &[&str]| {
+        pairs
+            .iter()
+            .find(|(k, _)| keys.contains(&k.to_lowercase().as_str()))
+            .map(|(_, v)| v.clone())
+    };
     let path = get(&PATH_KEYS)?;
     let name = get(&NAME_KEYS).unwrap_or_else(|| default_name.to_string());
     let name = strip_tld(&name, tld).to_string();
-    let name = if name.is_empty() { base_name(&path).to_string() } else { name };
+    let name = if name.is_empty() {
+        base_name(&path).to_string()
+    } else {
+        name
+    };
     Some(GenericSite {
         name,
         path: path.replace('\\', "/"),
@@ -335,11 +392,14 @@ pub fn parse_generic_sites(text: &str, tld: &str) -> GenericConfig {
             _ => None,
         };
         let pairs_of = |o: &serde_json::Map<String, serde_json::Value>| -> Vec<(String, String)> {
-            o.iter().filter_map(|(k, v)| Some((k.clone(), scalar(v)?))).collect()
+            o.iter()
+                .filter_map(|(k, v)| Some((k.clone(), scalar(v)?)))
+                .collect()
         };
         for key in PARK_KEYS {
             if let Some(a) = v.get(key).and_then(|a| a.as_array()) {
-                cfg.parked.extend(a.iter().filter_map(|x| x.as_str().map(String::from)));
+                cfg.parked
+                    .extend(a.iter().filter_map(|x| x.as_str().map(String::from)));
             }
         }
         match v.get("sites") {
@@ -394,17 +454,30 @@ pub fn parse_generic_sites(text: &str, tld: &str) -> GenericConfig {
         let in_parked = PARK_KEYS.contains(&section.to_lowercase().as_str());
         match kv {
             // `- /some/path` under a parked section (no key/value).
-            _ if item && in_parked && kv.map_or(true, |(k, _)| k.len() <= 1 || line.contains(":\\")) => {
+            _ if item
+                && in_parked
+                && kv.is_none_or(|(k, _)| k.len() <= 1 || line.contains(":\\")) =>
+            {
                 cfg.parked.push(line.trim_matches('"').to_string());
             }
             Some((k, v)) => {
-                let (k, v) = (k.trim().trim_matches('"'), v.trim().trim_matches(|c| c == '"' || c == '\''));
+                let (k, v) = (
+                    k.trim().trim_matches('"'),
+                    v.trim().trim_matches(|c| c == '"' || c == '\''),
+                );
                 if indent == 0 && !item && v.is_empty() {
                     flush(&mut rec, &mut cfg);
                     section = k.to_string();
-                } else if indent == 0 && !item && PARK_KEYS.contains(&k.to_lowercase().as_str()) && v.starts_with('[') {
+                } else if indent == 0
+                    && !item
+                    && PARK_KEYS.contains(&k.to_lowercase().as_str())
+                    && v.starts_with('[')
+                {
                     cfg.parked.extend(
-                        v.trim_matches(|c| c == '[' || c == ']').split(',').map(|s| s.trim().trim_matches('"').to_string()).filter(|s| !s.is_empty()),
+                        v.trim_matches(|c| c == '[' || c == ']')
+                            .split(',')
+                            .map(|s| s.trim().trim_matches('"').to_string())
+                            .filter(|s| !s.is_empty()),
                     );
                 } else if section.eq_ignore_ascii_case("sites") {
                     if item {
@@ -427,24 +500,42 @@ pub fn parse_generic_sites(text: &str, tld: &str) -> GenericConfig {
 }
 
 pub fn plan_from_generic(tool: &str, root: &Path, cfg: GenericConfig) -> Plan {
-    let mut plan = Plan { tool: tool.into(), installed: true, root: Some(root.to_string_lossy().into_owned()), parked: cfg.parked, ..Default::default() };
+    let mut plan = Plan {
+        tool: tool.into(),
+        installed: true,
+        root: Some(root.to_string_lossy().into_owned()),
+        parked: cfg.parked,
+        ..Default::default()
+    };
     for s in cfg.sites {
         if plan.links.iter().any(|l| l.name == s.name) {
             continue;
         }
         if s.php.is_some() || s.secure {
-            plan.settings.push(SiteSetting { name: s.name.clone(), php: s.php, secure: s.secure });
+            plan.settings.push(SiteSetting {
+                name: s.name.clone(),
+                php: s.php,
+                secure: s.secure,
+            });
         }
-        plan.links.push(PlanLink { name: s.name, path: s.path, exists: false });
+        plan.links.push(PlanLink {
+            name: s.name,
+            path: s.path,
+            exists: false,
+        });
     }
-    plan.notes.push(format!("{tool}'s config format is read best-effort; check the plan before --apply."));
+    plan.notes.push(format!(
+        "{tool}'s config format is read best-effort; check the plan before --apply."
+    ));
     plan
 }
 
 // ---------------------------------------------------------- discovery (fs)
 
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
 }
 
 fn read(p: &Path) -> String {
@@ -452,7 +543,12 @@ fn read(p: &Path) -> String {
 }
 
 fn not_installed(tool: &str, hint: &str) -> Plan {
-    Plan { tool: tool.into(), installed: false, notes: vec![hint.into()], ..Default::default() }
+    Plan {
+        tool: tool.into(),
+        installed: false,
+        notes: vec![hint.into()],
+        ..Default::default()
+    }
 }
 
 fn finish(mut plan: Plan) -> Plan {
@@ -472,13 +568,26 @@ fn finish(mut plan: Plan) -> Plan {
 fn valet_like(tool: &str, dir: &Path) -> Plan {
     let config = read(&dir.join("config.json"));
     let info = super::valet::discover_at(dir);
-    let links = info.linked.iter().map(|l| PlanLink { name: l.name.clone(), path: l.path.clone(), exists: l.exists }).collect();
+    let links = info
+        .linked
+        .iter()
+        .map(|l| PlanLink {
+            name: l.name.clone(),
+            path: l.path.clone(),
+            exists: l.exists,
+        })
+        .collect();
     let nginx: Vec<(String, String)> = std::fs::read_dir(dir.join("Nginx"))
         .into_iter()
         .flatten()
         .flatten()
         .filter(|e| e.path().is_file())
-        .map(|e| (e.file_name().to_string_lossy().into_owned(), read(&e.path())))
+        .map(|e| {
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                read(&e.path()),
+            )
+        })
         .collect();
     plan_valet_like(tool, dir, &config, info.parked, links, &nginx)
 }
@@ -492,7 +601,10 @@ fn discover_valet(over: Option<&str>) -> Plan {
     };
     match cands.into_iter().find(|d| d.join("config.json").is_file()) {
         Some(d) => finish(valet_like("valet", &d)),
-        None => not_installed("valet", "No Laravel Valet install found (looked in ~/.config/valet and ~/.valet)."),
+        None => not_installed(
+            "valet",
+            "No Laravel Valet install found (looked in ~/.config/valet and ~/.valet).",
+        ),
     }
 }
 
@@ -516,7 +628,10 @@ fn install_candidates(env: &str, over: Option<&str>, defaults: &[&str]) -> Vec<P
     if let Some(p) = over {
         return vec![PathBuf::from(p)];
     }
-    let mut v: Vec<PathBuf> = std::env::var_os(env).map(PathBuf::from).into_iter().collect();
+    let mut v: Vec<PathBuf> = std::env::var_os(env)
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
     v.extend(defaults.iter().map(PathBuf::from));
     v
 }
@@ -526,30 +641,65 @@ fn discover_laragon(over: Option<&str>) -> Plan {
     if over.is_none() {
         cands.extend(home_dir().map(|h| h.join("laragon")));
     }
-    let Some(root) = cands.into_iter().find(|d| d.join("etc").is_dir() || d.join("www").is_dir()) else {
-        return not_installed("laragon", "No Laragon install found (set LARAGON_ROOT or pass --path C:\\laragon).");
+    let Some(root) = cands
+        .into_iter()
+        .find(|d| d.join("etc").is_dir() || d.join("www").is_dir())
+    else {
+        return not_installed(
+            "laragon",
+            "No Laragon install found (set LARAGON_ROOT or pass --path C:\\laragon).",
+        );
     };
     let ini = read(&root.join("usr/laragon.ini"));
-    let www = parse_ini_value(&ini, "DocumentRoot").map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(|| root.join("www"));
-    let tld = parse_ini_value(&ini, "Tld").map(|t| t.trim_start_matches('.').to_string()).unwrap_or_else(|| "test".into());
+    let www = parse_ini_value(&ini, "DocumentRoot")
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(|| root.join("www"));
+    let tld = parse_ini_value(&ini, "Tld")
+        .map(|t| t.trim_start_matches('.').to_string())
+        .unwrap_or_else(|| "test".into());
     let mut vhosts = Vec::new();
-    for e in std::fs::read_dir(root.join("etc/apache2/sites-enabled")).into_iter().flatten().flatten() {
+    for e in std::fs::read_dir(root.join("etc/apache2/sites-enabled"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
         if e.path().extension().is_some_and(|x| x == "conf") {
             vhosts.extend(parse_apache_vhosts(&read(&e.path())));
         }
     }
-    let mut plan = plan_from_vhosts("laragon", &root, vec![www.to_string_lossy().into_owned()], &vhosts, &tld);
-    plan.notes.push("Laragon's PHP version isn't pinned per site in its files unless a vhost names one.".into());
+    let mut plan = plan_from_vhosts(
+        "laragon",
+        &root,
+        vec![www.to_string_lossy().into_owned()],
+        &vhosts,
+        &tld,
+    );
+    plan.notes.push(
+        "Laragon's PHP version isn't pinned per site in its files unless a vhost names one.".into(),
+    );
     finish(plan)
 }
 
 fn discover_xampp(over: Option<&str>) -> Plan {
-    let cands = install_candidates("XAMPP_ROOT", over, &["/Applications/XAMPP/xamppfiles", "/opt/lampp", "C:\\xampp", "C:/xampp"]);
+    let cands = install_candidates(
+        "XAMPP_ROOT",
+        over,
+        &[
+            "/Applications/XAMPP/xamppfiles",
+            "/opt/lampp",
+            "C:\\xampp",
+            "C:/xampp",
+        ],
+    );
     let Some(root) = cands.into_iter().find(|d| d.join("htdocs").is_dir()) else {
         return not_installed("xampp", "No XAMPP install found (looked in /Applications/XAMPP, /opt/lampp, C:\\xampp; or pass --path).");
     };
     let mut vhosts = Vec::new();
-    for rel in ["etc/extra/httpd-vhosts.conf", "apache/conf/extra/httpd-vhosts.conf"] {
+    for rel in [
+        "etc/extra/httpd-vhosts.conf",
+        "apache/conf/extra/httpd-vhosts.conf",
+    ] {
         vhosts.extend(parse_apache_vhosts(&read(&root.join(rel))));
     }
     let htdocs = root.join("htdocs").to_string_lossy().into_owned();
@@ -566,11 +716,23 @@ fn discover_generic(tool: &str, over: Option<&str>, dirs: &[&str]) -> Plan {
         _ => vec![],
     };
     let Some(dir) = cands.into_iter().find(|d| d.is_dir()) else {
-        return not_installed(tool, &format!("No {tool} config directory found (pass --path)."));
+        return not_installed(
+            tool,
+            &format!("No {tool} config directory found (pass --path)."),
+        );
     };
     let mut cfg = GenericConfig::default();
     let mut seen = false;
-    for f in ["sites.json", "sites.yaml", "sites.yml", "sites.toml", "config.json", "config.yaml", "config.yml", "config.toml"] {
+    for f in [
+        "sites.json",
+        "sites.yaml",
+        "sites.yml",
+        "sites.toml",
+        "config.json",
+        "config.yaml",
+        "config.yml",
+        "config.toml",
+    ] {
         let text = read(&dir.join(f));
         if text.is_empty() {
             continue;
@@ -582,7 +744,10 @@ fn discover_generic(tool: &str, over: Option<&str>, dirs: &[&str]) -> Plan {
     }
     let mut plan = plan_from_generic(tool, &dir, cfg);
     if !seen {
-        plan.notes.push(format!("{} exists but no sites/config file was recognised.", dir.display()));
+        plan.notes.push(format!(
+            "{} exists but no sites/config file was recognised.",
+            dir.display()
+        ));
     }
     finish(plan)
 }
@@ -593,14 +758,32 @@ pub fn discover(tool: &str, path: Option<&str>) -> Result<Plan> {
         "herd" => discover_herd(path),
         "laragon" => discover_laragon(path),
         "xampp" => discover_xampp(path),
-        "lerd" => discover_generic("lerd", path, &[".config/lerd", ".local/share/lerd", "Library/Application Support/lerd", ".lerd"]),
+        "lerd" => discover_generic(
+            "lerd",
+            path,
+            &[
+                ".config/lerd",
+                ".local/share/lerd",
+                "Library/Application Support/lerd",
+                ".lerd",
+            ],
+        ),
         "flock" => discover_flock(path),
         other => bail!("unknown tool `{other}` (herd | valet | laragon | xampp | lerd | flock)"),
     })
 }
 
 fn discover_flock(path: Option<&str>) -> Plan {
-    discover_generic("flock", path, &[".config/flock", ".local/share/flock", "Library/Application Support/Flock", ".flock"])
+    discover_generic(
+        "flock",
+        path,
+        &[
+            ".config/flock",
+            ".local/share/flock",
+            "Library/Application Support/Flock",
+            ".flock",
+        ],
+    )
 }
 
 // ------------------------------------------------------------------ command
@@ -611,16 +794,34 @@ pub fn render_plan(p: &Plan, apply: bool) -> String {
         o.extend(p.notes.iter().cloned());
         return o.join("\n");
     }
-    o.push(format!("{} at {}{}", p.tool, p.root.as_deref().unwrap_or("?"), p.tld.as_ref().map(|t| format!("  (TLD .{t})")).unwrap_or_default()));
+    o.push(format!(
+        "{} at {}{}",
+        p.tool,
+        p.root.as_deref().unwrap_or("?"),
+        p.tld
+            .as_ref()
+            .map(|t| format!("  (TLD .{t})"))
+            .unwrap_or_default()
+    ));
     o.push(format!("\nParked directories ({}):", p.parked.len()));
     o.extend(p.parked.iter().map(|x| format!("  {x}")));
     o.push(format!("\nLinked sites ({}):", p.links.len()));
     for l in &p.links {
-        o.push(format!("  {:<28} {}{}", l.name, l.path, if l.exists { "" } else { "  (missing, skipped)" }));
+        o.push(format!(
+            "  {:<28} {}{}",
+            l.name,
+            l.path,
+            if l.exists { "" } else { "  (missing, skipped)" }
+        ));
     }
     o.push(format!("\nPer-site settings ({}):", p.settings.len()));
     for s in &p.settings {
-        o.push(format!("  {:<28} php {}  {}", s.name, s.php.as_deref().unwrap_or("-"), if s.secure { "https" } else { "" }));
+        o.push(format!(
+            "  {:<28} php {}  {}",
+            s.name,
+            s.php.as_deref().unwrap_or("-"),
+            if s.secure { "https" } else { "" }
+        ));
     }
     o.extend(p.notes.iter().map(|n| format!("\nnote: {n}")));
     if !apply {
@@ -629,7 +830,14 @@ pub fn render_plan(p: &Plan, apply: bool) -> String {
     o.join("\n")
 }
 
-pub fn run(home: Option<&str>, tool: &str, apply: bool, path: Option<&str>, match_tld: bool, json: bool) -> Result<()> {
+pub fn run(
+    home: Option<&str>,
+    tool: &str,
+    apply: bool,
+    path: Option<&str>,
+    match_tld: bool,
+    json: bool,
+) -> Result<()> {
     let plan = discover(tool, path)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&plan)?);
@@ -641,24 +849,59 @@ pub fn run(home: Option<&str>, tool: &str, apply: bool, path: Option<&str>, matc
     }
     if match_tld {
         if let Some(tld) = plan.tld.clone() {
-            let _ = daemon::call(Request::Tld { action: "add".into(), name: Some(tld.clone()) }, home);
-            let _ = daemon::call(Request::Tld { action: "primary".into(), name: Some(tld) }, home);
+            let _ = daemon::call(
+                Request::Tld {
+                    action: "add".into(),
+                    name: Some(tld.clone()),
+                },
+                home,
+            );
+            let _ = daemon::call(
+                Request::Tld {
+                    action: "primary".into(),
+                    name: Some(tld),
+                },
+                home,
+            );
         }
     }
-    let links = plan.links.iter().filter(|l| l.exists).map(|l| (l.name.clone(), l.path.clone())).collect();
-    match daemon::call(Request::ImportSites { parked: plan.parked.clone(), links }, home)? {
+    let links = plan
+        .links
+        .iter()
+        .filter(|l| l.exists)
+        .map(|l| (l.name.clone(), l.path.clone()))
+        .collect();
+    match daemon::call(
+        Request::ImportSites {
+            parked: plan.parked.clone(),
+            links,
+        },
+        home,
+    )? {
         Response::Message { text } => println!("{text}"),
         Response::Ok => {}
         other => return crate::commands::unexpected(other),
     }
     for s in &plan.settings {
         if let Some(v) = &s.php {
-            if let Err(e) = daemon::call(Request::UsePhp { version: v.clone(), site: Some(s.name.clone()) }, home) {
+            if let Err(e) = daemon::call(
+                Request::UsePhp {
+                    version: v.clone(),
+                    site: Some(s.name.clone()),
+                },
+                home,
+            ) {
                 eprintln!("warning: couldn't pin php {v} for {}: {e}", s.name);
             }
         }
         if s.secure {
-            if let Err(e) = daemon::call(Request::Secure { name: s.name.clone(), secure: true }, home) {
+            if let Err(e) = daemon::call(
+                Request::Secure {
+                    name: s.name.clone(),
+                    secure: true,
+                },
+                home,
+            ) {
                 eprintln!("warning: couldn't secure {}: {e}", s.name);
             }
         }
@@ -677,7 +920,13 @@ mod tests {
         assert_eq!(normalize_php("82").as_deref(), Some("8.2"));
         assert_eq!(normalize_php("\"v7.4\"").as_deref(), Some("7.4"));
         assert_eq!(normalize_php("latest"), None);
-        assert_eq!(find_php_version("FcgidWrapper \"C:/laragon/bin/php/php-8.1.10-Win32/php-cgi.exe\" .php").as_deref(), Some("8.1"));
+        assert_eq!(
+            find_php_version(
+                "FcgidWrapper \"C:/laragon/bin/php/php-8.1.10-Win32/php-cgi.exe\" .php"
+            )
+            .as_deref(),
+            Some("8.1")
+        );
         assert_eq!(find_php_version("nothing here"), None);
     }
 
@@ -690,7 +939,12 @@ mod tests {
         assert_eq!(parse_valet_nginx(PLAIN_NGINX), (false, None));
         let sock_only = "listen 80;\nfastcgi_pass unix:/Users/a/herd83.sock;";
         assert_eq!(parse_valet_nginx(sock_only), (false, Some("8.3".into())));
-        assert_eq!(parse_valet_nginx("# ISOLATED_PHP_VERSION=8.1\nlisten 80;").1.as_deref(), Some("8.1"));
+        assert_eq!(
+            parse_valet_nginx("# ISOLATED_PHP_VERSION=8.1\nlisten 80;")
+                .1
+                .as_deref(),
+            Some("8.1")
+        );
     }
 
     #[test]
@@ -701,13 +955,35 @@ mod tests {
             ("bar.test".to_string(), PLAIN_NGINX.to_string()),
             ("notasite".to_string(), SECURE_NGINX.to_string()),
         ];
-        let links = vec![PlanLink { name: "foo".into(), path: "/p/foo".into(), exists: true }];
-        let plan = plan_valet_like("herd", Path::new("/h"), cfg, vec!["/Users/a/Sites".into()], links, &nginx);
+        let links = vec![PlanLink {
+            name: "foo".into(),
+            path: "/p/foo".into(),
+            exists: true,
+        }];
+        let plan = plan_valet_like(
+            "herd",
+            Path::new("/h"),
+            cfg,
+            vec!["/Users/a/Sites".into()],
+            links,
+            &nginx,
+        );
         assert_eq!(plan.tld.as_deref(), Some("test"));
-        assert_eq!(plan.settings, vec![
-            SiteSetting { name: "foo".into(), php: Some("8.2".into()), secure: true },
-            SiteSetting { name: "legacy".into(), php: Some("7.4".into()), secure: false },
-        ]);
+        assert_eq!(
+            plan.settings,
+            vec![
+                SiteSetting {
+                    name: "foo".into(),
+                    php: Some("8.2".into()),
+                    secure: true
+                },
+                SiteSetting {
+                    name: "legacy".into(),
+                    php: Some("7.4".into()),
+                    secure: false
+                },
+            ]
+        );
     }
 
     const VHOSTS: &str = r#"
@@ -735,7 +1011,15 @@ mod tests {
     fn apache_vhosts() {
         let v = parse_apache_vhosts(VHOSTS);
         assert_eq!(v.len(), 3);
-        assert_eq!(v[0], Vhost { server_name: "blog.test".into(), docroot: "C:/laragon/www/blog/public".into(), secure: false, php: None });
+        assert_eq!(
+            v[0],
+            Vhost {
+                server_name: "blog.test".into(),
+                docroot: "C:/laragon/www/blog/public".into(),
+                secure: false,
+                php: None
+            }
+        );
         assert!(v[1].secure);
         assert_eq!(v[1].php.as_deref(), Some("8.2"));
         assert_eq!(v[1].docroot, "C:/xampp/htdocs/shop");
@@ -744,17 +1028,39 @@ mod tests {
     #[test]
     fn vhost_plan_dedupes_parked_children() {
         let v = parse_apache_vhosts(VHOSTS);
-        let plan = plan_from_vhosts("laragon", Path::new("C:/laragon"), vec!["C:/laragon/www".into()], &v, "test");
+        let plan = plan_from_vhosts(
+            "laragon",
+            Path::new("C:/laragon"),
+            vec!["C:/laragon/www".into()],
+            &v,
+            "test",
+        );
         // blog lives under the parked www (docroot /public stripped) -> no link.
-        assert_eq!(plan.links.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), vec!["shop"]);
+        assert_eq!(
+            plan.links
+                .iter()
+                .map(|l| l.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["shop"]
+        );
         assert_eq!(plan.links[0].path, "C:/xampp/htdocs/shop");
-        assert_eq!(plan.settings, vec![SiteSetting { name: "shop".into(), php: Some("8.2".into()), secure: true }]);
+        assert_eq!(
+            plan.settings,
+            vec![SiteSetting {
+                name: "shop".into(),
+                php: Some("8.2".into()),
+                secure: true
+            }]
+        );
     }
 
     #[test]
     fn ini_values() {
         let ini = "[General]\nDocumentRoot=C:\\laragon\\www\nTld = .test\n";
-        assert_eq!(parse_ini_value(ini, "documentroot").as_deref(), Some("C:/laragon/www"));
+        assert_eq!(
+            parse_ini_value(ini, "documentroot").as_deref(),
+            Some("C:/laragon/www")
+        );
         assert_eq!(parse_ini_value(ini, "Tld").as_deref(), Some(".test"));
         assert_eq!(parse_ini_value(ini, "Nope"), None);
     }
@@ -764,7 +1070,15 @@ mod tests {
         let j = r#"{"parked":["/a/Sites"],"sites":[{"name":"app.test","path":"/a/app","php":"8.3","secure":true},{"domain":"x","path":"/a/x"}]}"#;
         let c = parse_generic_sites(j, "test");
         assert_eq!(c.parked, vec!["/a/Sites"]);
-        assert_eq!(c.sites[0], GenericSite { name: "app".into(), path: "/a/app".into(), php: Some("8.3".into()), secure: true });
+        assert_eq!(
+            c.sites[0],
+            GenericSite {
+                name: "app".into(),
+                path: "/a/app".into(),
+                php: Some("8.3".into()),
+                secure: true
+            }
+        );
         assert_eq!(c.sites[1].name, "x");
         // Map form.
         let m = parse_generic_sites(r#"{"sites":{"blog":{"path":"/b","tls":"true"}}}"#, "test");
@@ -777,12 +1091,28 @@ mod tests {
         let c = parse_generic_sites(y, "test");
         assert_eq!(c.parked, vec!["/home/a/code"]);
         assert_eq!(c.sites.len(), 2);
-        assert_eq!(c.sites[0], GenericSite { name: "api".into(), path: "/home/a/api".into(), php: Some("8.2".into()), secure: true });
+        assert_eq!(
+            c.sites[0],
+            GenericSite {
+                name: "api".into(),
+                path: "/home/a/api".into(),
+                php: Some("8.2".into()),
+                secure: true
+            }
+        );
         assert_eq!(c.sites[1].name, "web");
 
         let map = "sites:\n  blog:\n    path: /b\n    php: 8.1\n";
         let c = parse_generic_sites(map, "test");
-        assert_eq!(c.sites, vec![GenericSite { name: "blog".into(), path: "/b".into(), php: Some("8.1".into()), secure: false }]);
+        assert_eq!(
+            c.sites,
+            vec![GenericSite {
+                name: "blog".into(),
+                path: "/b".into(),
+                php: Some("8.1".into()),
+                secure: false
+            }]
+        );
 
         let t = "paths = [\"/x\", \"/y\"]\n\n[[sites]]\nname = \"one\"\npath = \"/one\"\nhttps = true\n\n[[sites]]\nname = \"two\"\npath = \"/two\"\n";
         let c = parse_generic_sites(t, "test");
@@ -796,7 +1126,11 @@ mod tests {
         let p = not_installed("herd", "nope");
         assert_eq!(render_plan(&p, false), "nope");
         let mut p = plan_from_generic("lerd", Path::new("/l"), GenericConfig::default());
-        p.links.push(PlanLink { name: "a".into(), path: "/a".into(), exists: false });
+        p.links.push(PlanLink {
+            name: "a".into(),
+            path: "/a".into(),
+            exists: false,
+        });
         let r = render_plan(&p, false);
         assert!(r.contains("(missing, skipped)") && r.contains("Dry run"));
         assert!(!render_plan(&p, true).contains("Dry run"));

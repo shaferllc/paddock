@@ -19,7 +19,9 @@ const KEYCHAIN: &str = "/Library/Keychains/System.keychain";
 
 fn agent_plist_path() -> PlatformResult<PathBuf> {
     let home = crate::paths::home(None).map_err(|e| PlatformError::Failed(e.to_string()))?;
-    Ok(home.join("Library/LaunchAgents").join(format!("{LABEL}.plist")))
+    Ok(home
+        .join("Library/LaunchAgents")
+        .join(format!("{LABEL}.plist")))
 }
 
 fn socketd_installed() -> bool {
@@ -49,7 +51,8 @@ impl PlatformOps for MacOs {
     // ---- service manager ----
 
     fn service_install(&self, dpld: &Path) -> PlatformResult<String> {
-        let logs = crate::paths::logs_dir(None).map_err(|e| PlatformError::Failed(e.to_string()))?;
+        let logs =
+            crate::paths::logs_dir(None).map_err(|e| PlatformError::Failed(e.to_string()))?;
         std::fs::create_dir_all(&logs).ok();
         let path = agent_plist_path()?;
         if let Some(dir) = path.parent() {
@@ -103,7 +106,9 @@ impl PlatformOps for MacOs {
         if socketd_installed() {
             let target = format!("system/{SOCKETD_LABEL}");
             // Already bootstrapped? Then kickstart it instead of erroring.
-            if run_interactive("sudo", &["launchctl", "bootstrap", "system", SOCKETD_PLIST]).is_err() {
+            if run_interactive("sudo", &["launchctl", "bootstrap", "system", SOCKETD_PLIST])
+                .is_err()
+            {
                 run_interactive("sudo", &["launchctl", "kickstart", &target])?;
             }
             return Ok("✓ Started dpld (LaunchDaemon, owns :80/:443).".into());
@@ -121,7 +126,10 @@ impl PlatformOps for MacOs {
         if socketd_installed() {
             // KeepAlive is on, so `stop` would just respawn it — boot it out of the
             // system domain to actually stop it. It comes back on reboot or `start`.
-            run_interactive("sudo", &["launchctl", "bootout", &format!("system/{SOCKETD_LABEL}")])?;
+            run_interactive(
+                "sudo",
+                &["launchctl", "bootout", &format!("system/{SOCKETD_LABEL}")],
+            )?;
             return Ok("✓ Stopped dpld (LaunchDaemon).".into());
         }
         // The agent sets KeepAlive, so `launchctl stop` just triggers a respawn —
@@ -141,7 +149,10 @@ impl PlatformOps for MacOs {
         let text = capture("launchctl", &["list"])
             .ok_or_else(|| PlatformError::Failed("launchctl list failed".into()))?;
         let listed = text.lines().any(|l| l.contains(LABEL));
-        Ok(format!("dpld LaunchAgent: {}", if listed { "loaded" } else { "not installed" }))
+        Ok(format!(
+            "dpld LaunchAgent: {}",
+            if listed { "loaded" } else { "not installed" }
+        ))
     }
 
     // ---- :80/:443 ----
@@ -254,7 +265,9 @@ impl PlatformOps for MacOs {
         let path = format!("/etc/resolver/{tld}");
         std::fs::write(&path, format!("nameserver 127.0.0.1\nport {port}\n"))
             .map_err(|e| PlatformError::Failed(format!("writing {path}: {e}")))?;
-        Ok(format!("Installed {path} — *.{tld} now resolves to 127.0.0.1."))
+        Ok(format!(
+            "Installed {path} — *.{tld} now resolves to 127.0.0.1."
+        ))
     }
 
     fn resolver_remove(&self, tld: &str) -> PlatformResult<String> {
@@ -274,21 +287,44 @@ impl PlatformOps for MacOs {
         run(
             "security",
             &[
-                "add-trusted-cert", "-d", "-r", "trustRoot",
-                "-k", KEYCHAIN, &pem.to_string_lossy(),
+                "add-trusted-cert",
+                "-d",
+                "-r",
+                "trustRoot",
+                "-k",
+                KEYCHAIN,
+                &pem.to_string_lossy(),
             ],
         )?;
         Ok("Local CA added to the System keychain — browsers now trust https://*.test.".into())
     }
 
     fn ca_trust_remove(&self, pem: &Path) -> PlatformResult<String> {
-        run("security", &["remove-trusted-cert", "-d", &pem.to_string_lossy()])?;
+        run(
+            "security",
+            &["remove-trusted-cert", "-d", &pem.to_string_lossy()],
+        )?;
         Ok("Local CA removed from the System keychain.".into())
     }
 
     fn ca_trusted(&self, pem: &Path) -> Option<bool> {
-        let printed = capture("openssl", &["x509", "-in", &pem.to_string_lossy(), "-noout", "-fingerprint", "-sha1"])?;
-        let fingerprint = printed.split('=').nth(1)?.trim().replace(':', "").to_uppercase();
+        let printed = capture(
+            "openssl",
+            &[
+                "x509",
+                "-in",
+                &pem.to_string_lossy(),
+                "-noout",
+                "-fingerprint",
+                "-sha1",
+            ],
+        )?;
+        let fingerprint = printed
+            .split('=')
+            .nth(1)?
+            .trim()
+            .replace(':', "")
+            .to_uppercase();
         let keychain = capture("security", &["find-certificate", "-a", "-Z", KEYCHAIN])?;
         Some(keychain.to_uppercase().contains(&fingerprint))
     }
@@ -301,5 +337,10 @@ fn remove_portmap_files() -> String {
     let _ = std::fs::remove_file("/etc/pf.anchors/dpl");
     let _ = std::fs::remove_file("/etc/pf-dpl.conf");
     let _ = run("pfctl", &["-a", "dpl", "-F", "all"]);
-    if had_anchor { " The old pf redirect was removed." } else { "" }.to_string()
+    if had_anchor {
+        " The old pf redirect was removed."
+    } else {
+        ""
+    }
+    .to_string()
 }

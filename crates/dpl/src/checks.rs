@@ -93,7 +93,12 @@ pub struct Report {
 }
 
 impl Report {
-    pub fn new(title: &str, subtitle: Option<String>, categories: &[&str], checks: Vec<Check>) -> Self {
+    pub fn new(
+        title: &str,
+        subtitle: Option<String>,
+        categories: &[&str],
+        checks: Vec<Check>,
+    ) -> Self {
         let count = |s: Status| checks.iter().filter(|k| k.status == s).count();
         let summary = Summary {
             pass: count(Status::Pass),
@@ -124,13 +129,22 @@ impl Report {
         }
         println!();
         for category in &self.categories {
-            let checks: Vec<&Check> = self.checks.iter().filter(|c| &c.category == category).collect();
+            let checks: Vec<&Check> = self
+                .checks
+                .iter()
+                .filter(|c| &c.category == category)
+                .collect();
             if checks.is_empty() {
                 continue;
             }
             println!("{category}");
             for check in checks {
-                println!("  {} {}: {}", check.status.mark(), check.title, check.detail);
+                println!(
+                    "  {} {}: {}",
+                    check.status.mark(),
+                    check.title,
+                    check.detail
+                );
                 if let Some(hint) = &check.hint {
                     println!("      {hint}");
                 }
@@ -143,7 +157,10 @@ impl Report {
             println!();
         }
         let s = &self.summary;
-        println!("{} passed, {} warning(s), {} problem(s)", s.pass, s.warn, s.fail);
+        println!(
+            "{} passed, {} warning(s), {} problem(s)",
+            s.pass, s.warn, s.fail
+        );
     }
 }
 

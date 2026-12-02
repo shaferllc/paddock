@@ -440,7 +440,11 @@ pub enum KeelCommand {
     SecretsList { id: String },
     /// Set a secret on a site.
     #[command(name = "secrets:set")]
-    SecretsSet { id: String, key: String, value: String },
+    SecretsSet {
+        id: String,
+        key: String,
+        value: String,
+    },
     /// Remove a secret from a site.
     #[command(name = "secrets:unset")]
     SecretsUnset { id: String, key: String },
@@ -684,10 +688,7 @@ pub enum TagsCmd {
         tags: Vec<String>,
     },
     /// Replace a site's tags outright; pass none to clear them.
-    Set {
-        site: String,
-        tags: Vec<String>,
-    },
+    Set { site: String, tags: Vec<String> },
     /// Rename a tag on every site that carries it.
     Rename {
         /// Existing tag.
@@ -696,9 +697,7 @@ pub enum TagsCmd {
         to: String,
     },
     /// Remove a tag from every site that carries it.
-    Delete {
-        tag: String,
-    },
+    Delete { tag: String },
 }
 
 /// Jetty tunnel operations.
@@ -719,13 +718,9 @@ pub enum ShareCmd {
     },
     /// Stop sharing a site. The label stays reserved, so turning it back on
     /// later gets the same URL.
-    Off {
-        site: String,
-    },
+    Off { site: String },
     /// Reconnect a site's tunnel, clearing any give-up state.
-    Restart {
-        site: String,
-    },
+    Restart { site: String },
     /// One-off public URL via a Cloudflare quick tunnel: no account, no reserved
     /// name, runs in the foreground until Ctrl-C. The opposite trade-off to a
     /// Jetty tunnel — nothing to set up, and a URL that is gone afterwards.
@@ -942,13 +937,9 @@ pub enum XdebugCmd {
         site: Option<String>,
     },
     /// Set the port your IDE listens on (default 9003). Applies to all sites.
-    Port {
-        port: u16,
-    },
+    Port { port: u16 },
     /// Set `xdebug.idekey` (e.g. PHPSTORM, VSCODE). Applies to all sites.
-    Ide {
-        key: String,
-    },
+    Ide { key: String },
 }
 
 #[derive(Subcommand)]

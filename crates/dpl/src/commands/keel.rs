@@ -28,13 +28,16 @@ pub fn run(cmd: KeelCommand, home: Option<String>, json: bool) -> Result<()> {
                 output::json(&me);
             } else {
                 println!("Keel Cloud · {}", client.url);
-                output::detail(&me, &[
-                    ("Name", &["name"]),
-                    ("Email", &["email"]),
-                    ("Team", &["team_id"]),
-                    ("Plan", &["plan"]),
-                    ("Site limit", &["site_limit"]),
-                ]);
+                output::detail(
+                    &me,
+                    &[
+                        ("Name", &["name"]),
+                        ("Email", &["email"]),
+                        ("Team", &["team_id"]),
+                        ("Plan", &["plan"]),
+                        ("Site limit", &["site_limit"]),
+                    ],
+                );
             }
         }
         KeelCommand::SitesList => {
@@ -42,13 +45,16 @@ pub fn run(cmd: KeelCommand, home: Option<String>, json: bool) -> Result<()> {
             if json {
                 output::json(&sites);
             } else {
-                output::table(&sites, &[
-                    ("ID", &["id"]),
-                    ("Name", &["name"]),
-                    ("Status", &["status"]),
-                    ("Production", &["custom_hostname", "prod_hostname"]),
-                    ("Preview", &["preview_hostname"]),
-                ]);
+                output::table(
+                    &sites,
+                    &[
+                        ("ID", &["id"]),
+                        ("Name", &["name"]),
+                        ("Status", &["status"]),
+                        ("Production", &["custom_hostname", "prod_hostname"]),
+                        ("Preview", &["preview_hostname"]),
+                    ],
+                );
             }
         }
         KeelCommand::SitesShow { id } => {
@@ -56,19 +62,22 @@ pub fn run(cmd: KeelCommand, home: Option<String>, json: bool) -> Result<()> {
             if json {
                 output::json(&site);
             } else {
-                output::detail(&site, &[
-                    ("ID", &["id"]),
-                    ("Name", &["name"]),
-                    ("Slug", &["slug"]),
-                    ("Preset", &["preset"]),
-                    ("Status", &["status"]),
-                    ("Keel", &["keel_version"]),
-                    ("Production", &["prod_hostname"]),
-                    ("Preview", &["preview_hostname"]),
-                    ("Custom domain", &["custom_hostname"]),
-                    ("Domain status", &["custom_hostname_status"]),
-                    ("Git", &["git_html_url", "git_url"]),
-                ]);
+                output::detail(
+                    &site,
+                    &[
+                        ("ID", &["id"]),
+                        ("Name", &["name"]),
+                        ("Slug", &["slug"]),
+                        ("Preset", &["preset"]),
+                        ("Status", &["status"]),
+                        ("Keel", &["keel_version"]),
+                        ("Production", &["prod_hostname"]),
+                        ("Preview", &["preview_hostname"]),
+                        ("Custom domain", &["custom_hostname"]),
+                        ("Domain status", &["custom_hostname_status"]),
+                        ("Git", &["git_html_url", "git_url"]),
+                    ],
+                );
             }
         }
         KeelCommand::Deploys { id } => {
@@ -76,12 +85,15 @@ pub fn run(cmd: KeelCommand, home: Option<String>, json: bool) -> Result<()> {
             if json {
                 output::json(&deploys);
             } else {
-                output::table(&deploys, &[
-                    ("ID", &["id"]),
-                    ("Target", &["target", "environment"]),
-                    ("Status", &["status"]),
-                    ("Created", &["created_at"]),
-                ]);
+                output::table(
+                    &deploys,
+                    &[
+                        ("ID", &["id"]),
+                        ("Target", &["target", "environment"]),
+                        ("Status", &["status"]),
+                        ("Created", &["created_at"]),
+                    ],
+                );
             }
         }
         KeelCommand::Publish { id } => {
@@ -130,8 +142,12 @@ pub fn run(cmd: KeelCommand, home: Option<String>, json: bool) -> Result<()> {
             if json {
                 output::json(&out);
             } else {
-                println!("Custom domain for site {id}: {hostname} ({})",
-                    out.get("custom_hostname_status").and_then(|v| v.as_str()).unwrap_or("pending"));
+                println!(
+                    "Custom domain for site {id}: {hostname} ({})",
+                    out.get("custom_hostname_status")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("pending")
+                );
             }
         }
         KeelCommand::DomainClear { id } => {
@@ -148,12 +164,19 @@ fn login(home: Option<String>, token: Option<String>, url: Option<String>) -> Re
     let token = match token {
         Some(t) => t,
         None => {
-            let tokens_url = url.as_deref().unwrap_or(dpl_keel::DEFAULT_URL).trim_end_matches('/').to_string();
+            let tokens_url = url
+                .as_deref()
+                .unwrap_or(dpl_keel::DEFAULT_URL)
+                .trim_end_matches('/')
+                .to_string();
             eprintln!("Mint a token at {tokens_url}/tokens, then paste it here.");
             eprint!("Token: ");
             use std::io::BufRead;
             let mut line = String::new();
-            std::io::stdin().lock().read_line(&mut line).context("reading token")?;
+            std::io::stdin()
+                .lock()
+                .read_line(&mut line)
+                .context("reading token")?;
             line.trim().to_string()
         }
     };

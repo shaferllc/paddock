@@ -185,7 +185,11 @@ fn decode_error_envelope(status: u16, method: &str, path: &str, body: &str) -> D
         .unwrap_or_else(|| default_status_message(status));
 
     let mut errors: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    if let Some(errs) = parsed.as_ref().and_then(|v| v.get("errors")).and_then(Value::as_object) {
+    if let Some(errs) = parsed
+        .as_ref()
+        .and_then(|v| v.get("errors"))
+        .and_then(Value::as_object)
+    {
         for (field, msgs) in errs {
             let list = match msgs {
                 Value::Array(a) => a

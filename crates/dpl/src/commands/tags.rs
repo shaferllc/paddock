@@ -16,7 +16,10 @@ pub fn list(home: Option<&str>, json: bool) -> Result<()> {
     let mut counts: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     for site in &sites {
         for tag in &site.tags {
-            counts.entry(tag.clone()).or_default().push(site.name.clone());
+            counts
+                .entry(tag.clone())
+                .or_default()
+                .push(site.name.clone());
         }
     }
 
@@ -25,13 +28,18 @@ pub fn list(home: Option<&str>, json: bool) -> Result<()> {
             .iter()
             .map(|(tag, sites)| serde_json::json!({ "tag": tag, "count": sites.len(), "sites": sites }))
             .collect();
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "tags": rows }))?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({ "tags": rows }))?
+        );
         return Ok(());
     }
 
     if counts.is_empty() {
         println!("No tags yet. Add one with `dpl tags add <site> <tag>…`.");
-        println!("Tags group sites the way frameworks can't — by client, status, or whatever you need.");
+        println!(
+            "Tags group sites the way frameworks can't — by client, status, or whatever you need."
+        );
         return Ok(());
     }
 
@@ -41,7 +49,13 @@ pub fn list(home: Option<&str>, json: bool) -> Result<()> {
     let mut rows: Vec<(&String, &Vec<String>)> = counts.iter().collect();
     rows.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(b.0)));
     for (tag, sites) in rows {
-        println!("{:<width$}  {:>5}  {}", tag, sites.len(), sites.join(", "), width = width);
+        println!(
+            "{:<width$}  {:>5}  {}",
+            tag,
+            sites.len(),
+            sites.join(", "),
+            width = width
+        );
     }
     let untagged = sites.iter().filter(|s| s.tags.is_empty()).count();
     if untagged > 0 {
@@ -75,8 +89,12 @@ pub fn remove(home: Option<&str>, site: String, tags: Vec<String>) -> Result<()>
     // Normalise what's being removed so `dpl tags rm x "Client X"` works on the
     // stored `client-x` — the user shouldn't have to know the stored spelling.
     let drop = dpl_core::config::normalize_tags(tags);
-    let kept: Vec<String> =
-        current.tags.iter().filter(|t| !drop.contains(t)).cloned().collect();
+    let kept: Vec<String> = current
+        .tags
+        .iter()
+        .filter(|t| !drop.contains(t))
+        .cloned()
+        .collect();
     set_tags(home, current.name, kept)
 }
 

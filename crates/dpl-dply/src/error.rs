@@ -63,7 +63,6 @@ impl DplyApiError {
     /// True for auth failures (missing token or 401), which the CLI turns
     /// into a "run `dpl dply login`" hint.
     pub fn is_auth(&self) -> bool {
-        matches!(self, DplyApiError::NotAuthenticated { .. })
-            || self.status() == Some(401)
+        matches!(self, DplyApiError::NotAuthenticated { .. }) || self.status() == Some(401)
     }
 }

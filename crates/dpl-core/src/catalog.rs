@@ -49,10 +49,18 @@ pub enum Archive {
 pub enum Source {
     /// Homebrew. `formula` may contain `{v}` for versioned formulae
     /// (`postgresql@{v}`); without it the formula is a single version.
-    Brew { formula: &'static str, tap: Option<&'static str> },
+    Brew {
+        formula: &'static str,
+        tap: Option<&'static str>,
+    },
     /// A direct download. `url` may contain `{v}` (version) and `{arch}`,
     /// replaced by `arm` / `x86` for the host CPU.
-    Download { url: &'static str, archive: Archive, arm: &'static str, x86: &'static str },
+    Download {
+        url: &'static str,
+        archive: Archive,
+        arm: &'static str,
+        x86: &'static str,
+    },
 }
 
 /// Which family of `.env` variables an engine produces.
@@ -106,7 +114,10 @@ pub struct ServiceDef {
     pub optional: bool,
 }
 
-const BREW: fn(&'static str) -> Source = |f| Source::Brew { formula: f, tap: None };
+const BREW: fn(&'static str) -> Source = |f| Source::Brew {
+    formula: f,
+    tap: None,
+};
 
 /// Every service `dpl` can install and supervise.
 pub static CATALOG: &[ServiceDef] = &[
@@ -400,7 +411,9 @@ const _: fn(&'static str) -> Source = BREW;
 /// Look an engine up by name or alias (case-insensitive).
 pub fn find(name: &str) -> Option<&'static ServiceDef> {
     let n = name.to_lowercase();
-    CATALOG.iter().find(|d| d.name == n || d.aliases.contains(&n.as_str()))
+    CATALOG
+        .iter()
+        .find(|d| d.name == n || d.aliases.contains(&n.as_str()))
 }
 
 impl ServiceDef {
@@ -429,7 +442,10 @@ impl ServiceDef {
 
     /// Process environment with tokens substituted.
     pub fn start_env(&self, data: &str, port: u16) -> Vec<(String, String)> {
-        self.env.iter().map(|(k, v)| (k.to_string(), self.fill(v, data, port))).collect()
+        self.env
+            .iter()
+            .map(|(k, v)| (k.to_string(), self.fill(v, data, port)))
+            .collect()
     }
 
     /// Homebrew formula for a version (`postgresql@{v}` -> `postgresql@17`).
@@ -442,7 +458,8 @@ impl ServiceDef {
 
     /// Download URL for a version on the given CPU.
     pub fn download_url(url: &str, version: &str, arm: &str, x86: &str, is_arm: bool) -> String {
-        url.replace("{v}", version).replace("{arch}", if is_arm { arm } else { x86 })
+        url.replace("{v}", version)
+            .replace("{arch}", if is_arm { arm } else { x86 })
     }
 }
 
@@ -458,11 +475,21 @@ pub fn next_free_port(def: &ServiceDef, start: u16, taken: impl Fn(u16) -> bool)
 }
 
 /// A port-conflict message that names the next free port.
-pub fn conflict_message(def: &ServiceDef, port: u16, taken: impl Fn(u16) -> bool) -> Option<String> {
+pub fn conflict_message(
+    def: &ServiceDef,
+    port: u16,
+    taken: impl Fn(u16) -> bool,
+) -> Option<String> {
     let busy = def.ports(port).into_iter().find(|&p| taken(p))?;
-    let which = if busy == port { format!("port {port}") } else { format!("port {busy} (needed alongside {port})") };
+    let which = if busy == port {
+        format!("port {port}")
+    } else {
+        format!("port {busy} (needed alongside {port})")
+    };
     Some(match next_free_port(def, port, &taken) {
-        Some(next) => format!("{which} is already in use; the next free port is {next} (try --port {next})"),
+        Some(next) => {
+            format!("{which} is already in use; the next free port is {next} (try --port {next})")
+        }
         None => format!("{which} is already in use and no free port was found above it"),
     })
 }
@@ -475,40 +502,64 @@ pub fn env_vars(def: &ServiceDef, port: u16, database: Option<&str>) -> BTreeMap
     let mut m: Vec<(&str, String)> = Vec::new();
     match def.conn {
         Conn::Pgsql => m.extend([
-            ("DB_CONNECTION", "pgsql".into()), ("DB_HOST", host.into()), ("DB_PORT", port.to_string()),
-            ("DB_DATABASE", db.into()), ("DB_USERNAME", "postgres".into()), ("DB_PASSWORD", String::new()),
+            ("DB_CONNECTION", "pgsql".into()),
+            ("DB_HOST", host.into()),
+            ("DB_PORT", port.to_string()),
+            ("DB_DATABASE", db.into()),
+            ("DB_USERNAME", "postgres".into()),
+            ("DB_PASSWORD", String::new()),
         ]),
         Conn::Mysql(kind) => m.extend([
-            ("DB_CONNECTION", kind.into()), ("DB_HOST", host.into()), ("DB_PORT", port.to_string()),
-            ("DB_DATABASE", db.into()), ("DB_USERNAME", "root".into()), ("DB_PASSWORD", String::new()),
+            ("DB_CONNECTION", kind.into()),
+            ("DB_HOST", host.into()),
+            ("DB_PORT", port.to_string()),
+            ("DB_DATABASE", db.into()),
+            ("DB_USERNAME", "root".into()),
+            ("DB_PASSWORD", String::new()),
         ]),
         Conn::Redis => m.extend([
-            ("REDIS_HOST", host.into()), ("REDIS_PORT", port.to_string()), ("REDIS_PASSWORD", "null".into()),
+            ("REDIS_HOST", host.into()),
+            ("REDIS_PORT", port.to_string()),
+            ("REDIS_PASSWORD", "null".into()),
         ]),
         Conn::Mongo => m.extend([
-            ("MONGODB_URI", format!("mongodb://{host}:{port}")), ("MONGODB_DATABASE", db.into()),
+            ("MONGODB_URI", format!("mongodb://{host}:{port}")),
+            ("MONGODB_DATABASE", db.into()),
         ]),
         Conn::Meilisearch => m.extend([
             ("SCOUT_DRIVER", "meilisearch".into()),
-            ("MEILISEARCH_HOST", format!("http://{host}:{port}")), ("MEILISEARCH_KEY", String::new()),
+            ("MEILISEARCH_HOST", format!("http://{host}:{port}")),
+            ("MEILISEARCH_KEY", String::new()),
         ]),
         Conn::Typesense => m.extend([
-            ("SCOUT_DRIVER", "typesense".into()), ("TYPESENSE_HOST", host.into()),
-            ("TYPESENSE_PORT", port.to_string()), ("TYPESENSE_PROTOCOL", "http".into()),
+            ("SCOUT_DRIVER", "typesense".into()),
+            ("TYPESENSE_HOST", host.into()),
+            ("TYPESENSE_PORT", port.to_string()),
+            ("TYPESENSE_PROTOCOL", "http".into()),
             ("TYPESENSE_API_KEY", "xyz".into()),
         ]),
         Conn::S3 => {
-            let (key, secret) = if def.name == "minio" { ("minioadmin", "minioadmin") } else { ("rustfsadmin", "rustfsadmin") };
+            let (key, secret) = if def.name == "minio" {
+                ("minioadmin", "minioadmin")
+            } else {
+                ("rustfsadmin", "rustfsadmin")
+            };
             m.extend([
-                ("FILESYSTEM_DISK", "s3".into()), ("AWS_ACCESS_KEY_ID", key.into()),
-                ("AWS_SECRET_ACCESS_KEY", secret.into()), ("AWS_DEFAULT_REGION", "us-east-1".into()),
-                ("AWS_BUCKET", "local".into()), ("AWS_ENDPOINT", format!("http://{host}:{port}")),
+                ("FILESYSTEM_DISK", "s3".into()),
+                ("AWS_ACCESS_KEY_ID", key.into()),
+                ("AWS_SECRET_ACCESS_KEY", secret.into()),
+                ("AWS_DEFAULT_REGION", "us-east-1".into()),
+                ("AWS_BUCKET", "local".into()),
+                ("AWS_ENDPOINT", format!("http://{host}:{port}")),
                 ("AWS_URL", format!("http://{host}:{port}/local")),
                 ("AWS_USE_PATH_STYLE_ENDPOINT", "true".into()),
             ])
         }
         Conn::OpenSearch => m.extend([("OPENSEARCH_HOST", format!("http://{host}:{port}"))]),
-        Conn::Memcached => m.extend([("MEMCACHED_HOST", host.into()), ("MEMCACHED_PORT", port.to_string())]),
+        Conn::Memcached => m.extend([
+            ("MEMCACHED_HOST", host.into()),
+            ("MEMCACHED_PORT", port.to_string()),
+        ]),
         Conn::None => m.extend([("STRIPE_MOCK_URL", format!("http://{host}:{port}"))]),
     }
     m.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
@@ -520,8 +571,14 @@ mod tests {
 
     #[test]
     fn names_and_aliases_resolve() {
-        for (alias, canon) in [("PG", "postgres"), ("postgresql", "postgres"), ("mongo", "mongodb"),
-                               ("meili", "meilisearch"), ("s3", "rustfs"), ("mariadb", "mariadb")] {
+        for (alias, canon) in [
+            ("PG", "postgres"),
+            ("postgresql", "postgres"),
+            ("mongo", "mongodb"),
+            ("meili", "meilisearch"),
+            ("s3", "rustfs"),
+            ("mariadb", "mariadb"),
+        ] {
             assert_eq!(find(alias).unwrap().name, canon, "{alias}");
         }
         assert!(find("nope").is_none());
@@ -532,12 +589,25 @@ mod tests {
         let mut names = std::collections::BTreeSet::new();
         for d in CATALOG {
             assert!(names.insert(d.name), "duplicate {}", d.name);
-            assert!(!d.server_bins.is_empty() && !d.sources.is_empty(), "{}", d.name);
+            assert!(
+                !d.server_bins.is_empty() && !d.sources.is_empty(),
+                "{}",
+                d.name
+            );
             // Every token an arg uses must be one fill() understands, and
             // {aux} needs a companion port.
-            let all: Vec<&str> = d.args.iter().copied().chain(d.env.iter().map(|e| e.1)).collect();
+            let all: Vec<&str> = d
+                .args
+                .iter()
+                .copied()
+                .chain(d.env.iter().map(|e| e.1))
+                .collect();
             if all.iter().any(|a| a.contains("{aux}")) {
-                assert!(d.companion_offset.is_some(), "{} uses {{aux}} without a companion", d.name);
+                assert!(
+                    d.companion_offset.is_some(),
+                    "{} uses {{aux}} without a companion",
+                    d.name
+                );
             }
             for a in d.start_args("/d", 1234) {
                 assert!(!a.contains('{'), "{}: unfilled token in {a}", d.name);
@@ -547,9 +617,19 @@ mod tests {
 
     #[test]
     fn required_services_present_with_expected_defaults() {
-        for (n, port) in [("postgres", 5432), ("mysql", 3306), ("mariadb", 3306), ("mongodb", 27017),
-                          ("valkey", 6379), ("redis", 6379), ("meilisearch", 7700), ("typesense", 8108),
-                          ("rustfs", 9000), ("opensearch", 9200), ("memcached", 11211)] {
+        for (n, port) in [
+            ("postgres", 5432),
+            ("mysql", 3306),
+            ("mariadb", 3306),
+            ("mongodb", 27017),
+            ("valkey", 6379),
+            ("redis", 6379),
+            ("meilisearch", 7700),
+            ("typesense", 8108),
+            ("rustfs", 9000),
+            ("opensearch", 9200),
+            ("memcached", 11211),
+        ] {
             assert_eq!(find(n).unwrap().default_port, port, "{n}");
         }
         assert_eq!(find("rustfs").unwrap().aux_port(9000), Some(9001));
@@ -568,14 +648,21 @@ mod tests {
 
     #[test]
     fn brew_formula_versions() {
-        assert_eq!(ServiceDef::brew_formula("postgresql@{v}", Some("17")), "postgresql@17");
-        assert_eq!(ServiceDef::brew_formula("postgresql@{v}", None), "postgresql");
+        assert_eq!(
+            ServiceDef::brew_formula("postgresql@{v}", Some("17")),
+            "postgresql@17"
+        );
+        assert_eq!(
+            ServiceDef::brew_formula("postgresql@{v}", None),
+            "postgresql"
+        );
         assert_eq!(ServiceDef::brew_formula("valkey", Some("8")), "valkey");
     }
 
     #[test]
     fn download_url_fills_version_and_arch() {
-        let u = ServiceDef::download_url("https://x/{v}/t-{arch}.zip", "1.2", "arm64", "amd64", true);
+        let u =
+            ServiceDef::download_url("https://x/{v}/t-{arch}.zip", "1.2", "arm64", "amd64", true);
         assert_eq!(u, "https://x/1.2/t-arm64.zip");
     }
 
@@ -583,7 +670,10 @@ mod tests {
     fn next_free_port_skips_taken_ports() {
         let pg = find("postgres").unwrap();
         assert_eq!(next_free_port(pg, 5432, |_| false), Some(5432));
-        assert_eq!(next_free_port(pg, 5432, |p| p == 5432 || p == 5433), Some(5434));
+        assert_eq!(
+            next_free_port(pg, 5432, |p| p == 5432 || p == 5433),
+            Some(5434)
+        );
     }
 
     #[test]
@@ -612,11 +702,20 @@ mod tests {
         assert_eq!(pg["DB_CONNECTION"], "pgsql");
         assert_eq!(pg["DB_PORT"], "5433");
         assert_eq!(pg["DB_DATABASE"], "shop");
-        assert_eq!(env_vars(find("mariadb").unwrap(), 3307, None)["DB_CONNECTION"], "mariadb");
-        assert_eq!(env_vars(find("valkey").unwrap(), 6380, None)["REDIS_PORT"], "6380");
+        assert_eq!(
+            env_vars(find("mariadb").unwrap(), 3307, None)["DB_CONNECTION"],
+            "mariadb"
+        );
+        assert_eq!(
+            env_vars(find("valkey").unwrap(), 6380, None)["REDIS_PORT"],
+            "6380"
+        );
         let s3 = env_vars(find("rustfs").unwrap(), 9000, None);
         assert_eq!(s3["AWS_ENDPOINT"], "http://127.0.0.1:9000");
         assert_eq!(s3["AWS_USE_PATH_STYLE_ENDPOINT"], "true");
-        assert_eq!(env_vars(find("meilisearch").unwrap(), 7700, None)["MEILISEARCH_HOST"], "http://127.0.0.1:7700");
+        assert_eq!(
+            env_vars(find("meilisearch").unwrap(), 7700, None)["MEILISEARCH_HOST"],
+            "http://127.0.0.1:7700"
+        );
     }
 }

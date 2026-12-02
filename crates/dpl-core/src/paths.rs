@@ -67,31 +67,26 @@ pub fn daemon_socket(override_home: Option<&str>) -> Result<PathBuf> {
 
 #[cfg(windows)]
 pub fn daemon_socket(override_home: Option<&str>) -> Result<PathBuf> {
-    Ok(PathBuf::from(format!(r"\\.\pipe\dpld-{:016x}", pipe_hash(&dpl_dir(override_home)?))))
+    Ok(PathBuf::from(format!(
+        r"\\.\pipe\dpld-{:016x}",
+        pipe_hash(&dpl_dir(override_home)?)
+    )))
 }
 
 /// FNV-1a over the lowercased path (Windows paths are case-insensitive).
 #[cfg(any(windows, test))]
 fn pipe_hash(path: &std::path::Path) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in path.to_string_lossy().to_lowercase().replace('/', "\\").bytes() {
+    for b in path
+        .to_string_lossy()
+        .to_lowercase()
+        .replace('/', "\\")
+        .bytes()
+    {
         h ^= u64::from(b);
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     h
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pipe_hash_ignores_case_and_slash_style() {
-        let a = pipe_hash(std::path::Path::new(r"C:\Users\Tom\AppData\Local\dpl"));
-        let b = pipe_hash(std::path::Path::new("c:/users/tom/appdata/local/dpl"));
-        assert_eq!(a, b);
-        assert_ne!(a, pipe_hash(std::path::Path::new(r"C:\Users\Ann\AppData\Local\dpl")));
-    }
 }
 
 /// `~/.dpl/certs` — local CA + per-site leaf certificates (Phase 4).
@@ -166,3 +161,18 @@ pub fn spx_data_dir(override_home: Option<&str>, php_bin: &std::path::Path) -> R
     Ok(php_dir(override_home, php_bin)?.join("spx-reports"))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pipe_hash_ignores_case_and_slash_style() {
+        let a = pipe_hash(std::path::Path::new(r"C:\Users\Tom\AppData\Local\dpl"));
+        let b = pipe_hash(std::path::Path::new("c:/users/tom/appdata/local/dpl"));
+        assert_eq!(a, b);
+        assert_ne!(
+            a,
+            pipe_hash(std::path::Path::new(r"C:\Users\Ann\AppData\Local\dpl"))
+        );
+    }
+}

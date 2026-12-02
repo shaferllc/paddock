@@ -47,9 +47,18 @@ pub fn status(home: Option<&str>, json: bool) -> Result<()> {
         return Ok(());
     }
 
-    println!("IDE  127.0.0.1:{}  (idekey {})\n", settings.client_port, settings.ide_key);
+    println!(
+        "IDE  127.0.0.1:{}  (idekey {})\n",
+        settings.client_port, settings.ide_key
+    );
     let width = sites.iter().map(|s| s.name.len()).max().unwrap_or(4).max(4);
-    println!("{:<width$}  {:<8}  {:<16}  ", "SITE", "PHP", "XDEBUG", width = width);
+    println!(
+        "{:<width$}  {:<8}  {:<16}  ",
+        "SITE",
+        "PHP",
+        "XDEBUG",
+        width = width
+    );
     for s in &sites {
         let mode = s.xdebug.as_deref().unwrap_or("off");
         // "installed" only matters when a site actually wants Xdebug.
@@ -68,7 +77,10 @@ pub fn status(home: Option<&str>, json: bool) -> Result<()> {
         );
     }
 
-    if sites.iter().any(|s| s.xdebug.as_deref().unwrap_or("off") != "off") {
+    if sites
+        .iter()
+        .any(|s| s.xdebug.as_deref().unwrap_or("off") != "off")
+    {
         println!(
             "\nStep debugging: point your IDE at 127.0.0.1:{}, set a breakpoint, reload the site.",
             settings.client_port
@@ -98,12 +110,28 @@ pub fn set_port(home: Option<&str>, port: u16) -> Result<()> {
     if port == 0 {
         anyhow::bail!("port must be between 1 and 65535");
     }
-    send(home, Request::SetXdebug { mode: None, site: None, port: Some(port), ide_key: None })
+    send(
+        home,
+        Request::SetXdebug {
+            mode: None,
+            site: None,
+            port: Some(port),
+            ide_key: None,
+        },
+    )
 }
 
 /// `dpl xdebug ide <key>`.
 pub fn set_ide(home: Option<&str>, key: String) -> Result<()> {
-    send(home, Request::SetXdebug { mode: None, site: None, port: None, ide_key: Some(key) })
+    send(
+        home,
+        Request::SetXdebug {
+            mode: None,
+            site: None,
+            port: None,
+            ide_key: Some(key),
+        },
+    )
 }
 
 fn send(home: Option<&str>, request: Request) -> Result<()> {

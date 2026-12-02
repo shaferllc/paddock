@@ -13,7 +13,9 @@ pub fn manage(_home: Option<&str>, action: String) -> Result<()> {
         "stop" => plat.service_stop(),
         "restart" => plat.service_restart(),
         "status" => plat.service_status(),
-        other => bail!("unknown daemon action: {other} (install|uninstall|start|stop|restart|status)"),
+        other => {
+            bail!("unknown daemon action: {other} (install|uninstall|start|stop|restart|status)")
+        }
     }?;
     if !message.is_empty() {
         println!("{message}");

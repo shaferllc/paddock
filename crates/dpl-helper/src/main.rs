@@ -68,7 +68,9 @@ fn main() -> ExitCode {
 }
 
 fn arg(args: &[String], i: usize) -> Result<String, String> {
-    args.get(i).cloned().ok_or_else(|| format!("missing argument {i}"))
+    args.get(i)
+        .cloned()
+        .ok_or_else(|| format!("missing argument {i}"))
 }
 
 /// Validate a TLD is a simple label (no path traversal into /etc/resolver).
@@ -90,17 +92,23 @@ fn plat() -> &'static dyn dpl_core::platform::PlatformOps {
 }
 
 fn trust_ca(pem: String) -> Result<String, String> {
-    plat().ca_trust_install(std::path::Path::new(&pem)).map_err(|e| e.to_string())
+    plat()
+        .ca_trust_install(std::path::Path::new(&pem))
+        .map_err(|e| e.to_string())
 }
 
 fn untrust_ca(pem: String) -> Result<String, String> {
-    plat().ca_trust_remove(std::path::Path::new(&pem)).map_err(|e| e.to_string())
+    plat()
+        .ca_trust_remove(std::path::Path::new(&pem))
+        .map_err(|e| e.to_string())
 }
 
 fn install_resolver(tld: &str, port: &str) -> Result<String, String> {
     valid_tld(tld)?;
     let port = valid_port(port)?;
-    plat().resolver_install(tld, port).map_err(|e| e.to_string())
+    plat()
+        .resolver_install(tld, port)
+        .map_err(|e| e.to_string())
 }
 
 fn remove_resolver(tld: &str) -> Result<String, String> {
@@ -111,7 +119,9 @@ fn remove_resolver(tld: &str) -> Result<String, String> {
 /// Install the system job that owns :80 and :443 and runs `dpld` as `user`
 /// (a LaunchDaemon on macOS, systemd socket units on Linux).
 fn install_socketd(user: &str, home: &str, dpld: &str) -> Result<String, String> {
-    plat().low_ports_install(user, home, dpld).map_err(|e| e.to_string())
+    plat()
+        .low_ports_install(user, home, dpld)
+        .map_err(|e| e.to_string())
 }
 
 fn remove_socketd() -> Result<String, String> {
@@ -143,8 +153,13 @@ fn valid_hostname(h: &str) -> Result<(), String> {
     let ok = !h.is_empty()
         && h.len() <= 253
         && !h.starts_with(['.', '-'])
-        && h.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
-    if ok { Ok(()) } else { Err(format!("invalid hostname: {h}")) }
+        && h.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("invalid hostname: {h}"))
+    }
 }
 
 /// Rewrite the dpl-managed block of /etc/hosts to map exactly `hosts` →
@@ -154,7 +169,8 @@ fn sync_hosts(hosts: &[String]) -> Result<String, String> {
     for h in hosts {
         valid_hostname(h)?;
     }
-    let current = std::fs::read_to_string(HOSTS_PATH).map_err(|e| format!("reading {HOSTS_PATH}: {e}"))?;
+    let current =
+        std::fs::read_to_string(HOSTS_PATH).map_err(|e| format!("reading {HOSTS_PATH}: {e}"))?;
 
     // Drop any existing managed block, keep the rest.
     let mut out = String::new();
@@ -188,7 +204,11 @@ fn sync_hosts(hosts: &[String]) -> Result<String, String> {
     let tmp = "/etc/hosts.dpl.tmp";
     std::fs::write(tmp, &out).map_err(|e| format!("writing {tmp}: {e}"))?;
     std::fs::rename(tmp, HOSTS_PATH).map_err(|e| format!("replacing {HOSTS_PATH}: {e}"))?;
-    Ok(format!("Synced {} host entr{} to {HOSTS_PATH}.", hosts.len(), if hosts.len() == 1 { "y" } else { "ies" }))
+    Ok(format!(
+        "Synced {} host entr{} to {HOSTS_PATH}.",
+        hosts.len(),
+        if hosts.len() == 1 { "y" } else { "ies" }
+    ))
 }
 
 // ---- sudoers (let dpl update /etc/hosts without a password prompt) ----
@@ -196,15 +216,22 @@ fn sync_hosts(hosts: &[String]) -> Result<String, String> {
 fn valid_user(u: &str) -> Result<(), String> {
     let ok = !u.is_empty()
         && u.len() <= 32
-        && u.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.');
-    if ok { Ok(()) } else { Err(format!("invalid user: {u}")) }
+        && u.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.');
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("invalid user: {u}"))
+    }
 }
 
 fn install_sudoers(user: &str, helper: &str) -> Result<String, String> {
     valid_user(user)?;
     let path = std::path::Path::new(helper);
     if !path.is_absolute() || !path.is_file() {
-        return Err(format!("helper path must be an absolute existing file: {helper}"));
+        return Err(format!(
+            "helper path must be an absolute existing file: {helper}"
+        ));
     }
     if helper.contains([',', '\n', ' ', '"', '\\']) {
         return Err("helper path contains disallowed characters".into());
@@ -219,7 +246,10 @@ fn install_sudoers(user: &str, helper: &str) -> Result<String, String> {
     std::fs::write(tmp, &content).map_err(|e| format!("writing {tmp}: {e}"))?;
     let _ = run("chmod", &["0440", tmp]);
     // Validate before activating — a malformed sudoers file could lock out sudo.
-    match std::process::Command::new("visudo").args(["-cf", tmp]).output() {
+    match std::process::Command::new("visudo")
+        .args(["-cf", tmp])
+        .output()
+    {
         Ok(o) if o.status.success() => {}
         _ => {
             let _ = std::fs::remove_file(tmp);
@@ -227,7 +257,9 @@ fn install_sudoers(user: &str, helper: &str) -> Result<String, String> {
         }
     }
     std::fs::rename(tmp, dst).map_err(|e| format!("installing {dst}: {e}"))?;
-    Ok(format!("Installed {dst} — dpl can update /etc/hosts without a password."))
+    Ok(format!(
+        "Installed {dst} — dpl can update /etc/hosts without a password."
+    ))
 }
 
 fn remove_sudoers() -> Result<String, String> {

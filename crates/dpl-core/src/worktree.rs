@@ -62,13 +62,16 @@ pub fn host(branch: &str, site: &str, tld: &str) -> String {
 /// Deliberately *not* next to the project: a sibling inside a parked folder
 /// would be picked up as a second, unrelated `.test` site.
 pub fn default_path(dpl_dir: &Path, site: &str, branch: &str) -> PathBuf {
-    dpl_dir.join("worktrees").join(site.to_lowercase()).join(branch_slug(branch))
+    dpl_dir
+        .join("worktrees")
+        .join(site.to_lowercase())
+        .join(branch_slug(branch))
 }
 
 /// Pick the site name a host lookup should resolve a prefix to: the whole
 /// prefix when it is a known site (a worktree's `slug.site`), else the
 /// left-most label (the historical behaviour).
-pub fn route_for_prefix<'a>(prefix: &'a str, is_known: impl Fn(&str) -> bool) -> &'a str {
+pub fn route_for_prefix(prefix: &str, is_known: impl Fn(&str) -> bool) -> &str {
     if prefix.contains('.') && is_known(prefix) {
         prefix
     } else {
@@ -221,7 +224,13 @@ pub fn parse_porcelain(text: &str) -> Vec<Worktree> {
             if let Some(w) = cur.take() {
                 list.push(w);
             }
-            cur = Some(Worktree { path: PathBuf::from(p), head: None, branch: None, bare: false, locked: false });
+            cur = Some(Worktree {
+                path: PathBuf::from(p),
+                head: None,
+                branch: None,
+                bare: false,
+                locked: false,
+            });
         } else if let Some(w) = cur.as_mut() {
             if let Some(h) = line.strip_prefix("HEAD ") {
                 w.head = Some(h.to_string());
@@ -261,8 +270,14 @@ mod tests {
         assert_eq!(branch_slug("--weird//name--"), "weird-name");
         for b in ["a.b.c", "x/y/z", "A_B", "fix #12"] {
             let s = branch_slug(b);
-            assert!(!s.contains('.') && !s.contains('/') && !s.contains('_'), "{s}");
-            assert!(!s.starts_with('-') && !s.ends_with('-') && !s.contains("--"), "{s}");
+            assert!(
+                !s.contains('.') && !s.contains('/') && !s.contains('_'),
+                "{s}"
+            );
+            assert!(
+                !s.starts_with('-') && !s.ends_with('-') && !s.contains("--"),
+                "{s}"
+            );
         }
     }
 
@@ -299,7 +314,11 @@ mod tests {
     }
 
     fn url(v: &str) -> Vec<EnvEdit> {
-        vec![EnvEdit { key: "APP_URL", value: v.into(), append: true }]
+        vec![EnvEdit {
+            key: "APP_URL",
+            value: v.into(),
+            append: true,
+        }]
     }
 
     #[test]
@@ -314,7 +333,10 @@ mod tests {
 
     #[test]
     fn env_keeps_quotes_export_and_crlf() {
-        let out = rewrite_env("export APP_URL=\"http://x.test\"\r\nA=1\r\n", &url("https://y.test"));
+        let out = rewrite_env(
+            "export APP_URL=\"http://x.test\"\r\nA=1\r\n",
+            &url("https://y.test"),
+        );
         assert_eq!(out, "export APP_URL=\"https://y.test\"\r\nA=1\r\n");
         let out = rewrite_env("APP_URL='http://x.test'\n", &url("https://y.test"));
         assert_eq!(out, "APP_URL='https://y.test'\n");
@@ -324,18 +346,40 @@ mod tests {
 
     #[test]
     fn env_appends_when_missing_and_handles_no_trailing_newline() {
-        assert_eq!(rewrite_env("A=1", &url("http://z.test")), "A=1\nAPP_URL=http://z.test\n");
-        assert_eq!(rewrite_env("", &url("http://z.test")), "APP_URL=http://z.test\n");
-        let edits = vec![EnvEdit { key: "DB_DATABASE", value: "d".into(), append: false }];
-        assert_eq!(rewrite_env("A=1\n", &edits), "A=1\n", "append=false leaves a missing key missing");
+        assert_eq!(
+            rewrite_env("A=1", &url("http://z.test")),
+            "A=1\nAPP_URL=http://z.test\n"
+        );
+        assert_eq!(
+            rewrite_env("", &url("http://z.test")),
+            "APP_URL=http://z.test\n"
+        );
+        let edits = vec![EnvEdit {
+            key: "DB_DATABASE",
+            value: "d".into(),
+            append: false,
+        }];
+        assert_eq!(
+            rewrite_env("A=1\n", &edits),
+            "A=1\n",
+            "append=false leaves a missing key missing"
+        );
         assert_eq!(rewrite_env("DB_DATABASE=old\n", &edits), "DB_DATABASE=d\n");
     }
 
     #[test]
     fn env_rewrites_multiple_keys_and_first_occurrence_only() {
         let edits = vec![
-            EnvEdit { key: "APP_URL", value: "u".into(), append: true },
-            EnvEdit { key: "DB_DATABASE", value: "d@b".into(), append: false },
+            EnvEdit {
+                key: "APP_URL",
+                value: "u".into(),
+                append: true,
+            },
+            EnvEdit {
+                key: "DB_DATABASE",
+                value: "d@b".into(),
+                append: false,
+            },
         ];
         let out = rewrite_env("APP_URL=1\nDB_DATABASE=app\nAPP_URL=2\n", &edits);
         assert_eq!(out, "APP_URL=u\nDB_DATABASE=d@b\nAPP_URL=2\n");
@@ -347,7 +391,9 @@ mod tests {
         let long_a = worktree_db_name("app", &"z".repeat(90));
         let long_b = worktree_db_name("app", &format!("{}y", "z".repeat(60)));
         assert!(long_a.len() <= 63 && long_b.len() <= 63);
-        assert!(long_a.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+        assert!(long_a
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_'));
         assert_eq!(long_a, worktree_db_name("app", &"z".repeat(90)));
     }
 

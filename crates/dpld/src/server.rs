@@ -38,8 +38,8 @@ mod transport {
     impl Listener {
         pub fn bind(path: &Path) -> anyhow::Result<Self> {
             use anyhow::Context;
-            let l = UnixListener::bind(path)
-                .with_context(|| format!("binding {}", path.display()))?;
+            let l =
+                UnixListener::bind(path).with_context(|| format!("binding {}", path.display()))?;
             super::restrict_socket(path)?;
             Ok(Listener(l))
         }
@@ -86,7 +86,9 @@ mod transport {
         }
         pub async fn accept(&mut self) -> std::io::Result<Conn> {
             self.next.connect().await?;
-            let fresh = ServerOptions::new().reject_remote_clients(true).create(&self.name)?;
+            let fresh = ServerOptions::new()
+                .reject_remote_clients(true)
+                .create(&self.name)?;
             Ok(std::mem::replace(&mut self.next, fresh))
         }
     }
@@ -231,9 +233,7 @@ async fn dispatch(
         Request::RemoveSites { parked, links } => {
             mutate(state, |r| r.remove_sites(&parked, &links)).await
         }
-        Request::SetResolution { mode } => {
-            mutate(state, |r| r.set_resolution(&mode)).await
-        }
+        Request::SetResolution { mode } => mutate(state, |r| r.set_resolution(&mode)).await,
         Request::SetRuntime { site, runtime } => {
             mutate(state, |r| r.set_runtime(&site, &runtime)).await
         }
@@ -259,36 +259,30 @@ async fn dispatch(
         }
         // Reload and restart act on the running process, not the config, so
         // they don't go through `mutate` — there is nothing to save.
-        Request::ReloadOctane { site } => {
-            match state.registry.lock().await.reload_octane(&site) {
-                Ok(text) => Response::Message { text },
-                Err(e) => Response::Error { message: format!("{e:#}") },
-            }
-        }
+        Request::ReloadOctane { site } => match state.registry.lock().await.reload_octane(&site) {
+            Ok(text) => Response::Message { text },
+            Err(e) => Response::Error {
+                message: format!("{e:#}"),
+            },
+        },
         Request::RestartOctane { site } => {
             match state.registry.lock().await.restart_octane(&site) {
                 Ok(text) => Response::Message { text },
-                Err(e) => Response::Error { message: format!("{e:#}") },
+                Err(e) => Response::Error {
+                    message: format!("{e:#}"),
+                },
             }
         }
         Request::SetOctaneWatch { site, on } => {
             mutate(state, |r| r.set_octane_watch(&site, on)).await
         }
-        Request::SetTags { site, tags } => {
-            mutate(state, |r| r.set_tags(&site, &tags)).await
-        }
-        Request::RenameTag { from, to } => {
-            mutate(state, |r| r.rename_tag(&from, &to)).await
-        }
-        Request::DeleteTag { tag } => {
-            mutate(state, |r| r.delete_tag(&tag)).await
-        }
+        Request::SetTags { site, tags } => mutate(state, |r| r.set_tags(&site, &tags)).await,
+        Request::RenameTag { from, to } => mutate(state, |r| r.rename_tag(&from, &to)).await,
+        Request::DeleteTag { tag } => mutate(state, |r| r.delete_tag(&tag)).await,
         Request::SetDev { site, script } => {
             mutate(state, |r| r.set_dev(&site, script.as_deref())).await
         }
-        Request::RestartDev { site } => {
-            mutate(state, |r| r.restart_dev(&site)).await
-        }
+        Request::RestartDev { site } => mutate(state, |r| r.restart_dev(&site)).await,
         Request::DevStatus => {
             let servers = state
                 .registry
@@ -309,35 +303,48 @@ async fn dispatch(
                 .collect();
             Response::DevServers { servers }
         }
-        Request::SetXdebug { mode, site, port, ide_key } => {
+        Request::SetXdebug {
+            mode,
+            site,
+            port,
+            ide_key,
+        } => {
             mutate(state, |r| {
                 r.set_xdebug(mode.as_deref(), site.as_deref(), port, ide_key.as_deref())
             })
             .await
         }
-        Request::Link { name, path } => {
-            mutate(state, |r| r.link(name.as_deref(), &path)).await
-        }
+        Request::Link { name, path } => mutate(state, |r| r.link(name.as_deref(), &path)).await,
         Request::Unlink { name } => mutate(state, |r| r.unlink(&name)).await,
         Request::Relink { name, path } => mutate(state, |r| r.relink(&name, &path)).await,
-        Request::Secure { name, secure } => {
-            mutate(state, |r| r.set_secure(&name, secure)).await
-        }
-        Request::SetProfile { site, on } => {
-            mutate(state, |r| r.set_profile(&site, on)).await
-        }
+        Request::Secure { name, secure } => mutate(state, |r| r.set_secure(&name, secure)).await,
+        Request::SetProfile { site, on } => mutate(state, |r| r.set_profile(&site, on)).await,
         Request::SetPreload { site, script } => {
             mutate(state, |r| r.set_preload(&site, script)).await
         }
-        Request::Proxy { action, name, target, secure, command, cwd } => match action.as_str() {
+        Request::Proxy {
+            action,
+            name,
+            target,
+            secure,
+            command,
+            cwd,
+        } => match action.as_str() {
             "set" => match target {
                 Some(t) => {
-                    mutate(state, |r| r.proxy_set(&name, &t, secure, command.as_deref(), cwd.as_deref())).await
+                    mutate(state, |r| {
+                        r.proxy_set(&name, &t, secure, command.as_deref(), cwd.as_deref())
+                    })
+                    .await
                 }
-                None => Response::Error { message: "usage: dpl proxy <host> <target>".into() },
+                None => Response::Error {
+                    message: "usage: dpl proxy <host> <target>".into(),
+                },
             },
             "remove" => mutate(state, |r| r.proxy_remove(&name)).await,
-            other => Response::Error { message: format!("unknown proxy action: {other}") },
+            other => Response::Error {
+                message: format!("unknown proxy action: {other}"),
+            },
         },
         Request::SetAdapter { site, adapter } => {
             mutate(state, |r| r.set_adapter(&site, adapter.as_deref())).await
@@ -379,67 +386,120 @@ async fn dispatch(
         Request::Tld { action, name } => {
             let mut reg = state.registry.lock().await;
             match action.as_str() {
-                "list" => Response::Lines { lines: reg.tld_list() },
+                "list" => Response::Lines {
+                    lines: reg.tld_list(),
+                },
                 "add" => match name {
                     Some(t) => svc_result(Some(reg.tld_add(&t))),
-                    None => Response::Error { message: "usage: dpl tld add <name>".into() },
+                    None => Response::Error {
+                        message: "usage: dpl tld add <name>".into(),
+                    },
                 },
                 "remove" => match name {
                     Some(t) => svc_result(Some(reg.tld_remove(&t))),
-                    None => Response::Error { message: "usage: dpl tld remove <name>".into() },
+                    None => Response::Error {
+                        message: "usage: dpl tld remove <name>".into(),
+                    },
                 },
                 "primary" => match name {
                     Some(t) => svc_result(Some(reg.tld_primary(&t))),
-                    None => Response::Error { message: "usage: dpl tld primary <name>".into() },
+                    None => Response::Error {
+                        message: "usage: dpl tld primary <name>".into(),
+                    },
                 },
-                other => Response::Error { message: format!("unknown tld action: {other}") },
+                other => Response::Error {
+                    message: format!("unknown tld action: {other}"),
+                },
             }
         }
-        Request::Service { action, name, engine, version, port } => {
+        Request::Service {
+            action,
+            name,
+            engine,
+            version,
+            port,
+        } => {
             let mut svc = state.services.lock().await;
             match action.as_str() {
-                "list" => Response::ServiceList { services: svc.list() },
-                "versions" => Response::Versions { versions: svc.available_versions(engine.as_deref()) },
+                "list" => Response::ServiceList {
+                    services: svc.list(),
+                },
+                "versions" => Response::Versions {
+                    versions: svc.available_versions(engine.as_deref()),
+                },
                 "create" => match (name.as_deref(), engine.as_deref()) {
-                    (Some(n), Some(e)) => svc_result(Some(svc.create(n, e, version.as_deref(), port))),
-                    _ => Response::Error { message: "usage: create <name> --engine <e> [--version v] [--port p]".into() },
+                    (Some(n), Some(e)) => {
+                        svc_result(Some(svc.create(n, e, version.as_deref(), port)))
+                    }
+                    _ => Response::Error {
+                        message: "usage: create <name> --engine <e> [--version v] [--port p]"
+                            .into(),
+                    },
                 },
                 "start" => svc_result(name.as_deref().map(|n| svc.start(n))),
                 "stop" => svc_result(name.as_deref().map(|n| svc.stop(n))),
                 "restart" => svc_result(name.as_deref().map(|n| svc.restart(n))),
                 "delete" => svc_result(name.as_deref().map(|n| svc.delete(n))),
-                other => Response::Error { message: format!("unknown service action: {other}") },
+                other => Response::Error {
+                    message: format!("unknown service action: {other}"),
+                },
             }
         }
-        Request::Db { action, engine, name, port, file } => {
+        Request::Db {
+            action,
+            engine,
+            name,
+            port,
+            file,
+        } => {
             let svc = state.services.lock().await;
             match svc.db(&action, &engine, name.as_deref(), port, file.as_deref()) {
                 Ok(text) => {
                     if action == "list" {
-                        Response::Lines { lines: text.lines().map(str::to_string).collect() }
+                        Response::Lines {
+                            lines: text.lines().map(str::to_string).collect(),
+                        }
                     } else {
                         Response::Message { text }
                     }
                 }
-                Err(e) => Response::Error { message: format!("{e:#}") },
+                Err(e) => Response::Error {
+                    message: format!("{e:#}"),
+                },
             }
         }
-        Request::DbQuery { engine, port, database, sql, write } => {
+        Request::DbQuery {
+            engine,
+            port,
+            database,
+            sql,
+            write,
+        } => {
             let svc = state.services.lock().await;
             match svc.db_query(&engine, port, &database, &sql, write) {
                 Ok(text) => Response::Message { text },
-                Err(e) => Response::Error { message: format!("{e:#}") },
+                Err(e) => Response::Error {
+                    message: format!("{e:#}"),
+                },
             }
         }
-        Request::BranchDb { action, site, branch, database, port } => {
-            crate::branchdb::dispatch(state, &action, &site, branch, database, port).await
-        }
+        Request::BranchDb {
+            action,
+            site,
+            branch,
+            database,
+            port,
+        } => crate::branchdb::dispatch(state, &action, &site, branch, database, port).await,
         Request::ApplySpec { path, spec } => apply_spec(state, &path, spec).await,
         Request::ExportSpec { path } => {
             let reg = state.registry.lock().await;
             match reg.export_spec(&path) {
-                Ok(spec) => Response::Message { text: spec.to_toml() },
-                Err(e) => Response::Error { message: format!("{e:#}") },
+                Ok(spec) => Response::Message {
+                    text: spec.to_toml(),
+                },
+                Err(e) => Response::Error {
+                    message: format!("{e:#}"),
+                },
             }
         }
         Request::Unknown => Response::Error {
@@ -457,7 +517,11 @@ async fn apply_spec(state: &DaemonState, path: &str, spec: dpl_core::spec::SiteS
         let mut reg = state.registry.lock().await;
         match reg.apply_spec(path, &spec) {
             Ok(r) => r,
-            Err(e) => return Response::Error { message: format!("{e:#}") },
+            Err(e) => {
+                return Response::Error {
+                    message: format!("{e:#}"),
+                }
+            }
         }
     };
 
@@ -465,13 +529,17 @@ async fn apply_spec(state: &DaemonState, path: &str, spec: dpl_core::spec::SiteS
     if let Some(db) = spec.database.clone() {
         let port = spec.db_port.unwrap_or(5432);
         if crate::services::port_open(port) {
-            match tokio::task::spawn_blocking(move || crate::services::pg_ensure_db(port, &db)).await {
+            match tokio::task::spawn_blocking(move || crate::services::pg_ensure_db(port, &db))
+                .await
+            {
                 Ok(Ok(_)) => {}
                 Ok(Err(e)) => warnings.push(format!("branch database: {e:#}")),
                 Err(e) => warnings.push(format!("branch database: {e}")),
             }
         } else {
-            warnings.push(format!("branch database: nothing listening on Postgres port {port}"));
+            warnings.push(format!(
+                "branch database: nothing listening on Postgres port {port}"
+            ));
         }
     }
 
@@ -498,8 +566,12 @@ async fn apply_spec(state: &DaemonState, path: &str, spec: dpl_core::spec::SiteS
 fn svc_result(r: Option<anyhow::Result<String>>) -> Response {
     match r {
         Some(Ok(text)) => Response::Message { text },
-        Some(Err(e)) => Response::Error { message: format!("{e:#}") },
-        None => Response::Error { message: "this action requires a service name".into() },
+        Some(Err(e)) => Response::Error {
+            message: format!("{e:#}"),
+        },
+        None => Response::Error {
+            message: "this action requires a service name".into(),
+        },
     }
 }
 
@@ -517,7 +589,9 @@ async fn mutate(
     }
 }
 
-async fn read_frame<T: serde::de::DeserializeOwned, S: AsyncRead + Unpin>(stream: &mut S) -> anyhow::Result<T> {
+async fn read_frame<T: serde::de::DeserializeOwned, S: AsyncRead + Unpin>(
+    stream: &mut S,
+) -> anyhow::Result<T> {
     let mut len_buf = [0u8; 4];
     stream
         .read_exact(&mut len_buf)
@@ -535,7 +609,10 @@ async fn read_frame<T: serde::de::DeserializeOwned, S: AsyncRead + Unpin>(stream
     serde_json::from_slice(&buf).context("decoding frame")
 }
 
-async fn write_frame<T: serde::Serialize, S: AsyncWrite + Unpin>(stream: &mut S, value: &T) -> anyhow::Result<()> {
+async fn write_frame<T: serde::Serialize, S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    value: &T,
+) -> anyhow::Result<()> {
     let bytes = serde_json::to_vec(value).context("encoding frame")?;
     let len = u32::try_from(bytes.len()).context("frame too large to encode")?;
     stream.write_all(&len.to_be_bytes()).await?;
@@ -550,7 +627,9 @@ async fn probe_alive(path: &PathBuf) -> bool {
             write_frame(&mut stream, &Envelope::new(Request::Ping))
                 .await
                 .is_ok()
-                && read_frame::<Envelope<Response>, _>(&mut stream).await.is_ok()
+                && read_frame::<Envelope<Response>, _>(&mut stream)
+                    .await
+                    .is_ok()
         }
         Err(_) => false,
     }
@@ -560,8 +639,7 @@ async fn probe_alive(path: &PathBuf) -> bool {
 fn prepare_socket_dir(socket_path: &PathBuf) -> anyhow::Result<()> {
     if let Some(dir) = socket_path.parent() {
         if !dir.exists() {
-            std::fs::create_dir_all(dir)
-                .with_context(|| format!("creating {}", dir.display()))?;
+            std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         }
         #[cfg(unix)]
         {

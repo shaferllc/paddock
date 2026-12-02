@@ -44,7 +44,13 @@ where
                 .trim()
                 .to_lowercase()
                 .chars()
-                .map(|c| if c.is_whitespace() || c == '_' { '-' } else { c })
+                .map(|c| {
+                    if c.is_whitespace() || c == '_' {
+                        '-'
+                    } else {
+                        c
+                    }
+                })
                 .collect::<String>()
         })
         // Collapse the runs of `-` that folding can produce ("client  x").
@@ -136,7 +142,9 @@ impl LocalConfig {
     /// with no workers accepts connections and then never answers them — a
     /// hang that presents as a gateway timeout rather than a config error.
     pub fn fpm_max_children(&self) -> u32 {
-        self.fpm_max_children.unwrap_or(DEFAULT_FPM_MAX_CHILDREN).max(1)
+        self.fpm_max_children
+            .unwrap_or(DEFAULT_FPM_MAX_CHILDREN)
+            .max(1)
     }
 }
 
@@ -152,7 +160,10 @@ impl LocalConfig {
 
     /// The primary TLD used to build canonical site URLs.
     pub fn primary_tld(&self) -> String {
-        self.tlds.first().cloned().unwrap_or_else(|| SITE_TLD.to_string())
+        self.tlds
+            .first()
+            .cloned()
+            .unwrap_or_else(|| SITE_TLD.to_string())
     }
 
     /// True when `.test` names are resolved via `/etc/hosts` entries rather than
@@ -378,6 +389,9 @@ mod tag_tests {
 
     #[test]
     fn results_are_sorted_so_display_is_stable() {
-        assert_eq!(normalize_tags(["wip", "archive", "client-x"]), vec!["archive", "client-x", "wip"]);
+        assert_eq!(
+            normalize_tags(["wip", "archive", "client-x"]),
+            vec!["archive", "client-x", "wip"]
+        );
     }
 }

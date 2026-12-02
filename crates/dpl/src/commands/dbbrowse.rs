@@ -65,13 +65,17 @@ pub fn quote_literal(d: Dialect, s: &str) -> Result<String> {
 
 pub fn tables_sql(d: Dialect) -> String {
     match d {
-        Dialect::Postgres => "SELECT table_schema AS schema, table_name AS name, table_type AS type \
+        Dialect::Postgres => {
+            "SELECT table_schema AS schema, table_name AS name, table_type AS type \
             FROM information_schema.tables \
             WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1, 2"
-            .into(),
-        Dialect::Mysql => "SELECT table_name AS name, table_type AS type, table_rows AS approx_rows \
+                .into()
+        }
+        Dialect::Mysql => {
+            "SELECT table_name AS name, table_type AS type, table_rows AS approx_rows \
             FROM information_schema.tables WHERE table_schema = DATABASE() ORDER BY 1"
-            .into(),
+                .into()
+        }
     }
 }
 
@@ -105,7 +109,10 @@ pub fn describe_sql(d: Dialect, table: &str) -> Result<String> {
 
 pub fn rows_sql(d: Dialect, table: &str, limit: Option<usize>) -> Result<String> {
     let limit = limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
-    Ok(format!("SELECT * FROM {} LIMIT {limit}", quote_qualified(d, table)?))
+    Ok(format!(
+        "SELECT * FROM {} LIMIT {limit}",
+        quote_qualified(d, table)?
+    ))
 }
 
 // ------------------------------------------------------------- read-only guard
@@ -187,7 +194,8 @@ fn scan_sql(sql: &str) -> Result<SqlScan> {
                 while i < c.len() && (c[i].is_alphanumeric() || c[i] == '_') {
                     i += 1;
                 }
-                s.words.push(c[start..i].iter().collect::<String>().to_lowercase());
+                s.words
+                    .push(c[start..i].iter().collect::<String>().to_lowercase());
             }
             _ => i += 1,
         }
@@ -200,13 +208,20 @@ fn scan_sql(sql: &str) -> Result<SqlScan> {
 /// with no file-writing clause.
 pub fn check_read_only(sql: &str) -> Result<()> {
     let scan = scan_sql(sql)?;
-    let Some(first) = scan.words.first() else { bail!("empty SQL") };
+    let Some(first) = scan.words.first() else {
+        bail!("empty SQL")
+    };
     if scan.multi {
         bail!("only a single statement is allowed in read-only mode (use --write)");
     }
-    const OK: [&str; 8] = ["select", "show", "explain", "describe", "desc", "with", "table", "values"];
+    const OK: [&str; 8] = [
+        "select", "show", "explain", "describe", "desc", "with", "table", "values",
+    ];
     if !OK.contains(&first.as_str()) {
-        bail!("`{}` isn't a read-only statement - pass --write to allow changes", first.to_uppercase());
+        bail!(
+            "`{}` isn't a read-only statement - pass --write to allow changes",
+            first.to_uppercase()
+        );
     }
     if scan.words.iter().any(|w| w == "outfile" || w == "dumpfile") {
         bail!("INTO OUTFILE/DUMPFILE isn't allowed in read-only mode");
@@ -280,7 +295,13 @@ pub fn parse_tsv(text: &str) -> Table {
         .lines()
         .map(|l| {
             l.split('\t')
-                .map(|f| if f == "NULL" { None } else { Some(unescape_tsv(f)) })
+                .map(|f| {
+                    if f == "NULL" {
+                        None
+                    } else {
+                        Some(unescape_tsv(f))
+                    }
+                })
                 .collect::<Vec<_>>()
         })
         .collect();
@@ -315,8 +336,15 @@ fn split_header(mut records: Vec<Vec<Option<String>>>) -> Table {
     if records.is_empty() {
         return Table::default();
     }
-    let columns = records.remove(0).into_iter().map(|c| c.unwrap_or_default()).collect();
-    Table { columns, rows: records }
+    let columns = records
+        .remove(0)
+        .into_iter()
+        .map(|c| c.unwrap_or_default())
+        .collect();
+    Table {
+        columns,
+        rows: records,
+    }
 }
 
 pub fn parse_output(d: Dialect, raw: &str) -> Table {
@@ -335,7 +363,13 @@ pub fn table_to_json(t: &Table) -> Value {
         .map(|r| {
             let mut m = serde_json::Map::new();
             for (i, col) in t.columns.iter().enumerate() {
-                m.insert(col.clone(), r.get(i).cloned().flatten().map_or(Value::Null, Value::String));
+                m.insert(
+                    col.clone(),
+                    r.get(i)
+                        .cloned()
+                        .flatten()
+                        .map_or(Value::Null, Value::String),
+                );
             }
             Value::Object(m)
         })
@@ -348,7 +382,9 @@ pub fn render_table(t: &Table) -> String {
         return "OK (no result set)".into();
     }
     let cell = |c: &Option<String>| -> String {
-        c.as_deref().map_or("NULL".to_string(), |s| s.replace('\n', "\\n").replace('\t', " "))
+        c.as_deref().map_or("NULL".to_string(), |s| {
+            s.replace('\n', "\\n").replace('\t', " ")
+        })
     };
     let mut widths: Vec<usize> = t.columns.iter().map(|c| c.chars().count()).collect();
     for r in &t.rows {
@@ -370,22 +406,44 @@ pub fn render_table(t: &Table) -> String {
         parts.join("  ").trim_end().to_string()
     };
     let mut out = vec![line(t.columns.clone())];
-    out.push(widths.iter().map(|w| "-".repeat(*w)).collect::<Vec<_>>().join("  "));
+    out.push(
+        widths
+            .iter()
+            .map(|w| "-".repeat(*w))
+            .collect::<Vec<_>>()
+            .join("  "),
+    );
     for r in &t.rows {
         out.push(line(r.iter().map(cell).collect()));
     }
-    out.push(format!("({} row{})", t.rows.len(), if t.rows.len() == 1 { "" } else { "s" }));
+    out.push(format!(
+        "({} row{})",
+        t.rows.len(),
+        if t.rows.len() == 1 { "" } else { "s" }
+    ));
     out.join("\n")
 }
 
 // ---------------------------------------------------------------- execution
 
 /// Resolve `service` to (engine, port, dialect) via the daemon and run `sql`.
-pub fn run_sql(home: Option<&str>, service: &str, database: &str, sql: &str, write: bool) -> Result<Table> {
+pub fn run_sql(
+    home: Option<&str>,
+    service: &str,
+    database: &str,
+    sql: &str,
+    write: bool,
+) -> Result<Table> {
     if !write {
         check_read_only(sql)?;
     }
-    let req = Request::Service { action: "list".into(), name: None, engine: None, version: None, port: None };
+    let req = Request::Service {
+        action: "list".into(),
+        name: None,
+        engine: None,
+        version: None,
+        port: None,
+    };
     let Response::ServiceList { services } = daemon::call(req, home)? else {
         bail!("unexpected daemon response");
     };
@@ -396,7 +454,11 @@ pub fn run_sql(home: Option<&str>, service: &str, database: &str, sql: &str, wri
     let dialect = match dpl_core::catalog::find(&s.engine).and_then(|d| d.sql) {
         Some(dpl_core::catalog::Sql::Postgres) => Dialect::Postgres,
         Some(dpl_core::catalog::Sql::Mysql) => Dialect::Mysql,
-        None => bail!("`{}` is a {} service; the browser supports postgres, mysql and mariadb", s.name, s.engine),
+        None => bail!(
+            "`{}` is a {} service; the browser supports postgres, mysql and mariadb",
+            s.name,
+            s.engine
+        ),
     };
     if !s.running {
         bail!("`{service}` is not running - start it with `dpl service start {service}`");
@@ -417,7 +479,13 @@ pub fn run_sql(home: Option<&str>, service: &str, database: &str, sql: &str, wri
 
 /// The dialect a service speaks (for building SQL before running it).
 pub fn dialect_of(home: Option<&str>, service: &str) -> Result<Dialect> {
-    let req = Request::Service { action: "list".into(), name: None, engine: None, version: None, port: None };
+    let req = Request::Service {
+        action: "list".into(),
+        name: None,
+        engine: None,
+        version: None,
+        port: None,
+    };
     let Response::ServiceList { services } = daemon::call(req, home)? else {
         bail!("unexpected daemon response");
     };
@@ -428,7 +496,11 @@ pub fn dialect_of(home: Option<&str>, service: &str) -> Result<Dialect> {
     match dpl_core::catalog::find(&s.engine).and_then(|d| d.sql) {
         Some(dpl_core::catalog::Sql::Postgres) => Ok(Dialect::Postgres),
         Some(dpl_core::catalog::Sql::Mysql) => Ok(Dialect::Mysql),
-        None => bail!("`{}` is a {} service; the browser supports postgres, mysql and mariadb", s.name, s.engine),
+        None => bail!(
+            "`{}` is a {} service; the browser supports postgres, mysql and mariadb",
+            s.name,
+            s.engine
+        ),
     }
 }
 
@@ -440,7 +512,13 @@ pub enum Verb {
     Query(String, bool),
 }
 
-pub fn browse(home: Option<&str>, service: &str, database: &str, verb: Verb, json: bool) -> Result<()> {
+pub fn browse(
+    home: Option<&str>,
+    service: &str,
+    database: &str,
+    verb: Verb,
+    json: bool,
+) -> Result<()> {
     let d = dialect_of(home, service)?;
     let (sql, write) = match &verb {
         Verb::Tables => (tables_sql(d), false),
@@ -475,9 +553,15 @@ mod tests {
 
     #[test]
     fn quoting_identifiers() {
-        assert_eq!(quote_ident(Dialect::Postgres, "us\"er").unwrap(), "\"us\"\"er\"");
+        assert_eq!(
+            quote_ident(Dialect::Postgres, "us\"er").unwrap(),
+            "\"us\"\"er\""
+        );
         assert_eq!(quote_ident(Dialect::Mysql, "a`b").unwrap(), "`a``b`");
-        assert_eq!(quote_qualified(Dialect::Postgres, "public.users").unwrap(), "\"public\".\"users\"");
+        assert_eq!(
+            quote_qualified(Dialect::Postgres, "public.users").unwrap(),
+            "\"public\".\"users\""
+        );
         assert_eq!(quote_qualified(Dialect::Mysql, "users").unwrap(), "`users`");
         assert!(quote_ident(Dialect::Postgres, "").is_err());
         assert!(quote_ident(Dialect::Mysql, "a\0b").is_err());
@@ -490,15 +574,27 @@ mod tests {
 
     #[test]
     fn quoting_literals() {
-        assert_eq!(quote_literal(Dialect::Postgres, "o'k\\").unwrap(), "'o''k\\'");
-        assert_eq!(quote_literal(Dialect::Mysql, "o'k\\").unwrap(), "'o''k\\\\'");
+        assert_eq!(
+            quote_literal(Dialect::Postgres, "o'k\\").unwrap(),
+            "'o''k\\'"
+        );
+        assert_eq!(
+            quote_literal(Dialect::Mysql, "o'k\\").unwrap(),
+            "'o''k\\\\'"
+        );
     }
 
     #[test]
     fn builders() {
-        assert!(rows_sql(Dialect::Mysql, "u", Some(0)).unwrap().ends_with("LIMIT 1"));
-        assert!(rows_sql(Dialect::Mysql, "u", Some(10_000_000)).unwrap().ends_with("LIMIT 10000"));
-        assert!(rows_sql(Dialect::Mysql, "u", None).unwrap().ends_with("LIMIT 50"));
+        assert!(rows_sql(Dialect::Mysql, "u", Some(0))
+            .unwrap()
+            .ends_with("LIMIT 1"));
+        assert!(rows_sql(Dialect::Mysql, "u", Some(10_000_000))
+            .unwrap()
+            .ends_with("LIMIT 10000"));
+        assert!(rows_sql(Dialect::Mysql, "u", None)
+            .unwrap()
+            .ends_with("LIMIT 50"));
         let d = describe_sql(Dialect::Postgres, "app.users").unwrap();
         assert!(d.contains("table_schema = 'app' AND table_name = 'users'"));
         let d = describe_sql(Dialect::Mysql, "users").unwrap();

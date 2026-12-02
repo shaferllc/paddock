@@ -12,6 +12,7 @@ pub mod import;
 pub mod keel;
 pub mod local;
 pub mod mail;
+pub mod mcp;
 pub mod node;
 pub mod octane;
 #[cfg(feature = "dply")]
@@ -23,7 +24,6 @@ pub mod site_types;
 pub mod tags;
 pub mod valet;
 pub mod worktree;
-pub mod mcp;
 pub mod xdebug;
 
 use std::path::Path;

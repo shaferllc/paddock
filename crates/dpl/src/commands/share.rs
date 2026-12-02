@@ -19,7 +19,10 @@ pub fn status(home: Option<&str>, json: bool) -> Result<()> {
     let shares = list(home)?;
 
     if json {
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "shares": shares }))?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({ "shares": shares }))?
+        );
         return Ok(());
     }
 
@@ -30,7 +33,7 @@ pub fn status(home: Option<&str>, json: bool) -> Result<()> {
         return Ok(());
     }
 
-    println!("{:<24} {:<16} {:<9}  {}", "SITE", "LABEL", "STATE", "URL");
+    println!("{:<24} {:<16} {:<9}  URL", "SITE", "LABEL", "STATE");
     for s in &shares {
         let state = if s.running { "live" } else { "down" };
         let url = s.url.clone().unwrap_or_else(|| "—".to_string());
@@ -54,7 +57,10 @@ pub fn list(home: Option<&str>) -> Result<Vec<ShareStatusInfo>> {
 /// `dpl share on <site> <label>` — reserve this site's public URL.
 pub fn on(home: Option<&str>, site: &str, label: &str) -> Result<()> {
     say(daemon::call(
-        Request::SetShare { site: site.to_string(), label: Some(label.to_string()) },
+        Request::SetShare {
+            site: site.to_string(),
+            label: Some(label.to_string()),
+        },
         home,
     )?)
 }
@@ -62,12 +68,23 @@ pub fn on(home: Option<&str>, site: &str, label: &str) -> Result<()> {
 /// `dpl share off <site>` — stop sharing. The label stays reserved on Jetty, so
 /// turning it back on later gets the same URL.
 pub fn off(home: Option<&str>, site: &str) -> Result<()> {
-    say(daemon::call(Request::SetShare { site: site.to_string(), label: None }, home)?)
+    say(daemon::call(
+        Request::SetShare {
+            site: site.to_string(),
+            label: None,
+        },
+        home,
+    )?)
 }
 
 /// `dpl share restart <site>` — reconnect, clearing any give-up state.
 pub fn restart(home: Option<&str>, site: &str) -> Result<()> {
-    say(daemon::call(Request::RestartShare { site: site.to_string() }, home)?)
+    say(daemon::call(
+        Request::RestartShare {
+            site: site.to_string(),
+        },
+        home,
+    )?)
 }
 
 /// `dpl share logs <site>` — the tunnel agent's own output.

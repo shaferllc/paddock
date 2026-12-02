@@ -16,7 +16,9 @@ use anyhow::{bail, Context, Result};
 use dpl_core::ipc::Response;
 
 use crate::server::DaemonState;
-use crate::services::{pg_branch_drop, pg_branch_list, pg_branch_switch, pg_db_size, pg_ensure_db, port_open};
+use crate::services::{
+    pg_branch_drop, pg_branch_list, pg_branch_switch, pg_db_size, pg_ensure_db, port_open,
+};
 
 /// Serializes every branch-db mutation (manual and automatic).
 static OPS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -45,17 +47,33 @@ pub async fn dispatch(
     };
     match result {
         Ok(text) => Response::Message { text },
-        Err(e) => Response::Error { message: format!("{e:#}") },
+        Err(e) => Response::Error {
+            message: format!("{e:#}"),
+        },
     }
 }
 
-async fn attach(state: &DaemonState, site: &str, database: Option<String>, port: Option<u16>) -> Result<String> {
+async fn attach(
+    state: &DaemonState,
+    site: &str,
+    database: Option<String>,
+    port: Option<u16>,
+) -> Result<String> {
     let st = state.registry.lock().await.branch_db_state(site)?;
     let db = database
         .or_else(|| dpl_core::branchdb::env_database(&st.path))
-        .with_context(|| format!("couldn't find DB_DATABASE in {}/.env — pass one with --database", st.path.display()))?;
-    let on_branch = dpl_core::branchdb::git_branch(&st.path)
-        .with_context(|| format!("{} isn't on a git branch (branch databases follow git)", st.path.display()))?;
+        .with_context(|| {
+            format!(
+                "couldn't find DB_DATABASE in {}/.env — pass one with --database",
+                st.path.display()
+            )
+        })?;
+    let on_branch = dpl_core::branchdb::git_branch(&st.path).with_context(|| {
+        format!(
+            "{} isn't on a git branch (branch databases follow git)",
+            st.path.display()
+        )
+    })?;
     // Persist the port only when it isn't the default, so config stays quiet.
     let port = port.filter(|p| *p != 5432);
     let effective = port.unwrap_or(5432);
@@ -64,7 +82,12 @@ async fn attach(state: &DaemonState, site: &str, database: Option<String>, port:
     }
     let db2 = db.clone();
     let created = tokio::task::spawn_blocking(move || pg_ensure_db(effective, &db2)).await??;
-    state.registry.lock().await.set_branch_db(site, Some(db.clone()), port, Some(on_branch.clone()))?;
+    state.registry.lock().await.set_branch_db(
+        site,
+        Some(db.clone()),
+        port,
+        Some(on_branch.clone()),
+    )?;
     Ok(format!(
         "Branch databases on for {site}: `{db}`{} now tracks git branch `{on_branch}`. \
          Checkouts now switch it automatically.",
@@ -77,7 +100,11 @@ async fn detach(state: &DaemonState, site: &str) -> Result<String> {
     if st.database.is_none() {
         bail!("{site} has no branch database attached.");
     }
-    state.registry.lock().await.set_branch_db(site, None, None, None)?;
+    state
+        .registry
+        .lock()
+        .await
+        .set_branch_db(site, None, None, None)?;
     Ok(format!(
         "Branch databases off for {site}. Parked `<db>@<branch>` databases were kept — \
          drop them with `dpl db drop <name>` if you're done with them."
@@ -86,7 +113,12 @@ async fn detach(state: &DaemonState, site: &str) -> Result<String> {
 
 /// Switch `site`'s database to `to` (default: the checked-out branch). Shared
 /// by the request handler and the watcher; serialized by the op mutex.
-pub async fn switch(state: &DaemonState, site: &str, to: Option<String>, port_override: Option<u16>) -> Result<String> {
+pub async fn switch(
+    state: &DaemonState,
+    site: &str,
+    to: Option<String>,
+    port_override: Option<u16>,
+) -> Result<String> {
     let _ops = OPS.lock().await;
     let st = state.registry.lock().await.branch_db_state(site)?;
     let Some(db) = st.database else {
@@ -94,7 +126,12 @@ pub async fn switch(state: &DaemonState, site: &str, to: Option<String>, port_ov
     };
     let to = to
         .or_else(|| dpl_core::branchdb::git_branch(&st.path))
-        .with_context(|| format!("{} isn't on a git branch — pass one explicitly", st.path.display()))?;
+        .with_context(|| {
+            format!(
+                "{} isn't on a git branch — pass one explicitly",
+                st.path.display()
+            )
+        })?;
     let Some(from) = st.db_branch else {
         bail!("no live branch recorded for {site} — re-run `dpl db attach {site}`.");
     };
@@ -106,7 +143,8 @@ pub async fn switch(state: &DaemonState, site: &str, to: Option<String>, port_ov
         bail!("nothing is listening on Postgres port {port} — start it (or DBngin) first.");
     }
     let (db2, from2, to2) = (db.clone(), from.clone(), to.clone());
-    let msg = tokio::task::spawn_blocking(move || pg_branch_switch(port, &db2, &from2, &to2)).await??;
+    let msg =
+        tokio::task::spawn_blocking(move || pg_branch_switch(port, &db2, &from2, &to2)).await??;
     state
         .registry
         .lock()
@@ -142,7 +180,12 @@ async fn branches(state: &DaemonState, site: &str, port_override: Option<u16>) -
     Response::Lines { lines }
 }
 
-async fn drop_branch(state: &DaemonState, site: &str, branch: Option<String>, port_override: Option<u16>) -> Result<String> {
+async fn drop_branch(
+    state: &DaemonState,
+    site: &str,
+    branch: Option<String>,
+    port_override: Option<u16>,
+) -> Result<String> {
     let st = state.registry.lock().await.branch_db_state(site)?;
     let Some(db) = st.database else {
         bail!("{site} has no branch database attached.");
@@ -167,7 +210,9 @@ pub async fn watch(state: DaemonState) {
         tokio::time::sleep(WATCH_EVERY).await;
         let attached = state.registry.lock().await.attached_branch_dbs();
         for (site, st) in attached {
-            let Some(head) = dpl_core::branchdb::git_branch(&st.path) else { continue };
+            let Some(head) = dpl_core::branchdb::git_branch(&st.path) else {
+                continue;
+            };
             if st.db_branch.as_ref() == Some(&head) {
                 failed.remove(&site);
                 continue;

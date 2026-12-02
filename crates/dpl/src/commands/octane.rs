@@ -17,7 +17,10 @@ pub fn status(home: Option<&str>, json: bool) -> Result<()> {
     let servers = list(home)?;
 
     if json {
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "servers": servers }))?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({ "servers": servers }))?
+        );
         return Ok(());
     }
 
@@ -27,7 +30,12 @@ pub fn status(home: Option<&str>, json: bool) -> Result<()> {
         return Ok(());
     }
 
-    let width = servers.iter().map(|s| s.site.len()).max().unwrap_or(4).max(4);
+    let width = servers
+        .iter()
+        .map(|s| s.site.len())
+        .max()
+        .unwrap_or(4)
+        .max(4);
     println!(
         "{:<width$}  {:<12}  {:<9}  {:<8}  WHERE",
         "SITE",

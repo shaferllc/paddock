@@ -205,8 +205,13 @@ const PHP_STACKS: &[(&str, &str)] = &[
 /// missing it would hide the scaffolding the whole app is shaped by.
 fn php_stack(text: &str) -> Option<String> {
     PHP_STACKS.iter().find_map(|(pkg, label)| {
-        composer_version(text, pkg)
-            .map(|v| if v.is_empty() { label.to_string() } else { format!("{label} ({v})") })
+        composer_version(text, pkg).map(|v| {
+            if v.is_empty() {
+                label.to_string()
+            } else {
+                format!("{label} ({v})")
+            }
+        })
     })
 }
 
@@ -290,7 +295,11 @@ fn node_framework_from_package(text: &str) -> Option<String> {
     let (label, version) = NODE_FRAMEWORKS
         .iter()
         .find_map(|(pkg, label)| version_of(pkg).map(|v| (*label, v)))?;
-    Some(if version.is_empty() { label.to_string() } else { format!("{label} ({version})") })
+    Some(if version.is_empty() {
+        label.to_string()
+    } else {
+        format!("{label} ({version})")
+    })
 }
 
 /// Parse a framework label out of already-read `composer.json` text. A composer
@@ -483,7 +492,9 @@ pub fn resolve(config: &LocalConfig) -> Vec<ResolvedSite> {
             if !path.is_dir() {
                 continue;
             }
-            let Some(name) = name_for(&path) else { continue };
+            let Some(name) = name_for(&path) else {
+                continue;
+            };
             let tags = config.tags.get(&name).cloned().unwrap_or_default();
             if name.starts_with('.') || !seen.insert(name.clone()) {
                 continue;
@@ -596,9 +607,8 @@ mod tests {
 
     #[test]
     fn detects_laravel_with_version() {
-        let dir = project_with_composer(
-            r#"{"require":{"php":"^8.3","laravel/framework":"^11.0"}}"#,
-        );
+        let dir =
+            project_with_composer(r#"{"require":{"php":"^8.3","laravel/framework":"^11.0"}}"#);
         assert_eq!(detect_framework(&dir), Some("Laravel (^11.0)".into()));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -646,9 +656,18 @@ mod tests {
     #[test]
     fn detects_node_frameworks_with_their_versions() {
         let cases = [
-            (pkg(r#"{"next":"^15.0.1","react":"^19.0.0"}"#), "Next.js (^15.0.1)"),
-            (pkg(r#"{"nuxt":"^3.12.0","vue":"^3.4.0"}"#), "Nuxt (^3.12.0)"),
-            (pkg(r#"{"@sveltejs/kit":"^2.5.0","svelte":"^4.2.0"}"#), "SvelteKit (^2.5.0)"),
+            (
+                pkg(r#"{"next":"^15.0.1","react":"^19.0.0"}"#),
+                "Next.js (^15.0.1)",
+            ),
+            (
+                pkg(r#"{"nuxt":"^3.12.0","vue":"^3.4.0"}"#),
+                "Nuxt (^3.12.0)",
+            ),
+            (
+                pkg(r#"{"@sveltejs/kit":"^2.5.0","svelte":"^4.2.0"}"#),
+                "SvelteKit (^2.5.0)",
+            ),
             (pkg(r#"{"@nestjs/core":"^10.0.0"}"#), "NestJS (^10.0.0)"),
             (pkg(r#"{"express":"^4.19.2"}"#), "Express (^4.19.2)"),
             (pkg(r#"{"vue":"^3.4.0"}"#), "Vue (^3.4.0)"),
@@ -667,8 +686,17 @@ mod tests {
     /// on Vue, so a naive scan reports the whole fleet as React/Vue.
     #[test]
     fn the_meta_framework_beats_the_view_library_it_bundles() {
-        let dir = project_with(&[("package.json", &pkg(r#"{"react":"^19.0.0","next":"^15.0.0"}"#))], "order");
-        assert_eq!(detect_project(&dir).framework.as_deref(), Some("Next.js (^15.0.0)"));
+        let dir = project_with(
+            &[(
+                "package.json",
+                &pkg(r#"{"react":"^19.0.0","next":"^15.0.0"}"#),
+            )],
+            "order",
+        );
+        assert_eq!(
+            detect_project(&dir).framework.as_deref(),
+            Some("Next.js (^15.0.0)")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -678,7 +706,10 @@ mod tests {
     fn dev_dependencies_count_too() {
         let body = r#"{"name":"x","devDependencies":{"astro":"^4.5.0"}}"#;
         let dir = project_with(&[("package.json", body)], "dev");
-        assert_eq!(detect_project(&dir).framework.as_deref(), Some("Astro (^4.5.0)"));
+        assert_eq!(
+            detect_project(&dir).framework.as_deref(),
+            Some("Astro (^4.5.0)")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -688,7 +719,10 @@ mod tests {
     fn php_wins_the_headline_and_node_rides_along() {
         let dir = project_with(
             &[
-                ("composer.json", r#"{"require":{"php":"^8.3","laravel/framework":"^12.0"}}"#),
+                (
+                    "composer.json",
+                    r#"{"require":{"php":"^8.3","laravel/framework":"^12.0"}}"#,
+                ),
                 ("package.json", &pkg(r#"{"vue":"^3.4.0","vite":"^5.0.0"}"#)),
             ],
             "both",
@@ -727,7 +761,11 @@ mod tests {
     /// than showing two dozen identical "unknown" rows.
     #[test]
     fn projects_in_other_languages_are_named() {
-        for (file, label) in [("Cargo.toml", "Rust"), ("go.mod", "Go"), ("Package.swift", "Swift")] {
+        for (file, label) in [
+            ("Cargo.toml", "Rust"),
+            ("go.mod", "Go"),
+            ("Package.swift", "Swift"),
+        ] {
             let dir = project_with(&[(file, "")], &format!("other-{label}"));
             let meta = detect_project(&dir);
             assert_eq!(meta.kind, ProjectKind::Other);
@@ -739,9 +777,18 @@ mod tests {
     #[test]
     fn detects_the_laravel_stack_with_its_version() {
         let cases = [
-            (r#"{"require":{"laravel/framework":"^12.0","filament/filament":"^3.2"}}"#, "Filament (^3.2)"),
-            (r#"{"require":{"laravel/framework":"^12.0","inertiajs/inertia-laravel":"^1.0"}}"#, "Inertia (^1.0)"),
-            (r#"{"require":{"laravel/framework":"^12.0","livewire/livewire":"^3.5"}}"#, "Livewire (^3.5)"),
+            (
+                r#"{"require":{"laravel/framework":"^12.0","filament/filament":"^3.2"}}"#,
+                "Filament (^3.2)",
+            ),
+            (
+                r#"{"require":{"laravel/framework":"^12.0","inertiajs/inertia-laravel":"^1.0"}}"#,
+                "Inertia (^1.0)",
+            ),
+            (
+                r#"{"require":{"laravel/framework":"^12.0","livewire/livewire":"^3.5"}}"#,
+                "Livewire (^3.5)",
+            ),
             (r#"{"require":{"laravel/nova":"^4.0"}}"#, "Nova (^4.0)"),
         ];
         for (body, expected) in cases {
@@ -759,7 +806,10 @@ mod tests {
         let dir = project_with_composer(
             r#"{"require":{"laravel/framework":"^12.0","livewire/livewire":"^3.5","filament/filament":"^3.2"}}"#,
         );
-        assert_eq!(detect_project(&dir).stack.as_deref(), Some("Filament (^3.2)"));
+        assert_eq!(
+            detect_project(&dir).stack.as_deref(),
+            Some("Filament (^3.2)")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -786,7 +836,13 @@ mod tests {
     #[test]
     fn a_web_manifest_beats_another_languages() {
         let dir = project_with(
-            &[("composer.json", r#"{"require":{"laravel/framework":"^12.0"}}"#), ("go.mod", "module x")],
+            &[
+                (
+                    "composer.json",
+                    r#"{"require":{"laravel/framework":"^12.0"}}"#,
+                ),
+                ("go.mod", "module x"),
+            ],
             "mixed",
         );
         assert_eq!(detect_project(&dir).kind, ProjectKind::Php);
@@ -817,7 +873,11 @@ mod tests {
             let dir = project_with_composer(body);
             let (fw, php) = detect_meta(&dir);
             assert_eq!(fw, detect_framework(&dir), "framework mismatch for {body}");
-            assert_eq!(php, detect_required_php(&dir), "required_php mismatch for {body}");
+            assert_eq!(
+                php,
+                detect_required_php(&dir),
+                "required_php mismatch for {body}"
+            );
             let _ = std::fs::remove_dir_all(&dir);
         }
     }

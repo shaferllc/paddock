@@ -28,7 +28,9 @@ pub fn init() {
     if TX.get().is_some() {
         return;
     }
-    let Ok(dir) = dpl_core::paths::logs_dir(None) else { return };
+    let Ok(dir) = dpl_core::paths::logs_dir(None) else {
+        return;
+    };
     let _ = std::fs::create_dir_all(&dir);
     let (tx, rx) = channel::<Entry>();
 
@@ -58,7 +60,15 @@ pub fn init() {
 
 /// Record one served request. Cheap and non-blocking; drops the line if the
 /// writer isn't up (before `init`, or if the channel is gone).
-pub fn record(client: &str, method: &str, target: &str, host: &str, site: Option<&str>, status: u16, millis: u128) {
+pub fn record(
+    client: &str,
+    method: &str,
+    target: &str,
+    host: &str,
+    site: Option<&str>,
+    status: u16,
+    millis: u128,
+) {
     let Some(tx) = TX.get() else { return };
     let ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
     let line = format!("[{ts}] {client} \"{method} {target}\" {status} {millis}ms");
@@ -74,7 +84,9 @@ pub fn record(client: &str, method: &str, target: &str, host: &str, site: Option
 fn sanitize(site: &str) -> Option<String> {
     let ok = !site.is_empty()
         && site.len() <= 128
-        && site.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        && site
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     ok.then(|| site.to_string())
 }
 
