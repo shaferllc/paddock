@@ -190,9 +190,55 @@ pub fn spx_data_dir(override_home: Option<&str>, php_bin: &std::path::Path) -> R
     Ok(php_dir(override_home, php_bin)?.join("spx-reports"))
 }
 
+/// `~/.paddock/snapshots` — per-site backups (`paddock snapshot`).
+pub fn snapshots_dir(override_home: Option<&str>) -> Result<PathBuf> {
+    Ok(paddock_dir(override_home)?.join("snapshots"))
+}
+
+/// `~/.paddock/templates` — starter templates (`paddock template`).
+pub fn templates_dir(override_home: Option<&str>) -> Result<PathBuf> {
+    Ok(paddock_dir(override_home)?.join("templates"))
+}
+
+/// A name that is safe to use as a single directory component: non-empty, no
+/// separators, no `..`/leading dot, no control characters.
+pub fn safe_component(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 100
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\', '\0'])
+        && !name.chars().any(|c| c.is_control())
+}
+
+/// `~/.paddock/templates/<name>` — one starter template's files (plus `.paddock-template.json`).
+///
+/// This is the integration point for a New Project wizard: `paddock new
+/// --template NAME` copies this directory (see `paddock_core::template`). Errors
+/// on a name that isn't a single safe path component.
+pub fn template_dir(override_home: Option<&str>, name: &str) -> Result<PathBuf> {
+    if !safe_component(name) {
+        return Err(CoreError::Message(format!(
+            "`{name}` is not a valid template name (no slashes, no leading dot)"
+        )));
+    }
+    Ok(templates_dir(override_home)?.join(name))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn template_names_are_single_components() {
+        assert!(template_dir(Some("/h"), "laravel-starter").is_ok());
+        for bad in ["", "..", ".hidden", "a/b", "a\\b", "../x"] {
+            assert!(template_dir(Some("/h"), bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            template_dir(Some("/h"), "x").unwrap(),
+            std::path::PathBuf::from("/h/.paddock/templates/x")
+        );
+    }
 
     #[test]
     fn pipe_hash_ignores_case_and_slash_style() {
