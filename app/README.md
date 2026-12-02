@@ -1,8 +1,8 @@
-# dply local desktop app (Tauri 2)
+# Paddock desktop app (Tauri 2)
 
-Cross-platform GUI (macOS, Windows, Linux) for dply local. It owns no dply
-logic: the Rust side shells out to the `dpl` binary, using `--json` for reads,
-the same contract as the SwiftUI app (`gui/Sources/DplyLocal/DplyCLI.swift`).
+Cross-platform GUI (macOS, Windows, Linux) for Paddock. It owns no dply
+logic: the Rust side shells out to the `paddock` binary, using `--json` for reads,
+the same contract as the SwiftUI app (`gui/Sources/Paddock/PaddockCLI.swift`).
 
 Screens: Sites (secure toggle, PHP version, open, link/park), Services
 (start/stop/restart), PHP, Mail, Dumps, Doctor (fix buttons), plus a tray icon
@@ -22,15 +22,15 @@ The Tauri CLI is the local npm devDependency; nothing global.
 `src-tauri` is excluded from the root cargo workspace so
 `cargo build --workspace` is unaffected.
 
-## Finding `dpl`
+## Finding `paddock`
 
-`$DPL_BIN`, then a `dpl` next to the app executable, then the newest
-`target/{release,debug}/dpl` of this checkout, then `PATH`. The daemon (`dpld`)
+`$PADDOCK_BIN`, then a `paddock` next to the app executable, then the newest
+`target/{release,debug}/paddock` of this checkout, then `PATH`. The daemon (`paddockd`)
 must be running; Dumps reads its stream on `127.0.0.1:9912`.
 
 ## Notes
 
-- Doctor fixes run in-app only when they are plain `dpl ...` commands. `sudo`,
-  placeholder and non-dpl fixes are copied to the clipboard instead.
+- Doctor fixes run in-app only when they are plain `paddock ...` commands. `sudo`,
+  placeholder and non-paddock fixes are copied to the clipboard instead.
 - Not yet covered vs the SwiftUI app: Keel/dply cloud, mail send, DB branches,
   Octane/Xdebug controls, native folder picker (paths are typed).

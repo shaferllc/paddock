@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "DplyLocal",
+    name: "Paddock",
     platforms: [.macOS(.v14)],
     dependencies: [
         // Self-updates: the app checks the GitHub Releases appcast and updates
@@ -11,13 +11,13 @@ let package = Package(
     ],
     targets: [
         .executableTarget(
-            name: "DplyLocal",
+            name: "Paddock",
             dependencies: [
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
-            path: "Sources/DplyLocal",
+            path: "Sources/Paddock",
             // Stay in Swift 5 language mode: this app is a thin GUI over the
-            // `dpl` CLI and doesn't need strict-concurrency ceremony.
+            // `paddock` CLI and doesn't need strict-concurrency ceremony.
             swiftSettings: [.swiftLanguageMode(.v5)],
             linkerSettings: [
                 // Inside the .app bundle, Sparkle.framework lives in

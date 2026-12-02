@@ -1,0 +1,1425 @@
+//! The `paddock` command tree.
+//!
+//! Two families live side by side:
+//! - **local** control verbs (`ping`/`status`/`version`) that round-trip to
+//!   the `paddockd` daemon;
+//! - the **`dply`** subtree, a colon-named mirror of the PHP `dply` CLI
+//!   (`paddock dply edge:sites`, `paddock dply sites:show`, …) for full API parity.
+//!
+//! Global flags (`--host`, `--json`, `--config-dir`) apply to every command;
+//! dply commands read them, local commands ignore the dply-specific ones.
+
+use clap::{Args, Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(
+    name = "paddock",
+    version,
+    about = "Local PHP dev environment + dply client",
+    long_about = "paddock serves your .test sites locally (via the paddockd daemon) and \
+                  talks to your dply deployment platform (paddock dply …)."
+)]
+pub struct Cli {
+    /// Target a specific dply host for this invocation (else the stored default).
+    #[arg(long, global = true)]
+    pub host: Option<String>,
+
+    /// Emit raw JSON instead of tables (dply commands).
+    #[arg(long, global = true)]
+    pub json: bool,
+
+    /// Override $HOME for config/socket resolution (testing / sandboxes).
+    #[arg(long = "config-dir", global = true)]
+    pub config_dir: Option<String>,
+
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Subcommand)]
+pub enum Command {
+    /// Check the daemon is alive.
+    Ping,
+    /// Show daemon status.
+    Status,
+    /// Print daemon and CLI versions.
+    Version,
+
+    /// List the local `.test` sites the daemon is serving.
+    Sites,
+    /// Park a directory: each subdirectory becomes a `<name>.test` site.
+    Park {
+        /// Directory to park (default: current directory).
+        path: Option<String>,
+    },
+    /// Stop parking a directory.
+    Unpark {
+        /// Directory to unpark (default: current directory).
+        path: Option<String>,
+    },
+    /// Apply this project's committed `paddock.toml` (or write one with --save).
+    Up {
+        /// Project directory (default: current directory).
+        path: Option<String>,
+        /// Capture the site's current settings into paddock.toml instead of applying.
+        #[arg(long)]
+        save: bool,
+    },
+    /// Link a single project as a `.test` site.
+    Link {
+        /// Project directory (default: current directory).
+        path: Option<String>,
+        /// Site name (default: the directory's name).
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Remove a linked site.
+    Unlink {
+        /// Site name (default: current directory's name).
+        name: Option<String>,
+        /// Unlink every site whose project folder no longer exists. These serve
+        /// a 404 with no explanation, so they are worth clearing in one go
+        /// rather than one `paddock unlink` at a time.
+        #[arg(long, conflicts_with = "name")]
+        missing: bool,
+    },
+    /// Point a linked site at a different directory, keeping its settings.
+    Relink {
+        /// Site name.
+        name: String,
+        /// The project's new directory (default: current directory).
+        path: Option<String>,
+    },
+    /// Serve a linked site over HTTPS (trust lands in Phase 4).
+    Secure {
+        /// Site name (default: current directory's name).
+        name: Option<String>,
+    },
+    /// Stop serving a linked site over HTTPS.
+    Unsecure {
+        /// Site name (default: current directory's name).
+        name: Option<String>,
+    },
+    /// Open a local site in the browser.
+    Open {
+        /// Site name (default: current directory's name).
+        name: Option<String>,
+    },
+    /// Proxy a `.test` host to another local service (Docker, Vite, a port…).
+    Proxy {
+        /// Host name, e.g. `blog` or `blog.test`.
+        name: String,
+        /// A port (`3000`) or URL (`http://localhost:3000`, scheme optional).
+        target: String,
+        /// Serve the host over HTTPS.
+        #[arg(long)]
+        secure: bool,
+        /// Start this command on the first visit (run from the current
+        /// directory) and stop it after it has been idle for a while. `{port}`
+        /// is replaced by the target's port; `PORT` is exported too.
+        #[arg(long)]
+        command: Option<String>,
+    },
+    /// Remove a reverse proxy.
+    Unproxy {
+        /// Host name.
+        name: String,
+    },
+    /// List reverse proxies.
+    Proxies,
+    /// List site types (Rust, Go, Python, Ruby, Bun, and your own).
+    Adapters,
+    /// Choose a linked site's site type, or clear it.
+    Adapter {
+        #[command(subcommand)]
+        cmd: AdapterCmd,
+    },
+    /// The Rust toolchain and Rust framework helpers (Laravel Rust, Ruskit, Renox).
+    Rust {
+        #[command(subcommand)]
+        cmd: RustCmd,
+    },
+    /// The Go toolchain helpers (Laravel Go, Goravel).
+    Go {
+        #[command(subcommand)]
+        cmd: GoCmd,
+    },
+    /// Goravel helpers.
+    Goravel {
+        #[command(subcommand)]
+        cmd: GoravelCmd,
+    },
+    /// The official Laravel Go/Rust CLI: install it, create apps, run their console.
+    Laravel {
+        #[command(subcommand)]
+        cmd: LaravelCmd,
+    },
+    /// List installed PHP versions, or manage them (install/uninstall/repair).
+    Php {
+        #[command(subcommand)]
+        cmd: Option<PhpCmd>,
+    },
+    /// Pin a PHP version for a site (or set the default with no site).
+    Use {
+        /// PHP version, e.g. 8.3.
+        version: String,
+        /// Site name (default: current directory's name; omit entirely for the global default).
+        name: Option<String>,
+        /// Set the global default instead of a specific site.
+        #[arg(long)]
+        default: bool,
+    },
+    /// Show a local site's request log.
+    Logs {
+        /// Site name (default: current directory's name).
+        name: Option<String>,
+        /// Number of trailing lines to show.
+        #[arg(short = 'n', long, default_value_t = 50)]
+        lines: usize,
+        /// Follow the log (like `tail -f`).
+        #[arg(short, long)]
+        follow: bool,
+    },
+    /// Open a Laravel Tinker REPL for a site, on its pinned PHP version.
+    Tinker {
+        /// Site name (default: the current directory).
+        site: Option<String>,
+    },
+    /// Start the paddockd daemon.
+    Start,
+    /// Stop the paddockd daemon.
+    Stop,
+    /// Reload config + reconcile backends without restarting the daemon.
+    Reload,
+    /// Reload the config from disk and restart backends.
+    Restart,
+    /// Hard-reset all backends (stop + reap php-fpm/Octane, rebuild) — the fix
+    /// when the machine gets into a churned/wedged state.
+    Repair,
+    /// Show config, socket, and data paths.
+    Paths,
+    /// Check the local environment and report problems (`--json` for a report).
+    Doctor,
+    /// Diff a local site against the dply site it deploys to: PHP, extensions,
+    /// env key names, branch, and document root. Never reads env values.
+    #[cfg(feature = "dply")]
+    Parity {
+        /// Linked site name (default: the site linked to the current directory).
+        site: Option<String>,
+        /// dply site to compare against, when it's named differently.
+        #[arg(long)]
+        remote: Option<String>,
+    },
+    /// One-time privileged setup: trust the CA, route .test, claim :80/:443.
+    Setup {
+        /// Don't claim :80/:443 (sites stay on :8080/:8443).
+        #[arg(long)]
+        no_ports: bool,
+        /// Install for this user. Needed when setup itself runs as root (the GUI's
+        /// authorization prompt), where neither USER nor SUDO_USER names a human.
+        #[arg(long, value_name = "NAME")]
+        as_user: Option<String>,
+    },
+    /// Set a linked site's runtime (fpm or an already-installed Octane server).
+    Runtime {
+        /// Linked site name.
+        site: String,
+        /// fpm | octane-swoole | octane-roadrunner | octane-frankenphp.
+        runtime: String,
+    },
+    /// Give a site a permanent public URL through a Jetty tunnel.
+    Share {
+        #[command(subcommand)]
+        command: Option<ShareCmd>,
+    },
+    /// Run an MCP server for AI assistants, or wire it into their configs.
+    Mcp {
+        #[command(subcommand)]
+        command: Option<McpCmd>,
+    },
+    /// Serve each git worktree of a site on its own `<branch>.<site>.test`.
+    Worktree {
+        #[command(subcommand)]
+        command: WorktreeCmd,
+    },
+    /// php-fpm pools: how loaded they are, and reloading or restarting them.
+    Fpm {
+        #[command(subcommand)]
+        command: Option<FpmCmd>,
+    },
+    /// Laravel Octane sites: install one, see what's running, reload the workers
+    /// holding your application in memory, and control the file watching that
+    /// reloads them for you. `paddock octane` with no subcommand lists them.
+    Octane {
+        #[command(subcommand)]
+        command: Option<OctaneCmd>,
+    },
+    /// SPX flame-graph profiler per site. `paddock profile` with no subcommand shows
+    /// each site's status; `on`/`off` toggle it; `open` launches the flame graphs.
+    Profile {
+        #[command(subcommand)]
+        command: Option<ProfileCmd>,
+    },
+    /// Opcache preload per site — compile a site's (typically vendor) code into
+    /// shared memory once at php-fpm start, so the first request is warm. `paddock
+    /// preload` shows status; `generate` scaffolds a script; `on`/`off` toggle it.
+    Preload {
+        #[command(subcommand)]
+        command: Option<PreloadCmd>,
+    },
+    /// Per-project Node version, via fnm/nvm. `paddock node` shows each site's pinned
+    /// version; `use` writes its `.nvmrc`; `install` installs a version; `deps`
+    /// and `run` fan a package-manager command out across every site.
+    Node {
+        #[command(subcommand)]
+        command: Option<NodeCmd>,
+    },
+    /// Free-form tags on linked sites, for grouping a large fleet by whatever
+    /// detection can't see — client, status, ownership. `paddock tags` lists them.
+    Tags {
+        #[command(subcommand)]
+        command: Option<TagsCmd>,
+    },
+    /// Supervised Node dev servers per site (`npm run dev` and friends). The
+    /// daemon runs the script, restarts it if it dies, and reports where it's
+    /// listening — so it outlives the terminal you started it from. `paddock dev`
+    /// with no subcommand lists them.
+    Dev {
+        #[command(subcommand)]
+        command: Option<DevCmd>,
+    },
+    /// Control Xdebug per site: step debugging, profiling, tracing.
+    Xdebug {
+        #[command(subcommand)]
+        command: Option<XdebugCmd>,
+    },
+    /// Choose how .test resolves: `hosts` (Private-Relay-safe) or `resolver`.
+    Resolution {
+        /// `hosts`, `resolver`, or omit to show the current mode.
+        mode: Option<String>,
+    },
+    /// Take over ports 80/443 from Valet/Apache so paddock serves .test (sudo).
+    Takeover,
+    /// Reverse `takeover`: restore Valet and give back ports 80/443 (sudo).
+    Untakeover,
+    /// Undo `paddock setup`.
+    Unsetup,
+    /// Trust the local HTTPS CA in the system keychain (needs sudo).
+    Trust,
+    /// Remove the local CA from the system keychain (needs sudo).
+    Untrust,
+
+    /// List database/cache services and instances (`--json` adds the
+    /// Laravel `.env` variables for each), or `create-db <service> <name>`.
+    Services {
+        #[command(subcommand)]
+        cmd: Option<ServicesCmd>,
+    },
+    /// Manage services and multi-version instances.
+    Service {
+        /// list | versions | install | create | start | stop | restart | delete | info.
+        action: String,
+        /// Instance name; engine (versions); or engine[@version] (install).
+        name: Option<String>,
+        /// Engine for create/versions (see `paddock service versions`): postgres, mysql, mariadb, mongodb, valkey, redis, meilisearch, typesense, rustfs, opensearch, memcached.
+        #[arg(long)]
+        engine: Option<String>,
+        /// Version for create (default: newest installed). See `service versions`.
+        #[arg(long)]
+        version: Option<String>,
+        /// Port for create (default: first free above the engine default).
+        #[arg(long)]
+        port: Option<u16>,
+    },
+    /// Manage databases on a running service/instance.
+    Db {
+        /// list|create|drop|backup|restore <db>, or the branch-aware family:
+        /// attach|detach|switch|branches|drop-branch <site> [branch], or the
+        /// read-only browser: `browse <service> <database> tables | describe
+        /// <table> | rows <table> [--limit N] | query "<sql>" [--write] [--json]`.
+        action: String,
+        /// Database name (create/drop/backup/restore) or site name (branch family).
+        name: Option<String>,
+        /// Branch for `switch` (default: the checked-out branch) / `drop-branch`.
+        branch: Option<String>,
+        /// Engine: mysql or postgres.
+        #[arg(long, default_value = "postgres")]
+        engine: String,
+        /// Target a specific instance port (default: the engine's default port).
+        #[arg(long)]
+        port: Option<u16>,
+        /// Dump file for backup (out, default ~/.paddock/backups) / restore (in).
+        #[arg(long)]
+        file: Option<String>,
+        /// Base database for `attach` (default: the project's .env DB_DATABASE).
+        #[arg(long)]
+        database: Option<String>,
+        /// `browse` only: the verb and its argument (tables | describe T | rows T | query SQL).
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        rest: Vec<String>,
+        /// `browse rows`: max rows (default 50, max 10000).
+        #[arg(long)]
+        limit: Option<usize>,
+        /// `browse query`: allow statements that change data or schema.
+        #[arg(long)]
+        write: bool,
+    },
+    /// Inspect captured local mail.
+    Mail {
+        #[command(subcommand)]
+        command: Option<MailCmd>,
+    },
+    /// Manage the background daemon service (autostart on login).
+    Daemon {
+        /// One of: install, uninstall, start, stop, restart, status.
+        action: String,
+    },
+    /// Import sites from an existing Laravel Valet install.
+    Valet {
+        #[command(subcommand)]
+        cmd: ValetCmd,
+    },
+    /// Import sites from another local dev tool (dry run unless --apply).
+    Import {
+        /// herd | valet | laragon | xampp | lerd | flock
+        tool: String,
+        /// Actually link the sites (default: only print what would happen).
+        #[arg(long)]
+        apply: bool,
+        /// Install/config directory of the other tool, if not in the usual place.
+        #[arg(long)]
+        path: Option<String>,
+        /// Also adopt the other tool's TLD as paddock's primary domain (with --apply).
+        #[arg(long)]
+        match_tld: bool,
+    },
+    /// Manage the TLDs your sites answer on (default: test).
+    Tld {
+        /// One of: list, add, remove, primary.
+        #[arg(default_value = "list")]
+        action: String,
+        /// TLD name, e.g. `localhost` (for add/remove/primary).
+        name: Option<String>,
+    },
+
+    /// Log in to dply via the device-authorization flow.
+    #[cfg(feature = "dply")]
+    Login(LoginArgs),
+    /// Forget the stored token for the active host.
+    #[cfg(feature = "dply")]
+    Logout,
+    /// Show the active host and cached profile.
+    #[cfg(feature = "dply")]
+    Whoami,
+
+    /// dply platform commands (full parity with the dply CLI).
+    #[cfg(feature = "dply")]
+    #[command(subcommand)]
+    Dply(DplyCommand),
+
+    /// Keel Cloud commands (sites, deploys, secrets, domains).
+    #[command(subcommand)]
+    Keel(KeelCommand),
+}
+
+/// `paddock keel <cmd>` — Keel Cloud, the hosted platform for Keel apps.
+#[derive(clap::Subcommand)]
+pub enum KeelCommand {
+    /// Store a Keel Cloud token (minted in the web UI at /tokens).
+    Login {
+        /// The token (keel_…). Prompted for when omitted.
+        #[arg(long)]
+        token: Option<String>,
+        /// Cloud URL when not app.keeljs.cloud (e.g. a local instance).
+        #[arg(long)]
+        url: Option<String>,
+    },
+    /// Forget the stored token.
+    Logout,
+    /// Show the signed-in account and plan.
+    Whoami,
+    /// List the team's sites.
+    #[command(name = "sites:list")]
+    SitesList,
+    /// Show one site.
+    #[command(name = "sites:show")]
+    SitesShow { id: String },
+    /// Recent deploys for a site.
+    Deploys { id: String },
+    /// Deploy a site to production.
+    Publish { id: String },
+    /// Deploy a site to its preview hostname.
+    Preview { id: String },
+    /// List a site's secret keys.
+    #[command(name = "secrets:list")]
+    SecretsList { id: String },
+    /// Set a secret on a site.
+    #[command(name = "secrets:set")]
+    SecretsSet {
+        id: String,
+        key: String,
+        value: String,
+    },
+    /// Remove a secret from a site.
+    #[command(name = "secrets:unset")]
+    SecretsUnset { id: String, key: String },
+    /// Point a custom domain at a site.
+    #[command(name = "domain:set")]
+    DomainSet { id: String, hostname: String },
+    /// Remove a site's custom domain.
+    #[command(name = "domain:clear")]
+    DomainClear { id: String },
+}
+
+#[cfg(feature = "dply")]
+#[derive(Args)]
+pub struct LoginArgs {
+    /// Don't try to open the verification URL in a browser.
+    #[arg(long = "no-browser")]
+    pub no_browser: bool,
+}
+
+/// Laravel Valet import operations.
+#[derive(Subcommand)]
+pub enum ServicesCmd {
+    /// Create a database on a PostgreSQL, MySQL or MariaDB instance.
+    CreateDb {
+        /// Instance name (see `paddock services`).
+        service: String,
+        /// Database name.
+        name: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ValetCmd {
+    /// List the parked directories and linked sites Valet has configured.
+    List,
+    /// Import Valet's parked dirs and linked sites into paddock.
+    Import {
+        /// Only import linked sites (skip parked directories).
+        #[arg(long)]
+        links_only: bool,
+        /// Only import parked directories (skip linked sites).
+        #[arg(long)]
+        parks_only: bool,
+        /// Also adopt Valet's TLD as paddock's primary domain.
+        #[arg(long)]
+        match_tld: bool,
+        /// Import an explicit selection from a JSON manifest instead of all.
+        #[arg(long)]
+        manifest: Option<String>,
+    },
+    /// Remove imported sites (reverse of import). Without --manifest, removes
+    /// everything Valet has.
+    Remove {
+        /// Remove an explicit selection from a JSON manifest.
+        #[arg(long)]
+        manifest: Option<String>,
+    },
+}
+
+/// Captured-mail operations. `paddock mail` with no subcommand lists the inbox.
+///
+/// A message's mailbox is the SMTP username its sender authenticated with — set
+/// `MAIL_USERNAME=<site>` in a project's `.env`. Use `-` to select mail that
+/// arrived without one.
+#[derive(Subcommand)]
+pub enum MailCmd {
+    /// List captured messages (the default with no subcommand).
+    List {
+        /// Only this mailbox (`-` for mail with no username).
+        #[arg(long)]
+        mailbox: Option<String>,
+        /// Match against subject, sender, recipient and body text.
+        #[arg(long)]
+        search: Option<String>,
+    },
+    /// List mailboxes and how many messages each holds.
+    Mailboxes,
+    /// Print a message. Defaults to the raw source.
+    Show {
+        id: String,
+        /// Which representation: raw | html | text | headers.
+        #[arg(long, default_value = "raw")]
+        part: String,
+    },
+    /// List a message's attachments.
+    Attachments { id: String },
+    /// Save one attachment to disk (index from `paddock mail attachments`).
+    Save {
+        id: String,
+        index: usize,
+        /// Destination file, or a directory to save into. Defaults to `.`.
+        #[arg(long)]
+        out: Option<String>,
+    },
+    /// Print every link in a message — password resets, verification URLs.
+    Links { id: String },
+    /// Send a test message into the sink, to check wiring or exercise the viewer.
+    Send {
+        #[arg(long, default_value = "dev@local.test")]
+        to: String,
+        #[arg(long, default_value = "paddock@local.test")]
+        from: String,
+        #[arg(long, default_value = "Test message from paddock")]
+        subject: String,
+        /// Authenticate as this mailbox (i.e. pretend to be that site).
+        #[arg(long)]
+        mailbox: Option<String>,
+        /// Send a multipart HTML message rather than plain text.
+        #[arg(long)]
+        html: bool,
+        /// Body text (a sample with a reset link is used when omitted).
+        #[arg(long)]
+        body: Option<String>,
+    },
+    /// Delete captured messages.
+    Clear {
+        /// Only this mailbox (`-` for mail with no username).
+        #[arg(long)]
+        mailbox: Option<String>,
+    },
+}
+
+/// Per-project Node operations. paddock doesn't run Node — it manages each repo's
+/// `.nvmrc` pin (which fnm/nvm auto-switch on) and installs versions through the
+/// manager. `paddock node` with no subcommand lists each site's pinned version.
+///
+/// `deps`/`run`/`exec` are the exception to "paddock doesn't run Node": they fan a
+/// command out across your sites, applying each site's pin per invocation (there
+/// is no `cd` to trigger the switch) and using whichever package manager that
+/// site's lockfile or `packageManager` field calls for.
+#[derive(Subcommand)]
+pub enum NodeCmd {
+    /// Show each site's pinned Node version and the detected manager (default).
+    Status,
+    /// Pin a Node version for a site by writing its `.nvmrc`.
+    Use {
+        /// Node version, e.g. `20` or `18.19.0`.
+        version: String,
+        /// Linked site name; omit to pin the current directory.
+        site: Option<String>,
+    },
+    /// Install a Node version through the detected manager (fnm/nvm).
+    Install {
+        /// Node version, e.g. `20`.
+        version: String,
+    },
+    /// Read a site's desired version from package.json and write its `.nvmrc`.
+    Detect {
+        /// Linked site name; omit for the current directory.
+        site: Option<String>,
+    },
+    /// Install dependencies in every linked site that has a package.json, each
+    /// through its own package manager (npm/pnpm/yarn/bun) and Node pin.
+    Deps {
+        #[command(flatten)]
+        fan: FanArgs,
+        /// Install strictly from the lockfile, refusing to update it — `npm ci`,
+        /// `pnpm install --frozen-lockfile`, `yarn install --immutable`.
+        #[arg(long)]
+        frozen: bool,
+    },
+    /// Run a package.json script in every linked site that has one, through each
+    /// site's own package manager. E.g. `paddock node run build`.
+    Run {
+        #[command(flatten)]
+        fan: FanArgs,
+        /// The script name, as it appears in package.json `scripts`.
+        script: String,
+        /// Extra arguments for the script itself.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Hand a command to each site's own package manager verbatim. E.g.
+    /// `paddock node exec outdated`, `paddock node exec add --save-dev vite`.
+    Exec {
+        #[command(flatten)]
+        fan: FanArgs,
+        /// Everything after this goes to the package manager unchanged.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        args: Vec<String>,
+    },
+    /// Like `exec`, but always npm — for the sites where you want npm
+    /// specifically, whatever their lockfile says.
+    Npm {
+        #[command(flatten)]
+        fan: FanArgs,
+        /// Everything after this is passed to npm verbatim.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        args: Vec<String>,
+    },
+    /// List the package.json scripts each site can run, and the package manager
+    /// detected for it.
+    Scripts {
+        /// Only this linked site (default: every site with a package.json).
+        site: Option<String>,
+    },
+}
+
+/// The options every fan-out command shares: which sites, which agent, and what
+/// to do when one of them fails.
+#[derive(Args)]
+pub struct FanArgs {
+    /// Only this linked site (default: every site with a package.json).
+    #[arg(long)]
+    pub site: Option<String>,
+    /// Force a package manager instead of detecting one per site: npm, pnpm,
+    /// yarn, or bun.
+    #[arg(long)]
+    pub agent: Option<String>,
+    /// Only sites carrying this tag. Repeat for any-of (`--tag a --tag b`).
+    #[arg(long = "tag")]
+    pub tags: Vec<String>,
+    /// Only sites of this type: php, node, static, other, unknown.
+    #[arg(long)]
+    pub kind: Option<String>,
+    /// Stop at the first site that fails (default: run them all, then report).
+    #[arg(long)]
+    pub fail_fast: bool,
+}
+
+/// Tag operations. Tags complement the detected framework/kind: those say what
+/// a project *is*, tags say what it's *for*.
+#[derive(Subcommand)]
+pub enum TagsCmd {
+    /// List every tag in use and the sites carrying it (the default).
+    List,
+    /// Show one site's tags.
+    Show { site: String },
+    /// Add tags to a site, keeping the ones already there.
+    Add {
+        site: String,
+        /// One or more tags.
+        #[arg(required = true)]
+        tags: Vec<String>,
+    },
+    /// Remove tags from a site.
+    Rm {
+        site: String,
+        /// One or more tags.
+        #[arg(required = true)]
+        tags: Vec<String>,
+    },
+    /// Replace a site's tags outright; pass none to clear them.
+    Set { site: String, tags: Vec<String> },
+    /// Rename a tag on every site that carries it.
+    Rename {
+        /// Existing tag.
+        from: String,
+        /// What it becomes. Sites already carrying it keep it once.
+        to: String,
+    },
+    /// Remove a tag from every site that carries it.
+    Delete { tag: String },
+}
+
+/// Jetty tunnel operations.
+///
+/// Sharing is opt-in per site. The label is a subdomain your team has reserved
+/// on Jetty (`jetty domains`); reusing it is what keeps the public URL the same
+/// across restarts instead of a fresh random name each time.
+#[derive(Subcommand)]
+pub enum ShareCmd {
+    /// Show every shared site and its public URL (the default).
+    Status,
+    /// Share a site at `<label>.tunnels.usejetty.online`.
+    On {
+        /// Linked site name.
+        site: String,
+        /// Reserved subdomain label. See `jetty domains`.
+        label: String,
+    },
+    /// Stop sharing a site. The label stays reserved, so turning it back on
+    /// later gets the same URL.
+    Off { site: String },
+    /// Reconnect a site's tunnel, clearing any give-up state.
+    Restart { site: String },
+    /// One-off public URL via a Cloudflare quick tunnel: no account, no reserved
+    /// name, runs in the foreground until Ctrl-C. The opposite trade-off to a
+    /// Jetty tunnel — nothing to set up, and a URL that is gone afterwards.
+    Quick {
+        /// Site name (default: current directory's name).
+        site: Option<String>,
+    },
+    /// Show the tunnel agent's log for a site.
+    Logs {
+        site: String,
+        #[arg(long, default_value_t = 100)]
+        lines: usize,
+        #[arg(short, long)]
+        follow: bool,
+    },
+}
+
+/// php-fpm pool operations.
+///
+/// A pool is shared by every site on the same PHP version and Xdebug mode — one
+/// master serves many document roots — so these act on pools, not on sites.
+#[derive(Subcommand)]
+pub enum FpmCmd {
+    /// Show every pool: workers, queue depth, and saturation (the default).
+    Status,
+    /// Replace each pool's workers without closing its listening socket, so no
+    /// request is dropped. Picks up changed PHP ini; will *not* change settings
+    /// read once at startup, such as the worker ceiling or the Xdebug mode.
+    Reload,
+    /// Stop every pool and rebuild it from config. The blunt instrument, for a
+    /// wedged pool or a changed worker ceiling.
+    Restart,
+    /// Show the slow-request log: a PHP backtrace for every request that ran
+    /// longer than the slowlog threshold. The fastest way to find what is
+    /// actually holding workers.
+    Slow {
+        /// How many lines to show.
+        #[arg(long, default_value_t = 100)]
+        lines: usize,
+        /// Follow the log as it grows.
+        #[arg(short, long)]
+        follow: bool,
+    },
+}
+
+/// Laravel Octane operations. An Octane server boots your application once and
+/// keeps it in memory across requests — which is the speed, and also the catch:
+/// the code it's holding is the code as it was when the worker started. Watching
+/// (on by default) reloads the workers when you save; `reload` does it by hand.
+#[derive(Subcommand)]
+pub enum OctaneCmd {
+    /// Show every Octane site: server, port, watching, reloads (the default).
+    Status,
+    /// Install Laravel Octane into a site and switch it to that server.
+    Install {
+        /// Linked site name (a Laravel app).
+        site: String,
+        /// Server: swoole | roadrunner | frankenphp.
+        #[arg(long, default_value = "frankenphp")]
+        server: String,
+    },
+    /// Reload a site's workers so they pick up your latest code — graceful, and
+    /// the site keeps answering on the same port throughout.
+    Reload {
+        /// Linked site name.
+        site: String,
+    },
+    /// Restart a site's Octane server outright, clearing any give-up state. The
+    /// bigger hammer for when a reload isn't enough (a changed extension, a
+    /// wedged worker pool).
+    Restart {
+        /// Linked site name.
+        site: String,
+    },
+    /// Turn reload-on-save on or off for a site, or show it with neither.
+    Watch {
+        /// Linked site name.
+        site: String,
+        /// `on` or `off`. Omit to show the current setting.
+        state: Option<String>,
+    },
+    /// Print what a site's Octane server has logged.
+    Logs {
+        /// Linked site name.
+        site: String,
+        /// How many trailing lines to show.
+        #[arg(long, default_value_t = 200)]
+        lines: usize,
+        /// Keep printing as the server writes (Ctrl-C to stop).
+        #[arg(long, short)]
+        follow: bool,
+    },
+}
+
+/// Dev-server operations. A dev server is a side-car, not a runtime: PHP still
+/// serves the site, and the page it renders loads assets from the dev server's
+/// own port. To point a `.test` host *at* a port instead, use `paddock proxy`.
+#[derive(Subcommand)]
+pub enum DevCmd {
+    /// Show every supervised dev server and where it's listening (the default).
+    Status,
+    /// Turn a site's dev server on and start it.
+    On {
+        /// Linked site name.
+        site: String,
+        /// package.json script to run (default: `dev`).
+        #[arg(long)]
+        script: Option<String>,
+    },
+    /// Stop a site's dev server and turn it off.
+    Off {
+        /// Linked site name.
+        site: String,
+    },
+    /// Restart a site's dev server, clearing any give-up state.
+    Restart {
+        /// Linked site name.
+        site: String,
+    },
+    /// Print what a site's dev server has logged.
+    Logs {
+        /// Linked site name.
+        site: String,
+        /// How many trailing lines to show.
+        #[arg(long, default_value_t = 200)]
+        lines: usize,
+        /// Keep printing as the dev server writes (Ctrl-C to stop).
+        #[arg(long, short)]
+        follow: bool,
+    },
+}
+
+/// SPX profiler operations. `paddock profile` with no subcommand lists each site's
+/// status. Turning it on gives that site its own php-fpm master with SPX loaded,
+/// auto-profiling every request into a same-origin flame-graph UI.
+#[derive(Subcommand)]
+pub enum ProfileCmd {
+    /// Show each site's profiler status (the default with no subcommand).
+    Status,
+    /// Turn the profiler on for a site (installs SPX for its PHP if needed).
+    On {
+        /// Linked site name.
+        site: String,
+    },
+    /// Turn the profiler off for a site.
+    Off {
+        /// Linked site name.
+        site: String,
+    },
+    /// Open the flame-graph UI for a site in your browser.
+    Open {
+        /// Linked site name.
+        site: String,
+    },
+}
+
+/// Opcache preload operations. `paddock preload` with no subcommand shows each site's
+/// status. A preloaded site runs on its own php-fpm master with `opcache.preload`
+/// set, so its script's code is compiled into shared memory once at startup.
+///
+/// Preloaded entries are frozen for the master's life — edits don't take effect
+/// until it restarts — so preload vendor/framework code, not the app code you're
+/// actively editing. `generate` scaffolds a script with those defaults.
+#[derive(Subcommand)]
+pub enum PreloadCmd {
+    /// Show each site's preload status (the default with no subcommand).
+    Status,
+    /// Scaffold a starter `paddock-preload.php` in the project (vendor-first).
+    Generate {
+        /// Linked site name; omit to use the current directory.
+        site: Option<String>,
+    },
+    /// Turn preload on for a site (defaults to `paddock-preload.php`).
+    On {
+        /// Linked site name.
+        site: String,
+        /// Preload script path, relative to the project root.
+        #[arg(long, default_value = "paddock-preload.php")]
+        script: String,
+    },
+    /// Turn preload off for a site; it folds back into the shared master.
+    Off {
+        /// Linked site name.
+        site: String,
+    },
+}
+
+/// Xdebug operations. `paddock xdebug` with no subcommand shows the current mode
+/// for every site.
+///
+/// A mode is a comma-separated list: `develop`, `coverage`, `debug`, `gcstats`,
+/// `profile`, `trace` — or `off`. Sites with a mode of their own run on their
+/// own php-fpm pool, so turning on step debugging for one site leaves the rest
+/// untouched.
+#[derive(Subcommand)]
+pub enum XdebugCmd {
+    /// Show each site's Xdebug mode (the default with no subcommand).
+    Status,
+    /// Turn on step debugging (mode `debug`).
+    On {
+        /// Linked site name; omit to set the default for all sites.
+        site: Option<String>,
+    },
+    /// Turn Xdebug off.
+    Off {
+        /// Linked site name; omit to set the default for all sites.
+        site: Option<String>,
+    },
+    /// Set an explicit mode, e.g. `debug,develop` or `profile`.
+    Mode {
+        /// Comma-separated modes, or `off`.
+        mode: String,
+        /// Linked site name; omit to set the default for all sites.
+        site: Option<String>,
+    },
+    /// Set the port your IDE listens on (default 9003). Applies to all sites.
+    Port { port: u16 },
+    /// Set `xdebug.idekey` (e.g. PHPSTORM, VSCODE). Applies to all sites.
+    Ide { key: String },
+}
+
+#[derive(Subcommand)]
+pub enum AdapterCmd {
+    /// Make a site this type, e.g. `paddock adapter set blog rust`.
+    Set {
+        /// Site name.
+        site: String,
+        /// Site type (see `paddock adapters`).
+        adapter: String,
+    },
+    /// Return a site to plain PHP/static serving.
+    Clear {
+        /// Site name.
+        site: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum RustCmd {
+    /// Install rustup and a toolchain (and a community framework's CLI).
+    Install {
+        /// Toolchain channel.
+        #[arg(long, default_value = "stable")]
+        toolchain: String,
+        /// Also install a community framework CLI: ruskit or renox. (The
+        /// official `laravel` CLI has its own installer: `paddock laravel install`.)
+        #[arg(long)]
+        with: Option<String>,
+    },
+    /// Show which Rust tools are installed.
+    Status,
+    /// Run `cargo kit <args>` (Ruskit) in a site's directory.
+    Kit {
+        /// Linked site name (default: the current directory).
+        #[arg(long)]
+        site: Option<String>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Run `rnx <args>` (Renox) in a site's directory.
+    Rnx {
+        /// Linked site name (default: the current directory).
+        #[arg(long)]
+        site: Option<String>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum GoCmd {
+    /// Check the Go toolchain and install `air` (hot reload) with `go install`.
+    Install {
+        /// Skip installing air.
+        #[arg(long)]
+        no_air: bool,
+    },
+    /// Show which Go tools are installed.
+    Status,
+}
+
+#[derive(Subcommand)]
+pub enum GoravelCmd {
+    /// Run Goravel's artisan (`go run . artisan <args>`) in a site's directory.
+    Artisan {
+        /// Linked site name (default: the current directory).
+        #[arg(long)]
+        site: Option<String>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum LaravelCmd {
+    /// Install the official Laravel CLI (shows the installer command first).
+    Install {
+        /// Run the installer without asking.
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Create an app with `laravel new <name> --go|--rust`.
+    New {
+        name: String,
+        #[arg(long)]
+        go: bool,
+        #[arg(long)]
+        rust: bool,
+        /// Extra arguments passed to `laravel new`.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        extra: Vec<String>,
+    },
+    /// Where `laravel` resolves, and whether Herd/Composer shadows it.
+    Status,
+    /// Run the app's console (`route:list`, `migrate`, ...) in a site's directory.
+    #[command(alias = "artisan")]
+    Console {
+        /// Linked site name (default: the current directory).
+        #[arg(long)]
+        site: Option<String>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+}
+
+/// PHP version-manager operations (Homebrew-backed). `paddock php` with no
+/// subcommand still lists installed versions.
+#[derive(Subcommand)]
+pub enum PhpCmd {
+    /// List all installable PHP versions with their status.
+    Available,
+    /// Install a PHP version via Homebrew, e.g. `paddock php install 8.3`.
+    Install {
+        /// PHP version, e.g. 8.3.
+        version: String,
+    },
+    /// Upgrade a PHP version to the newest patch via Homebrew.
+    Upgrade {
+        /// PHP version, e.g. 8.3.
+        version: String,
+    },
+    /// Uninstall a PHP version via Homebrew.
+    Uninstall {
+        /// PHP version, e.g. 8.0.
+        version: String,
+    },
+    /// Repair a broken PHP install (reinstall keg and/or disable broken
+    /// extensions), e.g. `paddock php repair 7.4`.
+    Repair {
+        /// PHP version, e.g. 7.4.
+        version: String,
+    },
+    /// Disable extensions that fail to load (missing `.so`) without a reinstall.
+    Fix {
+        /// PHP version, e.g. 8.1.
+        version: String,
+    },
+    /// List extensions installable for a version (shivammathur/extensions tap).
+    ExtAvailable {
+        /// PHP version, e.g. 8.3.
+        version: String,
+    },
+    /// Install an extension for a version, e.g. `paddock php ext-install 8.3 swoole`.
+    ExtInstall {
+        /// PHP version, e.g. 8.3.
+        version: String,
+        /// Extension name, e.g. redis, swoole, mongodb.
+        name: String,
+    },
+    /// Uninstall an extension for a version.
+    ExtUninstall {
+        /// PHP version, e.g. 8.3.
+        version: String,
+        /// Extension name.
+        name: String,
+    },
+}
+
+/// The dply subtree. Variant names use `group:command` to match the dply CLI.
+#[cfg(feature = "dply")]
+#[derive(Subcommand)]
+pub enum DplyCommand {
+    // ---- auth (also available as top-level aliases) ----
+    #[command(name = "login")]
+    Login(LoginArgs),
+    #[command(name = "logout")]
+    Logout,
+    #[command(name = "whoami")]
+    Whoami,
+
+    // ---- edge ----
+    #[command(name = "edge:sites")]
+    EdgeSites {
+        #[arg(long)]
+        status: Option<String>,
+    },
+    #[command(name = "edge:show")]
+    EdgeShow { site: String },
+    #[command(name = "edge:deploy")]
+    EdgeDeploy {
+        site: String,
+        #[arg(long)]
+        commit: Option<String>,
+        #[arg(long)]
+        branch: Option<String>,
+    },
+    #[command(name = "edge:deployments")]
+    EdgeDeployments {
+        site: String,
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+    },
+    #[command(name = "edge:deployment")]
+    EdgeDeployment { site: String, deployment: String },
+    #[command(name = "edge:rollback")]
+    EdgeRollback {
+        site: String,
+        deployment: String,
+        #[arg(long)]
+        yes: bool,
+    },
+    #[command(name = "edge:access")]
+    EdgeAccess {
+        site: String,
+        #[arg(long)]
+        mode: Option<String>,
+        #[arg(long)]
+        password: Option<String>,
+        #[arg(long = "allowed-email")]
+        allowed_email: Vec<String>,
+    },
+    #[command(name = "edge:env")]
+    EdgeEnv {
+        site: String,
+        #[arg(long = "set")]
+        set: Vec<String>,
+        #[arg(long = "unset")]
+        unset: Vec<String>,
+        #[arg(long = "from-file")]
+        from_file: Option<String>,
+        #[arg(long, default_value = "production")]
+        scope: String,
+    },
+    #[command(name = "edge:domains")]
+    EdgeDomains {
+        site: String,
+        #[arg(long)]
+        add: Option<String>,
+        #[arg(long)]
+        verify: Option<String>,
+        #[arg(long)]
+        remove: Option<String>,
+    },
+    #[command(name = "edge:aliases")]
+    EdgeAliases { site: String },
+    #[command(name = "edge:previews")]
+    EdgePreviews {
+        site: String,
+        #[arg(long)]
+        create: Option<String>,
+        #[arg(long)]
+        delete: Option<String>,
+        #[arg(long)]
+        promote: Option<String>,
+    },
+    #[command(name = "edge:usage")]
+    EdgeUsage {
+        site: String,
+        #[arg(long)]
+        period: Option<String>,
+    },
+    #[command(name = "edge:purge")]
+    EdgePurge { site: String, paths: Vec<String> },
+    #[command(name = "edge:logs")]
+    EdgeLogs {
+        site: String,
+        #[arg(long, default_value_t = 100)]
+        limit: u32,
+        #[arg(long)]
+        since: Option<String>,
+        #[arg(long)]
+        tail: bool,
+        #[arg(long, default_value_t = 3)]
+        interval: u64,
+    },
+    #[command(name = "edge:lint")]
+    EdgeLint { path: Option<String> },
+
+    // ---- servers ----
+    #[command(name = "servers:list")]
+    ServersList,
+    #[command(name = "servers:run")]
+    ServersRun {
+        server: String,
+        #[arg(long, default_value = "root")]
+        user: String,
+        #[arg(trailing_var_arg = true)]
+        cmd: Vec<String>,
+    },
+    #[command(name = "servers:firewall")]
+    ServersFirewall {
+        server: String,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        template: Option<String>,
+        #[arg(long)]
+        bundled: Option<String>,
+    },
+    #[command(name = "servers:log-shipping")]
+    ServersLogShipping {
+        server: String,
+        #[arg(long)]
+        enable: bool,
+        #[arg(long)]
+        resync: bool,
+        #[arg(long)]
+        disable: bool,
+        #[arg(long = "source")]
+        source: Vec<String>,
+    },
+
+    // ---- sites (server-hosted) ----
+    #[command(name = "sites:list")]
+    SitesList,
+    #[command(name = "sites:show")]
+    SitesShow { site: String },
+    #[command(name = "sites:rename")]
+    SitesRename {
+        site: String,
+        #[arg(long)]
+        name: String,
+    },
+    #[command(name = "sites:deploy")]
+    SitesDeploy { site: String },
+    #[command(name = "sites:deployments")]
+    SitesDeployments { site: String },
+    #[command(name = "sites:deployment")]
+    SitesDeployment { site: String, deployment: String },
+    #[command(name = "sites:commits")]
+    SitesCommits { site: String },
+    #[command(name = "sites:domains:add")]
+    SitesDomainsAdd {
+        site: String,
+        hostname: String,
+        #[arg(long)]
+        primary: bool,
+        #[arg(long = "www-redirect")]
+        www_redirect: bool,
+    },
+    #[command(name = "sites:domains:list")]
+    SitesDomainsList { site: String },
+    #[command(name = "sites:domains:remove")]
+    SitesDomainsRemove { site: String, hostname: String },
+    #[command(name = "sites:basic-auth:add")]
+    SitesBasicAuthAdd {
+        site: String,
+        username: String,
+        password: String,
+        #[arg(long, default_value = "/")]
+        path: String,
+    },
+    #[command(name = "sites:basic-auth:list")]
+    SitesBasicAuthList { site: String },
+    #[command(name = "sites:basic-auth:remove")]
+    SitesBasicAuthRemove { site: String, username: String },
+    #[command(name = "sites:db:list")]
+    SitesDbList { site: String },
+    #[command(name = "sites:schedules")]
+    SitesSchedules { site: String },
+    #[command(name = "sites:ssl:status")]
+    SitesSslStatus { site: String },
+    #[command(name = "sites:system-user")]
+    SitesSystemUser { site: String },
+    #[command(name = "sites:uptime")]
+    SitesUptime { site: String },
+    #[command(name = "sites:workers")]
+    SitesWorkers { site: String },
+    #[command(name = "sites:errors")]
+    SitesErrors {
+        site: String,
+        #[arg(long, default_value = "20")]
+        limit: String,
+    },
+
+    // ---- site (singular VM env) ----
+    #[command(name = "site:env")]
+    SiteEnv {
+        site: String,
+        #[arg(long = "set")]
+        set: Vec<String>,
+        #[arg(long = "unset")]
+        unset: Vec<String>,
+        #[arg(long = "from-file")]
+        from_file: Option<String>,
+    },
+
+    // ---- insights / imports / operator ----
+    #[command(name = "insights:summary")]
+    InsightsSummary,
+    #[command(name = "insights:server")]
+    InsightsServer { server: String },
+    #[command(name = "imports:migrations")]
+    ImportsMigrations,
+    #[command(name = "imports:migration")]
+    ImportsMigration { migration: String },
+    #[command(name = "operator:summary")]
+    OperatorSummary,
+    #[command(name = "operator:readme")]
+    OperatorReadme {
+        #[arg(long)]
+        raw: bool,
+    },
+}
+
+/// `paddock mcp` with no subcommand runs the server on stdio (what a client
+/// launches); the subcommands manage the clients' config files.
+#[derive(Subcommand)]
+pub enum McpCmd {
+    /// Register `paddock mcp` with an AI client.
+    Install {
+        /// claude-code | cursor | vscode | windsurf | codex | all
+        #[arg(long, value_enum, default_value = "all")]
+        client: crate::commands::mcp::ClientArg,
+        /// Command the client should run (default: this `paddock` binary's full path).
+        #[arg(long)]
+        command: Option<String>,
+    },
+    /// Remove the `paddock` entry from an AI client's config.
+    Uninstall {
+        #[arg(long, value_enum, default_value = "all")]
+        client: crate::commands::mcp::ClientArg,
+    },
+    /// Show which clients have `paddock` registered.
+    Status {
+        #[arg(long, value_enum, default_value = "all")]
+        client: crate::commands::mcp::ClientArg,
+    },
+}
+
+/// Git worktrees of a linked site, each served as `<branch>.<site>.test`.
+#[derive(Subcommand)]
+pub enum WorktreeCmd {
+    /// Create a worktree for a branch and serve it.
+    Add {
+        /// Branch to check out (created from --base if it doesn't exist).
+        branch: String,
+        /// Site to attach to (default: the site for the current repo).
+        #[arg(long)]
+        site: Option<String>,
+        /// Start point for a new branch (default: HEAD).
+        #[arg(long)]
+        base: Option<String>,
+        /// Where to put the worktree (default: ~/.paddock/worktrees/<site>/<branch>).
+        #[arg(long)]
+        path: Option<String>,
+        /// Database: shared (parent's), copy (clone it), or fresh (empty).
+        #[arg(long, value_enum, default_value = "shared")]
+        db: crate::commands::worktree::DbMode,
+        /// Open the new site in the browser.
+        #[arg(long)]
+        open: bool,
+    },
+    /// List a site's worktrees and the URL each is served on.
+    List {
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Open a worktree's site in the browser.
+    Open {
+        branch: String,
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Remove a worktree and unlink its site.
+    Remove {
+        branch: String,
+        #[arg(long)]
+        site: Option<String>,
+        /// Remove even with uncommitted changes.
+        #[arg(long)]
+        force: bool,
+        /// Also drop the database `--db copy|fresh` created.
+        #[arg(long)]
+        drop_db: bool,
+    },
+}

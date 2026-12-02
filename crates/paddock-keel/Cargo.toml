@@ -1,0 +1,16 @@
+[package]
+name = "paddock-keel"
+description = "Keel Cloud API client for paddock — sites, deploys, secrets, domains"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+paddock-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+reqwest = { workspace = true }

@@ -14,6 +14,6 @@ labels: bug
 
 **Environment**
 
-- `dpl --version`:
+- `paddock --version`:
 - OS and version:
-- Output of `dpl doctor` (redact anything private):
+- Output of `paddock doctor` (redact anything private):

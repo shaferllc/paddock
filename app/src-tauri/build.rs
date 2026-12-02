@@ -1,6 +1,6 @@
 use std::{env, fs, path::PathBuf};
 
-/// `bundle.externalBin` makes tauri-build demand dpl/dpld/dpl-helper at compile time.
+/// `bundle.externalBin` makes tauri-build demand paddock/paddockd/paddock-helper at compile time.
 /// Debug builds and `cargo check` don't need real ones, so drop empty placeholders;
 /// release builds must have run scripts/stage-binaries.sh (the beforeBuildCommand does).
 fn main() {
@@ -8,7 +8,7 @@ fn main() {
     let ext = if triple.contains("windows") { ".exe" } else { "" };
     let dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("binaries");
     let release = env::var("PROFILE").map(|p| p == "release").unwrap_or(false);
-    for name in ["dpl", "dpld", "dpl-helper"] {
+    for name in ["paddock", "paddockd", "paddock-helper"] {
         let p = dir.join(format!("{name}-{triple}{ext}"));
         if p.exists() {
             continue;

@@ -1,13 +1,13 @@
-# Contributing to dply-local
+# Contributing to paddock
 
-Thanks for your interest. `dply-local` is a local PHP/Node dev environment: the
-`dpl` CLI, the `dpld` daemon, a privileged helper, and a macOS app in `gui/`.
+Thanks for your interest. `paddock` is a local PHP/Node dev environment: the
+`paddock` CLI, the `paddockd` daemon, a privileged helper, and a macOS app in `gui/`.
 
 ## Getting started
 
 ```bash
 cargo build                                # everything, including the dply.io client
-cargo build -p dpl --no-default-features   # core only: no dply account needed
+cargo build -p paddock --no-default-features   # core only: no dply account needed
 cargo test --workspace
 cargo fmt --all
 cargo clippy --workspace --all-targets
@@ -18,10 +18,10 @@ support is best-effort for now.
 
 ## The `dply` feature
 
-The dply.io platform integration (`dpl login`, `dpl logout`, `dpl whoami`,
-`dpl dply ...`, `dpl parity`) lives behind the `dply` cargo feature on the `dpl`
+The dply.io platform integration (`paddock login`, `paddock logout`, `paddock whoami`,
+`paddock dply ...`, `paddock parity`) lives behind the `dply` cargo feature on the `paddock`
 crate. It is on by default. Everything else must keep working without it, so
-check `cargo build -p dpl --no-default-features` before sending a change that
+check `cargo build -p paddock --no-default-features` before sending a change that
 touches the CLI.
 
 ## Pull requests

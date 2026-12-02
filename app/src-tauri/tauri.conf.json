@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "dply local",
+  "productName": "Paddock",
   "version": "0.5.3",
-  "identifier": "io.dply.local.app",
+  "identifier": "dev.paddock.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "dply local",
+        "title": "Paddock",
         "width": 1180,
         "height": 760,
         "minWidth": 900,
@@ -35,9 +35,9 @@
       "icons/icon.ico"
     ],
     "externalBin": [
-      "binaries/dpl",
-      "binaries/dpld",
-      "binaries/dpl-helper"
+      "binaries/paddock",
+      "binaries/paddockd",
+      "binaries/paddock-helper"
     ]
   }
 }

@@ -10,7 +10,7 @@ Ship the DMG with a Developer ID signature and Apple notarization. Today the app
 is ad-hoc signed, so Gatekeeper blocks it on first open and setup has to use a
 per-run authorization sheet. With a real identity, setup can move to
 `SMAppService` — a resident privileged helper approved once in System Settings —
-instead of prompting on every `dpl setup`. (No longer blocks #2 — Sparkle shipped on EdDSA.)
+instead of prompting on every `paddock setup`. (No longer blocks #2 — Sparkle shipped on EdDSA.)
 
 ### 2. ✅ Self-updating app (Sparkle) — shipped
 Sparkle 2 checks `releases/latest/download/appcast.xml` daily and updates in
@@ -36,7 +36,7 @@ query run in a loop, and a delivery layer. Highest signal, most work.
 
 ### 5. Web Tinker & query inspector
 A browser REPL into a site (`artisan tinker`) plus a live query inspector, served
-same-origin — so debugging never leaves the browser. Builds on the `dpl tinker`
+same-origin — so debugging never leaves the browser. Builds on the `paddock tinker`
 CLI already shipped; the query inspector rides the same dumps/debug bridge.
 
 ### 6. ✅ Richer debug capture — shipped
@@ -49,15 +49,15 @@ added views/cache/request capture and the request keying + filtering.
 
 ## Workflow
 
-### 7. ✅ Committable team config (`dpl.toml`) — shipped
-`dpl up` applies a repo's committed `dpl.toml` declaratively (PHP pin, HTTPS,
+### 7. ✅ Committable team config (`paddock.toml`) — shipped
+`paddock up` applies a repo's committed `paddock.toml` declaratively (PHP pin, HTTPS,
 runtime, Xdebug, profiler, preload, branch database, required services — checked,
-not auto-created); `dpl up --save` captures the current site into the file. Node
+not auto-created); `paddock up --save` captures the current site into the file. Node
 is deliberately omitted: `.nvmrc` already travels with the repo. Extensions and
 service auto-provisioning remain as follow-ups.
 
 ### 8. ✅ Per-branch databases — shipped in 0.4.0, beyond the original spec
-Landed as *branch-aware databases* (`dpl db attach`): instead of dump/restore on
+Landed as *branch-aware databases* (`paddock db attach`): instead of dump/restore on
 demand, the base database follows `git checkout` automatically — a daemon watcher
 swaps branch data via catalog renames (~90ms), cloning only on a branch's first
 visit. Postgres-only for now; MySQL (dump/restore path) and parked-DB GC for
@@ -66,12 +66,12 @@ deleted branches remain as follow-ups.
 ## Performance
 
 ### 9. ✅ Cold-start elimination — shipped in 0.3.0
-`dpl preload` (per-site `opcache.preload` on a dedicated master) plus the warm-up
+`paddock preload` (per-site `opcache.preload` on a dedicated master) plus the warm-up
 FastCGI hit on reconcile.
 
 ### 10. ✅ Push-based tailing + incremental reconcile — shipped (one item open)
 Event-driven log tailing shipped in 0.3.0; incremental reconcile shipped after
-0.4.1 — single-site mutations (`dpl secure`, pins, modes, link/unlink, `dpl up`)
+0.4.1 — single-site mutations (`paddock secure`, pins, modes, link/unlink, `paddock up`)
 reconcile just that site, measured 1.75s → 0.01s at 150 sites. Still open: a
 pooled/persistent FastCGI connection to php-fpm instead of one socket per
 request.

@@ -1,7 +1,7 @@
-//! dply local desktop shell.
+//! Paddock desktop shell.
 //!
-//! No dply logic lives here. Every command shells out to the `dpl` binary
-//! (with `--json` for reads), exactly like the SwiftUI app's `DplyCLI`.
+//! No dply logic lives here. Every command shells out to the `paddock` binary
+//! (with `--json` for reads), exactly like the SwiftUI app's `PaddockCLI`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::io::{Read, Write};
@@ -23,19 +23,19 @@ fn usable(p: &std::path::Path) -> bool {
 }
 
 fn exe_name() -> &'static str {
-    if cfg!(windows) { "dpl.exe" } else { "dpl" }
+    if cfg!(windows) { "paddock.exe" } else { "paddock" }
 }
 
-/// Order: `$DPL_BIN` -> beside this executable (bundled) -> newest workspace
-/// build (dev checkouts) -> `dpl` on PATH.
+/// Order: `$PADDOCK_BIN` -> beside this executable (bundled) -> newest workspace
+/// build (dev checkouts) -> `paddock` on PATH.
 fn resolve_binary() -> Result<PathBuf, String> {
     let mut tried = vec![];
-    if let Ok(p) = std::env::var("DPL_BIN") {
+    if let Ok(p) = std::env::var("PADDOCK_BIN") {
         let p = PathBuf::from(p);
         if usable(&p) {
             return Ok(p);
         }
-        tried.push(format!("{} (DPL_BIN)", p.display()));
+        tried.push(format!("{} (PADDOCK_BIN)", p.display()));
     }
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
         let p = dir.join(exe_name());
@@ -44,16 +44,16 @@ fn resolve_binary() -> Result<PathBuf, String> {
         }
         tried.push(p.display().to_string());
     }
-    // GUI apps don't inherit the shell PATH, so look in the places dpl actually lives:
-    // a sibling Helpers dir (macOS bundle), the DplyLocal app's bundled copy, and the usual install dirs.
+    // GUI apps don't inherit the shell PATH, so look in the places paddock actually lives:
+    // a sibling Helpers dir (macOS bundle), the Paddock app's bundled copy, and the usual install dirs.
     let mut spots: Vec<PathBuf> = vec![];
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
         spots.push(dir.join("../Helpers").join(exe_name()));
     }
-    spots.push(PathBuf::from("/Applications/DplyLocal.app/Contents/Helpers").join(exe_name()));
+    spots.push(PathBuf::from("/Applications/Paddock.app/Contents/Helpers").join(exe_name()));
     // Home-relative spots only when HOME is a real absolute path; never fall back to "".
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute()) {
-        spots.push(home.join(".dpl/bin").join(exe_name()));
+        spots.push(home.join(".paddock/bin").join(exe_name()));
         spots.push(home.join(".cargo/bin").join(exe_name()));
     }
     for d in ["/opt/homebrew/bin", "/usr/local/bin"] {
@@ -86,12 +86,12 @@ fn resolve_binary() -> Result<PathBuf, String> {
         }
     }
     Err(format!(
-        "Couldn't find the `dpl` binary. Tried:\n{}\n\nInstall dpl, build it with `cargo build`, or set DPL_BIN.",
+        "Couldn't find the `paddock` binary. Tried:\n{}\n\nInstall paddock, build it with `cargo build`, or set PADDOCK_BIN.",
         tried.join("\n")
     ))
 }
 
-/// Run `dpl <args>`; returns stdout. dpl's own "error: ..." stderr becomes the message.
+/// Run `paddock <args>`; returns stdout. paddock's own "error: ..." stderr becomes the message.
 fn run_raw(args: &[String]) -> Result<Vec<u8>, String> {
     let bin = resolve_binary()?;
     let out = Command::new(bin).args(args).output().map_err(|e| e.to_string())?;
@@ -101,28 +101,28 @@ fn run_raw(args: &[String]) -> Result<Vec<u8>, String> {
     let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
     let msg = msg.strip_prefix("error: ").unwrap_or(&msg).to_string();
     Err(if msg.is_empty() {
-        format!("`dpl {}` failed ({})", args.join(" "), out.status)
+        format!("`paddock {}` failed ({})", args.join(" "), out.status)
     } else {
         msg
     })
 }
 
-/// Read command: `dpl <args> --json`, decoded.
+/// Read command: `paddock <args> --json`, decoded.
 #[tauri::command]
-async fn dpl_json(args: Vec<String>) -> Result<Value, String> {
+async fn paddock_json(args: Vec<String>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut a = args;
         a.push("--json".into());
         let data = run_raw(&a)?;
-        serde_json::from_slice(&data).map_err(|e| format!("Couldn't parse JSON from `dpl {}`: {e}", a.join(" ")))
+        serde_json::from_slice(&data).map_err(|e| format!("Couldn't parse JSON from `paddock {}`: {e}", a.join(" ")))
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-/// Write command: `dpl <args>`; returns trimmed stdout.
+/// Write command: `paddock <args>`; returns trimmed stdout.
 #[tauri::command]
-async fn dpl_run(args: Vec<String>) -> Result<String, String> {
+async fn paddock_run(args: Vec<String>) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         run_raw(&args).map(|b| String::from_utf8_lossy(&b).trim().to_string())
     })
@@ -130,9 +130,9 @@ async fn dpl_run(args: Vec<String>) -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// Does this `dpl` build have the subcommand? (The UI hides features the CLI lacks, e.g. `import`.)
+/// Does this `paddock` build have the subcommand? (The UI hides features the CLI lacks, e.g. `import`.)
 #[tauri::command]
-async fn dpl_has(name: String) -> bool {
+async fn paddock_has(name: String) -> bool {
     tauri::async_runtime::spawn_blocking(move || {
         if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
             return false;
@@ -143,34 +143,34 @@ async fn dpl_has(name: String) -> bool {
     .unwrap_or(false)
 }
 
-/// Where `dpl` lives, so the UI can show copy-pasteable `sudo <path> setup` commands.
+/// Where `paddock` lives, so the UI can show copy-pasteable `sudo <path> setup` commands.
 #[tauri::command]
-fn dpl_path() -> Result<String, String> {
+fn paddock_path() -> Result<String, String> {
     resolve_binary().map(|p| p.display().to_string())
 }
 
-/// Apply a doctor fix. Only plain `dpl ...` commands run here; sudo, placeholder
-/// and non-dpl fixes are refused so the UI can copy them instead.
+/// Apply a doctor fix. Only plain `paddock ...` commands run here; sudo, placeholder
+/// and non-paddock fixes are refused so the UI can copy them instead.
 #[tauri::command]
 async fn run_fix(command: String, sudo: bool, placeholder: bool) -> Result<String, String> {
     let parts: Vec<String> = command.split_whitespace().map(String::from).collect();
     if sudo || placeholder || command.contains('<') {
         return Err("This fix needs a terminal or editing first; copy it instead.".into());
     }
-    if parts.first().map(String::as_str) != Some("dpl") {
-        return Err("Only dpl fixes run in-app; copy this one to a terminal.".into());
+    if parts.first().map(String::as_str) != Some("paddock") {
+        return Err("Only paddock fixes run in-app; copy this one to a terminal.".into());
     }
-    dpl_run(parts[1..].to_vec()).await
+    paddock_run(parts[1..].to_vec()).await
 }
 
-/// Snapshot of the daemon's dump stream (dpld serves it at :9912): read for a
+/// Snapshot of the daemon's dump stream (paddockd serves it at :9912): read for a
 /// short window, return the JSON lines seen. The UI polls and de-dupes by id.
 #[tauri::command]
 async fn dumps_snapshot() -> Result<Vec<Value>, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let addr = DUMPS_ADDR.to_socket_addrs().map_err(|e| e.to_string())?.next().ok_or("bad address")?;
         let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(500))
-            .map_err(|_| "dpld isn't serving dumps (is the daemon running?)".to_string())?;
+            .map_err(|_| "paddockd isn't serving dumps (is the daemon running?)".to_string())?;
         s.set_read_timeout(Some(Duration::from_millis(600))).ok();
         s.write_all(format!("GET /dumps/stream HTTP/1.1\r\nHost: {DUMPS_ADDR}\r\nConnection: close\r\n\r\n").as_bytes())
             .map_err(|e| e.to_string())?;
@@ -202,13 +202,13 @@ fn show_main(app: &tauri::AppHandle) {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![dpl_json, dpl_run, run_fix, dpl_has, dpl_path, dumps_snapshot])
+        .invoke_handler(tauri::generate_handler![paddock_json, paddock_run, run_fix, paddock_has, paddock_path, dumps_snapshot])
         .setup(|app| {
-            let show = MenuItem::with_id(app, "show", "Show dply local", true, None::<&str>)?;
+            let show = MenuItem::with_id(app, "show", "Show Paddock", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
             let mut tray = TrayIconBuilder::with_id("main")
-                .tooltip("dply local")
+                .tooltip("Paddock")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, e| match e.id.as_ref() {
@@ -235,5 +235,5 @@ fn main() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("error while running dply local app");
+        .expect("error while running Paddock app");
 }

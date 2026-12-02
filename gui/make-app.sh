@@ -9,7 +9,7 @@ for arg in "$@"; do
     --install) INSTALL=1 ;;
     -h|--help)
       echo "Usage: $0 [--install]"
-      echo "  --install   Move DplyLocal.app into /Applications and launch it"
+      echo "  --install   Move Paddock.app into /Applications and launch it"
       exit 0
       ;;
   esac
@@ -18,8 +18,8 @@ done
 echo "› Building release binary…"
 swift build -c release
 
-# The app drives `dpl`, which drives `dpld` — none of which the bundle used to
-# contain. A downloaded DplyLocal.app therefore worked only on a machine that
+# The app drives `paddock`, which drives `paddockd` — none of which the bundle used to
+# contain. A downloaded Paddock.app therefore worked only on a machine that
 # also had this repo checked out and built. Ship them together.
 echo "› Building CLI + daemon…"
 (cd .. && cargo build --release)
@@ -39,9 +39,9 @@ fi
 # Where the finished bundle lands. Decided up front so the staged copy moves
 # to its final home in one hop: an install must never transit the Desktop.
 if [ "$INSTALL" = "1" ]; then
-  DEST="/Applications/DplyLocal.app"
+  DEST="/Applications/Paddock.app"
 else
-  DEST="$HOME/Desktop/DplyLocal.app"
+  DEST="$HOME/Desktop/Paddock.app"
 fi
 
 # Assemble and sign in the build directory, then move into place.
@@ -58,18 +58,18 @@ fi
 # passing and arrived unverifiable — after the verify below had already passed
 # on a copy that was no longer the one being installed. Hence the single hop,
 # and the re-verify at the destination.
-APP="$PWD/.build/stage/DplyLocal.app"
+APP="$PWD/.build/stage/Paddock.app"
 echo "› Assembling $DEST"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks" \
          "$APP/Contents/Helpers"
 
-cp .build/release/DplyLocal "$APP/Contents/MacOS/DplyLocal"
+cp .build/release/Paddock "$APP/Contents/MacOS/Paddock"
 cp AppIcon.icns             "$APP/Contents/Resources/AppIcon.icns"
 
-# Contents/Helpers is Apple's location for auxiliary executables. `dpl` finds
-# `dpld` and `dpl-helper` beside itself, so all three have to travel together.
-for bin in dpl dpld dpl-helper; do
+# Contents/Helpers is Apple's location for auxiliary executables. `paddock` finds
+# `paddockd` and `paddock-helper` beside itself, so all three have to travel together.
+for bin in paddock paddockd paddock-helper; do
   cp "../target/release/$bin" "$APP/Contents/Helpers/$bin"
 done
 
@@ -82,12 +82,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key>                 <string>DplyLocal</string>
-    <key>CFBundleDisplayName</key>          <string>Dply Local</string>
-    <key>CFBundleIdentifier</key>           <string>com.tomshafer.dplylocal</string>
+    <key>CFBundleName</key>                 <string>Paddock</string>
+    <key>CFBundleDisplayName</key>          <string>Paddock</string>
+    <key>CFBundleIdentifier</key>           <string>dev.paddock.app</string>
     <key>CFBundleVersion</key>              <string>${VERSION}</string>
     <key>CFBundleShortVersionString</key>   <string>${VERSION}</string>
-    <key>CFBundleExecutable</key>           <string>DplyLocal</string>
+    <key>CFBundleExecutable</key>           <string>Paddock</string>
     <key>CFBundlePackageType</key>          <string>APPL</string>
     <key>CFBundleSupportedPlatforms</key>   <array><string>MacOSX</string></array>
     <key>CFBundleIconFile</key>             <string>AppIcon</string>
@@ -130,8 +130,8 @@ codesign --verify --deep --strict "$APP"
 echo "› Signed and verified"
 
 if [ "$INSTALL" = "1" ]; then
-  echo "› Installing to $DEST (will quit any running DplyLocal first)"
-  /usr/bin/pkill -x DplyLocal 2>/dev/null || true
+  echo "› Installing to $DEST (will quit any running Paddock first)"
+  /usr/bin/pkill -x Paddock 2>/dev/null || true
   /bin/sleep 0.3
 fi
 

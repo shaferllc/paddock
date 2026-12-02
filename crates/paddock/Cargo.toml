@@ -1,0 +1,30 @@
+[package]
+name = "paddock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Local PHP dev environment + dply client (CLI)."
+
+[[bin]]
+name = "paddock"
+path = "src/main.rs"
+
+[features]
+default = ["dply"]
+# The dply.io platform client: `paddock login/logout/whoami`, `paddock dply ...` and
+# `paddock parity`. Everything else works with no account, so build with
+# `--no-default-features` for a purely local tool.
+dply = ["dep:paddock-dply"]
+
+[dependencies]
+paddock-core = { workspace = true }
+paddock-dply = { workspace = true, optional = true }
+paddock-keel = { workspace = true }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+mail-parser = "0.11.5"
+base64 = "0.22.1"
+toml_edit = "0.22"
