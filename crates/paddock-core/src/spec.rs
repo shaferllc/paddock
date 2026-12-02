@@ -79,6 +79,12 @@ pub struct SiteSpec {
     /// (see `paddock dev`), e.g. `"dev"`. Absent = no dev server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dev: Option<String>,
+    /// `[queue]` — how the daemon runs this project's queue worker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<crate::workers::QueueSpec>,
+    /// `[schedule]` — how the daemon runs this project's scheduler.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<crate::workers::ScheduleSpec>,
 }
 
 impl SiteSpec {
@@ -116,6 +122,11 @@ mod tests {
             db_port: None,
             services: vec!["postgres".into(), "redis".into()],
             dev: Some("dev".into()),
+            queue: Some(crate::workers::QueueSpec {
+                tries: Some(5),
+                ..Default::default()
+            }),
+            schedule: None,
         };
         let text = spec.to_toml();
         assert_eq!(SiteSpec::from_toml(&text).unwrap(), spec);

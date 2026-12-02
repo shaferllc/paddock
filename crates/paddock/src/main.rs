@@ -354,6 +354,10 @@ fn run() -> Result<()> {
                 follow,
             }) => commands::octane::logs(home.as_deref(), site, lines, follow),
         },
+        Command::Queue { command } => commands::queue::run(home.as_deref(), args.json, command),
+        Command::Schedule { command } => {
+            commands::schedule::run(home.as_deref(), args.json, command)
+        }
         Command::Profile { command } => match command {
             None | Some(cli::ProfileCmd::Status) => {
                 commands::profile::status(home.as_deref(), args.json)

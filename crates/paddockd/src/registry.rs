@@ -41,6 +41,9 @@ pub struct SiteRoute {
 
 /// Per-site routing data computed at reconcile time.
 struct RouteInfo {
+    /// Project root and runtime, for the queue/schedule supervisors.
+    path: PathBuf,
+    runtime: Option<String>,
     docroot: PathBuf,
     php_bin: PathBuf,
     /// Which php-fpm master this site belongs to, together with `php_bin` and
@@ -450,6 +453,8 @@ impl Registry {
                     suggested_type: suggested.as_ref().map(|a| a.0.clone()),
                     suggested_label: suggested.map(|a| a.1),
                     reverb,
+                    queue: None,
+                    schedule: None,
                 }
             })
             .collect();
@@ -498,6 +503,8 @@ impl Registry {
                 suggested_type: None,
                 suggested_label: None,
                 reverb: Default::default(),
+                queue: None,
+                schedule: None,
             });
         }
         infos.sort_by(|a, b| a.name.cmp(&b.name));
@@ -689,6 +696,8 @@ impl Registry {
             self.routes.insert(
                 site.name.clone(),
                 RouteInfo {
+                    path: site.path.clone(),
+                    runtime: site.runtime.clone(),
                     docroot: site.docroot.clone(),
                     php_bin: bin,
                     xdebug: site.xdebug.clone(),
@@ -799,6 +808,8 @@ impl Registry {
                 self.routes.insert(
                     name,
                     RouteInfo {
+                        path: site.path.clone(),
+                        runtime: site.runtime.clone(),
                         docroot: site.docroot,
                         php_bin: bin,
                         xdebug: site.xdebug,
@@ -1883,6 +1894,22 @@ impl Registry {
         out
     }
 
+    /// Every PHP site's project root, cached PHP binary and runtime, for the
+    /// queue and scheduler supervisors. Reads only the reconcile-time cache.
+    pub fn worker_targets(&self) -> Vec<(String, PathBuf, PathBuf, Option<String>)> {
+        self.routes
+            .iter()
+            .map(|(n, r)| {
+                (
+                    n.clone(),
+                    r.path.clone(),
+                    r.php_bin.clone(),
+                    r.runtime.clone(),
+                )
+            })
+            .collect()
+    }
+
     /// Every supervised Octane server's current state.
     pub fn octane_statuses(&self) -> Vec<crate::appserver::AppServerInfo> {
         self.appservers.statuses()
@@ -2318,6 +2345,7 @@ impl Registry {
             db_port: link.db_port,
             services: Vec::new(),
             dev: link.dev.clone(),
+            ..Default::default()
         })
     }
 

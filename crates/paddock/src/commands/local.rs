@@ -1386,6 +1386,18 @@ pub fn up(home: Option<&str>, path: Option<String>, save: bool) -> Result<()> {
         };
         return match daemon::call(request, home)? {
             Response::Message { text } => {
+                // The daemon doesn't know `[queue]`/`[schedule]` (they tune
+                // supervisors, not the site), so carry the file's own through.
+                let text = match paddock_core::spec::SiteSpec::from_toml(&text) {
+                    Ok(mut spec) => {
+                        if let Ok((q, s)) = paddock_core::workers::load_specs(&dir) {
+                            spec.queue = q;
+                            spec.schedule = s;
+                        }
+                        spec.to_toml()
+                    }
+                    Err(_) => text,
+                };
                 std::fs::write(&file, &text)
                     .with_context(|| format!("writing {}", file.display()))?;
                 if dir.join(paddock_core::spec::LEGACY_FILE_NAME).is_file() {

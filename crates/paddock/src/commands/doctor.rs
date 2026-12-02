@@ -1216,6 +1216,102 @@ fn check_sites(c: &mut Checks, home: Option<&str>, sites: Option<&[SiteInfo]>) {
             c.hint("Start the dev server this proxy forwards to (e.g. `npm run dev`).");
         }
     }
+
+    for f in worker_findings(sites, unix_now()) {
+        c.add(&f.id, cat, &f.title, f.status, f.message);
+        c.hint(&f.hint);
+        c.fix(&f.fix_label, &f.fix_cmd);
+    }
+}
+
+struct WorkerFinding {
+    id: String,
+    title: String,
+    status: Status,
+    message: String,
+    hint: String,
+    fix_label: String,
+    fix_cmd: String,
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// A scheduler that should tick every minute and hasn't for this long is stuck
+/// (the daemon was down, or the machine slept — worth a nudge either way).
+const SCHEDULE_STALE_SECS: i64 = 150;
+
+/// Problems with supervised queue workers and schedulers: only sites that opted
+/// in are judged, so a fleet that doesn't use them stays quiet.
+fn worker_findings(sites: &[SiteInfo], now: i64) -> Vec<WorkerFinding> {
+    let mut out = Vec::new();
+    for s in sites {
+        if let Some(q) = s.queue.as_ref().filter(|q| q.enabled) {
+            if q.gave_up {
+                out.push(WorkerFinding {
+                    id: format!("queue.{}", s.name),
+                    title: format!("Queue worker {}", s.name),
+                    status: Status::Fail,
+                    message: q.detail.clone().unwrap_or_else(|| "gave up after repeated crashes".into()),
+                    hint: format!("The worker crashed {} times in a row. Read `paddock queue logs {}`, fix the boot error, then restart it.", q.failures, s.name),
+                    fix_label: "Restart the worker".into(),
+                    fix_cmd: format!("paddock queue restart {}", s.name),
+                });
+            } else if !q.running && !q.idle && q.failures >= 2 {
+                out.push(WorkerFinding {
+                    id: format!("queue.{}", s.name),
+                    title: format!("Queue worker {}", s.name),
+                    status: Status::Warn,
+                    message: format!(
+                        "crashing ({} recent exits) — {}",
+                        q.failures,
+                        q.detail.clone().unwrap_or_default()
+                    ),
+                    hint: format!("See `paddock queue logs {}`.", s.name),
+                    fix_label: "Restart the worker".into(),
+                    fix_cmd: format!("paddock queue restart {}", s.name),
+                });
+            }
+        }
+        if let Some(sc) = s.schedule.as_ref().filter(|x| x.enabled) {
+            if let Some(last) = &sc.last {
+                if last.status != "ok" && !sc.running {
+                    out.push(WorkerFinding {
+                        id: format!("schedule.{}", s.name),
+                        title: format!("Scheduler {}", s.name),
+                        status: Status::Warn,
+                        message: format!(
+                            "last schedule:run {} (exit {})",
+                            last.status,
+                            last.exit
+                                .map(|e| e.to_string())
+                                .unwrap_or_else(|| "-".into())
+                        ),
+                        hint: "A scheduled command is failing; the output tail shows which.".into(),
+                        fix_label: "Show the last run".into(),
+                        fix_cmd: format!("paddock schedule status {}", s.name),
+                    });
+                } else if !sc.running
+                    && now - last.at > SCHEDULE_STALE_SECS + last.duration_ms as i64 / 1000
+                {
+                    out.push(WorkerFinding {
+                        id: format!("schedule.{}", s.name),
+                        title: format!("Scheduler {}", s.name),
+                        status: Status::Warn,
+                        message: format!("hasn't run for {}s (expected every minute)", now - last.at),
+                        hint: "The daemon may have been stopped or the machine asleep; it resumes on the next minute.".into(),
+                        fix_label: "Run it now".into(),
+                        fix_cmd: format!("paddock schedule run-now {}", s.name),
+                    });
+                }
+            }
+        }
+    }
+    out
 }
 
 // ---- Services ---------------------------------------------------------------
@@ -1720,6 +1816,73 @@ fn humanize_secs(secs: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    fn site_with(
+        q: Option<paddock_core::workers::QueueInfo>,
+        sc: Option<paddock_core::workers::ScheduleInfo>,
+    ) -> SiteInfo {
+        let mut v: SiteInfo = serde_json::from_value(serde_json::json!({
+            "name": "app", "host": "app.test", "url": "http://app.test", "path": "/p",
+            "docroot": "/p", "source": "link"
+        }))
+        .unwrap();
+        v.queue = q;
+        v.schedule = sc;
+        v
+    }
+
+    #[test]
+    fn doctor_flags_stuck_workers_and_stale_schedulers() {
+        use paddock_core::workers::{QueueInfo, RunRecord, ScheduleInfo};
+        let q = QueueInfo {
+            site: "app".into(),
+            enabled: true,
+            gave_up: true,
+            failures: 5,
+            ..Default::default()
+        };
+        let f = worker_findings(&[site_with(Some(q), None)], 1000);
+        assert_eq!(f.len(), 1);
+        assert!(matches!(f[0].status, Status::Fail));
+        assert_eq!(f[0].fix_cmd, "paddock queue restart app");
+
+        // Off / healthy / idle workers are quiet.
+        let quiet = QueueInfo {
+            site: "app".into(),
+            enabled: false,
+            gave_up: true,
+            ..Default::default()
+        };
+        assert!(worker_findings(&[site_with(Some(quiet), None)], 1000).is_empty());
+
+        let run = |at: i64, status: &str, exit: i32| RunRecord {
+            at,
+            exit: Some(exit),
+            duration_ms: 500,
+            status: status.into(),
+            tail: vec![],
+        };
+        let sc = |last| ScheduleInfo {
+            site: "app".into(),
+            enabled: true,
+            last,
+            ..Default::default()
+        };
+        // Fresh + ok: quiet. Never run: quiet.
+        assert!(
+            worker_findings(&[site_with(None, Some(sc(Some(run(990, "ok", 0)))))], 1000).is_empty()
+        );
+        assert!(worker_findings(&[site_with(None, Some(sc(None)))], 1000).is_empty());
+        // Failed.
+        let f = worker_findings(
+            &[site_with(None, Some(sc(Some(run(990, "failed", 1)))))],
+            1000,
+        );
+        assert!(f[0].message.contains("failed (exit 1)"));
+        // Stale (> ~2 minutes).
+        let f = worker_findings(&[site_with(None, Some(sc(Some(run(500, "ok", 0)))))], 1000);
+        assert!(f[0].message.contains("hasn't run for 500s"));
+    }
+
     use super::*;
 
     #[test]

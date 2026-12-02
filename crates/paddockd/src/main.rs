@@ -24,8 +24,10 @@ mod launchd;
 mod mail;
 mod proc;
 mod proxy;
+mod queue;
 mod registry;
 mod requests;
+mod schedule;
 mod server;
 mod services;
 mod snapshots;
@@ -159,6 +161,8 @@ fn main() -> anyhow::Result<()> {
         // Same for tunnel agents: a stray one still holds its reserved label,
         // so the new daemon's agent would be refused it.
         jetty::Tunnels::kill_orphans();
+        // And queue workers / Horizon, for the same reason.
+        queue::kill_orphans();
 
         // Build the site registry and start backends for the saved config.
         let mut registry = registry::Registry::load().context("loading registry")?;
@@ -263,8 +267,22 @@ fn main() -> anyhow::Result<()> {
         // Optional daily snapshots (`paddock snapshot schedule daily`); off by default.
         let snapshots_task = tokio::spawn(snapshots::watch());
 
+        // Queue workers and Horizon: restart on crash/code change, lazy-stop.
+        let queue_task = {
+            let state = state.clone();
+            tokio::spawn(async move { queue::watch(state).await })
+        };
+
+        // Per-site `schedule:run`, on the minute.
+        let schedule_task = {
+            let state = state.clone();
+            tokio::spawn(async move { schedule::watch(state).await })
+        };
+
         let result = server::run(state).await;
         snapshots_task.abort();
+        queue::shutdown();
+        schedule::shutdown();
 
         proxy_task.abort();
         tls_task.abort();
@@ -277,6 +295,8 @@ fn main() -> anyhow::Result<()> {
         fpm_task.abort();
         jetty_task.abort();
         events::daemon_stopped("shutdown");
+        queue_task.abort();
+        schedule_task.abort();
         result
     })
 }

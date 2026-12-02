@@ -39,6 +39,7 @@ pub mod template;
 pub mod tools;
 pub mod update;
 pub mod wire;
+pub mod workers;
 pub mod workflow;
 pub mod worktree;
 pub mod xdebug;

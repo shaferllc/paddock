@@ -235,12 +235,44 @@ async fn dispatch(
         }
         Request::ListSites => {
             let reg = state.registry.lock().await;
+            let mut sites = reg.site_infos();
+            let targets: Vec<crate::queue::Target> =
+                reg.worker_targets().into_iter().map(Into::into).collect();
+            let tld = reg.primary_tld();
+            drop(reg);
+            // Queue/scheduler state lives outside the registry.
+            let queues = crate::queue::infos(&targets);
+            let schedules = crate::schedule::infos(&targets);
+            for s in &mut sites {
+                s.queue = queues.iter().find(|q| q.site == s.name).cloned();
+                s.schedule = schedules.iter().find(|q| q.site == s.name).cloned();
+            }
             Response::Sites {
-                sites: reg.site_infos(),
+                sites,
                 http_port: state.http_port,
-                tld: reg.primary_tld(),
+                tld,
             }
         }
+        Request::WorkersStatus => {
+            let targets: Vec<crate::queue::Target> = state
+                .registry
+                .lock()
+                .await
+                .worker_targets()
+                .into_iter()
+                .map(Into::into)
+                .collect();
+            Response::Workers {
+                queues: crate::queue::infos(&targets),
+                schedules: crate::schedule::infos(&targets),
+            }
+        }
+        Request::QueueCtl { site, action, args } => {
+            crate::queue::ctl(state, &site, &action, &args).await
+        }
+        Request::QueueFailed { site } => crate::queue::failed(state, &site).await,
+        Request::ScheduleCtl { site, action } => crate::schedule::ctl(state, &site, &action).await,
+        Request::ScheduleDetail { site } => crate::schedule::detail(state, &site).await,
         Request::Park { path } => mutate(state, |r| r.park(&path)).await,
         Request::Unpark { path } => mutate(state, |r| r.unpark(&path)).await,
         Request::ImportSites { parked, links } => {

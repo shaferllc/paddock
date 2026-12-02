@@ -891,10 +891,17 @@ mod tests {
 
         task.abort();
         let _ = task.await;
-        assert!(
-            tokio::net::TcpStream::connect(addr).await.is_err(),
-            "listener must be closed"
-        );
+        // Give the runtime a moment to drop the listener (and tolerate another
+        // parallel test briefly reusing the freed ephemeral port).
+        let mut closed = false;
+        for _ in 0..20 {
+            if tokio::net::TcpStream::connect(addr).await.is_err() {
+                closed = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(closed, "listener must be closed");
     }
 
     #[test]

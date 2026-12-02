@@ -590,7 +590,7 @@ impl Server {
 
 /// What one tick's fingerprint says about a watched project.
 #[derive(Debug, PartialEq, Eq)]
-enum Tick {
+pub(crate) enum Tick {
     /// The first scan. It establishes what "unchanged" means and must never
     /// reload — otherwise every daemon start bounces every Octane site.
     Baseline,
@@ -607,7 +607,7 @@ enum Tick {
 /// The debounce rule: reload on the first tick where the tree has stopped
 /// moving. A reload already in flight leaves the flag set, so an edit made
 /// during one is picked up by the next tick instead of being swallowed.
-fn classify(previous: Option<u64>, now: u64, dirty: bool, reloading: bool) -> Tick {
+pub(crate) fn classify(previous: Option<u64>, now: u64, dirty: bool, reloading: bool) -> Tick {
     match previous {
         None => Tick::Baseline,
         Some(prev) if prev != now => Tick::Changed,

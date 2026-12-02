@@ -350,6 +350,8 @@ pub fn build(config: &LocalConfig, services: &ServicesConfig, env: &ExportEnv) -
             db_port: link.db_port,
             services: Vec::new(),
             dev: link.dev.clone(),
+            queue: None,
+            schedule: None,
         };
         if let Some(pin) = crate::node::read_pin(&link.path) {
             node.push(NodePin {
