@@ -39,7 +39,17 @@ pub fn sites(home: Option<&str>, json: bool) -> Result<()> {
             tld,
         } => {
             if json {
-                println!("{}", serde_json::to_string_pretty(&sites)?);
+                // The array shape is unchanged; each site gains `health`
+                // (computed here, not in the daemon, so site polls stay cheap).
+                let health = crate::commands::health::summaries(home);
+                let mut rows = serde_json::to_value(&sites)?;
+                for row in rows.as_array_mut().into_iter().flatten() {
+                    let name = row["name"].as_str().unwrap_or_default().to_string();
+                    if let Some(h) = health.get(&name) {
+                        row["health"] = serde_json::to_value(h)?;
+                    }
+                }
+                println!("{}", serde_json::to_string_pretty(&rows)?);
                 return Ok(());
             }
             render_sites(&sites, http_port, &tld);

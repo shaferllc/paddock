@@ -8,6 +8,7 @@ pub mod doctor;
 #[cfg(feature = "dply")]
 pub mod dply;
 pub mod fpm;
+pub mod health;
 pub mod import;
 pub mod keel;
 pub mod local;

@@ -200,6 +200,16 @@ pub enum Command {
     Paths,
     /// Check the local environment and report problems (`--json` for a report).
     Doctor,
+    /// Compare each site's environment with what its project declares: PHP and
+    /// extensions, Node, Go, Rust, database service, .env, vendor.
+    Health {
+        /// Only this site (default: every site).
+        site: Option<String>,
+        /// Run the safe auto-fixable remedies (switch PHP, install an extension,
+        /// start a declared service); print the rest.
+        #[arg(long)]
+        fix: bool,
+    },
     /// Diff a local site against the dply site it deploys to: PHP, extensions,
     /// env key names, branch, and document root. Never reads env values.
     #[cfg(feature = "dply")]

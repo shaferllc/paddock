@@ -186,6 +186,9 @@ fn run() -> Result<()> {
         Command::Repair => commands::local::repair_backends(home.as_deref()),
         Command::Paths => commands::local::paths(home.as_deref()),
         Command::Doctor => commands::doctor::run(home.as_deref(), args.json),
+        Command::Health { site, fix } => {
+            commands::health::run(home.as_deref(), site, fix, args.json)
+        }
         #[cfg(feature = "dply")]
         Command::Parity { site, remote } => commands::parity::run(
             home.as_deref(),
