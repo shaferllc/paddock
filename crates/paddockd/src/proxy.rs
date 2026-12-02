@@ -81,7 +81,11 @@ pub async fn accept_loop(
         let registry = registry.clone();
         tokio::spawn(async move {
             let service = service_fn(move |req| handle(req, registry.clone(), server_port, https));
-            if let Err(e) = http1::Builder::new().serve_connection(io, service).await {
+            if let Err(e) = http1::Builder::new()
+                .serve_connection(io, service)
+                .with_upgrades()
+                .await
+            {
                 tracing::debug!(error = %e, "http connection closed");
             }
         });
@@ -225,9 +229,42 @@ fn http_client() -> &'static HttpClient {
     CLIENT.get_or_init(|| Client::builder(TokioExecutor::new()).build_http())
 }
 
+/// How long an upgraded (WebSocket) tunnel may carry no bytes in either
+/// direction before it is closed. Reverb pings every 60s and Vite HMR every
+/// 30s, so a healthy socket never gets near this; an abandoned one is reaped.
+const UPGRADE_IDLE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// Whether a request asks for an HTTP/1.1 protocol switch (`Connection:
+/// Upgrade` plus an `Upgrade:` header) — a WebSocket handshake in practice.
+fn is_upgrade(headers: &hyper::HeaderMap) -> bool {
+    headers.contains_key(hyper::header::UPGRADE)
+        && headers
+            .get_all(hyper::header::CONNECTION)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .any(|v| {
+                v.split(',')
+                    .any(|t| t.trim().eq_ignore_ascii_case("upgrade"))
+            })
+}
+
 /// Reverse-proxy a request to another local service (`paddock proxy`). Keeps the
-/// original Host header (like Valet) and adds X-Forwarded-* hints.
+/// original Host header (like Valet) and adds X-Forwarded-* hints. An HTTP/1.1
+/// Upgrade (WebSocket: Vite HMR, Reverb) is forwarded and, once the backend
+/// answers 101, the two connections are spliced together.
 async fn forward_proxy(req: Request<Incoming>, target: &str, https: bool) -> Response<ProxyBody> {
+    forward_proxy_idle(req, target, https, UPGRADE_IDLE).await
+}
+
+async fn forward_proxy_idle(
+    mut req: Request<Incoming>,
+    target: &str,
+    https: bool,
+    idle: std::time::Duration,
+) -> Response<ProxyBody> {
+    let upgrading = is_upgrade(req.headers());
+    // Must be taken before the request is consumed by the client.
+    let client_side = upgrading.then(|| hyper::upgrade::on(&mut req));
     let (mut parts, body) = req.into_parts();
     let pq = parts
         .uri
@@ -251,12 +288,79 @@ async fn forward_proxy(req: Request<Incoming>, target: &str, https: bool) -> Res
         .request(Request::from_parts(parts, body))
         .await
     {
-        Ok(resp) => resp.map(|b| b.map_err(boxed).boxed()),
+        Ok(mut resp) => {
+            if let (Some(client_side), StatusCode::SWITCHING_PROTOCOLS) =
+                (client_side, resp.status())
+            {
+                let backend_side = hyper::upgrade::on(&mut resp);
+                tokio::spawn(async move {
+                    match tokio::try_join!(client_side, backend_side) {
+                        Ok((client, backend)) => {
+                            splice(TokioIo::new(client), TokioIo::new(backend), idle).await
+                        }
+                        Err(e) => tracing::debug!(error = %e, "websocket upgrade failed"),
+                    }
+                });
+            }
+            resp.map(|b| b.map_err(boxed).boxed())
+        }
         Err(e) => error_page(
             StatusCode::BAD_GATEWAY,
             &format!("proxy target {target} is unreachable ({e})"),
         ),
     }
+}
+
+/// Copy bytes both ways until either side closes, or until neither direction
+/// has moved a byte for `idle`.
+async fn splice<A, B>(a: A, b: B, idle: std::time::Duration)
+where
+    A: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    B: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let (ar, aw) = tokio::io::split(a);
+    let (br, bw) = tokio::io::split(b);
+    let epoch = std::time::Instant::now();
+    let last = std::sync::atomic::AtomicU64::new(0);
+    let _ = tokio::join!(
+        pump(ar, bw, idle, epoch, &last),
+        pump(br, aw, idle, epoch, &last)
+    );
+}
+
+async fn pump<R, W>(
+    mut r: R,
+    mut w: W,
+    idle: std::time::Duration,
+    epoch: std::time::Instant,
+    last: &std::sync::atomic::AtomicU64,
+) where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    use std::sync::atomic::Ordering::Relaxed;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut buf = vec![0u8; 16 * 1024];
+    loop {
+        match tokio::time::timeout(idle, r.read(&mut buf)).await {
+            Ok(Ok(0)) | Ok(Err(_)) => break,
+            Ok(Ok(n)) => {
+                last.store(epoch.elapsed().as_millis() as u64, Relaxed);
+                if w.write_all(&buf[..n]).await.is_err() {
+                    break;
+                }
+            }
+            // This direction was quiet; the tunnel is only idle if the other
+            // one was too (a push-only socket is healthy).
+            Err(_) => {
+                let quiet = epoch.elapsed().as_millis() as u64 - last.load(Relaxed);
+                if quiet >= idle.as_millis() as u64 {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = w.shutdown().await;
 }
 
 /// Serve one request for a resolved site.
@@ -904,5 +1008,170 @@ mod tests {
             resolve_target(&root.0, "/build/../secret.php"),
             Target::NotFound
         ));
+    }
+
+    // ---- HTTP/1.1 Upgrade (WebSocket-ish) proxying ----
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A backend that completes any Upgrade with a 101 and then echoes bytes.
+    /// Non-upgrade requests get a plain 200. Reports the request head it saw.
+    async fn echo_backend() -> (u16, tokio::sync::mpsc::UnboundedReceiver<String>) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = l.accept().await else {
+                    return;
+                };
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let mut head = Vec::new();
+                    let mut b = [0u8; 1];
+                    while !head.ends_with(b"\r\n\r\n") {
+                        if s.read(&mut b).await.unwrap_or(0) == 0 {
+                            return;
+                        }
+                        head.push(b[0]);
+                    }
+                    let head = String::from_utf8_lossy(&head).to_lowercase();
+                    let upgrade = head.contains("upgrade: websocket");
+                    let _ = tx.send(head);
+                    if !upgrade {
+                        let _ = s
+                            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")
+                            .await;
+                        return;
+                    }
+                    let _ = s
+                        .write_all(b"HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\r\n")
+                        .await;
+                    let mut buf = [0u8; 1024];
+                    while let Ok(n) = s.read(&mut buf).await {
+                        if n == 0 || s.write_all(&buf[..n]).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        (port, rx)
+    }
+
+    /// A hyper server in front of the backend, using `forward_proxy_idle`.
+    async fn proxy_front(backend: u16, idle: std::time::Duration) -> u16 {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((s, _)) = l.accept().await else { return };
+                tokio::spawn(async move {
+                    let svc = service_fn(move |req| async move {
+                        Ok::<_, Infallible>(
+                            forward_proxy_idle(
+                                req,
+                                &format!("http://127.0.0.1:{backend}"),
+                                true,
+                                idle,
+                            )
+                            .await,
+                        )
+                    });
+                    let _ = http1::Builder::new()
+                        .serve_connection(TokioIo::new(s), svc)
+                        .with_upgrades()
+                        .await;
+                });
+            }
+        });
+        port
+    }
+
+    async fn read_head(s: &mut tokio::net::TcpStream) -> String {
+        let mut head = Vec::new();
+        let mut b = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            assert_eq!(s.read(&mut b).await.unwrap(), 1, "eof in head");
+            head.push(b[0]);
+        }
+        String::from_utf8(head).unwrap()
+    }
+
+    #[test]
+    fn upgrade_detection_needs_both_headers_and_tolerates_token_lists() {
+        let mut h = hyper::HeaderMap::new();
+        assert!(!is_upgrade(&h));
+        h.insert(
+            "connection",
+            HeaderValue::from_static("keep-alive, Upgrade"),
+        );
+        assert!(!is_upgrade(&h), "no Upgrade header");
+        h.insert("upgrade", HeaderValue::from_static("websocket"));
+        assert!(is_upgrade(&h));
+    }
+
+    #[tokio::test]
+    async fn a_websocket_upgrade_is_forwarded_and_bytes_flow_both_ways() {
+        let (backend, mut seen) = echo_backend().await;
+        let front = proxy_front(backend, UPGRADE_IDLE).await;
+        let mut c = tokio::net::TcpStream::connect(("127.0.0.1", front))
+            .await
+            .unwrap();
+        c.write_all(
+            b"GET /app/key?protocol=7 HTTP/1.1\r\nHost: x.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: abc\r\nSec-WebSocket-Version: 13\r\n\r\n",
+        )
+        .await
+        .unwrap();
+        let head = read_head(&mut c).await;
+        assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+        c.write_all(b"hello").await.unwrap();
+        let mut buf = [0u8; 5];
+        c.read_exact(&mut buf).await.unwrap();
+        assert_eq!(&buf, b"hello");
+        c.write_all(b"again").await.unwrap();
+        c.read_exact(&mut buf).await.unwrap();
+        assert_eq!(&buf, b"again");
+
+        let head = seen.recv().await.unwrap();
+        assert!(head.contains("get /app/key?protocol=7"), "{head}");
+        assert!(head.contains("upgrade: websocket"), "{head}");
+        assert!(head.contains("sec-websocket-key: abc"), "{head}");
+        assert!(head.contains("x-forwarded-proto: https"), "{head}");
+    }
+
+    #[tokio::test]
+    async fn plain_requests_still_proxy_normally() {
+        let (backend, _seen) = echo_backend().await;
+        let front = proxy_front(backend, UPGRADE_IDLE).await;
+        let mut c = tokio::net::TcpStream::connect(("127.0.0.1", front))
+            .await
+            .unwrap();
+        c.write_all(b"GET / HTTP/1.1\r\nHost: x.test\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut out = String::new();
+        c.read_to_string(&mut out).await.unwrap();
+        assert!(out.starts_with("HTTP/1.1 200"), "{out}");
+        assert!(out.ends_with("ok"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn an_idle_tunnel_is_closed() {
+        let (backend, _seen) = echo_backend().await;
+        let front = proxy_front(backend, std::time::Duration::from_millis(200)).await;
+        let mut c = tokio::net::TcpStream::connect(("127.0.0.1", front))
+            .await
+            .unwrap();
+        c.write_all(b"GET /app HTTP/1.1\r\nHost: x.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+            .await
+            .unwrap();
+        assert!(read_head(&mut c).await.starts_with("HTTP/1.1 101"));
+        // Say nothing; the proxy must hang up on its own.
+        let mut b = [0u8; 1];
+        let n = tokio::time::timeout(std::time::Duration::from_secs(5), c.read(&mut b))
+            .await
+            .expect("tunnel should have been closed by the idle timeout");
+        assert_eq!(n.unwrap_or(0), 0);
     }
 }

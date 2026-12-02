@@ -85,7 +85,11 @@ pub async fn serve(registry: Arc<Mutex<Registry>>) -> Result<()> {
             let io = TokioIo::new(tls);
             let service =
                 service_fn(move |req| crate::proxy::handle(req, registry.clone(), port, true));
-            if let Err(e) = http1::Builder::new().serve_connection(io, service).await {
+            if let Err(e) = http1::Builder::new()
+                .serve_connection(io, service)
+                .with_upgrades()
+                .await
+            {
                 tracing::debug!(error = %e, "https connection closed");
             }
         });
