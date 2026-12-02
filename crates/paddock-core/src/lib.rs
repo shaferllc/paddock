@@ -15,6 +15,7 @@ pub mod error;
 pub mod ipc;
 pub mod migrate;
 pub mod models;
+pub mod newproject;
 pub mod node;
 pub mod paths;
 pub mod php;
