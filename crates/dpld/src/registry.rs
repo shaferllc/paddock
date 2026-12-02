@@ -735,15 +735,14 @@ impl Registry {
             Some(n) => n.to_lowercase(),
             None => sites::name_for(&path).context("could not derive a site name from the path")?,
         };
-        // A project that isn't PHP but is recognisably something else (a Rust
-        // Laravel app, a Go module, …) becomes an adapter site, so linking it is
-        // enough — no extra command to learn.
-        let adapter = if sites::detect_project(&path).kind == dpl_core::sites::ProjectKind::Php {
+        // A non-PHP project that matches an adapter is only *suggested*. Adapters
+        // run the repo's own start command on first visit, so linking a cloned
+        // repo must not opt into that — the user runs `dpl adapter set`.
+        let suggestion = if sites::detect_project(&path).kind == dpl_core::sites::ProjectKind::Php {
             None
         } else {
             let all = dpl_core::adapter::all(&self.config.adapters);
-            dpl_core::adapter::detect(&path, &all)
-                .map(|(n, a)| (format!("{}{n}", dpl_core::adapter::RUNTIME_PREFIX), a.label.clone()))
+            dpl_core::adapter::detect(&path, &all).map(|(n, a)| (n.to_string(), a.label.clone()))
         };
         self.config.links.insert(
             name.clone(),
@@ -753,7 +752,7 @@ impl Registry {
                 path: path.clone(),
                 php: None,
                 secure: false,
-                runtime: adapter.as_ref().map(|(r, _)| r.clone()),
+                runtime: None,
                 watch: None,
                 xdebug: None,
                 profile: false,
@@ -765,10 +764,11 @@ impl Registry {
         );
         self.save()?;
         self.reconcile_site(&name);
-        Ok(match adapter {
-            Some((_, label)) => {
-                format!("Linked {} → {}.test ({label}; starts on the first visit)", path.display(), name)
-            }
+        Ok(match suggestion {
+            Some((n, label)) => format!(
+                "Linked {} → {}.test\nLooks like a {label} project. To run it on first visit: dpl adapter set {name} {n}",
+                path.display(), name
+            ),
             None => format!("Linked {} → {}.test", path.display(), name),
         })
     }
