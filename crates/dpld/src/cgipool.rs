@@ -187,6 +187,9 @@ impl Pool {
     /// Stop accepting and kill every worker.
     pub fn kill(&self) {
         self.front.abort();
+        // Connections already queued for a worker must not spawn one into a
+        // pool nobody owns: closing the semaphore fails their wait.
+        self.shared.permits.close();
         let mut slots = self.shared.slots.lock().unwrap();
         for s in slots.iter_mut() {
             if let Some(mut c) = s.child.take() {
