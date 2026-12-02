@@ -12,6 +12,7 @@ pub mod error;
 pub mod ipc;
 pub mod paths;
 pub mod php;
+pub mod platform;
 pub mod seams;
 pub mod spec;
 pub mod node;
