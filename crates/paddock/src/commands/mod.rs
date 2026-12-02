@@ -20,6 +20,8 @@ pub mod octane;
 pub mod parity;
 pub mod preload;
 pub mod profile;
+pub mod queue;
+pub mod schedule;
 pub mod share;
 pub mod site_types;
 pub mod tags;

@@ -801,7 +801,9 @@ async fn artisan_failed_op(t: &Target, action: &str, args: &[String]) -> anyhow:
     .into()];
     if action == "retry" {
         let ids: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
-        if ids.is_empty() {
+        if ids.is_empty() && args.iter().any(|a| a.starts_with("--queue=")) {
+            // `--queue` alone is "every failed job on that queue".
+        } else if ids.is_empty() {
             a.push("all".into());
         } else {
             a.extend(ids.into_iter().cloned());
@@ -1113,5 +1115,62 @@ mod tests {
         .await
         .is_err());
         let _ = std::fs::remove_dir_all(&e.root);
+    }
+
+    /// Against a real Laravel app: `PADDOCK_STUB_APP=/path/to/app PADDOCK_STUB_PHP=/path/to/php
+    /// cargo test -p paddockd real_laravel -- --ignored`. The app needs the jobs/failed_jobs
+    /// tables and at least one failed job.
+    #[tokio::test]
+    #[ignore]
+    async fn real_laravel_stub_app() {
+        let (Ok(app), Ok(php)) = (
+            std::env::var("PADDOCK_STUB_APP"),
+            std::env::var("PADDOCK_STUB_PHP"),
+        ) else {
+            panic!("set PADDOCK_STUB_APP and PADDOCK_STUB_PHP");
+        };
+        let root = std::env::temp_dir().join(format!("paddock-real-{}", std::process::id()));
+        let dirs = Dirs {
+            state: root.join("state"),
+            logs: root.join("logs"),
+            run: root.join("run"),
+        };
+        let t = Target {
+            name: "stub".into(),
+            path: app.into(),
+            php_bin: php.into(),
+            runtime: None,
+        };
+        // Failed jobs through the real artisan.
+        let jobs = list_failed(&t).await.unwrap();
+        assert!(!jobs.is_empty(), "stub app should have failed jobs");
+        let msg = artisan_failed_op(&t, "retry", &["--queue=emails".into()])
+            .await
+            .unwrap();
+        eprintln!("retry: {msg}");
+        // A real worker: spawn, then restart on a code change.
+        let mut m = Manager::new(dirs.clone());
+        m.set_enabled("stub", true);
+        settle(&mut m, &t, 3).await;
+        let i = m.info(&t).unwrap();
+        assert!(i.running, "{i:?}");
+        let pid = i.pid.unwrap();
+        m.tick(std::slice::from_ref(&t), &[("stub".into(), 1)]);
+        m.tick(std::slice::from_ref(&t), &[("stub".into(), 2)]);
+        m.tick(std::slice::from_ref(&t), &[("stub".into(), 2)]);
+        settle(&mut m, &t, 40).await;
+        let i = m.info(&t).unwrap();
+        assert!(
+            i.running && i.pid.unwrap() != pid && i.restarts == 1,
+            "{i:?}"
+        );
+        m.set_enabled("stub", false);
+        settle(&mut m, &t, 40).await;
+        assert!(m.workers.is_empty());
+        eprintln!(
+            "{}",
+            std::fs::read_to_string(dirs.log("stub")).unwrap_or_default()
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

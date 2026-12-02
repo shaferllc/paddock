@@ -254,6 +254,19 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<OctaneCmd>,
     },
+    /// Laravel queue workers and Horizon, supervised per site with the site's own
+    /// PHP: `on`/`off`, `restart`, `status`, and the failed-jobs table
+    /// (`failed`/`retry`/`flush`). `paddock queue` alone shows every site.
+    Queue {
+        #[command(subcommand)]
+        command: Option<QueueCmd>,
+    },
+    /// The Laravel scheduler per site: the daemon runs `schedule:run` every
+    /// minute, on the minute. `on`/`off`/`status`/`run-now`.
+    Schedule {
+        #[command(subcommand)]
+        command: Option<ScheduleCmd>,
+    },
     /// SPX flame-graph profiler per site. `paddock profile` with no subcommand shows
     /// each site's status; `on`/`off` toggle it; `open` launches the flame graphs.
     Profile {
@@ -782,6 +795,62 @@ pub enum FpmCmd {
         #[arg(short, long)]
         follow: bool,
     },
+}
+
+/// Queue worker operations. `[site]` defaults to the current directory's name.
+#[derive(Subcommand)]
+pub enum QueueCmd {
+    /// Run a supervised worker for a site (Horizon when laravel/horizon is
+    /// installed). Tune it in `paddock.toml` under `[queue]`.
+    On { site: Option<String> },
+    /// Stop the worker (it finishes its current job first).
+    Off { site: Option<String> },
+    /// Restart after the current job; clears a "gave up" state.
+    Restart { site: Option<String> },
+    /// Worker state for one site, or every site (the default).
+    Status { site: Option<String> },
+    /// List failed jobs.
+    Failed { site: Option<String> },
+    /// Retry failed jobs: every one, or specific `--id`s / a `--queue`.
+    Retry {
+        site: Option<String>,
+        /// A failed job id (repeatable).
+        #[arg(long = "id")]
+        ids: Vec<String>,
+        /// Only this queue.
+        #[arg(long)]
+        queue: Option<String>,
+    },
+    /// Delete failed jobs (all, or `--queue`, or older than `--hours`).
+    Flush {
+        site: Option<String>,
+        #[arg(long)]
+        queue: Option<String>,
+        #[arg(long)]
+        hours: Option<u32>,
+    },
+    /// Print the worker's log.
+    Logs {
+        site: Option<String>,
+        #[arg(long, default_value_t = 50)]
+        lines: usize,
+        #[arg(long)]
+        follow: bool,
+    },
+}
+
+/// Scheduler operations. `[site]` defaults to the current directory's name.
+#[derive(Subcommand)]
+pub enum ScheduleCmd {
+    /// Run `schedule:run` every minute for a site.
+    On { site: Option<String> },
+    /// Stop running it.
+    Off { site: Option<String> },
+    /// Last run (time, exit code, duration, output) plus `schedule:list`; or
+    /// every site when none is named.
+    Status { site: Option<String> },
+    /// Run `schedule:run` now and show what it printed.
+    RunNow { site: Option<String> },
 }
 
 /// Laravel Octane operations. An Octane server boots your application once and
