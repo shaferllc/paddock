@@ -554,6 +554,11 @@ impl FpmManager {
                     php = %k.0.display(), mode = %k.1, failures,
                     "php-fpm master exited; will respawn"
                 );
+                crate::events::record(
+                    "fpm.died",
+                    None,
+                    format!("php-fpm master for {} ({}) exited", k.0.display(), k.1),
+                );
                 // Carry the failure count forward on the *key*, so the respawn
                 // in `ensure` starts from what we already know rather than from
                 // zero. Without this the ladder resets every tick and a master
@@ -590,9 +595,21 @@ impl FpmManager {
                 continue;
             }
             match self.ensure(&k.0, &k.1, k.2, k.3.as_deref()) {
-                Ok(_) => started += 1,
+                Ok(_) => {
+                    started += 1;
+                    crate::events::record(
+                        "fpm.respawned",
+                        None,
+                        format!("php-fpm master for {} ({}) respawned", k.0.display(), k.1),
+                    );
+                }
                 Err(e) => {
-                    tracing::warn!(php = %k.0.display(), error = %e, "php-fpm respawn failed")
+                    tracing::warn!(php = %k.0.display(), error = %e, "php-fpm respawn failed");
+                    crate::events::record(
+                        "fpm.respawn_failed",
+                        None,
+                        format!("{}: {e}", k.0.display()),
+                    );
                 }
             }
         }

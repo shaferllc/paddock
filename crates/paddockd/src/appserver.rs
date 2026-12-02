@@ -312,6 +312,7 @@ impl AppServers {
                     continue;
                 }
                 tracing::info!(site = %site, "octane server restarting");
+                crate::events::record("backend.restart", Some(&site), "octane server restarting");
                 s.spawn(&site);
                 continue;
             }
@@ -476,12 +477,22 @@ impl Server {
                 self.started = Instant::now();
                 self.detail = None;
                 tracing::info!(site, runtime = %self.runtime, port = self.port, "octane server started");
+                crate::events::record(
+                    "backend.start",
+                    Some(site),
+                    format!("{} server started", self.runtime),
+                );
             }
             Err(e) => {
                 self.failures += 1;
                 self.detail = Some(format!("could not start: {e}"));
                 self.retry_at = Some(Instant::now() + backoff_for(self.failures));
                 tracing::warn!(site, error = %e, "octane server failed to start");
+                crate::events::record(
+                    "backend.fail",
+                    Some(site),
+                    format!("octane failed to start: {e}"),
+                );
             }
         }
     }

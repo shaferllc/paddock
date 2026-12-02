@@ -13,6 +13,7 @@ pub mod config;
 pub mod constraint;
 pub mod env;
 pub mod error;
+pub mod events;
 pub mod health;
 pub mod ipc;
 pub mod migrate;

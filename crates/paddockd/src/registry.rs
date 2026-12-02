@@ -521,6 +521,7 @@ impl Registry {
     /// Start php-fpm masters for every PHP version in use, stop unused ones,
     /// and rebuild the routing table. Returns the number of servable sites.
     pub fn reconcile(&mut self) -> usize {
+        let _timer = crate::events::time_reconcile();
         self.tlds = self.config.tlds();
         let resolved = sites::resolve(&self.config);
 

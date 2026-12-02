@@ -14,6 +14,7 @@ mod cgipool;
 mod devserver;
 mod dns;
 mod dumps;
+mod events;
 mod fastcgi;
 mod fpm;
 mod interim;
@@ -116,6 +117,21 @@ fn main() -> anyhow::Result<()> {
                  (stop it first, e.g. `paddock stop`)"
             );
         }
+
+        // Past the single-instance check: this process is the daemon. Record the
+        // start (and a crash, if the last run left its marker).
+        events::daemon_started();
+        #[cfg(unix)]
+        tokio::spawn(async {
+            // SIGTERM (launchd stop, `kill`) is a controlled exit, not a crash.
+            if let Ok(mut term) =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            {
+                term.recv().await;
+                events::daemon_stopped("SIGTERM");
+                std::process::exit(0);
+            }
+        });
 
         // Bind the proxy first so we know which port we actually got.
         let (listener, http_port) = proxy::bind_preferred().await?;
@@ -253,6 +269,7 @@ fn main() -> anyhow::Result<()> {
         appserver_task.abort();
         fpm_task.abort();
         jetty_task.abort();
+        events::daemon_stopped("shutdown");
         result
     })
 }
