@@ -10,9 +10,16 @@ description = "Local PHP dev environment + dply client (CLI)."
 name = "dpl"
 path = "src/main.rs"
 
+[features]
+default = ["dply"]
+# The dply.io platform client: `dpl login/logout/whoami`, `dpl dply ...` and
+# `dpl parity`. Everything else works with no account, so build with
+# `--no-default-features` for a purely local tool.
+dply = ["dep:dpl-dply"]
+
 [dependencies]
 dpl-core = { workspace = true }
-dpl-dply = { workspace = true }
+dpl-dply = { workspace = true, optional = true }
 dpl-keel = { workspace = true }
 clap = { workspace = true }
 serde = { workspace = true }

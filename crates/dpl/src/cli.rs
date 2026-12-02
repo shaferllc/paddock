@@ -167,6 +167,7 @@ pub enum Command {
     Doctor,
     /// Diff a local site against the dply site it deploys to: PHP, extensions,
     /// env key names, branch, and document root. Never reads env values.
+    #[cfg(feature = "dply")]
     Parity {
         /// Linked site name (default: the site linked to the current directory).
         site: Option<String>,
@@ -328,13 +329,17 @@ pub enum Command {
     },
 
     /// Log in to dply via the device-authorization flow.
+    #[cfg(feature = "dply")]
     Login(LoginArgs),
     /// Forget the stored token for the active host.
+    #[cfg(feature = "dply")]
     Logout,
     /// Show the active host and cached profile.
+    #[cfg(feature = "dply")]
     Whoami,
 
     /// dply platform commands (full parity with the dply CLI).
+    #[cfg(feature = "dply")]
     #[command(subcommand)]
     Dply(DplyCommand),
 
@@ -388,6 +393,7 @@ pub enum KeelCommand {
     DomainClear { id: String },
 }
 
+#[cfg(feature = "dply")]
 #[derive(Args)]
 pub struct LoginArgs {
     /// Don't try to open the verification URL in a browser.
@@ -929,6 +935,7 @@ pub enum PhpCmd {
 }
 
 /// The dply subtree. Variant names use `group:command` to match the dply CLI.
+#[cfg(feature = "dply")]
 #[derive(Subcommand)]
 pub enum DplyCommand {
     // ---- auth (also available as top-level aliases) ----

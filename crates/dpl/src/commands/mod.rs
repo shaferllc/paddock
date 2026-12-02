@@ -4,6 +4,7 @@
 pub mod daemon;
 pub mod dev;
 pub mod doctor;
+#[cfg(feature = "dply")]
 pub mod dply;
 pub mod fpm;
 pub mod keel;
@@ -11,6 +12,7 @@ pub mod local;
 pub mod mail;
 pub mod node;
 pub mod octane;
+#[cfg(feature = "dply")]
 pub mod parity;
 pub mod preload;
 pub mod profile;

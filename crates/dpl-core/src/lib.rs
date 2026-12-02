@@ -10,6 +10,7 @@ pub mod branchdb;
 pub mod config;
 pub mod error;
 pub mod ipc;
+pub mod models;
 pub mod paths;
 pub mod php;
 pub mod seams;

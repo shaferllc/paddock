@@ -27,6 +27,7 @@ fn main() {
 
 fn run() -> Result<()> {
     let args = Cli::parse();
+    #[cfg(feature = "dply")]
     let host = args.host.as_deref();
     let home = args.config_dir.clone();
 
@@ -90,6 +91,7 @@ fn run() -> Result<()> {
         Command::Repair => commands::local::repair_backends(home.as_deref()),
         Command::Paths => commands::local::paths(home.as_deref()),
         Command::Doctor => commands::doctor::run(home.as_deref(), args.json),
+        #[cfg(feature = "dply")]
         Command::Parity { site, remote } => {
             commands::parity::run(home.as_deref(), args.host.as_deref(), site, remote, args.json)
         }
@@ -297,10 +299,14 @@ fn run() -> Result<()> {
         }
 
         // Top-level auth aliases delegate into the dply auth handlers.
+        #[cfg(feature = "dply")]
         Command::Login(a) => commands::dply::auth::login(host, home, a.no_browser),
+        #[cfg(feature = "dply")]
         Command::Logout => commands::dply::auth::logout(host, home),
+        #[cfg(feature = "dply")]
         Command::Whoami => commands::dply::auth::whoami(host, home, args.json),
 
+        #[cfg(feature = "dply")]
         Command::Dply(cmd) => commands::dply::run(cmd, host, home, args.json),
         Command::Keel(cmd) => commands::keel::run(cmd, home, args.json),
     }

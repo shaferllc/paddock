@@ -1,10 +1,10 @@
 //! Terminal rendering for dply responses. Two shapes cover every command:
 //! a **table** (list endpoints) and a **detail** two-column view (show
 //! endpoints). Both read fields dynamically with fallback names via
-//! [`dpl_dply::models`], matching how dply-cli displays the same payloads.
+//! [`dpl_core::models`], matching how dply-cli displays the same payloads.
 //! `--json` short-circuits to a pretty raw dump.
 
-use dpl_dply::models;
+use dpl_core::models;
 use serde_json::Value;
 
 /// A column: a header and the ordered fallback field names to read from each
@@ -68,6 +68,7 @@ pub fn detail(value: &Value, fields: &[Column]) {
     }
 }
 
+#[cfg(feature = "dply")]
 /// Dump every scalar top-level key of an object as `key  value` — used by
 /// `insights:summary`, `imports:migration`, and `edge:usage`, which display
 /// whatever fields the server returns.

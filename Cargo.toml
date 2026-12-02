@@ -14,12 +14,7 @@ version = "0.5.3"
 edition = "2021"
 rust-version = "1.82"
 authors = ["Tom Shafer"]
-# Matches LICENSE, which is proprietary. This said `MIT` until 0.5.0 — an
-# affirmative grant of the rights LICENSE withholds, left behind when the
-# relicense updated every other file. `LicenseRef-` is SPDX's form for a
-# licence that isn't in its registry; the crates inherit this key, so it stays
-# `license` rather than `license-file`.
-license = "LicenseRef-Proprietary"
+license = "MIT OR Apache-2.0"
 repository = "https://github.com/shaferllc/dply-local"
 
 [workspace.dependencies]
