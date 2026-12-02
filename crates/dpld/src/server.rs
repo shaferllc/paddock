@@ -351,6 +351,13 @@ async fn dispatch(
                 Err(e) => Response::Error { message: format!("{e:#}") },
             }
         }
+        Request::DbQuery { engine, port, database, sql, write } => {
+            let svc = state.services.lock().await;
+            match svc.db_query(&engine, port, &database, &sql, write) {
+                Ok(text) => Response::Message { text },
+                Err(e) => Response::Error { message: format!("{e:#}") },
+            }
+        }
         Request::BranchDb { action, site, branch, database, port } => {
             crate::branchdb::dispatch(state, &action, &site, branch, database, port).await
         }

@@ -319,7 +319,9 @@ pub enum Command {
     /// Manage databases on a running service/instance.
     Db {
         /// list|create|drop|backup|restore <db>, or the branch-aware family:
-        /// attach|detach|switch|branches|drop-branch <site> [branch].
+        /// attach|detach|switch|branches|drop-branch <site> [branch], or the
+        /// read-only browser: `browse <service> <database> tables | describe
+        /// <table> | rows <table> [--limit N] | query "<sql>" [--write] [--json]`.
         action: String,
         /// Database name (create/drop/backup/restore) or site name (branch family).
         name: Option<String>,
@@ -337,6 +339,15 @@ pub enum Command {
         /// Base database for `attach` (default: the project's .env DB_DATABASE).
         #[arg(long)]
         database: Option<String>,
+        /// `browse` only: the verb and its argument (tables | describe T | rows T | query SQL).
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        rest: Vec<String>,
+        /// `browse rows`: max rows (default 50, max 10000).
+        #[arg(long)]
+        limit: Option<usize>,
+        /// `browse query`: allow statements that change data or schema.
+        #[arg(long)]
+        write: bool,
     },
     /// Inspect captured local mail.
     Mail {
@@ -352,6 +363,20 @@ pub enum Command {
     Valet {
         #[command(subcommand)]
         cmd: ValetCmd,
+    },
+    /// Import sites from another local dev tool (dry run unless --apply).
+    Import {
+        /// herd | valet | laragon | xampp | lerd | flock
+        tool: String,
+        /// Actually link the sites (default: only print what would happen).
+        #[arg(long)]
+        apply: bool,
+        /// Install/config directory of the other tool, if not in the usual place.
+        #[arg(long)]
+        path: Option<String>,
+        /// Also adopt the other tool's TLD as dpl's primary domain (with --apply).
+        #[arg(long)]
+        match_tld: bool,
     },
     /// Manage the TLDs your sites answer on (default: test).
     Tld {

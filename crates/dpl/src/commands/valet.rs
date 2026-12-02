@@ -43,26 +43,35 @@ fn dirs_home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
-/// Read and interpret Valet's config + `Sites/` symlinks.
-pub fn discover() -> ValetInfo {
-    let Some(dir) = valet_dir() else {
-        return ValetInfo { installed: false, tld: "test".into(), parked: vec![], linked: vec![] };
-    };
-    let sites_dir = dir.join("Sites");
-
-    // config.json → tld + paths.
+/// Pure: pull the TLD and parked `paths` out of a Valet-style `config.json`.
+pub fn parse_config(text: &str) -> (String, Vec<String>) {
     let mut tld = "test".to_string();
-    let mut paths: Vec<String> = Vec::new();
-    if let Ok(text) = std::fs::read_to_string(dir.join("config.json")) {
-        if let Ok(cfg) = serde_json::from_str::<serde_json::Value>(&text) {
-            if let Some(t) = cfg.get("tld").and_then(|v| v.as_str()) {
-                tld = t.to_string();
-            }
-            if let Some(arr) = cfg.get("paths").and_then(|v| v.as_array()) {
-                paths = arr.iter().filter_map(|v| v.as_str().map(String::from)).collect();
-            }
+    let mut paths = Vec::new();
+    if let Ok(cfg) = serde_json::from_str::<serde_json::Value>(text) {
+        if let Some(t) = cfg.get("tld").and_then(|v| v.as_str()) {
+            tld = t.trim_start_matches('.').to_string();
+        }
+        if let Some(arr) = cfg.get("paths").and_then(|v| v.as_array()) {
+            paths = arr.iter().filter_map(|v| v.as_str().map(String::from)).collect();
         }
     }
+    (tld, paths)
+}
+
+/// Read and interpret Valet's config + `Sites/` symlinks.
+pub fn discover() -> ValetInfo {
+    match valet_dir() {
+        Some(dir) => discover_at(&dir),
+        None => ValetInfo { installed: false, tld: "test".into(), parked: vec![], linked: vec![] },
+    }
+}
+
+/// Same, for any Valet-shaped config directory (Herd uses one too).
+pub fn discover_at(dir: &Path) -> ValetInfo {
+    let sites_dir = dir.join("Sites");
+    let (tld, paths) = std::fs::read_to_string(dir.join("config.json"))
+        .map(|t| parse_config(&t))
+        .unwrap_or_else(|_| ("test".to_string(), Vec::new()));
 
     // Parked dirs = configured paths minus Valet's own Sites directory.
     let parked: Vec<String> = paths

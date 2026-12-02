@@ -92,6 +92,9 @@ fn run() -> Result<()> {
                 commands::valet::remove(home.as_deref(), manifest.as_deref())
             }
         },
+        Command::Import { tool, apply, path, match_tld } => {
+            commands::import::run(home.as_deref(), &tool, apply, path.as_deref(), match_tld, args.json)
+        }
         Command::Use { version, name, default } => {
             commands::local::use_php(home.as_deref(), version, name, default)
         }
@@ -302,7 +305,20 @@ fn run() -> Result<()> {
             commands::local::service(home.as_deref(), action, name, engine, version, port, args.json)
         }
         Command::Up { path, save } => commands::local::up(home.as_deref(), path, save),
-        Command::Db { action, name, branch, engine, port, file, database } => {
+        Command::Db { action, name: Some(service), branch: Some(db), rest, limit, write, .. } if action == "browse" => {
+            use commands::dbbrowse::Verb;
+            let usage = "usage: dpl db browse <service> <database> tables | describe <table> | rows <table> [--limit N] | query \"<sql>\" [--write]";
+            let arg = |i: usize| rest.get(i).cloned().ok_or_else(|| anyhow::anyhow!(usage));
+            let verb = match rest.first().map(String::as_str) {
+                Some("tables") => Verb::Tables,
+                Some("describe") => Verb::Describe(arg(1)?),
+                Some("rows") => Verb::Rows(arg(1)?, limit),
+                Some("query") => Verb::Query(arg(1)?, write),
+                _ => anyhow::bail!(usage),
+            };
+            commands::dbbrowse::browse(home.as_deref(), &service, &db, verb, args.json)
+        }
+        Command::Db { action, name, branch, engine, port, file, database, .. } => {
             commands::local::db(home.as_deref(), action, engine, name, branch, port, file, database)
         }
         Command::Mail { command } => {

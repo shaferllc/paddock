@@ -180,6 +180,24 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool("list_php", "List installed PHP versions and which is the default.", json!({}), &[], true),
         tool("list_services", "List database/cache services (Postgres, MySQL, Redis…) and whether they are running.", json!({}), &[], true),
+        tool(
+            "db_tables",
+            "List the tables in a Postgres/MySQL/MariaDB database of a running service.",
+            json!({ "service": svc, "database": { "type": "string", "description": "Database name" } }),
+            &["service", "database"],
+            true,
+        ),
+        tool(
+            "db_query",
+            "Run ONE read-only SQL statement (SELECT/SHOW/EXPLAIN/WITH) against a Postgres/MySQL/MariaDB database. Mutations are refused; the session is read-only.",
+            json!({
+                "service": svc,
+                "database": { "type": "string", "description": "Database name" },
+                "sql": { "type": "string", "description": "A single read-only statement" },
+            }),
+            &["service", "database", "sql"],
+            true,
+        ),
         tool("start_service", "Start a database/cache service.", json!({ "name": svc }), &["name"], false),
         tool("stop_service", "Stop a database/cache service.", json!({ "name": svc }), &["name"], false),
         tool("restart_service", "Restart a database/cache service.", json!({ "name": svc }), &["name"], false),
@@ -222,6 +240,16 @@ impl Tools {
             "read_mail" => self.read_mail(args),
             "list_php" => self.list_php(),
             "list_services" => self.list_services(),
+            "db_tables" | "db_query" => {
+                let service = str_arg(args, "service").context("`service` is required")?;
+                let database = str_arg(args, "database").context("`database` is required")?;
+                if name == "db_tables" {
+                    super::dbbrowse::mcp_tables(self.home(), service, database)
+                } else {
+                    let sql = str_arg(args, "sql").context("`sql` is required")?;
+                    super::dbbrowse::mcp_query(self.home(), service, database, sql)
+                }
+            }
             "start_service" | "stop_service" | "restart_service" => {
                 let action = name.trim_end_matches("_service");
                 let svc = str_arg(args, "name").context("`name` is required")?;

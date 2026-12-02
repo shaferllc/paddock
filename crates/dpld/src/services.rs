@@ -280,6 +280,64 @@ impl Services {
     }
 }
 
+impl Services {
+    /// Run SQL through `psql`/`mysql` (stdin, never a shell) and return raw
+    /// stdout: CSV for Postgres, tab-separated batch output for MySQL/MariaDB.
+    /// Read-only unless `write`: the session itself is put in read-only mode,
+    /// so the guard holds even if the caller's own SQL check is bypassed.
+    pub fn db_query(&self, engine: &str, port: u16, database: &str, sql: &str, write: bool) -> Result<String> {
+        let e = engine_by_name(engine).with_context(|| format!("unknown engine {engine}"))?;
+        valid_db_name(database)?;
+        if !port_open(port) {
+            bail!("nothing is listening on {engine} port {port} - start it first.");
+        }
+        let mut cmd;
+        let mut input = String::new();
+        match e.sql {
+            Some(Sql::Postgres) => {
+                cmd = std::process::Command::new(client(e, "psql")?);
+                cmd.args(["-X", "-q", "--csv", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-p"])
+                    .arg(port.to_string())
+                    .args(["-U", "postgres"])
+                    .arg(format!("--dbname={database}"));
+                let mut opts = String::from("-c statement_timeout=30000");
+                if !write {
+                    opts.push_str(" -c default_transaction_read_only=on");
+                }
+                cmd.env("PGOPTIONS", opts);
+            }
+            Some(Sql::Mysql) => {
+                cmd = std::process::Command::new(client(e, "mysql")?);
+                cmd.args(["--batch", "--default-character-set=utf8mb4", "-h", "127.0.0.1", "-P"])
+                    .arg(port.to_string())
+                    .args(["-uroot"])
+                    .arg(format!("--database={database}"));
+                if !write {
+                    input.push_str("SET SESSION TRANSACTION READ ONLY;\n");
+                }
+            }
+            None => bail!("this service has no SQL databases"),
+        }
+        input.push_str(sql);
+        input.push('\n');
+        let mut child = cmd
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .context("starting the database client")?;
+        {
+            use std::io::Write;
+            child.stdin.take().context("no stdin")?.write_all(input.as_bytes()).context("sending SQL")?;
+        }
+        let out = child.wait_with_output()?;
+        if !out.status.success() {
+            bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+}
+
 // ---- binary discovery ----
 
 pub(crate) fn port_open(port: u16) -> bool {

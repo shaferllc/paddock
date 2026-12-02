@@ -175,6 +175,18 @@ pub enum Request {
         #[serde(default)]
         file: Option<String>,
     },
+    /// Run one SQL script through the engine's own client (`psql`/`mysql`),
+    /// SQL on stdin. Replies `Message` with the client's raw machine-readable
+    /// stdout (CSV for Postgres, tab-separated for MySQL/MariaDB). Unless
+    /// `write`, the session is opened read-only.
+    DbQuery {
+        engine: String,
+        port: u16,
+        database: String,
+        sql: String,
+        #[serde(default)]
+        write: bool,
+    },
     /// Manage the TLDs sites answer on. `action` ∈ list|add|remove.
     Tld { action: String, name: Option<String> },
     /// Branch-aware databases for a linked site (Postgres).
