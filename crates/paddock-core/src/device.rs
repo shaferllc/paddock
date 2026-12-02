@@ -18,8 +18,27 @@ pub struct Iface {
 /// Interface-name prefixes that are never "the LAN": tunnels, VM/container
 /// bridges, Apple peer-to-peer radios and the loopback.
 const SKIP_PREFIXES: &[&str] = &[
-    "lo", "utun", "tun", "tap", "awdl", "llw", "bridge", "docker", "veth", "br-", "vmnet",
-    "vboxnet", "virbr", "tailscale", "zt", "ppp", "gif", "stf", "anpi", "ap", "wg",
+    "lo",
+    "utun",
+    "tun",
+    "tap",
+    "awdl",
+    "llw",
+    "bridge",
+    "docker",
+    "veth",
+    "br-",
+    "vmnet",
+    "vboxnet",
+    "virbr",
+    "tailscale",
+    "zt",
+    "ppp",
+    "gif",
+    "stf",
+    "anpi",
+    "ap",
+    "wg",
 ];
 
 /// Whether `ip` is an RFC 1918 private address (what a home/office LAN uses).

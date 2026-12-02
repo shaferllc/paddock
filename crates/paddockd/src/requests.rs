@@ -294,7 +294,9 @@ pub async fn dispatch(
 
 fn not_found(site: &str, id: Option<u64>, on: bool) -> String {
     match (id, on) {
-        (Some(id), _) => format!("no captured request #{id} for `{site}` (it may have been evicted)"),
+        (Some(id), _) => {
+            format!("no captured request #{id} for `{site}` (it may have been evicted)")
+        }
         (None, true) => format!("nothing captured yet for `{site}`"),
         (None, false) => format!("capture is off for `{site}`; run `paddock requests on {site}`"),
     }
@@ -306,7 +308,11 @@ async fn replay(state_: &DaemonState, site: &str, id: Option<u64>, raw: bool) ->
         let found = match id {
             Some(id) => st.cap.get(site, id),
             // Default: the newest request that isn't itself a replay.
-            None => st.cap.list(site, reqlog::RING_CAP).into_iter().find(|c| !c.replay),
+            None => st
+                .cap
+                .list(site, reqlog::RING_CAP)
+                .into_iter()
+                .find(|c| !c.replay),
         };
         match found {
             Some(c) => c.clone(),
@@ -317,7 +323,9 @@ async fn replay(state_: &DaemonState, site: &str, id: Option<u64>, raw: bool) ->
         Ok(r) => r,
         Err(e) => return err(e),
     };
-    let mut b = Request::builder().method(rr.method.as_str()).uri(&rr.target);
+    let mut b = Request::builder()
+        .method(rr.method.as_str())
+        .uri(&rr.target);
     b = b.header(hyper::header::HOST, rr.host.as_str());
     for (k, v) in &rr.headers {
         if let (Ok(k), Ok(v)) = (
@@ -336,12 +344,7 @@ async fn replay(state_: &DaemonState, site: &str, id: Option<u64>, raw: bool) ->
     };
 
     let start = Instant::now();
-    let fut = crate::proxy::handle_boxed(
-        req,
-        state_.registry.clone(),
-        state_.http_port,
-        rr.https,
-    );
+    let fut = crate::proxy::handle_boxed(req, state_.registry.clone(), state_.http_port, rr.https);
     let resp = match tokio::time::timeout(Duration::from_secs(70), fut).await {
         Ok(Ok(r)) => r,
         Ok(Err(never)) => match never {},
@@ -389,4 +392,74 @@ async fn replay(state_: &DaemonState, site: &str, id: Option<u64>, raw: bool) ->
         },
         "diff": d,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hyper::StatusCode;
+
+    fn req(site_len: Option<usize>, body: &'static [u8]) -> Request<ReqBody> {
+        let mut b = Request::builder()
+            .method("POST")
+            .uri("/login?token=abc")
+            .header("authorization", "Bearer s3cret")
+            .header("content-type", "application/json");
+        if let Some(n) = site_len {
+            b = b.header("content-length", n);
+        }
+        b.body(boxed_full(Bytes::from_static(body))).unwrap()
+    }
+
+    fn resp(code: u16) -> Response<crate::proxy::ProxyBody> {
+        Response::builder()
+            .status(StatusCode::from_u16(code).unwrap())
+            .header("set-cookie", "sid=1")
+            .body(
+                Full::new(Bytes::new())
+                    .map_err(|e: std::convert::Infallible| match e {})
+                    .boxed(),
+            )
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn off_by_default_then_captures_body_and_restores_it() {
+        assert!(!enabled("req-test-a"));
+        state().lock().unwrap().cap.enable("req-test-a").unwrap();
+        ANY.store(true, Ordering::Relaxed);
+        assert!(enabled("req-test-a"));
+
+        let body = br#"{"password":"hunter2"}"#;
+        let (r, pre) = prepare(req(Some(body.len()), body), "a.test", true).await;
+        // The downstream handler still sees the full body.
+        let seen = r.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&seen[..], body);
+        finish("req-test-a", pre, &resp(201), Duration::from_millis(7));
+
+        let st = state().lock().unwrap();
+        let c = st.cap.list("req-test-a", 1)[0];
+        assert_eq!((c.status, c.duration_ms, c.body_complete), (201, 7, true));
+        let v = c.view(false);
+        assert!(!v.request_body.contains("hunter2"));
+        assert!(!format!("{:?}", v.request_headers).contains("s3cret"));
+        assert!(c.view(true).request_body.contains("hunter2"));
+    }
+
+    #[tokio::test]
+    async fn oversized_or_streamed_bodies_are_not_buffered() {
+        state().lock().unwrap().cap.enable("req-test-b").unwrap();
+        let (_, pre) = prepare(req(Some(reqlog::BODY_CAP + 1), b"x"), "b.test", false).await;
+        assert!(!pre.body_complete && pre.body.is_empty());
+        let (_, pre) = prepare(
+            Request::builder()
+                .header("transfer-encoding", "chunked")
+                .body(boxed_full(Bytes::new()))
+                .unwrap(),
+            "b.test",
+            false,
+        )
+        .await;
+        assert!(!pre.body_complete);
+    }
 }

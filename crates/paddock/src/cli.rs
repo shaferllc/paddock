@@ -288,6 +288,22 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<DevCmd>,
     },
+    /// Test on a phone: LAN URL, QR code, and the CA certificate. Off by default.
+    /// `paddock device [site]` shows status; `on [site]` starts the LAN helper (auto-off
+    /// after 15 minutes); `off` stops it; `url <site>` prints a site's LAN URL.
+    #[command(args_conflicts_with_subcommands = true)]
+    Device {
+        #[command(subcommand)]
+        command: Option<DeviceCmd>,
+        /// Site to show (default: the current directory's).
+        site: Option<String>,
+    },
+    /// Capture, inspect and replay a site's proxied requests (off until enabled
+    /// per site; secrets redacted unless `--raw`).
+    Requests {
+        #[command(subcommand)]
+        command: RequestsCmd,
+    },
     /// Control Xdebug per site: step debugging, profiling, tracing.
     Xdebug {
         #[command(subcommand)]
@@ -1425,4 +1441,76 @@ pub enum WorktreeCmd {
         #[arg(long)]
         drop_db: bool,
     },
+}
+
+/// `paddock device` subcommands.
+#[derive(Subcommand)]
+pub enum DeviceCmd {
+    /// Show helper status and instructions (the default).
+    Status {
+        /// Site (default: current directory).
+        site: Option<String>,
+    },
+    /// Start the LAN helper on the Mac's LAN address (serves the public CA cert
+    /// only). With a site, also opens a LAN proxy URL for that whole site.
+    On {
+        /// Site to expose through its own LAN port (opt-in, whole site).
+        site: Option<String>,
+        /// Expose a site even though it is HTTPS-only / has an https APP_URL
+        /// (the LAN leg is cleartext http).
+        #[arg(long)]
+        allow_insecure: bool,
+    },
+    /// Stop the helper and every LAN listener now.
+    Off,
+    /// Print the phone-reachable URL of a site (needs `device on <site>`).
+    Url {
+        /// Site (default: current directory).
+        site: Option<String>,
+    },
+}
+
+/// `paddock requests` subcommands.
+#[derive(Subcommand)]
+pub enum RequestsCmd {
+    /// Start capturing a site's requests (in memory; a daemon restart turns it off).
+    On {
+        site: Option<String>,
+        /// Also append redacted entries to ~/.paddock/requests/<site>.ndjson.
+        #[arg(long)]
+        persist: bool,
+    },
+    /// Stop capturing and discard the buffer.
+    Off { site: Option<String> },
+    /// Which sites are capturing.
+    Status,
+    /// List captured requests, newest first.
+    List {
+        site: Option<String>,
+        #[arg(short = 'n', long, default_value_t = 20)]
+        limit: usize,
+        /// Show secrets unredacted.
+        #[arg(long)]
+        raw: bool,
+    },
+    /// Show one captured request (default: the newest).
+    Show {
+        site: Option<String>,
+        id: Option<u64>,
+        /// Show secrets unredacted.
+        #[arg(long)]
+        raw: bool,
+    },
+    /// Send a captured request through the daemon again (adds `X-Paddock-Replay: 1`)
+    /// and compare status and timing with the original.
+    Replay {
+        site: Option<String>,
+        /// Request id (default: the newest non-replay request).
+        id: Option<u64>,
+        /// Show secrets unredacted.
+        #[arg(long)]
+        raw: bool,
+    },
+    /// Discard a site's captured requests, keeping capture on.
+    Clear { site: Option<String> },
 }

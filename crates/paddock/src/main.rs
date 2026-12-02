@@ -325,6 +325,23 @@ fn run() -> Result<()> {
             }
             Some(cli::TagsCmd::Delete { tag }) => commands::tags::delete(home.as_deref(), tag),
         },
+        Command::Device { command, site } => {
+            use cli::DeviceCmd;
+            let home = home.as_deref();
+            match command {
+                None => commands::device::status(home, site, args.json),
+                Some(DeviceCmd::Status { site }) => commands::device::status(home, site, args.json),
+                Some(DeviceCmd::On {
+                    site,
+                    allow_insecure,
+                }) => commands::device::on(home, site, allow_insecure, args.json),
+                Some(DeviceCmd::Off) => commands::device::off(home, args.json),
+                Some(DeviceCmd::Url { site }) => commands::device::url(home, site, args.json),
+            }
+        }
+        Command::Requests { command } => {
+            commands::requests::run(home.as_deref(), command, args.json)
+        }
         Command::Dev { command } => match command {
             None | Some(cli::DevCmd::Status) => commands::dev::status(home.as_deref(), args.json),
             Some(cli::DevCmd::On { site, script }) => {

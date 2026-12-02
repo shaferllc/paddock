@@ -243,6 +243,9 @@ pub enum Request {
         action: String,
         #[serde(default)]
         site: Option<String>,
+        /// Allow exposing an HTTPS-only / https-APP_URL site over the cleartext LAN leg.
+        #[serde(default)]
+        allow_insecure: bool,
     },
     /// Request capture and replay. `action` ∈ status|on|off|list|show|replay|clear.
     /// `raw` skips secret redaction in what is returned; `persist` (on) also appends

@@ -4,6 +4,7 @@
 pub mod daemon;
 pub mod dbbrowse;
 pub mod dev;
+pub mod device;
 pub mod doctor;
 #[cfg(feature = "dply")]
 pub mod dply;
@@ -20,6 +21,7 @@ pub mod octane;
 pub mod parity;
 pub mod preload;
 pub mod profile;
+pub mod requests;
 pub mod share;
 pub mod site_types;
 pub mod tags;

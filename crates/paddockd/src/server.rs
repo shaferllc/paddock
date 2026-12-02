@@ -518,7 +518,11 @@ async fn dispatch(
                 },
             }
         }
-        Request::Device { action, site } => crate::device::dispatch(state, &action, site).await,
+        Request::Device {
+            action,
+            site,
+            allow_insecure,
+        } => crate::device::dispatch(state, &action, site, allow_insecure).await,
         Request::Requests {
             action,
             site,
@@ -526,9 +530,7 @@ async fn dispatch(
             limit,
             raw,
             persist,
-        } => {
-            crate::requests::dispatch(state, &action, site, id, limit, raw, persist).await
-        }
+        } => crate::requests::dispatch(state, &action, site, id, limit, raw, persist).await,
         Request::Unknown => Response::Error {
             message: "unknown operation (client is newer than daemon?)".into(),
         },

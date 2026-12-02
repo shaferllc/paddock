@@ -200,11 +200,7 @@ impl Captured {
         };
         let text = String::from_utf8_lossy(&self.req_body).into_owned();
         let ct = header(&self.req_headers, "content-type");
-        let body = if raw {
-            text
-        } else {
-            redact_body(ct, &text)
-        };
+        let body = if raw { text } else { redact_body(ct, &text) };
         View {
             id: self.id,
             at_ms: self.at_ms,
@@ -483,7 +479,10 @@ mod tests {
     #[test]
     fn redacts_form_bodies_and_bad_json() {
         assert_eq!(
-            redact_body("application/x-www-form-urlencoded", "u=a&pass%77ord=b&_token=c"),
+            redact_body(
+                "application/x-www-form-urlencoded",
+                "u=a&pass%77ord=b&_token=c"
+            ),
             "u=a&pass%77ord=[REDACTED]&_token=[REDACTED]"
         );
         assert_eq!(redact_body("application/json", "{\"password\":"), REDACTED);
@@ -514,7 +513,9 @@ mod tests {
     fn entries_and_site_count_are_bounded() {
         let mut c = cap("POST", &[("X", "y")], "");
         c.req_body = vec![b'a'; BODY_CAP * 2];
-        c.req_headers = (0..200).map(|i| (format!("h{i}"), "v".repeat(10_000))).collect();
+        c.req_headers = (0..200)
+            .map(|i| (format!("h{i}"), "v".repeat(10_000)))
+            .collect();
         let b = c.bounded();
         assert_eq!(b.req_body.len(), BODY_CAP);
         assert_eq!(b.req_headers.len(), MAX_HEADERS);
