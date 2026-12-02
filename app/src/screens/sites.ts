@@ -42,7 +42,8 @@ async function sitesScreen(): Promise<Node> {
         ...(s.tags ?? []).slice(0, 3).map((t: string) => h("span", { class: "chip" }, t))),
       h("div", { class: "d mono" }, s.host + (s.source === "parked" ? "  ·  parked" : ""))),
     h("div", { class: "meta" },
-      s.framework ? pill(s.framework, "dim") : null,
+      s.site_type_label ? pill(s.site_type_label, "accent") : s.framework ? pill(s.framework, "dim") : null,
+      s.suggested_type ? pill(`${s.suggested_label}? not enabled`, "dim") : null,
       s.php ? pill(`PHP ${s.php}`, "info", false) : null,
       s.runtime ? pill(String(s.runtime).replace("octane-", "octane "), "accent") : null,
       s.dev_running ? pill(s.dev_port ? `dev :${s.dev_port}` : "dev", "ok", true) : null,
@@ -121,10 +122,14 @@ const pathRow = (label: string, v: string) => [h("div", { class: "k" }, label), 
 
 async function overview(s: Row, dact: DAct): Promise<Node[]> {
   const [phps, adapters] = await Promise.all([json("php").then(toArray).catch(() => [] as Row[]), json("adapters").then(toArray).catch(() => [] as Row[])]);
-  const suggested = adapters.find((a) => s.framework && String(s.framework).toLowerCase().startsWith(String(a.name)));
+  // Detected by the daemon from the project's files. Never enabled for you: a site type runs the repo's own commands.
+  const suggested = s.suggested_type ? adapters.find((a) => a.name === s.suggested_type) ?? { name: s.suggested_type, label: s.suggested_label, command: "" } : undefined;
+  const enable = async (a: Row) => {
+    if (await confirmDialog({ title: `Enable ${a.label} for ${s.name}?`, message: `dpl will run this project's own start command on the first visit: ${a.command || a.name}. Only enable it for code you trust.`, confirm: "Enable" })) dact(() => run(["adapter", "set", s.name, a.name]), `Type set to ${a.label}`);
+  };
   const tagInput = input({ aria: "Add tag", placeholder: "add tag", width: "110px", onenter: () => addTag() });
   const addTag = () => { const t = tagInput.value.trim(); if (t) dact(() => run(["tags", "add", s.name, t]), `Tagged ${t}`); };
-  const typeVal = s.kind === "other" ? String(s.framework ?? "").toLowerCase() : "";
+  const typeVal = s.site_type ?? "";
   return [
     h("div", { class: "toolbar", style: "margin:0" },
       btn("Open in browser", () => act(() => run(["open", s.name]), undefined, { reload: false }), { icon: "external", kind: "primary" }),
@@ -132,7 +137,7 @@ async function overview(s: Row, dact: DAct): Promise<Node[]> {
       btn("Relink", async () => { const p = await promptDialog({ title: "Relink site", label: "New project directory", value: s.path, mono: true, confirm: "Relink" }); if (p) dact(() => run(["relink", s.name, p]), "Site relinked"); }, { icon: "link" }),
       btn("Unlink", async () => { if (await confirmDialog({ title: `Unlink ${s.name}?`, message: "dpl stops serving it. Your project files are untouched.", confirm: "Unlink", danger: true })) { await act(() => run(["unlink", s.name]), "Site unlinked"); document.querySelector<HTMLDialogElement>("dialog.side")?.close(); } }, { icon: "unlink", kind: "danger" })),
     card(h("div", { class: "kv" },
-      h("div", { class: "k" }, "Status"), h("div", { class: "v" }, s.serving ? pill("serving", "ok", true) : pill("stopped", "dim", true), pill(s.source, "dim"), s.framework ? pill(s.framework, "dim") : null),
+      h("div", { class: "k" }, "Status"), h("div", { class: "v" }, s.serving ? pill("serving", "ok", true) : pill("stopped", "dim", true), pill(s.source, "dim"), s.site_type_label ? pill(s.site_type_label, "accent") : s.framework ? pill(s.framework, "dim") : null),
       h("div", { class: "k" }, "HTTPS"), h("div", { class: "v" }, toggle(!!s.secure, `HTTPS for ${s.name}`, (on) => dact(() => run([on ? "secure" : "unsecure", s.name]), on ? "HTTPS enabled" : "HTTPS disabled")), h("span", { class: "dim" }, s.secure ? "Served over TLS with the local CA" : "Plain HTTP")),
       ...(isPhp(s) ? [
         h("div", { class: "k" }, "PHP"), h("div", { class: "v" }, select({ aria: "PHP version", value: s.php, options: phps.map((p) => p.version), onchange: (v) => dact(() => run(["use", v, s.name]), `PHP ${v} pinned`) }), s.requires_php ? h("span", { class: "dim" }, `requires ${s.requires_php}`) : null),
@@ -141,7 +146,8 @@ async function overview(s: Row, dact: DAct): Promise<Node[]> {
       h("div", { class: "k" }, "Site type"), h("div", { class: "v" },
         select({ aria: "Site type", value: typeVal, options: [{ value: "", label: isPhp(s) ? "PHP / static (default)" : "Choose type" }, ...adapters.map((a) => ({ value: a.name, label: a.label }))],
           onchange: (v) => dact(() => run(v ? ["adapter", "set", s.name, v] : ["adapter", "clear", s.name]), v ? `Type set to ${v}` : "Type cleared") }),
-        suggested && typeVal !== suggested.name ? btn(`Use ${suggested.label}`, () => dact(() => run(["adapter", "set", s.name, suggested.name]), `Type set to ${suggested.label}`), { small: true, icon: "sparkle", title: "Detected from the project" }) : null),
+        suggested && typeVal !== suggested.name ? btn(`Enable ${suggested.label}`, () => enable(suggested), { small: true, icon: "sparkle", kind: "primary", title: "Detected from the project; not enabled until you choose it" }) : null,
+        suggested && typeVal !== suggested.name ? h("span", { class: "dim" }, `Looks like ${suggested.label}`) : null),
       h("div", { class: "k" }, "Tags"), h("div", { class: "v", style: "flex-wrap:wrap" },
         ...(s.tags ?? []).map((t: string) => h("span", { class: "chip" }, t, h("button", { type: "button", "aria-label": `Remove tag ${t}`, onclick: () => dact(() => run(["tags", "rm", s.name, t])) }, icon("x", 11)))), tagInput, btn(null, addTag, { icon: "plus", aria: "Add tag", small: true, kind: "ghost" })),
       ...pathRow("Directory", s.path), ...pathRow("Docroot", s.docroot))),
@@ -169,6 +175,7 @@ async function tools(s: Row, dact: DAct): Promise<Node[]> {
       h("div", { class: "k" }, "Opcache preload"), h("div", { class: "v" }, toggle(!!s.preload, "Opcache preload", (on) => dact(() => run(["preload", on ? "on" : "off", s.name]), on ? "Preload on" : "Preload off")), s.preload ? mono(s.preload) : h("span", { class: "dim" }, "off")),
       h("div", { class: "k" }, "Octane watch"), h("div", { class: "v" }, s.runtime?.startsWith("octane") ? toggle(!!s.watch, "Reload on save", (on) => dact(() => run(["octane", "watch", s.name, on ? "on" : "off"]), "Updated")) : h("span", { class: "dim" }, "Only for Octane runtimes")))));
   }
+  if (s.site_type && FRAMEWORKS[s.site_type]) sections.push(...(await frameworkTools(s, dact)));
   if (s.node_agent) {
     sections.push(sectionTitle("Dev server"), card(h("div", { class: "kv" },
       h("div", { class: "k" }, "Supervised"), h("div", { class: "v" }, toggle(!!s.dev_running, "Run dev server", (on) => dact(() => run(["dev", on ? "on" : "off", s.name]), on ? "Dev server started" : "Dev server stopped")),
@@ -184,6 +191,60 @@ async function tools(s: Row, dact: DAct): Promise<Node[]> {
         : [label, btn("Share via Jetty", () => label.value.trim() ? dact(() => run(["share", "on", s.name, label.value.trim()]), "Sharing started") : toast("Pick a label for the public URL.", "bad"), { small: true, icon: "share" }),
           share?.detail ? h("div", { class: "dim", style: "flex-basis:100%;font-size:12px" }, share.detail) : null]))));
   return sections;
+}
+
+/* Framework-specific actions for Go and Rust site types. */
+interface Framework { label: string; console?: (site: string, args: string[]) => string[]; quick: string[]; install: { label: string; args: string[]; note: string }[]; db?: boolean }
+const FRAMEWORKS: Record<string, Framework> = {
+  "laravel-go": { label: "Laravel Go", console: (n, a) => ["laravel", "console", "--site", n, ...a], quick: ["list", "route:list", "migrate"], db: true,
+    install: [{ label: "Install Laravel CLI", args: ["laravel", "install", "--yes"], note: "Runs the official installer: curl -fsSL https://laravel.com/install.sh | sh" }, { label: "Check Go toolchain", args: ["go", "install", "--no-air"], note: "Laravel Go needs Go 1.27+." }] },
+  "laravel-rust": { label: "Laravel Rust", console: (n, a) => ["laravel", "console", "--site", n, ...a], quick: ["list", "route:list", "migrate"], db: true,
+    install: [{ label: "Install Laravel CLI", args: ["laravel", "install", "--yes"], note: "Runs the official installer: curl -fsSL https://laravel.com/install.sh | sh" }, { label: "Install Rust toolchain", args: ["rust", "install"], note: "rustup + a stable toolchain. Laravel Rust needs Rust 1.99+." }] },
+  goravel: { label: "Goravel", console: (n, a) => ["goravel", "artisan", "--site", n, ...a], quick: ["list", "migrate", "key:generate"], db: true,
+    install: [{ label: "Install air + check Go", args: ["go", "install"], note: "go install github.com/air-verse/air@latest for hot reload." }] },
+  ruskit: { label: "Ruskit", console: (n, a) => ["rust", "kit", "--site", n, ...a], quick: ["migrate", "db:seed"], db: true,
+    install: [{ label: "Install Rust + cargo-kit", args: ["rust", "install", "--with", "ruskit"], note: "cargo install --locked ruskit" }] },
+  renox: { label: "Renox", console: (n, a) => ["rust", "rnx", "--site", n, ...a], quick: ["route:list", "migrate", "doctor"],
+    install: [{ label: "Install Rust + rnx", args: ["rust", "install", "--with", "renox"], note: "cargo install --locked renox-cli" }] },
+  go: { label: "Go", quick: [], install: [{ label: "Install air + check Go", args: ["go", "install"], note: "go install github.com/air-verse/air@latest" }] },
+  rust: { label: "Rust", quick: [], install: [{ label: "Install Rust toolchain", args: ["rust", "install"], note: "rustup + a stable toolchain." }] },
+};
+
+async function frameworkTools(s: Row, dact: DAct): Promise<Node[]> {
+  const f = FRAMEWORKS[s.site_type];
+  const out: Node[] = [sectionTitle(`${f.label} tools`)];
+  const rows: Node[] = [];
+  if (f.console) {
+    const cmd = input({ aria: "Console command", placeholder: f.quick[0] ? `e.g. ${f.quick[1] ?? f.quick[0]}` : "command", mono: true, width: "240px" });
+    const outEl = h("pre", { class: "code log-view", "aria-live": "polite", style: "display:none;margin-top:8px" });
+    const exec = async (text: string) => {
+      const args = text.trim().split(/\s+/).filter(Boolean);
+      if (!args.length) return;
+      outEl.style.display = ""; outEl.textContent = `$ ${s.site_type === "goravel" ? "artisan" : "console"} ${text.trim()}\n…`;
+      try { outEl.textContent = `$ ${text.trim()}\n${await run(f.console!(s.name, args))}`; }
+      catch (e) { outEl.textContent = `$ ${text.trim()}\n${friendly(e).message}`; }
+    };
+    cmd.addEventListener?.("keydown", (e: Event) => { if ((e as KeyboardEvent).key === "Enter") exec(cmd.value); });
+    rows.push(h("div", { class: "k" }, s.site_type === "goravel" ? "Artisan" : "Console"),
+      h("div", { class: "v", style: "flex-wrap:wrap" }, cmd, btn("Run", () => exec(cmd.value), { small: true, icon: "terminal" }), ...f.quick.map((q) => btn(q, () => { cmd.value = q; exec(q); }, { small: true, kind: "ghost" })), outEl));
+  }
+  if (f.db) {
+    rows.push(h("div", { class: "k" }, "Database"), h("div", { class: "v" },
+      h("span", { class: "dim" }, "dpl points DATABASE_URL / DB_* at a running local service unless your .env already chose one."),
+      btn("Create database", async () => {
+        const svcs = (await json("services").then(toArray).catch(() => [] as Row[])).filter((x) => x.running && /postgres|mysql|mariadb/.test(String(x.engine)));
+        if (!svcs.length) { toast("Start a Postgres or MySQL service first (Services).", "bad"); return; }
+        const db = s.name.replace(/-/g, "_");
+        dact(() => run(["services", "create-db", svcs[0].name, db]), `Database ${db} created on ${svcs[0].name}`);
+      }, { small: true, icon: "plus" })));
+  }
+  rows.push(h("div", { class: "k" }, "Toolchain"), h("div", { class: "v", style: "flex-wrap:wrap" },
+    ...f.install.map((i) => btn(i.label, async () => {
+      if (await confirmDialog({ title: i.label, message: i.note, confirm: "Run" })) dact(() => run(i.args), `${i.label}: done`);
+    }, { small: true, icon: "download", title: i.note })),
+    ...(f.console && s.site_type.startsWith("laravel") ? [btn("Check CLI", async () => { try { toast((await run(["laravel", "status"])).split("\n")[0], "ok"); } catch (e) { toast(friendly(e).message, "bad"); } }, { small: true, kind: "ghost" })] : [])));
+  out.push(card(h("div", { class: "kv" }, ...rows)));
+  return out;
 }
 
 async function worktrees(s: Row, dact: DAct): Promise<Node[]> {

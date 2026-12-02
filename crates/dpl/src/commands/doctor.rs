@@ -1207,6 +1207,7 @@ fn check_tooling(c: &mut Checks) {
     );
     check_cpx(c, cat);
     check_jetty(c, cat);
+    check_laravel_cli(c, cat);
 
     // Valet isn't a dependency — it's a conflict worth naming when present.
     if let Some(p) = which("valet") {
@@ -1218,6 +1219,51 @@ fn check_tooling(c: &mut Checks) {
             format!("installed at {p}"),
         );
         c.hint("Valet and dpl both want ports 80/443. `dpl takeover` hands them to dpl; `dpl untakeover` gives them back.");
+    }
+}
+
+/// The official Laravel CLI (Laravel Go/Rust). Herd and the old Composer
+/// installer also provide a `laravel`; dpl runs `~/.laravel/bin/laravel`
+/// explicitly, but a shadowed shell is worth a row since `laravel dev` in a
+/// terminal would run the wrong one.
+fn check_laravel_cli(c: &mut Checks, cat: &str) {
+    let Ok(home) = std::env::var("HOME") else {
+        return;
+    };
+    let official = dpl_core::adapter::laravel_cli_path(Path::new(&home));
+    if !official.is_file() {
+        c.add(
+            "tool.laravel",
+            cat,
+            "Laravel CLI (Go/Rust)",
+            Status::Info,
+            "not installed (only needed for Laravel Go/Rust sites)",
+        );
+        c.hint("`dpl laravel install` shows the official installer command and asks before running it.");
+        return;
+    }
+    let first = which("laravel");
+    match first {
+        Some(p) if Path::new(&p) != official => {
+            c.add(
+                "tool.laravel",
+                cat,
+                "Laravel CLI (Go/Rust)",
+                Status::Warn,
+                format!(
+                    "{} is installed, but your shell finds {p} first",
+                    official.display()
+                ),
+            );
+            c.hint("Herd or Composer's `laravel` shadows the official one. dpl always uses ~/.laravel/bin; for your terminal, move the installer's PATH line below theirs.");
+        }
+        _ => c.add(
+            "tool.laravel",
+            cat,
+            "Laravel CLI (Go/Rust)",
+            Status::Pass,
+            official.display().to_string(),
+        ),
     }
 }
 

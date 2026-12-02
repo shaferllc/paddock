@@ -8,13 +8,13 @@ let daemonUp = params.get("daemon") !== "down";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const DOWN = () => new DplError("The dpl daemon isn't running.", true);
 
-const NEEDS_DAEMON = new Set(["status", "ping", "sites", "services", "service", "db", "mail", "tld", "proxies", "proxy", "unproxy", "tags", "xdebug", "profile", "preload", "node", "fpm", "octane", "dev", "share", "worktree", "logs", "link", "park", "unlink", "relink", "secure", "unsecure", "use", "runtime", "adapter", "reload", "restart", "repair", "open"]);
+const NEEDS_DAEMON = new Set(["status", "ping", "sites", "services", "service", "db", "mail", "tld", "proxies", "proxy", "unproxy", "tags", "xdebug", "profile", "preload", "node", "fpm", "octane", "dev", "share", "worktree", "logs", "link", "park", "unlink", "relink", "secure", "unsecure", "use", "runtime", "adapter", "laravel", "goravel", "reload", "restart", "repair", "open"]);
 
 const mk = (name: string, o: Row = {}): Row => ({
   name, host: `${name}.test`, url: `http://${name}.test`, path: `/Users/tom/Projects/${name}`, docroot: `/Users/tom/Projects/${name}/public`,
   source: "linked", php: "8.4", secure: true, serving: true, command: null, runtime: null, watch: true, framework: "Laravel 12", requires_php: "^8.2",
   xdebug: "off", xdebug_installed: true, profile: false, profile_installed: true, preload: null, node: "22.11.0", node_source: ".nvmrc", node_agent: "npm", node_agent_source: "package-lock.json",
-  dev: null, dev_running: false, dev_port: null, kind: "php", node_framework: "Vite (^6)", stack: null, tags: [], database: null, db_branch: null, ...o,
+  dev: null, dev_running: false, dev_port: null, kind: "php", node_framework: "Vite (^6)", stack: null, tags: [], database: null, db_branch: null, site_type: null, site_type_label: null, suggested_type: null, suggested_label: null, ...o,
 });
 const sites: Row[] = [
   mk("beacon", { tags: ["client", "billing"], database: "beacon", db_branch: "main", runtime: "octane-frankenphp", php: "8.5", xdebug: "debug", framework: "Laravel 12 + Livewire" }),
@@ -22,7 +22,9 @@ const sites: Row[] = [
   mk("bilge", { source: "parked", secure: true, php: "8.5", framework: "Laravel 12 + Inertia", tags: ["oss"] }),
   mk("lookout", { source: "parked", php: "8.3", framework: "Laravel 11", secure: false }),
   mk("stoop", { dev: "workers", dev_running: true, dev_port: 5173, php: "8.4", secure: false, tags: ["internal"], framework: "Laravel 11 + Vite" }),
-  mk("ballast", { kind: "other", framework: "Rust", php: null, node: null, secure: false, docroot: "/Users/tom/Projects/ballast", serving: false, requires_php: null, node_framework: null, node_agent: null }),
+  mk("ledger", { kind: "other", framework: "Laravel Go", site_type: "laravel-go", site_type_label: "Laravel Go", php: null, node: null, secure: false, docroot: "/Users/tom/Projects/ledger", path: "/Users/tom/Projects/ledger", requires_php: null, node_framework: null, node_agent: null }),
+  mk("quarry", { kind: "other", framework: "Laravel Rust", site_type: "laravel-rust", site_type_label: "Laravel Rust", php: null, node: null, secure: false, serving: false, docroot: "/Users/tom/Projects/quarry", path: "/Users/tom/Projects/quarry", requires_php: null, node_framework: null, node_agent: null }),
+  mk("ballast", { kind: "other", framework: "Rust", suggested_type: "ruskit", suggested_label: "Ruskit", php: null, node: null, secure: false, docroot: "/Users/tom/Projects/ballast", serving: false, requires_php: null, node_framework: null, node_agent: null }),
   mk("fathom", { kind: "node", framework: "Next.js 15", php: null, secure: true, command: "npm run dev", dev: "dev", dev_running: true, dev_port: 3000, node: "20.18.1" }),
   mk("wpd-site", { source: "parked", kind: "php", framework: "WordPress 6.7", php: "8.2", secure: false, requires_php: "7.4", node: null, xdebug_installed: false, docroot: "/Users/tom/Sites/wpd-site", path: "/Users/tom/Sites/wpd-site" }),
   mk("docs", { kind: "static", framework: "Static HTML", php: null, secure: true, node: null, requires_php: null, docroot: "/Users/tom/Projects/docs/dist" }),
@@ -76,8 +78,9 @@ let shares: Row[] = [
   { site: "harbor", label: "harbor-demo", running: false, url: null, detail: "exited (exit status: 1) 5 times, giving up. Check `jetty doctor`, then `dpl share restart`.", pgid: null, log: "" },
 ];
 const adapters = [
+  ["laravel-go", "Laravel Go", "laravel dev"], ["laravel-rust", "Laravel Rust", "laravel dev"], ["goravel", "Goravel", "air || go run ."], ["ruskit", "Ruskit", "cargo kit dev"], ["renox", "Renox", "rnx serve"],
   ["bun", "Bun", "bun run dev"], ["django", "Django", "python3 manage.py runserver 127.0.0.1:{port}"], ["fastapi", "FastAPI", "python3 -m uvicorn main:app --reload --port {port}"],
-  ["go", "Go", "go run ."], ["rack", "Rack", "bundle exec rackup -p {port}"], ["rails", "Rails", "bin/rails server -p {port}"], ["rust", "Rust", "cargo run"],
+  ["go", "Go", "go run ."], ["rack", "Rack", "bundle exec rackup -p {port}"], ["rails", "Rails", "bin/rails server -p {port}"], ["rust", "Rust (cargo run)", "cargo run"],
 ].map(([name, label, command]) => ({ name, label, command, custom: false, db: null, idle_timeout: 1800, ready: "tcp" }));
 const mcpClients = [
   { client: "claude-code", config: "/Users/tom/.claude.json", installed: true }, { client: "cursor", config: "/Users/tom/.cursor/mcp.json", installed: false },
@@ -184,7 +187,21 @@ export async function mockRun(args: string[]): Promise<string> {
     case "unlink": { const i = sites.findIndex((x) => x.name === b); if (i >= 0) sites.splice(i, 1); return "ok"; }
     case "link": { const n = args.includes("--name") ? args[args.indexOf("--name") + 1] : (b ?? "").split("/").pop()!; sites.push(mk(n, { path: b, source: "linked" })); return `Linked ${n}.test`; }
     case "runtime": { const x = s(b); if (x) x.runtime = c === "fpm" ? null : c; return "ok"; }
-    case "adapter": { const x = s(c); if (x) { x.kind = b === "clear" ? "php" : "other"; x.framework = b === "clear" ? "PHP" : args[3]; } return "ok"; }
+    case "adapter": {
+      const x = s(c);
+      if (x) {
+        const a = adapters.find((q) => q.name === args[3]);
+        x.kind = b === "clear" ? "php" : "other"; x.framework = b === "clear" ? "PHP" : a?.label ?? args[3];
+        x.site_type = b === "clear" ? null : args[3]; x.site_type_label = b === "clear" ? null : a?.label ?? args[3]; x.suggested_type = null; x.suggested_label = null;
+      }
+      return "ok";
+    }
+    case "laravel": case "goravel": case "go": case "rust": {
+      await sleep(500);
+      if (b === "console" || b === "artisan" || b === "kit" || b === "rnx") { const cmd = args.slice(args.indexOf("--site") + 2).join(" "); return cmd.startsWith("route:list") ? "GET  /        home\nGET  /up      health\nPOST /login   auth.login" : cmd.startsWith("migrate") ? "Nothing to migrate." : "Available commands:\n  list\n  migrate\n  route:list\n  queue:work"; }
+      if (b === "status") return "laravel  /Users/tom/.laravel/bin/laravel (official CLI)";
+      return "ok";
+    }
     case "tags": { const x = s(c); if (x && b === "add") x.tags = [...new Set([...x.tags, ...args.slice(3)])]; if (x && b === "rm") x.tags = x.tags.filter((t: string) => !args.slice(3).includes(t)); return "ok"; }
     case "proxy": proxies.push({ name: b, host: `${b}.test`, target: c, secure: args.includes("--secure"), command: null }); return "ok";
     case "unproxy": proxies = proxies.filter((p) => p.name !== b); return "ok";
