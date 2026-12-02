@@ -21,8 +21,9 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use paddock_core::workers::{
-    decide, load_json, load_specs, minute_of, parse_schedule_list, save_json, tail_of, tick_due,
-    until_next_minute, Decision, RunRecord, ScheduleInfo, ScheduleState, DEFAULT_SCHEDULE_TIMEOUT,
+    decide, load_json, load_specs_cached, minute_of, parse_schedule_list, save_json, tail_of,
+    tick_due, until_next_minute, Decision, RunRecord, ScheduleInfo, ScheduleState,
+    DEFAULT_SCHEDULE_TIMEOUT,
 };
 use tokio::process::Command;
 
@@ -82,10 +83,7 @@ impl Manager {
 
     pub fn info(&self, t: &Target) -> Option<ScheduleInfo> {
         if !t.path.join("artisan").is_file()
-            || matches!(
-                t.runtime.as_deref(),
-                Some("laravel-go") | Some("laravel-rust")
-            )
+            || paddock_core::workers::official_name(t.runtime.as_deref()).is_some()
         {
             return None;
         }
@@ -150,7 +148,7 @@ impl Manager {
 }
 
 fn timeout_for(project: &Path) -> (Duration, Option<String>) {
-    match load_specs(project) {
+    match load_specs_cached(project) {
         Ok((_, sched)) => (
             Duration::from_secs(
                 sched
@@ -286,6 +284,17 @@ fn launch(m: &'static Mutex<Manager>, t: &Target, manual: bool) -> Result<bool, 
     };
     tokio::spawn(run_once(m, t.name.clone(), php, project, timeout, dirs));
     Ok(true)
+}
+
+/// Daemon exit: a `schedule:run` in flight is killed (it is short-lived and the
+/// next daemon's ticks start fresh), so it can't outlive us.
+pub fn shutdown() {
+    let g = lock(global());
+    for r in g.running.values() {
+        if let Some(pgid) = r.pgid {
+            crate::proc::signal_group(pgid, "-KILL");
+        }
+    }
 }
 
 pub fn infos(targets: &[Target]) -> Vec<ScheduleInfo> {
@@ -548,7 +557,7 @@ mod tests {
         m.set_enabled("app", true);
         assert!(m.info(&t).unwrap().next_run.is_some());
         assert_eq!(Manager::new(dirs).enabled_sites(), ["app"]);
-        t.runtime = Some("laravel-go".into());
+        t.runtime = Some("adapter:laravel-go".into());
         assert!(m.info(&t).is_none());
         let _ = std::fs::remove_dir_all(&root);
     }

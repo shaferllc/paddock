@@ -156,6 +156,36 @@ pub fn load_specs(project: &Path) -> Result<(Option<QueueSpec>, Option<ScheduleS
     Ok((spec.queue, spec.schedule))
 }
 
+/// [`load_specs`] without re-reading the file on every poll: cached per file,
+/// keyed on its mtime and size. `paddock sites` is polled constantly by the GUI.
+pub fn load_specs_cached(
+    project: &Path,
+) -> Result<(Option<QueueSpec>, Option<ScheduleSpec>), String> {
+    type Parsed = Result<(Option<QueueSpec>, Option<ScheduleSpec>), String>;
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<BTreeMap<PathBuf, (std::time::SystemTime, u64, Parsed)>>,
+    > = std::sync::OnceLock::new();
+    let Some((path, _)) = crate::spec::locate(project) else {
+        return Ok((None, None));
+    };
+    let Ok(md) = std::fs::metadata(&path) else {
+        return load_specs(project);
+    };
+    let key = (md.modified().unwrap_or(std::time::UNIX_EPOCH), md.len());
+    let mut cache = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if let Some((m, l, v)) = cache.get(&path) {
+        if (*m, *l) == key {
+            return v.clone();
+        }
+    }
+    let v = load_specs(project);
+    cache.insert(path, (key.0, key.1, v.clone()));
+    v
+}
+
 // ---- what kind of worker a project needs -------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,7 +234,7 @@ pub fn horizon_installed(project: &Path) -> bool {
 /// `runtime` is the site's runtime/adapter name (`laravel-go`, `laravel-rust`,
 /// an Octane server, `fpm`...).
 pub fn detect_kind(project: &Path, runtime: Option<&str>) -> WorkerKind {
-    if matches!(runtime, Some("laravel-go") | Some("laravel-rust")) {
+    if official_name(runtime).is_some() {
         return WorkerKind::Official;
     }
     if !project.join("artisan").is_file() {
@@ -217,12 +247,21 @@ pub fn detect_kind(project: &Path, runtime: Option<&str>) -> WorkerKind {
     }
 }
 
+/// `laravel-go` / `laravel-rust` when the site's runtime is one of those
+/// adapters. A site's runtime is stored as `adapter:<name>`; the bare name is
+/// accepted too.
+pub fn official_name(runtime: Option<&str>) -> Option<&str> {
+    let r = runtime?;
+    let n = r.strip_prefix(crate::adapter::RUNTIME_PREFIX).unwrap_or(r);
+    matches!(n, "laravel-go" | "laravel-rust").then_some(n)
+}
+
 /// What the official frameworks' docs say about restarting workers, for status
 /// output. Verified against laravel.com/go/docs/deployment (documents both
 /// `./app queue:work` and `./app queue:restart`) and /rust/docs/deployment
 /// (documents `queue:work` only, "restart your workers on every deploy").
 pub fn official_hint(runtime: &str) -> &'static str {
-    match runtime {
+    match official_name(Some(runtime)).unwrap_or("") {
         "laravel-go" => "`laravel dev` runs the worker; in production `./app queue:work`, then `./app queue:restart` after a deploy",
         _ => "`laravel dev` runs the worker; in production `./<binary> queue:work`, restarted on every deploy",
     }
@@ -732,6 +771,28 @@ mod tests {
         std::fs::create_dir_all(d.join("vendor/laravel/horizon")).unwrap();
         assert_eq!(detect_kind(&d, Some("fpm")), WorkerKind::Horizon);
         assert_eq!(detect_kind(&d, Some("laravel-go")), WorkerKind::Official);
+        assert_eq!(
+            detect_kind(&d, Some("adapter:laravel-rust")),
+            WorkerKind::Official
+        );
+        assert_eq!(
+            detect_kind(&d, Some("adapter:goravel")),
+            WorkerKind::Horizon
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn spec_cache_notices_edits() {
+        let d = std::env::temp_dir().join(format!("paddock-speccache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("paddock.toml"), "[queue]\ntries = 2\n").unwrap();
+        assert_eq!(load_specs_cached(&d).unwrap().0.unwrap().tries, Some(2));
+        std::fs::write(d.join("paddock.toml"), "[queue]\ntries = 77\n").unwrap();
+        assert_eq!(load_specs_cached(&d).unwrap().0.unwrap().tries, Some(77));
+        std::fs::write(d.join("paddock.toml"), "[queue\n").unwrap();
+        assert!(load_specs_cached(&d).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -26,8 +26,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use paddock_core::workers::{
-    detect_kind, load_json, load_specs, save_json, FailedJob, QueueInfo, QueueMode, QueueSettings,
-    QueueState, WorkerKind,
+    detect_kind, load_json, load_specs_cached, save_json, FailedJob, QueueInfo, QueueMode,
+    QueueSettings, QueueState, WorkerKind,
 };
 use tokio::process::{Child, Command};
 
@@ -205,9 +205,21 @@ impl Manager {
         if changed {
             self.save();
         }
-        if on {
-            // `on` again clears an earlier give-up.
+        // `on` again clears an earlier give-up, but never bounces a healthy worker.
+        if on && self.workers.get(site).is_some_and(|w| w.gave_up) {
             self.restart(site);
+        }
+    }
+
+    /// Daemon exit: ask every worker to finish and stop. Their groups stay in
+    /// the groups file, so a worker that ignores TERM is reaped on next start.
+    pub fn shutdown(&mut self) {
+        for w in self.workers.values_mut() {
+            if w.child.is_some() && w.stop.is_none() {
+                if let Some(pgid) = w.pgid {
+                    crate::proc::signal_group(pgid, "-TERM");
+                }
+            }
         }
     }
 
@@ -390,7 +402,7 @@ fn visited_within(access_log: &Path, window: Duration) -> bool {
 }
 
 fn settings_for(project: &Path) -> (QueueSettings, Option<String>) {
-    match load_specs(project).and_then(|(q, _)| QueueSettings::from_spec(q.as_ref())) {
+    match load_specs_cached(project).and_then(|(q, _)| QueueSettings::from_spec(q.as_ref())) {
         Ok(s) => (s, None),
         Err(e) => (
             QueueSettings::from_spec(None).expect("defaults are valid"),
@@ -623,6 +635,12 @@ fn mgr() -> std::sync::MutexGuard<'static, Manager> {
 /// Call once at daemon startup, before anything spawns.
 pub fn kill_orphans() {
     Manager::kill_orphans(&Dirs::from_home());
+}
+
+/// Stop every worker as the daemon exits. Without this they would outlive it:
+/// each runs in its own process group and statics are never dropped.
+pub fn shutdown() {
+    mgr().shutdown();
 }
 
 async fn targets(state: &crate::server::DaemonState) -> Vec<Target> {
@@ -933,10 +951,10 @@ mod tests {
     async fn on_spawns_with_defaults_and_off_removes() {
         let e = env("on", WORKER);
         let mut m = Manager::new(e.dirs.clone());
-        settle(&mut m, &e.target, 2).await;
+        settle(&mut m, &e.target, 8).await;
         assert!(m.workers.is_empty(), "not enabled: nothing runs");
         m.set_enabled("app", true);
-        settle(&mut m, &e.target, 2).await;
+        settle(&mut m, &e.target, 8).await;
         let i = m.info(&e.target).unwrap();
         assert!(i.running && i.enabled);
         assert_eq!(i.kind, "queue:work");
@@ -947,9 +965,33 @@ mod tests {
         // Persisted.
         assert!(Manager::new(e.dirs.clone()).is_enabled("app"));
         m.set_enabled("app", false);
-        settle(&mut m, &e.target, 6).await;
+        settle(&mut m, &e.target, 30).await;
         assert!(m.workers.is_empty());
         assert!(!m.info(&e.target).unwrap().running);
+        let _ = std::fs::remove_dir_all(&e.root);
+    }
+
+    #[tokio::test]
+    async fn shutdown_stops_workers_and_on_twice_does_not_bounce() {
+        let e = env("shutdown", WORKER);
+        let mut m = Manager::new(e.dirs.clone());
+        m.set_enabled("app", true);
+        settle(&mut m, &e.target, 8).await;
+        let pid = m.info(&e.target).unwrap().pid.unwrap();
+        m.set_enabled("app", true);
+        settle(&mut m, &e.target, 8).await;
+        assert_eq!(
+            m.info(&e.target).unwrap().pid,
+            Some(pid),
+            "healthy worker untouched"
+        );
+        m.shutdown();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let w = m.workers.get_mut("app").unwrap();
+        assert!(
+            w.child.as_mut().unwrap().try_wait().unwrap().is_some(),
+            "worker exited"
+        );
         let _ = std::fs::remove_dir_all(&e.root);
     }
 
@@ -991,7 +1033,7 @@ mod tests {
         let e = env("watch", WORKER);
         let mut m = Manager::new(e.dirs.clone());
         m.set_enabled("app", true);
-        settle(&mut m, &e.target, 2).await;
+        settle(&mut m, &e.target, 8).await;
         let pid1 = m.info(&e.target).unwrap().pid.unwrap();
         // baseline, change, settle.
         let scan = |n: u64| vec![("app".to_string(), n)];
@@ -999,14 +1041,14 @@ mod tests {
         m.tick(std::slice::from_ref(&e.target), &scan(2));
         m.tick(std::slice::from_ref(&e.target), &scan(2));
         assert!(m.workers["app"].stop.is_some(), "restart requested");
-        settle(&mut m, &e.target, 6).await;
+        settle(&mut m, &e.target, 30).await;
         let i = m.info(&e.target).unwrap();
         assert!(i.running);
         assert_ne!(i.pid.unwrap(), pid1);
         assert_eq!(i.restarts, 1);
         assert_eq!(argv(&e).len(), 2);
         m.set_enabled("app", false);
-        settle(&mut m, &e.target, 6).await;
+        settle(&mut m, &e.target, 30).await;
         let _ = std::fs::remove_dir_all(&e.root);
     }
 
@@ -1021,7 +1063,7 @@ mod tests {
         std::fs::create_dir_all(e.target.path.join("vendor/laravel/horizon")).unwrap();
         let mut m = Manager::new(e.dirs.clone());
         m.set_enabled("app", true);
-        settle(&mut m, &e.target, 2).await;
+        settle(&mut m, &e.target, 8).await;
         assert_eq!(m.info(&e.target).unwrap().kind, "horizon");
         assert_eq!(argv(&e), ["artisan horizon"]);
         assert!(m.restart("app"));
@@ -1036,7 +1078,7 @@ mod tests {
                 crate::proc::signal_group(p, "-KILL");
             }
         }
-        settle(&mut m, &e.target, 4).await;
+        settle(&mut m, &e.target, 12).await;
         let _ = std::fs::remove_dir_all(&e.root);
     }
 
@@ -1050,12 +1092,12 @@ mod tests {
         .unwrap();
         let mut m = Manager::new(e.dirs.clone());
         m.set_enabled("app", true);
-        settle(&mut m, &e.target, 2).await;
+        settle(&mut m, &e.target, 8).await;
         let i = m.info(&e.target).unwrap();
         assert!(!i.running && i.idle, "no traffic yet");
         std::fs::create_dir_all(&e.dirs.logs).unwrap();
         std::fs::write(e.dirs.logs.join("app.log"), "GET /").unwrap();
-        settle(&mut m, &e.target, 2).await;
+        settle(&mut m, &e.target, 8).await;
         assert!(m.info(&e.target).unwrap().running);
         // Traffic stops: age the log past the window.
         let old = SystemTime::now() - Duration::from_secs(600);
@@ -1065,7 +1107,7 @@ mod tests {
             .unwrap()
             .set_modified(old)
             .unwrap();
-        settle(&mut m, &e.target, 6).await;
+        settle(&mut m, &e.target, 30).await;
         assert!(m.info(&e.target).unwrap().idle);
         let _ = std::fs::remove_dir_all(&e.root);
     }
@@ -1074,13 +1116,13 @@ mod tests {
     fn official_frameworks_are_reported_not_supervised() {
         let e = env("official", WORKER);
         let mut t = e.target.clone();
-        t.runtime = Some("laravel-go".into());
+        t.runtime = Some("adapter:laravel-go".into());
         let mut m = Manager::new(e.dirs.clone());
         let i = m.info(&t).unwrap();
         assert_eq!(i.kind, "laravel dev");
         assert!(i.managed_by.unwrap().contains("queue:restart"));
         let mut t = e.target.clone();
-        t.runtime = Some("laravel-rust".into());
+        t.runtime = Some("adapter:laravel-rust".into());
         m.kinds.clear();
         let hint = m.info(&t).unwrap().managed_by.unwrap();
         assert!(

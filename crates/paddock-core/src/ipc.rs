@@ -657,3 +657,83 @@ pub enum ProtocolError {
 /// Hard cap on a single frame (4 MiB) so a corrupt length prefix can't make
 /// us try to allocate gigabytes.
 pub const MAX_FRAME: u32 = 4 * 1024 * 1024;
+
+#[cfg(test)]
+mod worker_ipc_tests {
+    use super::*;
+    use crate::workers::*;
+
+    #[test]
+    fn worker_requests_and_responses_round_trip() {
+        let r = Request::QueueCtl {
+            site: "app".into(),
+            action: "retry".into(),
+            args: vec!["abc".into()],
+        };
+        let j = serde_json::to_string(&r).unwrap();
+        assert!(j.contains("\"op\":\"queue_ctl\""), "{j}");
+        assert!(matches!(
+            serde_json::from_str::<Request>(&j).unwrap(),
+            Request::QueueCtl { args, .. } if args == ["abc"]
+        ));
+        // `args` is optional on the wire.
+        let r: Request =
+            serde_json::from_str(r#"{"op":"queue_ctl","site":"a","action":"on"}"#).unwrap();
+        assert!(matches!(r, Request::QueueCtl { args, .. } if args.is_empty()));
+        for op in [
+            "workers_status",
+            "queue_failed",
+            "schedule_ctl",
+            "schedule_detail",
+        ] {
+            let body = match op {
+                "workers_status" => format!(r#"{{"op":"{op}"}}"#),
+                "schedule_ctl" => format!(r#"{{"op":"{op}","site":"a","action":"on"}}"#),
+                _ => format!(r#"{{"op":"{op}","site":"a"}}"#),
+            };
+            assert!(!matches!(
+                serde_json::from_str::<Request>(&body).unwrap(),
+                Request::Unknown
+            ));
+        }
+
+        let resp = Response::Workers {
+            queues: vec![QueueInfo {
+                site: "app".into(),
+                enabled: true,
+                ..Default::default()
+            }],
+            schedules: vec![ScheduleInfo {
+                site: "app".into(),
+                last: Some(RunRecord::default()),
+                ..Default::default()
+            }],
+        };
+        let back: Response = serde_json::from_str(&serde_json::to_string(&resp).unwrap()).unwrap();
+        assert!(matches!(back, Response::Workers { queues, .. } if queues[0].enabled));
+        let d = Response::ScheduleDetail {
+            info: ScheduleInfo::default(),
+            tasks: vec![],
+            list_error: None,
+        };
+        assert!(matches!(
+            serde_json::from_str::<Response>(&serde_json::to_string(&d).unwrap()).unwrap(),
+            Response::ScheduleDetail { .. }
+        ));
+        let f = Response::FailedJobs { jobs: vec![] };
+        assert!(matches!(
+            serde_json::from_str::<Response>(&serde_json::to_string(&f).unwrap()).unwrap(),
+            Response::FailedJobs { .. }
+        ));
+    }
+
+    #[test]
+    fn older_clients_ignore_the_new_site_fields() {
+        // A SiteInfo without queue/schedule (an older daemon) still parses.
+        let s: SiteInfo = serde_json::from_str(
+            r#"{"name":"a","host":"a.test","url":"u","path":"/p","docroot":"/p","source":"link"}"#,
+        )
+        .unwrap();
+        assert!(s.queue.is_none() && s.schedule.is_none());
+    }
+}

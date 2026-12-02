@@ -258,6 +258,8 @@ fn main() -> anyhow::Result<()> {
         };
 
         let result = server::run(state).await;
+        queue::shutdown();
+        schedule::shutdown();
 
         proxy_task.abort();
         tls_task.abort();
