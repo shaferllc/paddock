@@ -982,6 +982,7 @@ dependencies = [
 name = "paddock-core"
 version = "0.5.3"
 dependencies = [
+ "anyhow",
  "chrono",
  "directories",
  "getrandom 0.2.17",
