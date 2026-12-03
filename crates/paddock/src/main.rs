@@ -235,7 +235,10 @@ fn run() -> Result<()> {
             lines,
             follow,
         } => commands::local::logs(home.as_deref(), name, lines, follow),
-        Command::Tinker { site } => commands::local::tinker(home.as_deref(), site),
+        Command::Tinker { site, cmd: None } => commands::local::tinker(home.as_deref(), site),
+        Command::Tinker { cmd: Some(cmd), .. } => {
+            commands::tinker::run(home.as_deref(), cmd, args.json)
+        }
         Command::Start => commands::daemon::manage(home.as_deref(), "start".into()),
         Command::Stop => commands::daemon::manage(home.as_deref(), "stop".into()),
         Command::Reload => commands::local::restart(home.as_deref()),

@@ -50,6 +50,7 @@ pub mod snapshot;
 pub mod spec;
 pub mod spx;
 pub mod template;
+pub mod tinker;
 pub mod tools;
 pub mod update;
 pub mod wire;

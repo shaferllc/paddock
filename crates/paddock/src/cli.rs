@@ -218,10 +218,15 @@ pub enum Command {
         #[arg(short, long)]
         follow: bool,
     },
-    /// Open a Laravel Tinker REPL for a site, on its pinned PHP version.
+    /// Tinker: with no subcommand, a Laravel Tinker REPL for a site on its pinned
+    /// PHP; `run`, `complete`, `drivers`, `history`, `snippet`, `trust` drive the
+    /// Paddock Tinker engine (docs/tinker-protocol.md).
+    #[command(args_conflicts_with_subcommands = true)]
     Tinker {
         /// Site name (default: the current directory).
         site: Option<String>,
+        #[command(subcommand)]
+        cmd: Option<TinkerCmd>,
     },
     /// Start the paddockd daemon.
     Start,
@@ -1905,4 +1910,111 @@ pub enum WorkflowCmd {
         #[arg(long, default_value_t = 8080)]
         port: u16,
     },
+}
+
+/// `paddock tinker <subcommand>`.
+// NOTE(connections agent): add `Conn { .. }` here (handler in commands/tinker_conn.rs).
+#[derive(Subcommand)]
+pub enum TinkerCmd {
+    /// Run PHP in a site's application context and print structured results.
+    Run(TinkerRunArgs),
+    /// Print completions for the code before `--cursor`.
+    Complete {
+        site: Option<String>,
+        #[arg(long)]
+        conn: Option<String>,
+        #[arg(long)]
+        code: String,
+        /// Byte offset of the cursor (default: end of code).
+        #[arg(long)]
+        cursor: Option<usize>,
+    },
+    /// List drivers and which one each site selects (nothing is booted).
+    Drivers { site: Option<String> },
+    /// Show run history (`history clear` empties it).
+    History {
+        /// A site name, or `clear`.
+        site: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// Saved snippets.
+    Snippet {
+        #[command(subcommand)]
+        cmd: TinkerSnippetCmd,
+    },
+    /// Approve a project's paddock-tinker-driver.php (it can then be used with `--driver custom`).
+    Trust {
+        site: Option<String>,
+        /// Accepted for clarity: the driver file is the only thing this trusts.
+        #[arg(long)]
+        driver_file: bool,
+        /// Skip the interactive confirmation.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Withdraw approval of a project's driver file.
+    Untrust { site: Option<String> },
+}
+
+#[derive(Args)]
+pub struct TinkerRunArgs {
+    /// Site name or directory (default: the current directory).
+    pub site: Option<String>,
+    /// Run through a saved connection instead of locally.
+    #[arg(long)]
+    pub conn: Option<String>,
+    /// Read the code from a file.
+    #[arg(long, conflicts_with = "code")]
+    pub file: Option<String>,
+    /// The code to run (default: stdin).
+    #[arg(long)]
+    pub code: Option<String>,
+    /// Driver id, or `auto`.
+    #[arg(long, default_value = "auto")]
+    pub driver: String,
+    /// Print each event as one JSON line as it happens.
+    #[arg(long)]
+    pub stream: bool,
+    /// Do not trace SQL queries.
+    #[arg(long)]
+    pub no_queries: bool,
+    /// Per-run timeout in milliseconds.
+    #[arg(long)]
+    pub timeout: Option<u64>,
+    /// Roll the default DB connection back and refuse write statements (Laravel).
+    #[arg(long)]
+    pub read_only: bool,
+    /// Do not record this run in history.
+    #[arg(long)]
+    pub no_history: bool,
+}
+
+#[derive(Subcommand)]
+pub enum TinkerSnippetCmd {
+    /// List snippets.
+    List {
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Save (or overwrite) a snippet from --code, --file or stdin.
+    Save {
+        name: String,
+        #[arg(long)]
+        code: Option<String>,
+        #[arg(long)]
+        file: Option<String>,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Print a snippet's code.
+    Show { name: String },
+    /// Delete a snippet.
+    Delete { name: String },
+    /// Import snippets from a JSON file.
+    Import { file: String },
+    /// Export all snippets as JSON (to FILE, else stdout).
+    Export { file: Option<String> },
 }
