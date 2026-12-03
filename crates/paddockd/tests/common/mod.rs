@@ -181,6 +181,25 @@ impl Sandbox {
         cmd.output().expect("run paddock")
     }
 
+    /// Run the real CLI with `input` piped to its stdin.
+    pub fn paddock_with_stdin(&self, args: &[&str], input: &str) -> Output {
+        let mut cmd = Command::new(paddock_bin());
+        cmd.args(args)
+            .current_dir(&self.root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        self.apply_env(&mut cmd);
+        let mut child = cmd.spawn().expect("spawn paddock");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        child.wait_with_output().expect("run paddock")
+    }
+
     /// CLI run that must succeed; returns stdout.
     pub fn paddock_ok(&self, args: &[&str]) -> String {
         let out = self.paddock(args);

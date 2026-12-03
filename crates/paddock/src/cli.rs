@@ -755,7 +755,14 @@ pub enum MailCmd {
     Links { id: String },
     /// Visit a message's links and report status, final URL and time. Makes
     /// real HTTP requests (http/https only, no cookies), and only when you run it.
-    CheckLinks { id: String },
+    CheckLinks {
+        id: String,
+        /// Also visit loopback and private-network addresses (other than your own
+        /// .test sites, which are always allowed). Link-local and metadata
+        /// addresses are refused regardless.
+        #[arg(long)]
+        allow_private: bool,
+    },
     /// Score a message for spam: SpamAssassin if installed, else a built-in estimate.
     Spam { id: String },
     /// Re-send a captured message to a real address through an SMTP profile.

@@ -376,6 +376,17 @@ impl Client {
         Ok(r)
     }
 
+    /// A login step. A rejection reports only the code: servers sometimes echo
+    /// the credentials they were sent, and this text reaches the terminal and the UI.
+    fn auth(&mut self, line: &str, class: u16) -> Result<Reply> {
+        self.send(line)?;
+        let r = self.reply()?;
+        if r.code / 100 != class {
+            bail!("the server rejected the login ({})", r.code);
+        }
+        Ok(r)
+    }
+
     fn command(&mut self, line: &str, class: u16) -> Result<Reply> {
         self.send(line)?;
         self.expect(class)
@@ -443,11 +454,11 @@ fn open(p: &Profile, password: Option<&str>) -> Result<Client> {
             .join(" ");
         if mechs.contains("PLAIN") {
             let blob = B64.encode(format!("\0{user}\0{pw}"));
-            c.command(&format!("AUTH PLAIN {blob}"), 2)?;
+            c.auth(&format!("AUTH PLAIN {blob}"), 2)?;
         } else if mechs.contains("LOGIN") {
-            c.command("AUTH LOGIN", 3)?;
-            c.command(&B64.encode(user), 3)?;
-            c.command(&B64.encode(pw), 2)?;
+            c.auth("AUTH LOGIN", 3)?;
+            c.auth(&B64.encode(user), 3)?;
+            c.auth(&B64.encode(pw), 2)?;
         } else {
             bail!("the server offers no supported login method (PLAIN or LOGIN)");
         }
@@ -724,6 +735,9 @@ pub fn forward(
     profile: Option<&str>,
     json: bool,
 ) -> Result<()> {
+    if to.iter().any(|t| t.contains(|c: char| c.is_control())) {
+        bail!("recipient addresses cannot contain control characters");
+    }
     let to: Vec<String> = to
         .iter()
         .flat_map(|t| t.split(','))

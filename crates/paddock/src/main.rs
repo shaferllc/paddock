@@ -652,7 +652,9 @@ fn run() -> Result<()> {
                 MailCmd::Attachments { id } => commands::mail::attachments(home, &id, args.json),
                 MailCmd::Save { id, index, out } => commands::mail::save(home, &id, index, out),
                 MailCmd::Links { id } => commands::mail::links(home, &id, args.json),
-                MailCmd::CheckLinks { id } => commands::mail_links::run(home, &id, args.json),
+                MailCmd::CheckLinks { id, allow_private } => {
+                    commands::mail_links::run(home, &id, args.json, allow_private)
+                }
                 MailCmd::Spam { id } => commands::mail_spam::run(home, &id, args.json),
                 MailCmd::Forward {
                     id,
