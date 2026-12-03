@@ -219,9 +219,12 @@ pub enum Command {
         follow: bool,
     },
     /// Open a Laravel Tinker REPL for a site, on its pinned PHP version.
+    #[command(args_conflicts_with_subcommands = true)]
     Tinker {
         /// Site name (default: the current directory).
         site: Option<String>,
+        #[command(subcommand)]
+        sub: Option<crate::commands::tinker_conn::TinkerSub>,
     },
     /// Start the paddockd daemon.
     Start,

@@ -14,3 +14,4 @@ toml = { workspace = true }
 thiserror = { workspace = true }
 directories = { workspace = true }
 chrono = { workspace = true }
+anyhow = { workspace = true }
