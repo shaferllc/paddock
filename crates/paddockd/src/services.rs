@@ -1197,6 +1197,9 @@ fn spawn_server(
     let mut cmd = Command::new(&server);
     cmd.args(engine.start_args(&data_s, port));
     cmd.envs(engine.start_env(&data_s, port));
+    // launchd gives the daemon no locale; Postgres then dies with "postmaster
+    // became multithreaded during startup — set LC_ALL" on macOS.
+    cmd.env("LC_ALL", server_locale());
     // Some engines write relative paths (logs, pid files) next to the cwd.
     cmd.current_dir(data);
     cmd.stdout(std::process::Stdio::from(log))
@@ -1208,6 +1211,15 @@ fn spawn_server(
         .kill_on_drop(true);
     cmd.spawn()
         .with_context(|| format!("spawning {}", server.display()))
+}
+
+/// A UTF-8 locale that exists on this OS, for the servers we spawn.
+fn server_locale() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "en_US.UTF-8"
+    } else {
+        "C.UTF-8"
+    }
 }
 
 /// Which server binary name exists in this bin dir.
@@ -1795,6 +1807,7 @@ fn valid_db_name(name: &str) -> Result<()> {
 fn run(program: &Path, args: &[&str]) -> Result<()> {
     let out = std::process::Command::new(program)
         .args(args)
+        .env("LC_ALL", server_locale())
         .output()
         .with_context(|| format!("running {}", program.display()))?;
     if out.status.success() {
