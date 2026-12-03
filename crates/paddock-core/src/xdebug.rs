@@ -137,8 +137,9 @@ pub fn system_conf_dir(php_bin: &Path) -> Option<PathBuf> {
     // `php --ini` is a process spawn (~0.1-0.4 s) and the answer never changes
     // for a given binary, but callers ask once per *site* on every reconcile.
     // Cache successes only, so a PHP that was briefly unrunnable is retried.
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, PathBuf>>> =
-        std::sync::OnceLock::new();
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<PathBuf, PathBuf>>,
+    > = std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     if let Some(hit) = cache.lock().ok().and_then(|c| c.get(php_bin).cloned()) {
         return Some(hit);

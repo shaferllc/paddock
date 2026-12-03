@@ -866,17 +866,26 @@ mod tests {
         d.ensure_command(&site, spec("echo hi; exit 3", false, None), &dir);
         assert!(d.statuses()[0].log.ends_with(&format!("{site}-reverb.log")));
         // Exits at once, repeatedly: after enough failures it names *its* command.
-        for _ in 0..MAX_FAILURES {
-            std::thread::sleep(Duration::from_millis(150));
+        // Wait for the child to actually exit rather than guessing how long a
+        // spawn takes: on a loaded machine a fixed sleep saw it still running.
+        let reap = |d: &mut DevServers| {
             let dev = d.servers.get_mut(&site).unwrap();
-            dev.is_alive();
+            for _ in 0..200 {
+                if !dev.is_alive() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        };
+        for _ in 0..MAX_FAILURES {
+            reap(&mut d);
+            let dev = d.servers.get_mut(&site).unwrap();
             dev.retry_at = None;
             if dev.failures < MAX_FAILURES {
                 dev.start(&site);
             }
         }
-        std::thread::sleep(Duration::from_millis(150));
-        d.servers.get_mut(&site).unwrap().is_alive();
+        reap(&mut d);
         let detail = d.statuses()[0].detail.clone().unwrap_or_default();
         assert!(detail.contains("paddock reverb restart"), "{detail}");
         d.remove(&site);

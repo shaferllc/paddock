@@ -58,7 +58,11 @@ pub fn gather_facts(home: Option<&str>) -> Facts {
                 let full = e["full"].as_str().map(str::to_string);
                 let extensions = e["extensions"]
                     .as_array()
-                    .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str().map(str::to_string))
+                            .collect()
+                    })
                     .unwrap_or_default();
                 PhpFact { full, extensions }
             });

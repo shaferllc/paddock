@@ -25,14 +25,10 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
 
-      # TODO: the tree predates these gates and is not yet fmt/clippy clean.
-      # Drop continue-on-error on these two steps once the baseline is fixed.
       - name: fmt
         run: cargo fmt --all -- --check
-        continue-on-error: true
       - name: clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
-        continue-on-error: true
 
       - name: build (no dply feature)
         run: cargo build -p paddock --no-default-features

@@ -18,8 +18,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use paddock_core::catalog::{self, Conn, Health, Init, ServiceDef, Sql};
-use paddock_core::dbtools;
 use paddock_core::config::{ServiceInstance, ServicesConfig};
+use paddock_core::dbtools;
 use paddock_core::ipc::{ServiceInfo, VersionInfo};
 use tokio::process::{Child, Command};
 
@@ -274,7 +274,12 @@ impl Services {
     }
 
     pub fn stop(&mut self, name: &str) -> Result<String> {
-        if self.config.instances.iter().any(|i| i.name == name && i.external) {
+        if self
+            .config
+            .instances
+            .iter()
+            .any(|i| i.name == name && i.external)
+        {
             bail!("`{name}` is managed by another app (e.g. DBngin) - stop it there.");
         }
         match self.running.remove(name) {
@@ -340,7 +345,10 @@ impl Services {
 
     fn spawn_instance(&mut self, inst: &ServiceInstance) -> Result<()> {
         if inst.external {
-            bail!("`{}` is managed by another app; paddock never starts it", inst.name);
+            bail!(
+                "`{}` is managed by another app; paddock never starts it",
+                inst.name
+            );
         }
         let e = engine_by_name(&inst.engine).context("bad engine")?;
         let bin_dir = bin_dir_for(e, &inst.version)
@@ -607,7 +615,10 @@ fn external_candidates() -> Vec<(Engine, u16)> {
     let mut v = Vec::new();
     for e in catalog::CATALOG.iter() {
         v.push((e, e.default_port));
-        if matches!(e.conn, Conn::Pgsql | Conn::Mysql(_) | Conn::Redis | Conn::Mongo) {
+        if matches!(
+            e.conn,
+            Conn::Pgsql | Conn::Mysql(_) | Conn::Redis | Conn::Mongo
+        ) {
             for p in e.default_port + 1..e.default_port + 10 {
                 v.push((e, p));
             }
@@ -931,7 +942,9 @@ impl Services {
             if dir.is_dir() {
                 std::fs::remove_dir_all(&dir)
                     .with_context(|| format!("removing {}", dir.display()))?;
-                return Ok(format!("Removed the leftover data of deleted instance `{name}`."));
+                return Ok(format!(
+                    "Removed the leftover data of deleted instance `{name}`."
+                ));
             }
         }
         let i = self.managed_idx(name)?;
@@ -941,8 +954,7 @@ impl Services {
         self.save()?;
         let dir = paddock_core::paths::services_dir(None)?.join(name);
         if dir.is_dir() {
-            std::fs::remove_dir_all(&dir)
-                .with_context(|| format!("removing {}", dir.display()))?;
+            std::fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()))?;
         }
         Ok(format!("Deleted `{name}` and its data."))
     }
@@ -1918,7 +1930,9 @@ mod instance_tests {
 
     #[test]
     fn autostart_is_saved_and_listed() {
-        let (mut s, path) = registry(vec![ServiceInstance::managed("pg", "postgres", "17", 54999)]);
+        let (mut s, path) = registry(vec![ServiceInstance::managed(
+            "pg", "postgres", "17", 54999,
+        )]);
         assert!(s.list().iter().find(|i| i.name == "pg").unwrap().autostart);
         s.set_autostart("pg", false).unwrap();
         assert!(!s.list().iter().find(|i| i.name == "pg").unwrap().autostart);
@@ -1946,7 +1960,11 @@ mod instance_tests {
         assert_eq!(s.config.instances.len(), 1);
         assert!(s.config.instances[0].external);
         // Listing shows it as adopted + external, and spawn is refused outright.
-        let row = s.list().into_iter().find(|i| i.name == "dbngin-pg").unwrap();
+        let row = s
+            .list()
+            .into_iter()
+            .find(|i| i.name == "dbngin-pg")
+            .unwrap();
         assert!(row.external && row.adopted && !row.autostart);
         let inst = s.config.instances[0].clone();
         assert!(s.spawn_instance(&inst).is_err());
@@ -1960,7 +1978,10 @@ mod instance_tests {
     #[test]
     fn import_needs_a_running_external_service() {
         let (mut s, path) = registry(vec![]);
-        let msg = format!("{:#}", s.import_external("postgres-5439", None).unwrap_err());
+        let msg = format!(
+            "{:#}",
+            s.import_external("postgres-5439", None).unwrap_err()
+        );
         assert!(msg.contains("no external service"), "{msg}");
         let _ = std::fs::remove_file(path);
     }
@@ -1984,7 +2005,9 @@ mod instance_tests {
     fn port_change_refuses_a_busy_port_before_touching_anything() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let busy = l.local_addr().unwrap().port();
-        let (mut s, path) = registry(vec![ServiceInstance::managed("pg", "postgres", "17", 54990)]);
+        let (mut s, path) = registry(vec![ServiceInstance::managed(
+            "pg", "postgres", "17", 54990,
+        )]);
         let msg = format!("{:#}", s.set_port("pg", busy).unwrap_err());
         assert!(msg.contains("already in use"), "{msg}");
         assert_eq!(s.config.instances[0].port, 54990);
@@ -1993,7 +2016,9 @@ mod instance_tests {
 
     #[test]
     fn clone_rejects_taken_and_invalid_names() {
-        let (mut s, path) = registry(vec![ServiceInstance::managed("pg", "postgres", "17", 54991)]);
+        let (mut s, path) = registry(vec![ServiceInstance::managed(
+            "pg", "postgres", "17", 54991,
+        )]);
         assert!(s.clone_instance("pg", "pg").is_err());
         assert!(s.clone_instance("pg", "bad name!").is_err());
         assert!(s.clone_instance("nope", "x").is_err());
@@ -2007,7 +2032,10 @@ mod instance_tests {
         assert!(has("postgres", 5432) && has("postgres", 5433) && has("postgres", 5441));
         assert!(!has("postgres", 5442));
         assert!(has("meilisearch", 7700));
-        assert!(!has("meilisearch", 7701), "only database engines get a window");
+        assert!(
+            !has("meilisearch", 7701),
+            "only database engines get a window"
+        );
     }
 
     #[test]

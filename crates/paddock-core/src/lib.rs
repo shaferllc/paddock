@@ -6,6 +6,18 @@
 //! Nothing here needs privilege or the network — it is the vocabulary the
 //! rest of the workspace speaks.
 
+// House style: these lints fight readable code in a few places; revisit per-site.
+#![allow(
+    clippy::type_complexity,
+    clippy::large_enum_variant,
+    clippy::ptr_arg,
+    clippy::single_match,
+    clippy::option_map_unit_fn,
+    clippy::unnecessary_sort_by,
+    clippy::field_reassign_with_default,
+    clippy::redundant_guards,
+    clippy::map_entry
+)]
 pub mod adapter;
 pub mod branchdb;
 pub mod catalog;

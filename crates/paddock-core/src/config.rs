@@ -469,7 +469,10 @@ mod service_instance_tests {
         )
         .unwrap();
         let i = &cfg.instances[0];
-        assert!(i.autostart, "an instance saved before autostart existed kept starting");
+        assert!(
+            i.autostart,
+            "an instance saved before autostart existed kept starting"
+        );
         assert!(!i.external);
     }
 

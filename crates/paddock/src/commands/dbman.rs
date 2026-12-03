@@ -52,15 +52,15 @@ pub fn catalog_versions(engine: Option<&str>) -> Vec<serde_json::Value> {
     use paddock_core::catalog::Source;
     catalog::CATALOG
         .iter()
-        .filter(|d| engine.map_or(true, |e| catalog::find(e).is_some_and(|x| x.name == d.name)))
+        .filter(|d| engine.is_none_or(|e| catalog::find(e).is_some_and(|x| x.name == d.name)))
         .flat_map(|d| {
             let source = match d.sources.first() {
                 Some(Source::Download { .. }) => "download",
                 _ => "homebrew",
             };
-            d.versions
-                .iter()
-                .map(move |v| serde_json::json!({ "engine": d.name, "version": v, "source": source }))
+            d.versions.iter().map(
+                move |v| serde_json::json!({ "engine": d.name, "version": v, "source": source }),
+            )
         })
         .collect()
 }
@@ -72,7 +72,12 @@ pub fn run(home: Option<&str>, a: Args) -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&v)?);
         } else {
             for x in &v {
-                println!("{:<12} {:<6} {}", x["engine"].as_str().unwrap_or(""), x["version"].as_str().unwrap_or(""), x["source"].as_str().unwrap_or(""));
+                println!(
+                    "{:<12} {:<6} {}",
+                    x["engine"].as_str().unwrap_or(""),
+                    x["version"].as_str().unwrap_or(""),
+                    x["source"].as_str().unwrap_or("")
+                );
             }
         }
         return Ok(());
@@ -121,64 +126,73 @@ fn op(home: Option<&str>, a: &Args, name: &str) -> Result<()> {
     let user_home = paddock_core::paths::home(None).unwrap_or_default();
     // The daemon runs under launchd with another working directory, so every
     // path is made absolute here.
-    let abs = |f: &str| dbtools::absolutize(f, &user_home, &cwd).to_string_lossy().into_owned();
-    let (action, arg, file, db) = match a.action.as_str() {
-        "autostart" => (
-            "autostart",
-            Some(
-                a.arg
-                    .clone()
-                    .context("usage: paddock service autostart <name> on|off")?,
-            ),
-            None,
-            None,
-        ),
-        "port" => (
-            "port",
-            Some(a.arg.clone().context("usage: paddock service port <name> <port>")?),
-            None,
-            None,
-        ),
-        "clone" => {
-            let services = list(home)?;
-            let new = a.arg.clone().unwrap_or_else(|| {
-                dbtools::clone_name(name, |n| services.iter().any(|s| s.name == n))
-            });
-            ("clone", Some(new), None, None)
-        }
-        "import" => ("import", a.arg.clone(), None, None),
-        "purge" => ("purge", None, None, None),
-        "dump" => {
-            let db = a
-                .db
-                .clone()
-                .context("usage: paddock service dump <name> --db <database> [--file out.sql]")?;
-            let file = match &a.file {
-                Some(f) => abs(f),
-                None => {
-                    let dir = paddock_core::paths::paddock_dir(home)?.join("backups");
-                    std::fs::create_dir_all(&dir).ok();
-                    dir.join(format!("{name}-{db}.sql")).to_string_lossy().into_owned()
-                }
-            };
-            ("dump", None, Some(file), Some(db))
-        }
-        "load" => {
-            let db = a
-                .db
-                .clone()
-                .context("usage: paddock service load <name> --db <database> --file dump.sql")?;
-            let file = a.file.as_deref().context("--file <dump> is required")?;
-            let file = abs(file);
-            if !Path::new(&file).is_file() {
-                bail!("no such file: {file}");
-            }
-            ("load", None, Some(file), Some(db))
-        }
-        "backup" => ("backup", a.arg.clone(), None, None),
-        "restore" => ("restore", a.arg.clone(), None, None),
-        other => bail!("unknown service action: {other}"),
+    let abs = |f: &str| {
+        dbtools::absolutize(f, &user_home, &cwd)
+            .to_string_lossy()
+            .into_owned()
     };
+    let (action, arg, file, db) =
+        match a.action.as_str() {
+            "autostart" => (
+                "autostart",
+                Some(
+                    a.arg
+                        .clone()
+                        .context("usage: paddock service autostart <name> on|off")?,
+                ),
+                None,
+                None,
+            ),
+            "port" => (
+                "port",
+                Some(
+                    a.arg
+                        .clone()
+                        .context("usage: paddock service port <name> <port>")?,
+                ),
+                None,
+                None,
+            ),
+            "clone" => {
+                let services = list(home)?;
+                let new = a.arg.clone().unwrap_or_else(|| {
+                    dbtools::clone_name(name, |n| services.iter().any(|s| s.name == n))
+                });
+                ("clone", Some(new), None, None)
+            }
+            "import" => ("import", a.arg.clone(), None, None),
+            "purge" => ("purge", None, None, None),
+            "dump" => {
+                let db = a.db.clone().context(
+                    "usage: paddock service dump <name> --db <database> [--file out.sql]",
+                )?;
+                let file = match &a.file {
+                    Some(f) => abs(f),
+                    None => {
+                        let dir = paddock_core::paths::paddock_dir(home)?.join("backups");
+                        std::fs::create_dir_all(&dir).ok();
+                        dir.join(format!("{name}-{db}.sql"))
+                            .to_string_lossy()
+                            .into_owned()
+                    }
+                };
+                ("dump", None, Some(file), Some(db))
+            }
+            "load" => {
+                let db = a.db.clone().context(
+                    "usage: paddock service load <name> --db <database> --file dump.sql",
+                )?;
+                let file = a.file.as_deref().context("--file <dump> is required")?;
+                let file = abs(file);
+                if !Path::new(&file).is_file() {
+                    bail!("no such file: {file}");
+                }
+                ("load", None, Some(file), Some(db))
+            }
+            "backup" => ("backup", a.arg.clone(), None, None),
+            "restore" => ("restore", a.arg.clone(), None, None),
+            other => bail!("unknown service action: {other}"),
+        };
     let req = Request::ServiceOp {
         action: action.into(),
         name: name.into(),
@@ -235,7 +249,10 @@ fn data_of(home: Option<&str>, s: &ServiceInfo) -> Option<(PathBuf, u64)> {
     if s.external {
         return None; // not ours; we don't guess another app's layout
     }
-    let dir = paddock_core::paths::services_dir(home).ok()?.join(&s.name).join("data");
+    let dir = paddock_core::paths::services_dir(home)
+        .ok()?
+        .join(&s.name)
+        .join("data");
     let size = dbtools::dir_size(&dir);
     Some((dir, size))
 }
@@ -260,7 +277,14 @@ fn connection(home: Option<&str>, name: &str, db: Option<&str>, json: bool) -> R
     println!("{}  ({} {})", s.name, s.engine, s.version);
     println!("  host      {}", g("host"));
     println!("  port      {}", s.port);
-    println!("  user      {}", if g("username").is_empty() { "-".into() } else { g("username") });
+    println!(
+        "  user      {}",
+        if g("username").is_empty() {
+            "-".into()
+        } else {
+            g("username")
+        }
+    );
     println!("  password  (none)");
     println!("  url       {}", g("url"));
     println!("  connect   {}", g("cli"));
@@ -357,7 +381,11 @@ fn backups(home: Option<&str>, name: &str, json: bool) -> Result<()> {
             "{}  {} KB  {}",
             m.id,
             m.total_size() / 1024,
-            m.entries.iter().filter_map(|e| e.db.as_deref()).collect::<Vec<_>>().join(", ")
+            m.entries
+                .iter()
+                .filter_map(|e| e.db.as_deref())
+                .collect::<Vec<_>>()
+                .join(", ")
         );
     }
     Ok(())
@@ -398,10 +426,26 @@ mod tests {
 
     #[test]
     fn handles_only_the_new_actions() {
-        for a in ["catalog", "connection", "open", "autostart", "port", "clone", "import", "purge", "dump", "load", "backup", "backups", "restore"] {
+        for a in [
+            "catalog",
+            "connection",
+            "open",
+            "autostart",
+            "port",
+            "clone",
+            "import",
+            "purge",
+            "dump",
+            "load",
+            "backup",
+            "backups",
+            "restore",
+        ] {
             assert!(handles(a), "{a}");
         }
-        for a in ["list", "versions", "install", "create", "start", "stop", "restart", "delete", "info"] {
+        for a in [
+            "list", "versions", "install", "create", "start", "stop", "restart", "delete", "info",
+        ] {
             assert!(!handles(a), "{a} must keep its existing path");
         }
     }
@@ -411,7 +455,10 @@ mod tests {
         let pg = catalog_versions(Some("postgres"));
         assert_eq!(pg[0]["version"], "18");
         assert!(pg.iter().all(|v| v["engine"] == "postgres"));
-        assert!(catalog_versions(Some("pg")).len() == pg.len(), "aliases resolve");
+        assert!(
+            catalog_versions(Some("pg")).len() == pg.len(),
+            "aliases resolve"
+        );
         assert!(catalog_versions(None).len() > pg.len());
         assert!(catalog_versions(Some("nope")).is_empty());
     }
@@ -429,9 +476,20 @@ mod tests {
         assert_eq!(v["size_bytes"], 42);
         assert_eq!(v["can_dump"], true);
         // Postgres: TablePlus, DBeaver and Postico (not Sequel Ace); only two are installed.
-        let ids: Vec<_> = v["clients"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+        let ids: Vec<_> = v["clients"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].as_str().unwrap())
+            .collect();
         assert_eq!(ids, ["tableplus", "dbeaver", "postico"]);
-        let installed: Vec<_> = v["clients"].as_array().unwrap().iter().filter(|c| c["installed"] == true).map(|c| c["id"].as_str().unwrap()).collect();
+        let installed: Vec<_> = v["clients"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["installed"] == true)
+            .map(|c| c["id"].as_str().unwrap())
+            .collect();
         assert_eq!(installed, ["tableplus", "postico"]);
         std::fs::remove_dir_all(d).ok();
     }
@@ -456,11 +514,21 @@ mod tests {
         assert_eq!(app, "Sequel Ace");
         assert_eq!(url, "mysql://root@127.0.0.1:3307/shop");
         // Explicit choice that doesn't fit the engine, or isn't installed.
-        assert!(open_plan(&s, def, Some("postico"), None, &roots).unwrap_err().to_string().contains("can't open"));
-        assert!(open_plan(&s, def, Some("dbeaver"), None, &roots).unwrap_err().to_string().contains("isn't installed"));
-        assert!(open_plan(&s, def, Some("nope"), None, &roots).unwrap_err().to_string().contains("unknown app"));
+        assert!(open_plan(&s, def, Some("postico"), None, &roots)
+            .unwrap_err()
+            .to_string()
+            .contains("can't open"));
+        assert!(open_plan(&s, def, Some("dbeaver"), None, &roots)
+            .unwrap_err()
+            .to_string()
+            .contains("isn't installed"));
+        assert!(open_plan(&s, def, Some("nope"), None, &roots)
+            .unwrap_err()
+            .to_string()
+            .contains("unknown app"));
         let pg = catalog::find("postgres").unwrap();
-        let (app, _) = open_plan(&info("postgres", 5432), pg, Some("postico"), None, &roots).unwrap();
+        let (app, _) =
+            open_plan(&info("postgres", 5432), pg, Some("postico"), None, &roots).unwrap();
         assert_eq!(app, "Postico 2");
         std::fs::remove_dir_all(d).ok();
     }

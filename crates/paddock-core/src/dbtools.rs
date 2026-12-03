@@ -162,11 +162,10 @@ impl Client {
 
     /// The first of this client's apps found under `roots` (e.g. `/Applications`).
     pub fn installed_app(self, roots: &[PathBuf]) -> Option<&'static str> {
-        self.app_names().iter().copied().find(|name| {
-            roots
-                .iter()
-                .any(|r| r.join(format!("{name}.app")).is_dir())
-        })
+        self.app_names()
+            .iter()
+            .copied()
+            .find(|name| roots.iter().any(|r| r.join(format!("{name}.app")).is_dir()))
     }
 }
 
@@ -270,10 +269,11 @@ pub fn strip_pid_files(dir: &Path) -> usize {
     let mut n = 0;
     if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {
-            if e.path().is_file() && is_stale_pid_file(&e.file_name().to_string_lossy()) {
-                if std::fs::remove_file(e.path()).is_ok() {
-                    n += 1;
-                }
+            if e.path().is_file()
+                && is_stale_pid_file(&e.file_name().to_string_lossy())
+                && std::fs::remove_file(e.path()).is_ok()
+            {
+                n += 1;
             }
         }
     }
