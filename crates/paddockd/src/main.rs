@@ -145,6 +145,10 @@ fn main() -> anyhow::Result<()> {
                 tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
             {
                 term.recv().await;
+                // `exit` skips the normal shutdown path, so stop the supervised
+                // workers here or they outlive the daemon.
+                queue::shutdown();
+                schedule::shutdown();
                 events::daemon_stopped("SIGTERM");
                 std::process::exit(0);
             }

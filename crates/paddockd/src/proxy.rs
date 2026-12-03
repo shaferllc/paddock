@@ -1195,6 +1195,14 @@ mod tests {
     }
 
     #[test]
+    fn upgrade_tunnels_idle_out_after_fifteen_minutes() {
+        // The production constant: Reverb pings every 60s, Vite HMR every 30s,
+        // so a tunnel quiet for 15 minutes is dead. (`an_idle_tunnel_is_closed`
+        // covers the mechanism with a short override.)
+        assert_eq!(UPGRADE_IDLE, std::time::Duration::from_secs(15 * 60));
+    }
+
+    #[test]
     fn upgrade_detection_needs_both_headers_and_tolerates_token_lists() {
         let mut h = hyper::HeaderMap::new();
         assert!(!is_upgrade(&h));

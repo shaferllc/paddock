@@ -339,3 +339,23 @@ impl Drop for Sandbox {
 pub fn exists(p: &Path) -> bool {
     p.exists()
 }
+
+impl Sandbox {
+    /// SIGTERM the daemon and wait for it to exit: the clean-shutdown path
+    /// (supervised children are stopped), as opposed to `kill9_daemon`.
+    pub fn term_daemon(&self) {
+        let mut kids = self.children.lock().unwrap();
+        for c in kids.iter_mut() {
+            let _ = Command::new("/bin/kill")
+                .args(["-TERM", &c.id().to_string()])
+                .status();
+            let end = Instant::now() + Duration::from_secs(30);
+            while Instant::now() < end && c.try_wait().unwrap().is_none() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        kids.clear();
+    }
+}
