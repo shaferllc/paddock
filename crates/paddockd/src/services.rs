@@ -324,7 +324,7 @@ impl Services {
             ));
         }
         Ok(format!(
-            "Deleted instance `{name}` (data dir left under ~/.paddock/services/{name})."
+            "Deleted instance `{name}` (data kept under ~/.paddock/services/{name}; `paddock service purge {name}` removes it)."
         ))
     }
 
@@ -860,7 +860,10 @@ impl Services {
         }
         let to_dir = root.join(new);
         if to_dir.exists() {
-            bail!("{} already exists", to_dir.display());
+            bail!(
+                "{} already exists (leftover data of a deleted instance?). Remove it with `paddock service purge {new}`.",
+                to_dir.display()
+            );
         }
         let port = catalog::next_free_port(e, e.default_port, |x| self.port_taken(x))
             .context("no free port available")?;
@@ -921,6 +924,16 @@ impl Services {
     /// Delete an instance and erase its data folder.
     pub fn purge(&mut self, name: &str) -> Result<String> {
         valid_name(name)?;
+        // A deleted instance leaves its data behind on purpose; purging it by
+        // name must still work, or the name can never be reused.
+        if !self.config.instances.iter().any(|i| i.name == name) {
+            let dir = paddock_core::paths::services_dir(None)?.join(name);
+            if dir.is_dir() {
+                std::fs::remove_dir_all(&dir)
+                    .with_context(|| format!("removing {}", dir.display()))?;
+                return Ok(format!("Removed the leftover data of deleted instance `{name}`."));
+            }
+        }
         let i = self.managed_idx(name)?;
         let port = self.config.instances[i].port;
         self.stop_and_wait(name, port);
