@@ -15,6 +15,7 @@
 
 pub mod client;
 pub mod config_store;
+pub mod deploy;
 pub mod device_flow;
 pub mod endpoints;
 pub mod error;

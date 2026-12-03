@@ -46,6 +46,14 @@ pub enum DplyApiError {
         source: serde_json::Error,
     },
 
+    /// The response body was larger than we are willing to read.
+    #[error("dply response to {method} {path} is larger than {limit} bytes; refusing to read it")]
+    TooLarge {
+        method: String,
+        path: String,
+        limit: u64,
+    },
+
     /// Local config (token store) problem.
     #[error(transparent)]
     Config(#[from] paddock_core::CoreError),

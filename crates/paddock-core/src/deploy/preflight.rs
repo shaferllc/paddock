@@ -66,6 +66,8 @@ pub struct GitState {
     pub branch: Option<String>,
     /// Short commit hash of HEAD.
     pub commit: Option<String>,
+    /// Full hash of HEAD, for providers that pin a commit.
+    pub commit_full: Option<String>,
     /// Tracked files with uncommitted changes.
     pub modified: usize,
     pub untracked: usize,
@@ -98,6 +100,7 @@ impl GitState {
         s.repo = true;
         s.branch = git(dir, &["symbolic-ref", "--short", "-q", "HEAD"]).filter(|b| !b.is_empty());
         s.commit = git(dir, &["rev-parse", "--short", "HEAD"]).filter(|b| !b.is_empty());
+        s.commit_full = git(dir, &["rev-parse", "HEAD"]).filter(|b| !b.is_empty());
         if let Some(status) = git(dir, &["status", "--porcelain"]) {
             for l in status.lines() {
                 if l.starts_with("??") {
@@ -297,6 +300,16 @@ pub fn run(inp: &Inputs, git: &GitState, provider: Option<&dyn Provider>) -> Rep
                             Status::Ok,
                             info.name.clone().unwrap_or_else(|| t.remote.clone()),
                         ));
+                        if let (Some(want), Some(have)) = (&t.branch, &info.branch) {
+                            if want != have {
+                                c.push(Check::new(
+                                    "remote.branch",
+                                    "Remote branch",
+                                    Status::Warn,
+                                    format!("the platform deploys `{have}` for this site, but the target says `{want}`"),
+                                ));
+                            }
+                        }
                         remote = Some(info);
                     }
                 }

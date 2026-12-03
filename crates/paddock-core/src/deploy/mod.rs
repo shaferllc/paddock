@@ -74,11 +74,19 @@ impl Plan {
     pub fn new(site: &str, target: &Target, git: &GitState, preflight: Report) -> Plan {
         let label = provider_label(&target.provider).to_string();
         let host = target.host.as_deref().unwrap_or("its default host");
-        let branch = target.branch.clone().or_else(|| git.branch.clone());
-        let commit = git.commit.clone();
+        // Only dply Edge can be told which commit; dply sites deploy whatever
+        // their configured branch points at.
+        let pins = target.provider == "dply-edge";
+        let branch = if pins {
+            target.branch.clone().or_else(|| git.branch.clone())
+        } else {
+            target.branch.clone()
+        };
+        let commit = if pins { git.commit.clone() } else { None };
         let at = match (&branch, &commit) {
-            (Some(b), Some(c)) => format!(" from branch `{b}` at commit {c}"),
-            (Some(b), None) => format!(" from branch `{b}`"),
+            (Some(b), Some(c)) if pins => format!(" from branch `{b}` at commit {c}"),
+            (Some(b), _) => format!(" from the branch `{b}`"),
+            _ if !pins => " from the branch configured on the platform".to_string(),
             _ => String::new(),
         };
         let steps = vec![

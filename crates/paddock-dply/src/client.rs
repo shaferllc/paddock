@@ -12,6 +12,10 @@ use serde_json::Value;
 use crate::config_store::ConfigStore;
 use crate::error::{DplyApiError, Result};
 
+/// The most of a response body we will read: dply's JSON is small, and a
+/// hostile or broken host could otherwise stream us into the ground.
+const MAX_BODY: u64 = 4 * 1024 * 1024;
+
 pub struct DplyClient {
     http: reqwest::blocking::Client,
     pub host: String,
@@ -115,7 +119,17 @@ impl DplyClient {
         })?;
 
         let status = resp.status();
-        let text = resp.text().unwrap_or_default();
+        // The server is not trusted to be polite about size.
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut std::io::Read::take(resp, MAX_BODY + 1), &mut buf);
+        if buf.len() as u64 > MAX_BODY {
+            return Err(DplyApiError::TooLarge {
+                method: method.to_string(),
+                path: path.to_string(),
+                limit: MAX_BODY,
+            });
+        }
+        let text = String::from_utf8_lossy(&buf).into_owned();
 
         if status.is_success() {
             if text.trim().is_empty() {
@@ -209,8 +223,8 @@ fn decode_error_envelope(status: u16, method: &str, path: &str, body: &str) -> D
         path: path.to_string(),
         message,
         errors,
-        raw: if body.len() > 1000 {
-            format!("{}…", &body[..1000])
+        raw: if body.chars().count() > 1000 {
+            format!("{}…", body.chars().take(1000).collect::<String>())
         } else {
             body.to_string()
         },
