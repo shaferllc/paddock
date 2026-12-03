@@ -949,6 +949,61 @@ exit(0);
     need(&tld, "tld", &["[]:string"]);
     let share = rec.capture("share", &["share"]);
     need(&share, "share", &["shares:array"]);
+    // ---- deploy tab (offline: no token in the sandbox, so remote checks skip)
+    sb.paddock_ok(&[
+        "deploy",
+        "add",
+        "production",
+        "--site",
+        "shop",
+        "--provider",
+        "dply-edge",
+        "--remote",
+        "my-site",
+        "--branch",
+        "main",
+    ]);
+    let dt = rec.capture("deploy-targets", &["deploy", "targets", "--site", "shop"]);
+    need(
+        &dt,
+        "deploy targets",
+        &[
+            "site:string",
+            "providers[].id:string",
+            "providers[].label:string",
+            "targets[].name:string",
+            "targets[].provider:string",
+            "targets[].provider_label:string",
+            "targets[].remote:string",
+            "targets[].branch:string?",
+            "targets[].signed_in:boolean",
+        ],
+    );
+    let dp = rec.capture(
+        "deploy-run-plan",
+        &["deploy", "run", "--site", "shop", "--to", "production"],
+    );
+    need(
+        &dp,
+        "deploy run plan",
+        &[
+            "dry_run:boolean",
+            "confirm_required:boolean",
+            "plan.site:string",
+            "plan.provider_label:string",
+            "plan.branch:string?",
+            "plan.commit:string?",
+            "plan.steps[]:string",
+            "plan.blocked:boolean",
+            "plan.preflight.ok:boolean",
+            "plan.preflight.checks[].id:string",
+            "plan.preflight.checks[].label:string",
+            "plan.preflight.checks[].status:string",
+            "plan.preflight.checks[].detail:string",
+        ],
+    );
+    let dh = rec.capture("deploy-history", &["deploy", "history"]);
+    need(&dh, "deploy history", &["deploys:array"]);
     let mcp = rec.capture("mcp-status", &["mcp", "status"]);
     need(
         &mcp,

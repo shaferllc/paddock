@@ -101,6 +101,7 @@ Commands:
   whoami        Show the active host and cached profile
   dply          dply platform commands (full parity with the dply CLI)
   keel          Keel Cloud commands (sites, deploys, secrets, domains)
+  deploy        Deploy a site to dply or dply Edge. `run` is a dry run until you pass --confirm
   help          Print this message or the help of the given subcommand(s)
 
 Options:
@@ -6217,6 +6218,173 @@ Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock deploy`
+
+```text
+Deploy a site to dply or dply Edge. `run` is a dry run until you pass --confirm
+
+Usage: paddock deploy [OPTIONS] <COMMAND>
+
+Commands:
+  targets    List a site's deploy targets and whether you're signed in to each
+  add        Add a deploy target to the site's paddock.toml
+  remove     Remove a deploy target
+  show       Show one target (offline): its settings, what the provider can do, and git state
+  preflight  Check that a deploy would go through: git, branch, PHP, env key names, platform lint
+  run        Show what a deploy would do (a dry run). Add --confirm to deploy
+  history    Past deploys made from this machine (never contains secrets)
+  status     Ask the platform for a deployment's state (the latest, or --id)
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock deploy targets`
+
+```text
+List a site's deploy targets and whether you're signed in to each
+
+Usage: paddock deploy targets [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --site <SITE>              Linked site (default: the site linked to the current directory)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock deploy add`
+
+```text
+Add a deploy target to the site's paddock.toml
+
+Usage: paddock deploy add [OPTIONS] --provider <PROVIDER> --remote <REMOTE> <NAME>
+
+Arguments:
+  <NAME>  A short name for the target, e.g. `production`
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --site <SITE>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --provider <PROVIDER>      `dply` (servers/sites) or `dply-edge`
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --remote <REMOTE>          The platform's id or slug for the remote site
+      --branch <BRANCH>          Branch this target deploys (checked against your checkout)
+      --target-host <URL>        Platform origin for self-hosted dply (https only)
+  -h, --help                     Print help
+```
+
+#### `paddock deploy remove`
+
+```text
+Remove a deploy target
+
+Usage: paddock deploy remove [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --site <SITE>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock deploy show`
+
+```text
+Show one target (offline): its settings, what the provider can do, and git state
+
+Usage: paddock deploy show [OPTIONS] [NAME]
+
+Arguments:
+  [NAME]  Target name (optional when the site has one)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --site <SITE>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock deploy preflight`
+
+```text
+Check that a deploy would go through: git, branch, PHP, env key names, platform lint
+
+Usage: paddock deploy preflight [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --site <SITE>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --to <TO>                  Target name (optional when the site has one)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --run-pre                  Also run the project's `[deploy] pre` command. It is a command from a file, so it only runs when asked
+  -h, --help                     Print help
+```
+
+#### `paddock deploy run`
+
+```text
+Show what a deploy would do (a dry run). Add --confirm to deploy
+
+Usage: paddock deploy run [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --site <SITE>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --to <TO>
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --confirm                  Actually deploy. At a terminal you are also asked to type the target's name
+      --wait [<SECONDS>]         After starting, poll the platform up to SECONDS (default 300) for the result
+      --run-pre                  Also run the project's `[deploy] pre` command as part of preflight
+  -h, --help                     Print help
+```
+
+#### `paddock deploy history`
+
+```text
+Past deploys made from this machine (never contains secrets)
+
+Usage: paddock deploy history [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --site <SITE>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --limit <LIMIT>            [default: 20]
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock deploy status`
+
+```text
+Ask the platform for a deployment's state (the latest, or --id)
+
+Usage: paddock deploy status [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --site <SITE>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --to <TO>
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --id <ID>
   -h, --help                     Print help
 ```
 

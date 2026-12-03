@@ -1378,6 +1378,10 @@ pub fn up(home: Option<&str>, path: Option<String>, save: bool) -> Result<()> {
                             spec.queue = q;
                             spec.schedule = s;
                         }
+                        // Deploy targets are the project's, not the machine's.
+                        if let Ok(d) = paddock_core::deploy::targets::load(&dir) {
+                            spec.deploy = (!d.is_empty()).then_some(d);
+                        }
                         spec.to_toml()
                     }
                     Err(_) => text,

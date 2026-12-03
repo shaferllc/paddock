@@ -294,6 +294,11 @@ async fn run_fix(command: String, sudo: bool, placeholder: bool) -> Result<Strin
     if !matches!(parts.first().map(String::as_str), Some("paddock" | "dpl")) {
         return Err("Only paddock fixes run in-app; copy this one to a terminal.".into());
     }
+    // A fix string is text from a CLI, never a reason to deploy: only the Deploy
+    // tab's own confirm dialog runs `paddock deploy run --confirm`.
+    if parts.get(1).map(String::as_str) == Some("deploy") {
+        return Err("Deploys are only started from the Deploy tab; copy this one to a terminal.".into());
+    }
     paddock_run(parts[1..].to_vec()).await
 }
 
