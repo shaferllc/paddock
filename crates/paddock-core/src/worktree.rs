@@ -420,6 +420,7 @@ mod tests {
                 preload: None,
                 dev: None,
                 share: None,
+                share_opts: Default::default(),
                 database: None,
                 db_branch: None,
                 db_port: None,

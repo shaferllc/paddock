@@ -42,6 +42,7 @@ mod requests;
 mod schedule;
 mod server;
 mod services;
+mod shareauth;
 mod snapshots;
 mod tls;
 #[cfg(windows)]

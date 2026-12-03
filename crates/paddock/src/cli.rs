@@ -912,30 +912,90 @@ pub enum TagsCmd {
     Delete { tag: String },
 }
 
-/// Jetty tunnel operations.
+/// Public tunnels: Jetty (a permanent URL on a reserved label) or Cloudflare
+/// (a throwaway quick tunnel, or your own named tunnel).
 ///
-/// Sharing is opt-in per site. The label is a subdomain your team has reserved
-/// on Jetty (`jetty domains`); reusing it is what keeps the public URL the same
-/// across restarts instead of a fresh random name each time.
+/// Sharing is opt-in per site. Every provider has the same verbs: `on`, `off`,
+/// `restart`, `status`, `logs`. Add `--auth` to put a password in front of the
+/// site, and `--expires 2h` to have it switch itself off.
 #[derive(Subcommand)]
 pub enum ShareCmd {
-    /// Show every shared site and its public URL (the default).
+    /// Show every shared site: provider, state, public URL (the default).
     Status,
-    /// Share a site at `<label>.tunnels.usejetty.online`.
+    /// Share a site.
+    ///
+    /// Jetty (default): `paddock share on <site> <label>` publishes at
+    /// `<label>.tunnels.usejetty.online`; the label is a subdomain your crew has
+    /// reserved (`jetty domains`), which is what keeps the URL permanent.
+    ///
+    /// Cloudflare quick tunnel: `paddock share on <site> --provider cloudflare`.
+    /// No account; the URL is random and CHANGES whenever the tunnel restarts.
+    ///
+    /// Cloudflare named tunnel: `paddock share on <site> --provider cloudflare
+    /// --hostname demo.example.com --token-stdin < token`. The hostname is the
+    /// one you mapped to the tunnel in Cloudflare; the token is stored in the
+    /// OS keychain, never in config or logs.
     On {
         /// Linked site name.
         site: String,
-        /// Reserved subdomain label. See `jetty domains`.
-        label: String,
+        /// Jetty reserved label (same as `--label`).
+        #[arg(value_name = "LABEL")]
+        label_pos: Option<String>,
+        /// Tunnel provider (default: jetty).
+        #[arg(long, value_parser = ["jetty", "cloudflare"])]
+        provider: Option<String>,
+        /// Jetty reserved subdomain label. See `jetty domains`.
+        #[arg(long)]
+        label: Option<String>,
+        /// Cloudflare named tunnel: the public hostname you mapped in Cloudflare.
+        #[arg(long)]
+        hostname: Option<String>,
+        /// Read the Cloudflare connector token from stdin and store it.
+        #[arg(long)]
+        token_stdin: bool,
+        /// Require HTTP basic auth, with this username.
+        #[arg(long, value_name = "USER")]
+        auth: Option<String>,
+        /// Read the basic-auth password from stdin (default: generate one and
+        /// show it once).
+        #[arg(long)]
+        password_stdin: bool,
+        /// Stop sharing automatically after this long: 30m, 2h, 1d.
+        #[arg(long, value_name = "DURATION")]
+        expires: Option<String>,
     },
-    /// Stop sharing a site. The label stays reserved, so turning it back on
-    /// later gets the same URL.
+    /// Stop sharing a site. A Jetty label stays reserved, so turning it back on
+    /// later gets the same URL. Basic auth and expiry are cleared.
     Off { site: String },
-    /// Reconnect a site's tunnel, clearing any give-up state.
+    /// Reconnect a site's tunnel, clearing any give-up state. A Cloudflare
+    /// quick tunnel gets a NEW URL.
     Restart { site: String },
-    /// One-off public URL via a Cloudflare quick tunnel: no account, no reserved
-    /// name, runs in the foreground until Ctrl-C. The opposite trade-off to a
-    /// Jetty tunnel — nothing to set up, and a URL that is gone afterwards.
+    /// Which providers are installed and ready.
+    Providers,
+    /// Store or forget a provider's credential. The token is read from stdin
+    /// only, never from an argument.
+    Token {
+        #[command(subcommand)]
+        command: ShareTokenCmd,
+    },
+    /// Change a shared site's basic-auth gate without restarting it.
+    Auth {
+        site: String,
+        /// Username (default: paddock).
+        #[arg(long)]
+        user: Option<String>,
+        /// Read the password from stdin (default: generate one).
+        #[arg(long)]
+        password_stdin: bool,
+        /// Remove the gate.
+        #[arg(long, conflicts_with_all = ["user", "password_stdin"])]
+        off: bool,
+    },
+    /// Set (`2h`) or clear (`off`) a shared site's auto-off timer.
+    Expires { site: String, duration: String },
+    /// One-off public URL via a Cloudflare quick tunnel run in the foreground
+    /// until Ctrl-C (not supervised). `share on --provider cloudflare` is the
+    /// supervised version.
     Quick {
         /// Site name (default: current directory's name).
         site: Option<String>,
@@ -947,6 +1007,20 @@ pub enum ShareCmd {
         lines: usize,
         #[arg(short, long)]
         follow: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ShareTokenCmd {
+    /// Store the token (reads stdin).
+    Set {
+        #[arg(value_parser = ["cloudflare"])]
+        provider: String,
+    },
+    /// Forget the stored token.
+    Clear {
+        #[arg(value_parser = ["cloudflare"])]
+        provider: String,
     },
 }
 
