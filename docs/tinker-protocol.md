@@ -100,8 +100,8 @@ statements in a dry boot, `new Class(`, namespaces) and emits one
 
 | Transport | Command shape |
 |---|---|
-| `local` | `<php-bin> -d … -` with `cwd` = app dir, PHP picked from the site's pinned version |
-| `ssh` | `ssh -T [-i key] [-p port] [-J jump] user@host 'cd <dir> && <php> -d … -'` (uses the system ssh + agent; no passwords stored; `BatchMode=yes`; host-key checking stays on) |
+| `local` | `<php-bin> -d …` with `cwd` = app dir, PHP picked from the site's pinned version |
+| `ssh` | `ssh -T [-i key] [-p port] [-J jump] user@host 'cd <dir> && <php> -d …'` (uses the system ssh + agent; no passwords stored; `BatchMode=yes`; host-key checking stays on) |
 | `docker` | `docker exec -i [-w dir] <container> php -d …` |
 | `sail` | `docker compose exec -T -w /var/www/html laravel.test php -d …` (service name configurable) |
 | `kubectl` | `kubectl exec -i [-n ns] <pod> [-c c] -- php -d …` |
