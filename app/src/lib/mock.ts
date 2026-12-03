@@ -189,7 +189,8 @@ function newPlan(args: string[]): Row {
 }
 let failedOnce = new Set<string>();
 /** A timed fake of `paddock new --json`. */
-export async function mockStream(args: string[], on: (e: Row) => void): Promise<number> {
+export async function mockStream(args: string[], on: (e: Row) => void, opts: { stdin?: string; signal?: AbortSignal } = {}): Promise<number> {
+  if (args[0] === "tinker") return (await import("./mock-tinker")).tinkerStream(args, on, opts);
   if (args[0] !== "new") { await sleep(300); return 0; }
   const plan = newPlan(args);
   const from = flag(args, "--from");
@@ -267,6 +268,7 @@ export async function mockJson(args: string[]): Promise<any> {
 }
 
 export async function mockRun(args: string[]): Promise<string> {
+  if (args[0] === "tinker") return (await import("./mock-tinker")).tinkerRun(args);
   await sleep(160 + Math.random() * 200);
   needDaemon(args);
   const [a, b, c] = args;

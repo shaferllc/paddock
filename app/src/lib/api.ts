@@ -130,8 +130,9 @@ export async function startDaemon() {
  * Lines that aren't JSON arrive as `{event:"raw", line}`; stderr as `{event:"stderr", line}`.
  * Resolves with the exit code once the process is gone and every line has been delivered.
  */
-export async function stream(args: string[], onEvent: (e: Row) => void): Promise<number> {
-  if (mock) return mock.mockStream(args, onEvent);
+export interface StreamOpts { stdin?: string; signal?: AbortSignal }
+export async function stream(args: string[], onEvent: (e: Row) => void, opts: StreamOpts = {}): Promise<number> {
+  if (mock) return mock.mockStream(args, onEvent, opts);
   const { listen } = await import("@tauri-apps/api/event");
   const id = `s${Date.now()}${Math.floor(Math.random() * 1e6)}`;
   let finish: (code: number) => void = () => {};
@@ -144,7 +145,8 @@ export async function stream(args: string[], onEvent: (e: Row) => void): Promise
     try { onEvent(JSON.parse(p.line)); } catch { onEvent({ event: "raw", line: p.line }); }
   });
   try {
-    invoke<number>("paddock_stream", { id, args }).catch((e) => { onEvent({ event: "fail", message: friendly(e).message, completed: [], remaining: [] }); finish(-1); });
+    opts.signal?.addEventListener("abort", () => { invoke("paddock_cancel", { id }).catch(() => {}); }, { once: true });
+    invoke<number>("paddock_stream", { id, args, stdin: opts.stdin ?? null }).catch((e) => { onEvent({ event: "fail", message: friendly(e).message, completed: [], remaining: [] }); finish(-1); });
     return await done;
   } finally { un(); }
 }
