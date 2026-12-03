@@ -224,13 +224,7 @@ fn parse_token(token: &str, dialect: Dialect) -> Result<Vec<Comparator>, String>
         }
         "~" => {
             let pos = match dialect {
-                Dialect::Composer => {
-                    if n >= 2 {
-                        n - 2
-                    } else {
-                        0
-                    }
-                }
+                Dialect::Composer => n.saturating_sub(2),
                 Dialect::Npm => {
                     if n >= 2 {
                         1

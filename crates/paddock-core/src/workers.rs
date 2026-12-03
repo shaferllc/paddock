@@ -341,7 +341,7 @@ pub fn minute_of(now: DateTime<Utc>) -> i64 {
 /// robust to a timer that fires a few ms early (same minute: not due) or a
 /// laptop that slept (several minutes later: due once, never a catch-up burst).
 pub fn tick_due(now: DateTime<Utc>, last_minute: Option<i64>) -> bool {
-    last_minute.map_or(true, |m| minute_of(now) > m)
+    last_minute.is_none_or(|m| minute_of(now) > m)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
