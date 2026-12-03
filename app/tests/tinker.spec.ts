@@ -253,6 +253,8 @@ test.describe("tinker tabs, snippets, history, settings", () => {
     // the choices reach the CLI
     await page.keyboard.press("Escape");
     await runCode(page, "echo 1;");
+    // The pill can read "not running" before the run is issued; wait until the CLI call was recorded.
+    await expect.poll(async () => (await rec(page)).runs.length).toBeGreaterThan(0);
     const r = await rec(page);
     const args: string[] = r.runs.at(-1).args;
     expect(args).toEqual(expect.arrayContaining(["--driver", "wordpress", "--max-depth", "3", "--stream"]));

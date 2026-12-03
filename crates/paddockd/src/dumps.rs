@@ -150,6 +150,20 @@ async fn handle(
     let path = req.uri().path().to_string();
     let query = req.uri().query().unwrap_or("").to_string();
 
+    // A web page must never reach this listener (DNS rebinding or a cross-origin
+    // fetch would let it read captured dumps or inject fake ones).
+    let header = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok());
+    let ingest_path = method == Method::POST && (path == "/" || path == "/dumps");
+    if let Some(why) = guard(
+        header("host"),
+        header("origin").is_some(),
+        header("sec-fetch-site"),
+        &method,
+        ingest_path,
+    ) {
+        return Ok(text(StatusCode::FORBIDDEN, why));
+    }
+
     // Pause/resume carry a token in the path.
     if method == Method::GET {
         if let Some(token) = path.strip_prefix("/dumps/pause/") {
@@ -179,6 +193,43 @@ async fn handle(
         _ => text(StatusCode::NOT_FOUND, "not found"),
     };
     Ok(resp)
+}
+
+/// Why a request must be refused, or `None` when it may proceed. The legitimate
+/// callers (the app, `paddock mcp`, the PHP package) send a loopback `Host`, no
+/// `Origin` and no `Sec-Fetch-Site`; a browser, or a rebound hostname, fails one.
+/// `host.docker.internal` is accepted only for ingest, so a container can post
+/// dumps but nothing reads them through that name.
+fn guard(
+    host: Option<&str>,
+    has_origin: bool,
+    sec_fetch_site: Option<&str>,
+    method: &Method,
+    ingest: bool,
+) -> Option<&'static str> {
+    let host = host.unwrap_or("").to_lowercase();
+    let (name, port) = match host.rsplit_once(':') {
+        Some((n, p)) if !p.contains(']') => (n.to_string(), p.parse::<u16>().ok()),
+        _ => (host.clone(), None),
+    };
+    let ok = match name.as_str() {
+        "127.0.0.1" | "localhost" | "[::1]" => port.is_none_or(|p| p == self::port()),
+        "host.docker.internal" => ingest && port.is_none_or(|p| p == self::port()),
+        _ => false,
+    };
+    if !ok {
+        return Some("forbidden: unexpected Host");
+    }
+    if has_origin {
+        return Some("forbidden: browser requests are not accepted");
+    }
+    if sec_fetch_site.is_some_and(|v| v != "none") {
+        return Some("forbidden: cross-site request");
+    }
+    if method == Method::OPTIONS {
+        return Some("forbidden: CORS is not supported");
+    }
+    None
 }
 
 /// Hold a paused breakpoint open until the app resumes it or we time out
@@ -250,4 +301,74 @@ fn text(status: StatusCode, msg: &str) -> Response<DumpsBody> {
                 .boxed(),
         )
         .unwrap()
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+
+    fn g(host: &str, origin: bool, sfs: Option<&str>, m: &Method, ingest: bool) -> bool {
+        guard(Some(host), origin, sfs, m, ingest).is_none()
+    }
+
+    #[test]
+    fn loopback_callers_without_origin_pass() {
+        let p = port();
+        assert!(g(
+            &format!("127.0.0.1:{p}"),
+            false,
+            None,
+            &Method::POST,
+            true
+        ));
+        assert!(g("localhost", false, None, &Method::GET, false)); // `paddock mcp` omits the port
+        assert!(g(
+            &format!("[::1]:{p}"),
+            false,
+            Some("none"),
+            &Method::GET,
+            false
+        ));
+    }
+
+    #[test]
+    fn rebound_hosts_and_browsers_are_refused() {
+        let p = port();
+        assert!(!g(
+            &format!("evil.example:{p}"),
+            false,
+            None,
+            &Method::GET,
+            false
+        ));
+        assert!(!g("127.0.0.1:1", false, None, &Method::GET, false)); // wrong port
+        assert!(!g(
+            &format!("127.0.0.1:{p}"),
+            true,
+            None,
+            &Method::POST,
+            true
+        ));
+        assert!(!g(
+            &format!("127.0.0.1:{p}"),
+            false,
+            Some("cross-site"),
+            &Method::GET,
+            false
+        ));
+        assert!(!g(
+            &format!("127.0.0.1:{p}"),
+            false,
+            None,
+            &Method::OPTIONS,
+            false
+        ));
+        assert!(guard(None, false, None, &Method::GET, false).is_some());
+    }
+
+    #[test]
+    fn docker_host_name_may_ingest_but_never_read() {
+        assert!(g("host.docker.internal", false, None, &Method::POST, true));
+        assert!(!g("host.docker.internal", false, None, &Method::GET, false));
+    }
 }
