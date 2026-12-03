@@ -152,7 +152,14 @@ resolves unqualified names against `App\Models\*`, `App\*`, facades).
 `craft`, `magento2`, `drupal8`, `typo3`, `october`, `prestashop`, `moodle`, `kirby`,
 `composer` (any project with `vendor/autoload.php`), `plain` (no project).
 Custom drivers: a `paddock-tinker-driver.php` file in the project root returning
-`['detect'=>fn($cwd)=>bool,'boot'=>fn($cwd)=>void]`.
+`['detect'=>fn($cwd)=>bool,'boot'=>fn($cwd)=>void]`. It is repository-controlled
+code, so it is **never executed during detection, `auto`, `complete` or `drivers`**
+(those only check that the file exists). It loads only when the user explicitly
+selects the `custom` driver **and** the host has trusted the project: the host
+stores the file's sha256 in `~/.paddock/tinker/trusted.json` (changing the file
+revokes trust), set by `paddock tinker trust <site>`, and passes
+`options.custom_driver_trusted: true` only on a hash match. No MCP path can
+trust or select it.
 
 ## 8. AI assistant
 
