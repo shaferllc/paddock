@@ -2,7 +2,7 @@
  * Shapes mirror real `dpl ... --json` output. Load with `npm run dev` (any browser);
  * `?daemon=down` starts with the daemon down, `?theme=light|dark` picks a theme. */
 import { DplError, type Row } from "./api";
-import { opsJson, opsRun, seedSites, decorateSites, OPS_NEED_DAEMON } from "./mock-ops";
+import { opsJson, opsRun, seedSites, decorateSites, serviceJson, serviceRun, OPS_NEED_DAEMON } from "./mock-ops";
 
 const params = new URLSearchParams(location.search);
 const fresh = params.get("setup") === "fresh";   // first run: nothing set up yet
@@ -56,7 +56,13 @@ const services: Row[] = [
   { engine: "redis", name: "redis", port: 6379, installed: true, running: true, external: true, version: "", env: { REDIS_HOST: "127.0.0.1", REDIS_PASSWORD: "null", REDIS_PORT: "6379" } },
   { engine: "valkey", name: "valkey-8", port: 6380, installed: true, running: false, external: false, version: "8.0", env: { REDIS_HOST: "127.0.0.1", REDIS_PASSWORD: "null", REDIS_PORT: "6380" } },
   { engine: "meilisearch", name: "meili", port: 7700, installed: true, running: true, external: false, version: "1.11", env: { MEILISEARCH_HOST: "http://127.0.0.1:7700", MEILISEARCH_KEY: "" } },
+  { engine: "mysql", name: "mysql-8", port: 3307, installed: true, running: true, external: false, version: "8.4", env: {} },
+  { engine: "mariadb", name: "mariadb-11", port: 3308, installed: true, running: false, external: false, version: "11.4", env: {} },
+  { engine: "mongodb", name: "mongodb-8", port: 27017, installed: true, running: true, external: false, version: "8.0", env: {} },
+  // Someone else's (DBngin's own, under /Users/Shared/DBngin): offered for import, never touched.
+  { engine: "postgres", name: "postgres-5433", port: 5433, installed: true, running: true, external: true, version: "", env: {} },
 ];
+services.forEach((s) => { s.autostart ??= !s.external; s.adopted ??= false; });
 const versions: Row[] = [
   ...["17", "16", "15"].map((v) => ({ engine: "postgres", source: "homebrew", version: v })),
   ...["12.3", "11.7", "8.4"].map((v) => ({ engine: "mysql", source: "homebrew", version: v })),
@@ -236,7 +242,7 @@ export async function mockJson(args: string[]): Promise<any> {
     case "import": return importPlan(b);
     case "adapters": return adapters;
     case "services": return services;
-    case "service": return b === "versions" ? versions : services;
+    case "service": return b === "versions" ? versions : (await serviceJson(args, services, versions)) ?? services;
     case "mail":
       if (b === "mailboxes") { const m = new Map<string, number>(); mails.forEach((x) => m.set(x.mailbox, (m.get(x.mailbox) ?? 0) + 1)); return [...m].map(([name, count]) => ({ name, count })); }
       if (b === "show") return mails.find((m) => m.id === args[2]) ?? mails[0];
@@ -321,12 +327,7 @@ export async function mockRun(args: string[]): Promise<string> {
       return b === "backup" ? "Wrote ~/.dpl/backups/" + c + ".sql" : "ok";
     }
     case "services": return `Created ${args[3]}`;
-    case "service": {
-      const x = services.find((q) => q.name === c);
-      if (b === "start" && x) x.running = true; if (b === "stop" && x) x.running = false; if (b === "delete") services.splice(services.indexOf(x!), 1);
-      if (b === "create") services.push({ engine: args[args.indexOf("--engine") + 1], name: c, port: 5500 + services.length, installed: true, running: false, external: false, version: args[args.indexOf("--version") + 1] ?? "", env: { DB_HOST: "127.0.0.1" } });
-      return "ok";
-    }
+    case "service": return serviceRun(args, services, versions);
     case "php": { if (b === "install") { const x = phpVersions.find((p) => p.version === c); if (x) x.installed = true; } if (b === "uninstall") { const x = phpVersions.find((p) => p.version === c); if (x) x.installed = false; } if (b === "repair" || b === "fix") phpVersions.forEach((p) => (p.broken = false)); return "ok"; }
     case "node": return "ok";
     case "import": await sleep(700); if (args.includes("--apply")) { importedHerd = true; ["invoices", "portfolio"].forEach((n) => { if (!site(n)) sites.push(mk(n, { path: `/Users/tom/Code/${n}`, framework: "Laravel 12" })); }); } return "Imported 2 sites, 1 parked folder";

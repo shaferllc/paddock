@@ -52,7 +52,7 @@ function createDialog(engine: string, vs: Row[]) {
 /* ========================== Databases ========================== */
 async function databasesScreen(): Promise<Node> {
   const inst = toArray(await json("services")).filter((s) => SQL.has(s.engine) && s.running);
-  if (!inst.length) return h("div", {}, heroHead("db", "Databases", "Create, back up and restore the databases on your services."), card(empty("db", "No database is running", "Turn on PostgreSQL, MySQL or MariaDB under Services and your databases show up here.", btn("Go to Services", () => app.go("services"), { icon: "layers" }))));
+  if (!inst.length) return h("div", {}, heroHead("db", "Schemas", "Create, back up and restore the databases inside your servers."), card(empty("db", "No database is running", "Turn on PostgreSQL, MySQL or MariaDB under Databases and what's inside shows up here.", btn("Go to Databases", () => app.go("databases"), { icon: "db" }))));
   const pick = select({ aria: "Instance", options: inst.map((s) => ({ value: s.name, label: `${s.name}  (${LABEL[s.engine] ?? s.engine} :${s.port})` })), onchange: () => load() });
   const cur = () => inst.find((s) => s.name === pick.value)!;
   const args = () => ["--engine", cur().engine === "postgres" ? "postgres" : "mysql", "--port", String(cur().port)];
@@ -80,9 +80,9 @@ async function databasesScreen(): Promise<Node> {
     card(h("div", { class: "card pad", style: "border:0;box-shadow:none" }, h("div", { class: "form-row" }, field("New database", name), btn("Create", create, { kind: "primary", icon: "plus" })))),
     sectionTitle("Databases"), h("div", { class: "toolbar" }, h("div", { class: "search-wrap grow" }, icon("search", 14), filter)), card(list));
   load();
-  return h("div", {}, heroHead("db", "Databases", "Create, back up and restore the databases on your services."), body);
+  return h("div", {}, heroHead("db", "Schemas", "Create, back up and restore the databases inside your servers."), body);
 }
 export const serviceScreens: Screen[] = [
   { id: "services", title: "Services", home: "services", tab: "Services", icon: "layers", keywords: "postgres mysql redis valkey meilisearch install database cache", render: servicesScreen },
-  { id: "databases", title: "Databases", home: "services", tab: "Databases", icon: "db", keywords: "backup restore create sql", render: databasesScreen },
+  { id: "db-schemas", title: "Schemas", home: "databases", tab: "Schemas", icon: "db", keywords: "databases backup restore create sql schema", render: databasesScreen },
 ];

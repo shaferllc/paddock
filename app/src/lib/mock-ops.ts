@@ -384,3 +384,176 @@ export async function opsRun(args: string[]): Promise<string | undefined> {
 
 /** What the snapshot settings screen shows. The CLI has no way to read these back, so they're only echoed. */
 export const snapState = () => ({ auto: snapAuto, schedule: snapSchedule });
+
+
+/* ---- Databases screen: `paddock service ...` per-instance verbs ------------------------------
+ * mock.ts owns the `services` / `versions` arrays and hands them in, so the older Services screen
+ * and the new Databases screen see the same instances. Old-daemon mode answers the new verbs
+ * with the restart hint, like the real app does. */
+const DB_NEW_VERBS = new Set(["autostart", "port", "clone", "import", "purge", "dump", "load", "backup", "restore"]);
+const CATALOG: Record<string, { v: string[]; source: string; port: number }> = {
+  postgres: { v: ["18", "17", "16", "15", "14"], source: "homebrew", port: 5432 },
+  mysql: { v: ["9.4", "8.4", "8.0"], source: "homebrew", port: 3306 },
+  mariadb: { v: ["11.8", "11.4", "10.11", "10.6"], source: "homebrew", port: 3306 },
+  mongodb: { v: ["8.0", "7.0", "6.0"], source: "homebrew", port: 27017 },
+  valkey: { v: ["9", "8", "7"], source: "homebrew", port: 6379 },
+  redis: { v: ["8", "7"], source: "homebrew", port: 6379 },
+};
+const CONN: Record<string, { kind: "pgsql" | "mysql" | "redis" | "mongo"; user: string }> = {
+  postgres: { kind: "pgsql", user: "postgres" }, mysql: { kind: "mysql", user: "root" }, mariadb: { kind: "mysql", user: "root" },
+  valkey: { kind: "redis", user: "" }, redis: { kind: "redis", user: "" }, mongodb: { kind: "mongo", user: "" },
+};
+/** Which database apps are "installed" on the pretend Mac: so the picker shows both states. */
+const APPS = [
+  { id: "tableplus", label: "TablePlus", installed: true, kinds: ["pgsql", "mysql", "redis", "mongo"] },
+  { id: "sequel-ace", label: "Sequel Ace", installed: false, kinds: ["mysql"] },
+  { id: "dbeaver", label: "DBeaver", installed: false, kinds: ["pgsql", "mysql"] },
+  { id: "postico", label: "Postico", installed: true, kinds: ["pgsql"] },
+];
+const SIZES: Record<string, number> = { "postgres-17": 412_000_000, "mysql-8": 96_000_000, valkey: 1_200_000, "mongodb-8": 38_000_000 };
+const backupsOf: Record<string, Row[]> = {
+  "postgres-17": [
+    { id: "20261202-081500", label: null, created: "2026-12-02T08:15:00Z", created_unix: 1796199300, size: 38_400_000, databases: ["beacon", "harbor"] },
+    { id: "20261130-224100-pre-restore", label: "pre-restore", created: "2026-11-30T22:41:00Z", created_unix: 1795992060, size: 37_100_000, databases: ["beacon", "harbor"] },
+  ],
+};
+
+function connection(s: Row, db?: string): Row {
+  const c = CONN[s.engine] ?? { kind: "redis", user: "" };
+  const host = "127.0.0.1";
+  const database = db ?? (c.kind === "pgsql" ? "postgres" : c.kind === "mongo" ? "" : "");
+  const url = c.kind === "pgsql" ? `postgresql://postgres@${host}:${s.port}/${database}` : c.kind === "mysql" ? `mysql://root@${host}:${s.port}/${database}`
+    : c.kind === "mongo" ? `mongodb://${host}:${s.port}` : `redis://${host}:${s.port}`;
+  const cli = c.kind === "pgsql" ? `psql -h ${host} -p ${s.port} -U postgres` : c.kind === "mysql" ? `mysql -h ${host} -P ${s.port} -u root` : c.kind === "mongo" ? `mongosh --port ${s.port}` : `redis-cli -p ${s.port}`;
+  const env: Record<string, string> = c.kind === "pgsql" || c.kind === "mysql"
+    ? { DB_CONNECTION: c.kind === "pgsql" ? "pgsql" : s.engine, DB_HOST: host, DB_PORT: String(s.port), DB_DATABASE: db ?? "laravel", DB_USERNAME: c.user, DB_PASSWORD: "" }
+    : c.kind === "mongo" ? { MONGODB_URI: `mongodb://${host}:${s.port}`, MONGODB_DATABASE: db ?? "laravel" }
+    : { REDIS_HOST: host, REDIS_PORT: String(s.port), REDIS_PASSWORD: "null" };
+  const sql = c.kind === "pgsql" || c.kind === "mysql";
+  return {
+    name: s.name, engine: s.engine, version: s.version, running: s.running, external: s.external, adopted: !!s.adopted, autostart: s.autostart !== false,
+    host, port: s.port, username: c.user, password: "", database, url, cli, env, env_text: Object.entries(env).map(([k, v]) => `${k}=${v}`).join("\n"),
+    can_dump: sql, data_dir: s.external ? null : `/Users/tom/.paddock/services/${s.name}/data`, size_bytes: s.external ? null : SIZES[s.name] ?? 24_000_000,
+    clients: APPS.filter((a) => a.kinds.includes(c.kind)).map(({ id, label, installed }) => ({ id, label, installed })),
+  };
+}
+
+/** Read verbs. `undefined` means "not mine", so mock.ts falls through to its own answer. */
+export async function serviceJson(args: string[], services: Row[], versions: Row[]): Promise<any | undefined> {
+  const [, b, c] = args;
+  if (b === "catalog") {
+    return Object.entries(CATALOG).filter(([e]) => !c || e === c).flatMap(([engine, d]) => d.v.map((version) => ({ engine, version, source: d.source })));
+  }
+  if (b === "connection") {
+    const s = services.find((x) => x.name === c);
+    if (!s) throw fail(`no service named \`${c}\` (see \`paddock services\`)`);
+    const i = args.indexOf("--db");
+    return connection(s, i > 0 ? args[i + 1] : undefined);
+  }
+  if (b === "backups") { if (oldDaemon) throw STALE(); return [...(backupsOf[c] ?? [])]; }
+  void versions;
+  return undefined;
+}
+
+const nextPort = (services: Row[], engine: string, from?: number) => {
+  let p = from ?? CATALOG[engine]?.port ?? 5500;
+  while (services.some((s) => s.port === p)) p++;
+  return p;
+};
+const flag = (args: string[], k: string) => { const i = args.indexOf(k); return i > 0 ? args[i + 1] : undefined; };
+
+/** Write verbs for `service`. Slow ones sleep long enough for the progress states to be visible. */
+export async function serviceRun(args: string[], services: Row[], versions: Row[]): Promise<string> {
+  const [, b, c, d] = args;
+  if (DB_NEW_VERBS.has(b) && oldDaemon) throw STALE();
+  const x = services.find((q) => q.name === c);
+  const managed = () => {
+    if (!x) throw fail(`no managed instance \`${c}\``);
+    if (x.external) throw fail(`\`${c}\` is managed by another app (e.g. DBngin); paddock only points at it`);
+    return x;
+  };
+  switch (b) {
+    case "start": { if (x?.external) throw fail(`\`${c}\` is managed by another app (e.g. DBngin) - start it there.`); await sleep(700); if (x) x.running = true; return `Started \`${c}\` on port ${x?.port} (healthy).`; }
+    case "stop": { if (x?.external) throw fail(`\`${c}\` is managed by another app (e.g. DBngin) - stop it there.`); await sleep(350); if (x) x.running = false; return `Stopped \`${c}\`.`; }
+    case "restart": { await sleep(900); if (x) x.running = true; return `Started \`${c}\`.`; }
+    case "install": {
+      const [engine, ver] = (c ?? "").split("@");
+      await sleep(2200);
+      if (!versions.some((v) => v.engine === engine && v.version === ver)) versions.push({ engine, version: ver ?? CATALOG[engine]?.v[0], source: "homebrew" });
+      return `Installed ${engine}@${ver}.`;
+    }
+    case "create": {
+      const engine = flag(args, "--engine")!;
+      if (services.some((s) => s.name === c)) throw fail(`an instance named \`${c}\` already exists`);
+      const want = flag(args, "--port");
+      if (want && services.some((s) => s.port === Number(want))) throw fail(`port ${want} is already in use; the next free port is ${nextPort(services, engine, Number(want))} (try --port ${nextPort(services, engine, Number(want))})`);
+      await sleep(1100);
+      const port = want ? Number(want) : nextPort(services, engine);
+      services.push({ engine, name: c, port, installed: true, running: true, external: false, adopted: false, autostart: true, version: flag(args, "--version") ?? "", env: {} });
+      return `Created ${engine} instance \`${c}\` on port ${port} (healthy).`;
+    }
+    case "delete": { if (x) services.splice(services.indexOf(x), 1); return x?.adopted ? `Stopped tracking \`${c}\`. It is still running, untouched.` : `Deleted instance \`${c}\`.`; }
+    case "purge": { const m = managed(); await sleep(400); services.splice(services.indexOf(m), 1); return `Deleted \`${c}\` and its data.`; }
+    case "autostart": { const m = managed(); m.autostart = d === "on"; return `\`${c}\` will ${m.autostart ? "start" : "no longer start"} when you log in.`; }
+    case "port": {
+      const m = managed(); const p = Number(d);
+      if (!Number.isInteger(p) || p < 1 || p > 65535) throw fail("that isn't a valid port");
+      if (services.some((s) => s !== m && s.port === p)) throw fail(`port ${p} is already in use; the next free port is ${nextPort(services, m.engine, p)} (try --port ${nextPort(services, m.engine, p)})`);
+      await sleep(m.running ? 1400 : 300); const old = m.port; m.port = p;
+      return `\`${c}\` now uses port ${p}. Update the DB_PORT in any .env that pointed at ${old}.`;
+    }
+    case "clone": {
+      const m = managed(); const name = d ?? `${c}-copy`;
+      if (services.some((s) => s.name === name)) throw fail(`an instance named \`${name}\` already exists`);
+      await sleep(1800);
+      const port = nextPort(services, m.engine);
+      services.push({ ...m, name, port, running: true });
+      SIZES[name] = SIZES[m.name] ?? 24_000_000;
+      return `Cloned \`${c}\` to \`${name}\` on port ${port}.`;
+    }
+    case "import": {
+      const e = services.find((q) => q.name === c && q.external && !q.adopted);
+      if (!e) throw fail(`no external service named \`${c}\` is running`);
+      const name = d ?? c;
+      if (name !== c && services.some((s) => s.name === name)) throw fail(`an instance named \`${name}\` already exists`);
+      await sleep(400); e.name = name; e.adopted = true; e.autostart = false;
+      return `Added \`${name}\` (${e.engine} on port ${e.port}). It stays managed by the app that started it.`;
+    }
+    case "dump": {
+      if (!x?.running) throw fail(`\`${c}\` is not running - start it first`);
+      await sleep(1300);
+      return `Backed up \`${flag(args, "--db")}\` to ${flag(args, "--file")} (2048 KB).`;
+    }
+    case "load": {
+      if (!x?.running) throw fail(`\`${c}\` is not running - start it first`);
+      const f = flag(args, "--file") ?? "";
+      if (!/\.(sql|sql\.gz|dump|gz)$/i.test(f)) throw fail(`no such file: ${f}`);
+      await sleep(1600);
+      return `Loaded ${f} into \`${flag(args, "--db")}\`.`;
+    }
+    case "backup": {
+      if (!x?.running) throw fail(`\`${c}\` is not running - start it first`);
+      await sleep(1400);
+      const id = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14).replace(/^(\d{8})(\d{6})$/, "$1-$2");
+      (backupsOf[c] ??= []).unshift({ id, label: d ?? null, created: new Date().toISOString(), created_unix: now(), size: 38_400_000, databases: ["beacon", "harbor"] });
+      return `Backed up 2 database(s) of \`${c}\` (beacon, harbor). Backup id: ${id}`;
+    }
+    case "restore": {
+      if (!x?.running) throw fail(`\`${c}\` is not running - start it first`);
+      const list = backupsOf[c] ?? [];
+      const m = d && d !== "latest" ? list.find((q) => q.id.startsWith(d)) : list[0];
+      if (!m) throw fail(`\`${c}\` has no snapshots`);
+      await sleep(1800);
+      list.unshift({ id: `${m.id}-r`, label: "pre-restore", created: new Date().toISOString(), created_unix: now(), size: m.size, databases: m.databases });
+      return `Restored ${m.databases.join(", ")} from backup ${m.id}. The state before is saved as \`pre-restore\`.`;
+    }
+    case "open": {
+      const app = APPS.find((a) => a.id === flag(args, "--with") || (!flag(args, "--with") && a.installed && a.kinds.includes(CONN[x?.engine ?? ""]?.kind)));
+      if (!app) throw fail("no database app that opens this is installed (TablePlus, Sequel Ace, DBeaver or Postico)");
+      if (!app.installed) throw fail(`${app.label} isn't installed`);
+      await sleep(250);
+      return `Opened ${c} in ${app.label}.`;
+    }
+  }
+  return "ok";
+}

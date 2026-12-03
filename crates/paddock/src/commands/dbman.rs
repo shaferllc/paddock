@@ -20,7 +20,8 @@ use crate::daemon;
 pub fn handles(action: &str) -> bool {
     matches!(
         action,
-        "connection"
+        "catalog"
+            | "connection"
             | "open"
             | "autostart"
             | "port"
@@ -46,7 +47,36 @@ pub struct Args {
     pub json: bool,
 }
 
+/// Every version the catalog knows how to install, for the "Add version" picker.
+pub fn catalog_versions(engine: Option<&str>) -> Vec<serde_json::Value> {
+    use paddock_core::catalog::Source;
+    catalog::CATALOG
+        .iter()
+        .filter(|d| engine.map_or(true, |e| catalog::find(e).is_some_and(|x| x.name == d.name)))
+        .flat_map(|d| {
+            let source = match d.sources.first() {
+                Some(Source::Download { .. }) => "download",
+                _ => "homebrew",
+            };
+            d.versions
+                .iter()
+                .map(move |v| serde_json::json!({ "engine": d.name, "version": v, "source": source }))
+        })
+        .collect()
+}
+
 pub fn run(home: Option<&str>, a: Args) -> Result<()> {
+    if a.action == "catalog" {
+        let v = catalog_versions(a.name.as_deref());
+        if a.json {
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        } else {
+            for x in &v {
+                println!("{:<12} {:<6} {}", x["engine"].as_str().unwrap_or(""), x["version"].as_str().unwrap_or(""), x["source"].as_str().unwrap_or(""));
+            }
+        }
+        return Ok(());
+    }
     let name = a
         .name
         .clone()
@@ -368,12 +398,22 @@ mod tests {
 
     #[test]
     fn handles_only_the_new_actions() {
-        for a in ["connection", "open", "autostart", "port", "clone", "import", "purge", "dump", "load", "backup", "backups", "restore"] {
+        for a in ["catalog", "connection", "open", "autostart", "port", "clone", "import", "purge", "dump", "load", "backup", "backups", "restore"] {
             assert!(handles(a), "{a}");
         }
         for a in ["list", "versions", "install", "create", "start", "stop", "restart", "delete", "info"] {
             assert!(!handles(a), "{a} must keep its existing path");
         }
+    }
+
+    #[test]
+    fn catalog_lists_installable_versions_newest_first() {
+        let pg = catalog_versions(Some("postgres"));
+        assert_eq!(pg[0]["version"], "18");
+        assert!(pg.iter().all(|v| v["engine"] == "postgres"));
+        assert!(catalog_versions(Some("pg")).len() == pg.len(), "aliases resolve");
+        assert!(catalog_versions(None).len() > pg.len());
+        assert!(catalog_versions(Some("nope")).is_empty());
     }
 
     #[test]

@@ -10,7 +10,7 @@ export class DplError extends Error {
 }
 
 const DOWN = /could not reach (dpld|paddockd)|isn't serving|is the daemon running|connection refused|no such file or directory.*(dpld|paddockd)\.sock/i;
-const STALE = /unknown operation|client is newer than daemon|unknown (?:device|requests|db|queue|schedule|reverb|workers?) action|unrecognized subcommand/i;
+const STALE = /unknown operation|client is newer than daemon|unknown (?:device|requests|db|queue|schedule|reverb|service|workers?) action|unrecognized subcommand/i;
 export function friendly(e: unknown): DplError {
   if (e instanceof DplError) return e;
   const raw = typeof e === "string" ? e : (e as Error)?.message ?? String(e);

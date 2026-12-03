@@ -489,3 +489,29 @@ ol.steps { margin: 0; padding-left: 20px; color: var(--text-2); display: grid; g
 pre.qr { margin: 0; padding: 10px 14px; background: #fff; color: #000; border-radius: 8px; font: 14px/1 var(--font-mono); letter-spacing: 0; white-space: pre; overflow: auto; }
 .hist-time { width: 64px; flex: none; color: var(--text-3); font: 12px var(--font-mono); }
 .relnotes { white-space: pre-wrap; }
+
+/* ---- Databases: engine cards, the big switch, progress steps ---------------------------- */
+.switch.big { width: 54px; height: 30px; }
+.switch.big i { width: 22px; height: 22px; top: 3px; left: 3px; }
+.switch.big[aria-checked="true"] i { transform: translateX(24px); }
+.dbc { margin-top: var(--s-3); }
+.dbc-head { display: flex; align-items: center; gap: var(--s-3); padding: 14px var(--s-4); border-bottom: 1px solid var(--line); background: var(--surface-2); }
+.dbc-title { flex: 1; min-width: 0; }
+.dbc-title h2 { font: 620 var(--fs-lg)/1.2 var(--font-sans); letter-spacing: -.01em; }
+.dbc-title p { color: var(--text-2); font-size: var(--fs-sm); margin-top: 2px; }
+.dbc-empty { padding: 18px var(--s-4); color: var(--text-3); font-size: var(--fs-sm); }
+.dbc .list { margin: 0; border: 0; border-radius: 0; box-shadow: none; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 8px var(--s-5); margin: 0; padding: 14px var(--s-4); font-size: var(--fs-sm); }
+.kv dt { color: var(--text-3); }
+.kv dd { margin: 0; font-family: var(--font-mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.stp { display: grid; gap: 10px; padding: 4px 0; }
+.stp-row { display: flex; align-items: center; gap: 10px; color: var(--text-3); }
+.stp-row.active, .stp-row.done { color: var(--text); }
+.stp-mark { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--line-2); flex: none; position: relative; }
+.stp-row.active .stp-mark { border-color: var(--text-3); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+.stp-row.done .stp-mark { background: var(--accent); border-color: var(--accent); }
+.stp-row.done .stp-mark::after { content: ""; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px; border: solid var(--text-inverse); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.stp-row.fail .stp-mark { background: var(--bad); border-color: var(--bad); }
+.stp-row.fail { color: var(--bad); }
+.stp-err { color: var(--bad); margin-top: var(--s-3); font-size: var(--fs-sm); }
+@media (prefers-reduced-motion: reduce) { .stp-row.active .stp-mark { animation: none; } }

@@ -12,6 +12,7 @@ import { toolScreens, exportSetup, importSetup } from "./screens/tools";
 import { pickSite } from "./lib/ui";
 import { runtimeScreens } from "./screens/runtimes";
 import { serviceScreens } from "./screens/services";
+import { databaseScreens, databasesCache, primeDatabases, addDatabase, copyFor, openWith, backupNow, setRunning } from "./screens/databases";
 import { debugScreens } from "./screens/debug";
 import { systemScreens, setTheme, cycleTheme, themePref } from "./screens/system";
 import { extraScreens } from "./screens/shortcuts";
@@ -21,6 +22,7 @@ const NAV: NavItem[] = [
   { id: "sites", title: "Sites", icon: "globe", to: "sites" },
   { id: "runtimes", title: "Runtimes", icon: "cpu", to: "runtimes" },
   { id: "services", title: "Services", icon: "layers", to: "services" },
+  { id: "databases", title: "Databases", icon: "db", to: "databases" },
   { id: "sharing", title: "Sharing", icon: "share", to: "sharing" },
   { id: "debug", title: "Debug", icon: "bug", to: "mail" },
   { id: "ai", title: "AI", icon: "sparkle", to: "ai" },
@@ -32,7 +34,7 @@ const ALIAS: Record<string, string> = { php: "rt-php", node: "rt-node", mcp: "ai
 // Settings tabs read General, Backups, Advanced, About; Updates and History are pages under About and Advanced.
 const [backupsScreen, ...toolPages] = toolScreens;
 const settingsScreens = systemScreens.flatMap((s) => (s.id === "settings" ? [s, backupsScreen] : [s]));
-const screens: Screen[] = [...siteScreens, ...runtimeScreens, ...serviceScreens, ...debugScreens, ...extraScreens, ...settingsScreens, ...toolPages];
+const screens: Screen[] = [...siteScreens, ...runtimeScreens, ...serviceScreens, ...databaseScreens, ...debugScreens, ...extraScreens, ...settingsScreens, ...toolPages];
 let current = "";
 let leave: (() => void)[] = [];
 let token = 0;
@@ -136,6 +138,25 @@ registerCommands((): Cmd[] => [
   { id: "theme-dark", label: "Use dark theme", group: "Actions", icon: "moon", run: () => setTheme("dark") },
   { id: "theme-light", label: "Use light theme", group: "Actions", icon: "sun", run: () => setTheme("light") },
 ]);
+// Databases: start, stop, copy, open and back up any instance from the palette.
+registerCommands((): Cmd[] => [
+  { id: "db-add", label: "Add a database version", group: "Databases", icon: "plus", keywords: "postgres mysql mariadb redis valkey mongodb install new instance dbngin", run: () => addDatabase() },
+  { id: "db-open", label: "Show databases", group: "Databases", icon: "db", keywords: "postgres mysql instances import external dbngin", run: () => go("databases") },
+]);
+registerCommands((): Cmd[] => databasesCache().flatMap((s) => {
+  const sql = ["postgres", "mysql", "mariadb"].includes(s.engine);
+  const hint = `${s.engine} :${s.port}`;
+  const kw = `${s.engine} ${s.version ?? ""} database ${s.port}`;
+  return [
+    ...(s.external ? [] : [s.running
+      ? { id: `db-stop-${s.name}`, label: `Stop ${s.name}`, group: "Databases", icon: "stop", hint, keywords: kw, run: () => setRunning(s.name, false) }
+      : { id: `db-start-${s.name}`, label: `Start ${s.name}`, group: "Databases", icon: "play", hint, keywords: kw, run: () => setRunning(s.name, true) }]),
+    { id: `db-env-${s.name}`, label: `Copy .env settings for ${s.name}`, group: "Databases", icon: "copy", hint, keywords: `${kw} DB_HOST DB_PORT DB_USERNAME`, run: () => copyFor(s.name, "env") },
+    { id: `db-url-${s.name}`, label: `Copy connection string for ${s.name}`, group: "Databases", icon: "link", hint, keywords: `${kw} url dsn`, run: () => copyFor(s.name, "url") },
+    ...(s.running ? [{ id: `db-gui-${s.name}`, label: `Open ${s.name} in a database app`, group: "Databases", icon: "external", hint, keywords: `${kw} tableplus sequel ace dbeaver postico gui`, run: () => openWith(s.name) }] : []),
+    ...(sql && s.running ? [{ id: `db-backup-${s.name}`, label: `Back up ${s.name} now`, group: "Databases", icon: "download", hint, keywords: `${kw} snapshot dump`, run: () => backupNow(s.name) }] : []),
+  ];
+}));
 registerCommands((): Cmd[] => sitesCache().flatMap((s) => [
   { id: `site-${s.name}`, label: `Site: ${s.name}`, group: "Sites", icon: "globe", hint: s.host, keywords: `${s.framework ?? ""} ${(s.tags ?? []).join(" ")}`, run: () => app.openSite(s.name) },
   { id: `open-${s.name}`, label: `Open ${s.host} in browser`, group: "Sites", icon: "external", keywords: "browser visit", run: () => run(["open", s.name]).catch((e) => toast(friendly(e).message, "bad")) },
@@ -176,7 +197,7 @@ document.addEventListener("keydown", (e) => {
   buildNav();
   onHealth((x) => paintHealth(x));
   paintHealth();
-  refreshHealth().then(() => { go(current); primeSites(); });
+  refreshHealth().then(() => { go(current); primeSites(); primeDatabases(); });
   // Poll fast while visible, slowly while hidden, and re-check the instant the window
   // comes back: a restart while the window was in the background used to leave a stale "stopped".
   window.setInterval(() => refreshHealth(), 6000);
