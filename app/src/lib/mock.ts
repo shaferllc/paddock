@@ -3,6 +3,7 @@
  * `?daemon=down` starts with the daemon down, `?theme=light|dark` picks a theme. */
 import { DplError, type Row } from "./api";
 import { mailJson, mailRun } from "./mock-mail";
+import { deployJson, deployRun } from "./mock-deploy";
 import { opsJson, opsRun, seedSites, decorateSites, serviceJson, serviceRun, shareJson, shareRun, OPS_NEED_DAEMON } from "./mock-ops";
 
 const params = new URLSearchParams(location.search);
@@ -260,6 +261,7 @@ export async function mockJson(args: string[]): Promise<any> {
     case "octane": return { servers: [{ site: "beacon", server: "frankenphp", port: 8123, watching: true, running: true, reloads: 38, detail: null }] };
     case "dev": return { servers: sites.filter((s) => s.dev).map((s) => ({ site: s.name, script: s.dev, agent: s.node_agent, running: s.dev_running, port: s.dev_port, pgid: s.dev_running ? 5000 : null, detail: null, log: "" })) };
     case "share": return shareJson(args);
+    case "deploy": return deployJson(args);
     case "worktree": return [{ branch: "main", locked: false, main: true, path: "/Users/tom/Projects/beacon", site: "beacon", url: "http://beacon.test" }, { branch: "feature/invoices", locked: false, main: false, path: "/Users/tom/Projects/beacon-invoices", site: "beacon-invoices", url: "http://feature-invoices.beacon.test" }, { branch: "fix/ci", locked: true, main: false, path: "/Users/tom/orca/beacon-ci", site: null, url: null }];
     case "valet": return { installed: true, tld: "test", parked: ["/Users/tom/Sites"], linked: [{ name: "legacy-crm", path: "/Users/tom/Projects/legacy-crm", exists: true }, { name: "gone", path: "/Users/tom/Projects/gone", exists: false }] };
     default: { const r = await opsJson(args); if (r !== undefined) return r; throw new DplError(`Not available in preview: paddock ${args.join(" ")}`); }
@@ -319,6 +321,7 @@ export async function mockRun(args: string[]): Promise<string> {
     case "preload": { const x = s(c); if (x && (b === "on" || b === "off")) x.preload = b === "on" ? "dpl-preload.php" : null; return "ok"; }
     case "dev": { const x = s(c); if (x) { x.dev_running = b !== "off"; x.dev_port = b === "off" ? null : 5173; } return "ok"; }
     case "share": return shareRun(args);
+    case "deploy": return deployRun(args);
     case "logs": return Array.from({ length: Number(args[args.indexOf("-n") + 1]) || 50 }, (_, i) => logLine(i)).join("\n");
     case "mcp": { const cl = mcpClients.find((x) => x.client === args[args.indexOf("--client") + 1]); if (cl) cl.installed = b === "install"; else mcpClients.forEach((x) => (x.installed = b === "install")); return "ok"; }
     case "mail": { const r = await mailRun(args, mails); if (r !== undefined) return r; } if (b === "clear") mails.length = 0; return "ok";

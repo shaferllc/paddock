@@ -1,0 +1,45 @@
+{
+  "confirm_required": true,
+  "dry_run": true,
+  "plan": {
+    "blocked": true,
+    "branch": "main",
+    "commit": null,
+    "preflight": {
+      "checks": [
+        {
+          "detail": "no commits yet",
+          "id": "git.repo",
+          "label": "Git repository",
+          "status": "ok"
+        },
+        {
+          "detail": "7 untracked file(s) won't be deployed.",
+          "id": "git.clean",
+          "label": "Clean working tree",
+          "status": "warn"
+        },
+        {
+          "detail": "this branch has no upstream, so there's nothing to compare with the remote",
+          "id": "git.pushed",
+          "label": "Pushed",
+          "status": "warn"
+        }
+      ],
+      "ok": false
+    },
+    "provider_label": "dply Edge",
+    "site": "shop",
+    "steps": [
+      "Ask dply Edge (its default host) to deploy `my-site` from the branch `main`.",
+      "The platform builds what is pushed to git, not your working tree.",
+      "Nothing else runs on this machine, and no .env values are sent."
+    ],
+    "target": {
+      "branch": "main",
+      "name": "production",
+      "provider": "dply-edge",
+      "remote": "my-site"
+    }
+  }
+}

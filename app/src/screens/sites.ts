@@ -7,6 +7,7 @@ import { openNewSite } from "../lib/newsite";
 import { APP_NAME } from "../lib/brand";
 import type { Screen } from "../lib/types";
 import { section } from "../lib/ui";
+import { deployTab } from "./deploytab";
 import { serverTab, debugTab, backupsTab, healthBlock, envBlock } from "./sitetabs";
 import { sharingScreen } from "./sharing";
 
@@ -112,7 +113,8 @@ export function openSite(name: string, startTab = "overview") {
     catch (e) { const err = friendly(e); body.replaceChildren(empty("alert", "Couldn't load this site", err.down ? `${APP_NAME} isn't running yet. Start it from the Sites page.` : err.message, btn("Try again", paint))); return; }
     if (!s) { body.replaceChildren(empty("globe", "Site not found", "It may have been removed.", btn("Close", () => dlg.close()))); return; }
     titleEl.replaceChildren(h("h2", {}, s.name), h("p", { class: "sub mono" }, s.url));
-    const tabEl = tabs([{ id: "overview", label: "Overview" }, { id: "server", label: "Server" }, { id: "debug", label: "Debug" }, { id: "backups", label: "Backups" }, { id: "tools", label: "Share & tools" }, { id: "worktrees", label: "Branches" }], tab, (id) => { tab = id; paint(); });
+    const canDeploy = await has("deploy");
+    const tabEl = tabs([{ id: "overview", label: "Overview" }, { id: "server", label: "Server" }, { id: "debug", label: "Debug" }, { id: "backups", label: "Backups" }, { id: "tools", label: "Share & tools" }, { id: "worktrees", label: "Branches" }, ...(canDeploy ? [{ id: "deploy", label: "Deploy" }] : [])], tab, (id) => { tab = id; paint(); });
     const panel = h("div", { class: "grid" });
     body.replaceChildren(tabEl, panel);
     const dact = async (fn: () => Promise<unknown>, msg?: string) => { if (await act(fn, msg, { reload: false })) { await paint(); app.reload(); } };
@@ -122,6 +124,7 @@ export function openSite(name: string, startTab = "overview") {
     else if (tab === "server") panel.replaceChildren(...(await serverTab(s, dact)));
     else if (tab === "debug") panel.replaceChildren(...(await debugTab(s, dact)), advanced("Access log", ...logs(s)));
     else if (tab === "backups") panel.replaceChildren(...(await backupsTab(s, dact)));
+    else if (tab === "deploy" && canDeploy) panel.replaceChildren(...(await deployTab(s, dact)));
     else panel.replaceChildren(...(await overview(s, dact)));
   };
   body.replaceChildren(h("div", { class: "skel skel-row" }), h("div", { class: "skel skel-row" }));

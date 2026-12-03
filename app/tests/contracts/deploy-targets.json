@@ -1,0 +1,25 @@
+{
+  "path": "<SANDBOX>/sites/shop",
+  "pre": null,
+  "providers": [
+    {
+      "id": "dply",
+      "label": "dply"
+    },
+    {
+      "id": "dply-edge",
+      "label": "dply Edge"
+    }
+  ],
+  "site": "shop",
+  "targets": [
+    {
+      "branch": "main",
+      "name": "production",
+      "provider": "dply-edge",
+      "provider_label": "dply Edge",
+      "remote": "my-site",
+      "signed_in": false
+    }
+  ]
+}
