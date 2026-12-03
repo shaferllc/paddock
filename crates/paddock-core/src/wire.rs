@@ -271,6 +271,8 @@ pub fn mask(key: &str, value: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Mail,
+    /// The local SMS catcher (explicit only; not part of `all`).
+    Sms,
     S3,
     Redis,
     Cache,
@@ -284,6 +286,7 @@ impl Target {
     pub fn label(&self) -> String {
         match self {
             Target::Mail => "mail".into(),
+            Target::Sms => "sms".into(),
             Target::S3 => "s3".into(),
             Target::Redis => "redis".into(),
             Target::Cache => "cache".into(),
@@ -295,8 +298,8 @@ impl Target {
 }
 
 /// Parse `mail|s3|redis|cache|search|database|all` or a custom service name.
-/// `all` is everything except `cache` (cache/queue changes are suggestions,
-/// made only when asked for).
+/// `all` is everything except `cache` and `sms` (cache/queue changes and the
+/// SMS dummy credentials are made only when asked for).
 pub fn parse_target(s: &str, custom: &[CustomService]) -> Result<Vec<Target>, String> {
     match s.trim().to_lowercase().as_str() {
         "all" => Ok(vec![
@@ -307,6 +310,7 @@ pub fn parse_target(s: &str, custom: &[CustomService]) -> Result<Vec<Target>, St
             Target::Database,
         ]),
         "mail" => Ok(vec![Target::Mail]),
+        "sms" => Ok(vec![Target::Sms]),
         "s3" => Ok(vec![Target::S3]),
         "redis" => Ok(vec![Target::Redis]),
         "cache" => Ok(vec![Target::Cache]),
@@ -317,10 +321,12 @@ pub fn parse_target(s: &str, custom: &[CustomService]) -> Result<Vec<Target>, St
             .find(|c| c.name == other)
             .map(|c| vec![Target::Custom(c.name.clone())])
             .ok_or_else(|| {
-                let mut names = vec!["mail", "s3", "redis", "cache", "search", "database", "all"]
-                    .into_iter()
-                    .map(String::from)
-                    .collect::<Vec<_>>();
+                let mut names = vec![
+                    "mail", "sms", "s3", "redis", "cache", "search", "database", "all",
+                ]
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>();
                 names.extend(custom.iter().map(|c| c.name.clone()));
                 format!("unknown target `{other}` (one of: {})", names.join(", "))
             }),
@@ -490,9 +496,61 @@ pub fn build_plan(
                     // The username names the site's mailbox in `paddock mail`.
                     add(&mut plan, t, "MAIL_USERNAME", site.to_lowercase());
                     add(&mut plan, t, "MAIL_PASSWORD", "null".into());
-                    if env.has("MAIL_ENCRYPTION") {
-                        add(&mut plan, t, "MAIL_ENCRYPTION", "null".into());
+                    // Laravel <= 10 defaults the encryption to `tls` when the key is
+                    // absent, so say `null` outright; the sink offers no STARTTLS.
+                    add(&mut plan, t, "MAIL_ENCRYPTION", "null".into());
+                    // Laravel 11+ spells it MAIL_SCHEME; only touch it if already set.
+                    if env.has("MAIL_SCHEME") {
+                        add(&mut plan, t, "MAIL_SCHEME", "null".into());
                     }
+                    // The skeleton's `hello@example.com` is not a sender worth keeping.
+                    let from = env.get("MAIL_FROM_ADDRESS").unwrap_or_default();
+                    if from.trim().is_empty() || from.trim() == "hello@example.com" {
+                        add(
+                            &mut plan,
+                            t,
+                            "MAIL_FROM_ADDRESS",
+                            format!("hello@{}.test", site.to_lowercase()),
+                        );
+                    }
+                }
+            },
+            Target::Sms => match fw {
+                Framework::LaravelGo | Framework::LaravelRust => notes.push(format!(
+                    "sms: {} has no Twilio/Vonage client to redirect; post to {} /sms from your own code (see docs/sms.md)",
+                    fw.label(),
+                    crate::sms::base_url(crate::sms::port())
+                )),
+                Framework::WordPress => notes.push(format!(
+                    "sms: WordPress has no .env; point your SMS plugin at {} (see docs/sms.md)",
+                    crate::sms::base_url(crate::sms::port())
+                )),
+                _ => {
+                    add(&mut plan, t, "PADDOCK_SMS_URL", crate::sms::base_url(crate::sms::port()));
+                    // Dummy credentials: the catcher accepts anything. A value the
+                    // file already has is kept, so a real token is never overwritten.
+                    let dummies = [
+                        ("TWILIO_ACCOUNT_SID", "ACpaddock00000000000000000000000"),
+                        ("TWILIO_AUTH_TOKEN", "paddock"),
+                        ("TWILIO_FROM", "+15005550006"),
+                        ("VONAGE_KEY", "paddock"),
+                        ("VONAGE_SECRET", "paddock"),
+                        ("VONAGE_SMS_FROM", "Paddock"),
+                    ];
+                    let mut kept = Vec::new();
+                    for (k, v) in dummies {
+                        match env.get(k) {
+                            Some(cur) if !cur.trim().is_empty() => kept.push(k),
+                            _ => add(&mut plan, t, k, v.into()),
+                        }
+                    }
+                    if !kept.is_empty() {
+                        notes.push(format!(
+                            "sms: kept your existing {} (the catcher accepts any credentials)",
+                            kept.join(", ")
+                        ));
+                    }
+                    notes.push("sms: .env alone does not redirect the Twilio/Vonage SDKs; see the snippet below or docs/sms.md".into());
                 }
             },
             Target::S3 => {
@@ -609,6 +667,32 @@ pub fn build_plan(
     }
     plan
 }
+
+/// A short Laravel snippet that points the Twilio and Vonage SDKs at the
+/// catcher (they have no base-URL option, so Twilio goes through a small HTTP
+/// client wrapper). Printed by `paddock wire <site> sms`; full examples are in
+/// docs/sms.md.
+pub const LARAVEL_SMS_SNIPPET: &str = r#"// config/services.php
+'paddock_sms' => env('PADDOCK_SMS_URL'),
+
+// app/Providers/AppServiceProvider.php  (register)
+if ($url = config('services.paddock_sms')) {
+    // Twilio: swap the transport so https://api.twilio.com becomes the catcher.
+    $this->app->singleton(\Twilio\Rest\Client::class, function () use ($url) {
+        $http = new class($url) extends \Twilio\Http\CurlClient {
+            public function __construct(private string $base) { parent::__construct(); }
+            public function request($method, $url, $params = [], $data = [], $headers = [], $user = null, $password = null, $timeout = null): \Twilio\Http\Response {
+                return parent::request($method, preg_replace('#^https://api\.twilio\.com#', $this->base, $url), $params, $data, $headers, $user, $password, $timeout);
+            }
+        };
+        return new \Twilio\Rest\Client(env('TWILIO_ACCOUNT_SID'), env('TWILIO_AUTH_TOKEN'), null, null, $http);
+    });
+    // Vonage: the SDK takes both base URLs as client options.
+    $this->app->singleton(\Vonage\Client::class, fn () => new \Vonage\Client(
+        new \Vonage\Client\Credentials\Basic(env('VONAGE_KEY'), env('VONAGE_SECRET')),
+        ['base_rest_url' => $url, 'base_api_url' => $url],
+    ));
+}"#;
 
 // --------------------------------------------------------------------- diff
 
@@ -1003,5 +1087,87 @@ mod tests {
         std::fs::write(d.join("wp-config.php"), "<?php").unwrap();
         assert_eq!(detect_framework(&d), Framework::WordPress);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn mail_plan_matches_what_a_laravel_app_needs() {
+        let env = EnvFile::parse("MAIL_FROM_ADDRESS=\"hello@example.com\"\nMAIL_SCHEME=smtps\n");
+        let p = build_plan(
+            "Clinic",
+            Framework::LaravelPhp,
+            &[Target::Mail],
+            &[],
+            1025,
+            &env,
+            &[],
+        );
+        let get = |k: &str| {
+            p.keys
+                .iter()
+                .find(|(_, key, _)| key == k)
+                .map(|k| k.2.as_str())
+        };
+        assert_eq!(get("MAIL_MAILER"), Some("smtp"));
+        assert_eq!(get("MAIL_HOST"), Some("127.0.0.1"));
+        assert_eq!(get("MAIL_PASSWORD"), Some("null"));
+        // Absent MAIL_ENCRYPTION means `tls` on older Laravel, so it is set.
+        assert_eq!(get("MAIL_ENCRYPTION"), Some("null"));
+        assert_eq!(get("MAIL_SCHEME"), Some("null"));
+        assert_eq!(get("MAIL_FROM_ADDRESS"), Some("hello@clinic.test"));
+        // A real sender is left alone.
+        let env = EnvFile::parse("MAIL_FROM_ADDRESS=team@acme.io\n");
+        let p = build_plan(
+            "x",
+            Framework::LaravelPhp,
+            &[Target::Mail],
+            &[],
+            1025,
+            &env,
+            &[],
+        );
+        assert!(!p.keys.iter().any(|(_, k, _)| k == "MAIL_FROM_ADDRESS"));
+        assert!(!p.keys.iter().any(|(_, k, _)| k == "MAIL_SCHEME"));
+    }
+
+    #[test]
+    fn sms_plan_sets_url_and_dummies_but_keeps_real_credentials() {
+        let env = EnvFile::parse("TWILIO_AUTH_TOKEN=real-token\n");
+        let p = build_plan(
+            "x",
+            Framework::LaravelPhp,
+            &[Target::Sms],
+            &[],
+            1025,
+            &env,
+            &[],
+        );
+        let get = |k: &str| {
+            p.keys
+                .iter()
+                .find(|(_, key, _)| key == k)
+                .map(|k| k.2.as_str())
+        };
+        assert!(get("PADDOCK_SMS_URL")
+            .unwrap()
+            .starts_with("http://127.0.0.1:"));
+        assert_eq!(get("TWILIO_AUTH_TOKEN"), None);
+        assert_eq!(get("VONAGE_KEY"), Some("paddock"));
+        assert!(p
+            .notes
+            .iter()
+            .any(|n| n.contains("kept your existing TWILIO_AUTH_TOKEN")));
+        // Not part of `all`.
+        assert!(!parse_target("all", &[]).unwrap().contains(&Target::Sms));
+        // Non-PHP frameworks get a note, not keys.
+        let p = build_plan(
+            "x",
+            Framework::LaravelGo,
+            &[Target::Sms],
+            &[],
+            1025,
+            &env,
+            &[],
+        );
+        assert!(p.keys.is_empty() && !p.notes.is_empty());
     }
 }

@@ -773,8 +773,20 @@ fn run() -> Result<()> {
                     body,
                 } => commands::mail::send(to, from, subject, mailbox, html, body),
                 MailCmd::Clear { mailbox } => commands::mail::clear(home, mailbox),
+                MailCmd::Latest { mailbox, search } => {
+                    commands::mail::latest(home, mailbox, search, args.json)
+                }
+                MailCmd::Wait {
+                    mailbox,
+                    search,
+                    timeout,
+                    new,
+                } => commands::mail::wait(home, mailbox, search, timeout, new, args.json),
+                MailCmd::Delete { id } => commands::mail::delete(home, &id),
+                MailCmd::Config { site } => commands::mail::config(site, args.json),
             }
         }
+        Command::Sms { command } => commands::sms::run(home.as_deref(), command, args.json),
         Command::Daemon { action } => commands::daemon::manage(home.as_deref(), action),
         Command::Tld { action, name } => {
             commands::local::tld(home.as_deref(), action, name, args.json)

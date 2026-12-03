@@ -50,6 +50,7 @@ pub mod share;
 pub mod shellinit;
 pub mod shims;
 pub mod sites;
+pub mod sms;
 pub mod snapshot;
 pub mod spec;
 pub mod spx;

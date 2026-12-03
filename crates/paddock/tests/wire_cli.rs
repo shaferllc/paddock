@@ -123,3 +123,50 @@ fn changelog_and_update_work_offline() {
     assert!(out.contains("beta"));
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn sms_target_previews_then_applies_with_backup() {
+    let home = scratch("sms");
+    let proj = home.join("clinic");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(
+        proj.join("composer.json"),
+        r#"{"require":{"laravel/framework":"^12"}}"#,
+    )
+    .unwrap();
+    let original = "APP_NAME=Clinic\nTWILIO_AUTH_TOKEN=real-token\n";
+    std::fs::write(proj.join(".env"), original).unwrap();
+    std::fs::write(
+        home.join(".paddock/config.toml"),
+        format!("[links.clinic]\npath = \"{}\"\n", proj.display()),
+    )
+    .unwrap();
+
+    let (out, ok) = paddock(&home, &["wire", "clinic", "sms"]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("Dry run") && out.contains("PADDOCK_SMS_URL"),
+        "{out}"
+    );
+    assert!(
+        out.contains("Twilio\\Http\\CurlClient"),
+        "snippet missing: {out}"
+    );
+    assert!(!out.contains("real-token"));
+    assert_eq!(
+        std::fs::read_to_string(proj.join(".env")).unwrap(),
+        original
+    );
+
+    let (_, ok) = paddock(&home, &["wire", "clinic", "sms", "--apply"]);
+    assert!(ok);
+    let now = std::fs::read_to_string(proj.join(".env")).unwrap();
+    assert!(now.contains("PADDOCK_SMS_URL=http://127.0.0.1:"), "{now}");
+    assert!(now.contains("TWILIO_AUTH_TOKEN=real-token\n"));
+    assert!(now.contains("VONAGE_KEY=paddock"));
+    assert_eq!(
+        std::fs::read_to_string(proj.join(".env.paddock.bak")).unwrap(),
+        original
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}

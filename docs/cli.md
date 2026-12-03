@@ -91,6 +91,7 @@ Commands:
   service       Manage services and multi-version instances
   db            Manage databases on a running service/instance
   mail          Inspect captured local mail
+  sms           Inspect and test the local SMS catcher
   daemon        Manage the background daemon service (autostart on login)
   workflow      Durable Workflow sites: status, queue worker plan, .env plan, Waterline, and the standalone server. `paddock workflow` alone shows status
   valet         Import sites from an existing Laravel Valet install
@@ -4589,6 +4590,10 @@ Commands:
   smtp         Manage the SMTP profiles `forward` sends through
   send         Send a test message into the sink, to check wiring or exercise the viewer
   clear        Delete captured messages
+  latest       Print the newest message (exit 1 when none match)
+  wait         Wait for a matching message, print it, and exit 0; exit 1 on timeout. For scripted tests: trigger the mail, then `paddock mail wait`
+  delete       Delete one message
+  config       Print the SMTP settings an app should use (and the matching .env keys)
   help         Print this message or the help of the given subcommand(s)
 
 Options:
@@ -4875,6 +4880,224 @@ Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
       --mailbox <MAILBOX>        Only this mailbox (`-` for mail with no username)
       --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock mail latest`
+
+```text
+Print the newest message (exit 1 when none match)
+
+Usage: paddock mail latest [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --mailbox <MAILBOX>        Only this mailbox (`-` for mail with no username)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --search <SEARCH>          Match against subject, sender, recipient and body text
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock mail wait`
+
+```text
+Wait for a matching message, print it, and exit 0; exit 1 on timeout. For scripted tests: trigger the mail, then `paddock mail wait`
+
+Usage: paddock mail wait [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --mailbox <MAILBOX>        Only this mailbox (`-` for mail with no username)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --search <SEARCH>          Match against subject, sender, recipient and body text
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --timeout <TIMEOUT>        Give up after this many seconds [default: 30]
+      --new                      Ignore messages already captured when the command starts
+  -h, --help                     Print help
+```
+
+#### `paddock mail delete`
+
+```text
+Delete one message
+
+Usage: paddock mail delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock mail config`
+
+```text
+Print the SMTP settings an app should use (and the matching .env keys)
+
+Usage: paddock mail config [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --site <SITE>              Fill in this site's mailbox as the username
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock sms`
+
+```text
+Inspect and test the local SMS catcher
+
+Usage: paddock sms [OPTIONS] [COMMAND]
+
+Commands:
+  list       List captured messages, newest first (the default)
+  show       Print one message
+  latest     Print the newest message (exit 1 when none match)
+  wait       Wait for a matching message, print it, and exit 0; exit 1 on timeout
+  clear      Delete every captured message
+  config     Print the catcher's port and how to point a client at it
+  fail-next  Make the next message(s) fail with a provider-shaped error
+  send       Send a test message into the catcher (generic endpoint)
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock sms list`
+
+```text
+List captured messages, newest first (the default)
+
+Usage: paddock sms list [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --to <TO>                  Only messages to this number (digits compared; `+` and spaces ignored)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --limit <LIMIT>            Show at most this many
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock sms show`
+
+```text
+Print one message
+
+Usage: paddock sms show [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock sms latest`
+
+```text
+Print the newest message (exit 1 when none match)
+
+Usage: paddock sms latest [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --to <TO>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock sms wait`
+
+```text
+Wait for a matching message, print it, and exit 0; exit 1 on timeout
+
+Usage: paddock sms wait [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --to <TO>
+      --contains <CONTAINS>      Only a message whose body contains this text
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --timeout <TIMEOUT>        Give up after this many seconds [default: 30]
+      --new                      Ignore messages already captured when the command starts
+  -h, --help                     Print help
+```
+
+#### `paddock sms clear`
+
+```text
+Delete every captured message
+
+Usage: paddock sms clear [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock sms config`
+
+```text
+Print the catcher's port and how to point a client at it
+
+Usage: paddock sms config [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock sms fail-next`
+
+```text
+Make the next message(s) fail with a provider-shaped error
+
+Usage: paddock sms fail-next [OPTIONS]
+
+Options:
+      --code <CODE>              Provider error code (Twilio code, Vonage status, or HTTP status). Default: Twilio 20500, Vonage 5, others HTTP 500
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --count <COUNT>            How many messages should fail [default: 1]
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock sms send`
+
+```text
+Send a test message into the catcher (generic endpoint)
+
+Usage: paddock sms send [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --to <TO>                  [default: +15551234567]
+      --from <FROM>              [default: +15557654321]
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --body <BODY>              [default: "Test message from paddock"]
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help
 ```

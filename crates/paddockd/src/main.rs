@@ -43,6 +43,7 @@ mod schedule;
 mod server;
 mod services;
 mod shareauth;
+mod sms;
 mod snapshots;
 mod tls;
 #[cfg(windows)]
@@ -228,6 +229,13 @@ fn main() -> anyhow::Result<()> {
             }
         });
 
+        // SMS catcher (HTTP -> ~/.paddock/sms).
+        let sms_task = tokio::spawn(async move {
+            if let Err(e) = sms::serve().await {
+                tracing::warn!(error = %e, "sms catcher not started");
+            }
+        });
+
         // Dumps receiver (LaraDumps-style debugger).
         let dumps_buf = dumps::Dumps::new();
         let dumps_task = {
@@ -308,6 +316,7 @@ fn main() -> anyhow::Result<()> {
         tls_task.abort();
         dns_task.abort();
         mail_task.abort();
+        sms_task.abort();
         dumps_task.abort();
         branchdb_task.abort();
         devserver_task.abort();

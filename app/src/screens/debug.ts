@@ -4,6 +4,7 @@ import { json, run, toArray, lines, dumpsSnapshot, friendly, type Row } from "..
 import { act, app } from "../lib/ctx";
 import type { Screen } from "../lib/types";
 import { renderMessage } from "./mailview";
+import { smsScreens } from "./sms";
 
 const ago = (iso: string) => {
   const s = (Date.now() - Date.parse(iso)) / 1000;
@@ -107,6 +108,7 @@ async function logsScreen(): Promise<Node> {
 }
 export const debugScreens: Screen[] = [
   { id: "mail", title: "Mail", home: "debug", tab: "Mail", icon: "mail", keywords: "smtp inbox messages email", render: mailScreen },
+  ...smsScreens,
   { id: "dumps", title: "Dumps", home: "debug", tab: "Dumps", icon: "bug", keywords: "dd dump queries", render: dumpsScreen },
   { id: "logs", title: "Logs", home: "debug", tab: "Logs", icon: "list", keywords: "requests tail access", render: logsScreen },
 ];

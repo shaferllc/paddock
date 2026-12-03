@@ -137,6 +137,11 @@ pub fn mail_dir(override_home: Option<&str>) -> Result<PathBuf> {
     Ok(paddock_dir(override_home)?.join("mail"))
 }
 
+/// `~/.paddock/sms` — captured text messages (one `.json` per message).
+pub fn sms_dir(override_home: Option<&str>) -> Result<PathBuf> {
+    Ok(paddock_dir(override_home)?.join("sms"))
+}
+
 /// `~/.paddock/services` — per-instance data directories.
 pub fn services_dir(override_home: Option<&str>) -> Result<PathBuf> {
     Ok(paddock_dir(override_home)?.join("services"))

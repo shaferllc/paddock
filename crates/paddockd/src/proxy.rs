@@ -240,6 +240,15 @@ pub(crate) async fn handle_boxed(
         resp.headers_mut()
             .insert("cache-control", HeaderValue::from_static("no-store"));
         resp
+    } else if site_name.is_none() && lan.is_none() && host == "sms.test" {
+        // The SMS catcher, reachable as http://sms.test/ (a site named `sms`
+        // takes precedence). Local peers only.
+        forward_proxy(
+            req,
+            &format!("http://127.0.0.1:{}", paddock_core::sms::port()),
+            false,
+        )
+        .await
     } else if let Some(target) = proxy {
         forward_proxy(req, &target, https).await
     } else {

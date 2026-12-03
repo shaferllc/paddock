@@ -4,6 +4,7 @@
 import { DplError, type Row } from "./api";
 import { mailJson, mailRun } from "./mock-mail";
 import { deployJson, deployRun } from "./mock-deploy";
+import { smsJson, smsRun } from "./mock-sms";
 import { opsJson, opsRun, seedSites, decorateSites, serviceJson, serviceRun, shareJson, shareRun, OPS_NEED_DAEMON } from "./mock-ops";
 
 const params = new URLSearchParams(location.search);
@@ -15,7 +16,7 @@ const tools = { laravel: false, goAir: true, rust: false };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const DOWN = () => new DplError("The dpl daemon isn't running.", true);
 
-const NEEDS_DAEMON = new Set(["status", "ping", "sites", "services", "service", "db", "mail", "tld", "proxies", "proxy", "unproxy", "tags", "xdebug", "profile", "preload", "node", "fpm", "octane", "dev", "share", "worktree", "logs", "link", "park", "unlink", "relink", "secure", "unsecure", "use", "runtime", "adapter", "goravel", "reload", "restart", "repair", "open", ...OPS_NEED_DAEMON]);
+const NEEDS_DAEMON = new Set(["status", "ping", "sites", "services", "service", "db", "mail", "sms", "tld", "proxies", "proxy", "unproxy", "tags", "xdebug", "profile", "preload", "node", "fpm", "octane", "dev", "share", "worktree", "logs", "link", "park", "unlink", "relink", "secure", "unsecure", "use", "runtime", "adapter", "goravel", "reload", "restart", "repair", "open", ...OPS_NEED_DAEMON]);
 
 const mk = (name: string, o: Row = {}): Row => ({
   name, host: `${name}.test`, url: `http://${name}.test`, path: `/Users/tom/Projects/${name}`, docroot: `/Users/tom/Projects/${name}/public`,
@@ -248,6 +249,7 @@ export async function mockJson(args: string[]): Promise<any> {
       // Real `mail show` has the full message (no preview/has_html); real `mail list` has a summary row with an attachment count.
       if (b === "show") { const { preview, has_html, attachments_n, ...full } = mails.find((m) => m.id === args[2]) ?? mails[0]; return full; }
       return mails.map(({ id, mailbox, subject, from, to, date, size, preview, has_html, attachments }) => ({ id, mailbox, subject, from, to, date, size, preview, has_html, attachments: attachments.length }));
+    case "sms": return smsJson(args);
     case "doctor": return doctor();
     case "mcp": return mcpClients;
     case "tld": return tlds;
@@ -324,6 +326,7 @@ export async function mockRun(args: string[]): Promise<string> {
     case "deploy": return deployRun(args);
     case "logs": return Array.from({ length: Number(args[args.indexOf("-n") + 1]) || 50 }, (_, i) => logLine(i)).join("\n");
     case "mcp": { const cl = mcpClients.find((x) => x.client === args[args.indexOf("--client") + 1]); if (cl) cl.installed = b === "install"; else mcpClients.forEach((x) => (x.installed = b === "install")); return "ok"; }
+    case "sms": return smsRun(args) ?? "ok";
     case "mail": { const r = await mailRun(args, mails); if (r !== undefined) return r; } if (b === "clear") mails.length = 0; return "ok";
     case "db": {
       if (b === "list") return dbs.join("\n");
