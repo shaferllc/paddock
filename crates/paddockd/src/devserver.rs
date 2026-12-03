@@ -531,7 +531,10 @@ impl Dev {
         );
 
         let mut cmd = Command::new(&inv.program);
+        // launchd's PATH has no Homebrew, so `npm`/`node`/`php` (and the shebangs
+        // of anything they run) vanish — the "No such file or directory" loop.
         cmd.args(&inv.args)
+            .env("PATH", path_with_toolchains())
             .current_dir(&self.project)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::from(open_log(&self.log)))
@@ -658,7 +661,7 @@ fn scrape_port(log: &Path) -> Option<u16> {
 
 /// PATH for command-based servers: the daemon's own, plus the places language
 /// toolchains install to that launchd's minimal PATH leaves out.
-fn path_with_toolchains() -> String {
+pub(crate) fn path_with_toolchains() -> String {
     let mut parts: Vec<PathBuf> = Vec::new();
     if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
         let home = PathBuf::from(home);

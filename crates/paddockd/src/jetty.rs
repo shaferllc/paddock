@@ -356,8 +356,11 @@ impl Tunnel {
         };
 
         let mut cmd = Command::new(&bin);
+        // The jetty/cpx launcher is a `#!/usr/bin/env php` script; launchd's
+        // PATH has no Homebrew, so it died with "env: php: No such file".
         cmd.args(&prefix)
             .args(&args)
+            .env("PATH", crate::devserver::path_with_toolchains())
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::from(open_log(&self.log)))
             .stderr(std::process::Stdio::from(open_log(&self.log)))

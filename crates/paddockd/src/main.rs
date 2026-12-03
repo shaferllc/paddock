@@ -151,6 +151,9 @@ fn main() -> anyhow::Result<()> {
         // Start the access-log writer so the proxy can record traffic from the
         // first request.
         access::init();
+        // Per-site and supervisor logs grow without bound (659 MB on a 99-site
+        // machine); trim them off the startup path.
+        tokio::task::spawn_blocking(trim_logs);
 
         // Reap php-fpm masters leaked by a previous (SIGKILLed) daemon before
         // we spawn fresh ones, so they don't accumulate across restarts.
@@ -299,4 +302,36 @@ fn main() -> anyhow::Result<()> {
         schedule_task.abort();
         result
     })
+}
+
+/// Keep `~/.paddock/logs` bounded: a log over 20 MB is rotated to `<name>.1`
+/// (replacing the previous generation), and a log untouched for 30 days is
+/// removed. Best effort; the files in use are reopened per write or by the
+/// supervisors on their next start, so nothing is held open across this.
+fn trim_logs() {
+    const MAX: u64 = 20 * 1024 * 1024;
+    const STALE: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
+    let Ok(dir) = paddock_core::paths::logs_dir(None) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let path = e.path();
+        let Ok(meta) = e.metadata() else { continue };
+        if !meta.is_file() {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".1") || !(name.ends_with(".log") || name.contains(".log.")) {
+            continue;
+        }
+        let age = meta.modified().ok().and_then(|m| m.elapsed().ok());
+        if age.is_some_and(|a| a > STALE) {
+            let _ = std::fs::remove_file(&path);
+        } else if meta.len() > MAX {
+            let _ = std::fs::rename(&path, dir.join(format!("{name}.1")));
+        }
+    }
 }
