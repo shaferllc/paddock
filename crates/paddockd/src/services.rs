@@ -2037,6 +2037,30 @@ mod read_only_tests {
 mod instance_tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn short_socket_dir_is_private_and_ours() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = short_socket_dir().expect("a short socket dir");
+        let meta = std::fs::symlink_metadata(&dir).unwrap();
+        assert!(meta.is_dir());
+        assert_eq!(meta.uid(), nix::unistd::geteuid().as_raw());
+        assert_eq!(
+            meta.permissions().mode() & 0o077,
+            0,
+            "no group/other access"
+        );
+        // Loosened permissions are tightened on the next use, not trusted.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let again = short_socket_dir().expect("still usable");
+        assert_eq!(again, dir);
+        let mode = std::fs::symlink_metadata(&again)
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0);
+    }
+
     /// A registry kept in a temp file, never the real `~/.paddock`.
     fn registry(instances: Vec<ServiceInstance>) -> (Services, PathBuf) {
         use std::sync::atomic::{AtomicU32, Ordering};
