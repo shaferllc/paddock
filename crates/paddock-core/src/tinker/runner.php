@@ -48,6 +48,7 @@ final class PaddockTinker
     public static $prefix = '';
     public static $uses = [];
     public static $ns = '';
+    public static $pendingWarning = null;
 
     // ------------------------------------------------------------ events
 
@@ -218,6 +219,7 @@ final class PaddockTinker
             'magic_comments' => (bool) ($o['magic_comments'] ?? true),
             'timeout_ms' => max(0, (int) ($o['timeout_ms'] ?? 30000)),
             'read_only' => (bool) ($o['read_only'] ?? false),
+            'custom_driver_trusted' => (bool) ($o['custom_driver_trusted'] ?? false),
         ];
         self::$cwd = is_string($req['cwd'] ?? null) && $req['cwd'] !== '' ? $req['cwd'] : (string) getcwd();
         if (is_dir(self::$cwd)) {
@@ -301,6 +303,10 @@ final class PaddockTinker
             $e['framework_version'] = (string) self::$frameworkVersion;
         }
         self::emit($e);
+        if (self::$pendingWarning !== null) {
+            self::emit(['t' => 'warning', 'severity' => 'warning', 'message' => self::$pendingWarning, 'file' => '', 'line' => 0]);
+            self::$pendingWarning = null;
+        }
     }
 
     // ------------------------------------------------------------ boot
@@ -1112,8 +1118,8 @@ final class PaddockTinkerDrivers
     {
         switch ($id) {
             case 'custom':
-                $def = self::customDef($cwd);
-                return $def !== null && isset($def['detect']) && (bool) call_user_func($def['detect'], $cwd);
+                // Never executes the file and never wins auto-detection (see pick()).
+                return false;
             case 'laravel':
                 return self::f($cwd, 'bootstrap/app.php') && self::f($cwd, 'vendor/autoload.php')
                     && (self::d($cwd, 'vendor/laravel/framework') || self::d($cwd, 'vendor/laravel-zero/framework') || self::d($cwd, 'vendor/laravel/lumen-framework'));
@@ -1172,22 +1178,25 @@ final class PaddockTinkerDrivers
     public static function pick(string $cwd, string $want): array
     {
         $table = self::table();
+        if ($want === 'custom') {
+            if (PaddockTinker::$opts['custom_driver_trusted'] && is_file($cwd . '/paddock-tinker-driver.php')) {
+                $d = $table[0];
+                $d['def'] = self::customDef($cwd);
+                return $d;
+            }
+            PaddockTinker::$pendingWarning = 'paddock-tinker-driver.php was not loaded: this project is not trusted (or the file changed since it was). Run `paddock tinker trust <site>` to approve it. Falling back to auto-detection.';
+            $want = 'auto';
+        }
         if ($want !== '' && $want !== 'auto') {
             foreach ($table as $d) {
                 if ($d['id'] === $want) {
-                    if ($want === 'custom') {
-                        $d['def'] = self::customDef($cwd);
-                    }
                     return $d;
                 }
             }
             throw new \InvalidArgumentException("Unknown driver '$want'.");
         }
         foreach ($table as $d) {
-            if (self::detects($d['id'], $cwd)) {
-                if ($d['id'] === 'custom') {
-                    $d['def'] = self::customDef($cwd);
-                }
+            if ($d['id'] !== 'custom' && self::detects($d['id'], $cwd)) {
                 return $d;
             }
         }
@@ -1988,7 +1997,12 @@ if ($__ptk_mode === 'detect') {
         if ($__ptk_hit && $__ptk_found === null) {
             $__ptk_found = $__ptk_d['id'];
         }
-        $__ptk_list[] = ['id' => $__ptk_d['id'], 'label' => $__ptk_d['label'], 'detected' => $__ptk_hit];
+        $__ptk_e = ['id' => $__ptk_d['id'], 'label' => $__ptk_d['label'], 'detected' => $__ptk_hit];
+        if ($__ptk_d['id'] === 'custom') {
+            $__ptk_e['present'] = is_file(PaddockTinker::$cwd . '/paddock-tinker-driver.php');
+            $__ptk_e['trusted'] = $__ptk_e['present'] && PaddockTinker::$opts['custom_driver_trusted'];
+        }
+        $__ptk_list[] = $__ptk_e;
     }
     PaddockTinker::emit(['t' => 'drivers', 'selected' => $__ptk_found ?? 'plain', 'drivers' => $__ptk_list]);
     exit(0);

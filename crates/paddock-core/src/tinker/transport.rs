@@ -29,6 +29,13 @@ pub struct Spawn {
 /// `php_args` with whatever launches php (`ssh host '…'`, `docker exec …`).
 pub trait Transport {
     fn spawn_plan(&self, req_b64: &str, php_args: &[String]) -> Result<Spawn>;
+
+    /// The app directory *on the target*, when it differs from the local site
+    /// directory (ssh/docker/...). The engine puts it in the request's `cwd`
+    /// before encoding. Local returns `None` (the caller's directory is used).
+    fn remote_cwd(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Run on this machine with a given php binary and working directory.
