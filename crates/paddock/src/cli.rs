@@ -222,6 +222,8 @@ pub enum Command {
     Tinker {
         /// Site name (default: the current directory).
         site: Option<String>,
+        #[command(subcommand)]
+        sub: Option<TinkerSub>,
     },
     /// Start the paddockd daemon.
     Start,
@@ -1904,5 +1906,15 @@ pub enum WorkflowCmd {
         name: String,
         #[arg(long, default_value_t = 8080)]
         port: u16,
+    },
+}
+
+/// `paddock tinker <sub>`. The scratchpad engine adds `run`, `complete`, `history`, `snippet` here.
+#[derive(Subcommand, Debug)]
+pub enum TinkerSub {
+    /// The AI assistant backend (keys, streaming chat, project files).
+    Ai {
+        #[command(subcommand)]
+        cmd: crate::commands::tinker_ai::AiCmd,
     },
 }

@@ -223,10 +223,140 @@ fn tool_definitions() -> Vec<Value> {
             &["service", "database", "sql"],
             true,
         ),
+        tool(
+            "tinker_run",
+            "Run PHP in a site's application context (Paddock Tinker: Laravel, WordPress, Symfony, plain Composer…). Returns the NDJSON event stream (result/dump/query/error/end). Read-only by default: database writes are blocked and rolled back unless `allow_write` is true.",
+            json!({
+                "code": { "type": "string", "description": "PHP statements, without the opening <?php tag" },
+                "site": site,
+                "conn": { "type": "string", "description": "Saved Tinker connection id (SSH, Docker, Sail…); omit to run locally" },
+                "allow_write": { "type": "boolean", "description": "Allow writes to the database and filesystem (default false)" },
+                "timeout_ms": { "type": "integer", "description": "Kill the run after this many ms (default 30000, max 120000)" },
+            }),
+            &["code"],
+            false,
+        ),
+        tool(
+            "tinker_complete",
+            "Code completions (classes, methods, properties, functions) at a cursor position, resolved against the booted application.",
+            json!({
+                "code": { "type": "string", "description": "The PHP source" },
+                "cursor": { "type": "integer", "description": "Byte offset of the cursor in `code`" },
+                "site": site,
+                "conn": { "type": "string", "description": "Saved Tinker connection id" },
+            }),
+            &["code", "cursor"],
+            true,
+        ),
+        tool(
+            "tinker_history",
+            "Recent Tinker runs (code, site, time, outcome), newest first.",
+            json!({
+                "site": site,
+                "limit": { "type": "integer", "description": "How many entries (default 20, max 200)" },
+            }),
+            &[],
+            true,
+        ),
         tool("start_service", "Start a database/cache service.", json!({ "name": svc }), &["name"], false),
         tool("stop_service", "Stop a database/cache service.", json!({ "name": svc }), &["name"], false),
         tool("restart_service", "Restart a database/cache service.", json!({ "name": svc }), &["name"], false),
     ]
+}
+
+// ================================================================== tinker
+
+/// Build the `paddock tinker …` argv (and optional stdin) for a Tinker MCP tool call.
+/// Code always travels on stdin, never argv, so it is not visible in `ps` and has no length limit.
+fn tinker_argv(name: &str, args: &Value) -> Result<(Vec<String>, Option<String>)> {
+    let mut argv: Vec<String> = vec!["tinker".into()];
+    let site = str_arg(args, "site");
+    let conn = str_arg(args, "conn");
+    for v in [site, conn].into_iter().flatten() {
+        if v.starts_with('-') || v.contains(['\0', '\n']) {
+            bail!("`{v}` isn't a valid site or connection name");
+        }
+    }
+    match name {
+        "tinker_run" => {
+            let code = str_arg(args, "code").context("`code` is required")?;
+            argv.push("run".into());
+            if let Some(s) = site {
+                argv.push(s.into());
+            }
+            if let Some(c) = conn {
+                argv.extend(["--conn".into(), c.into()]);
+            }
+            if !args
+                .get("allow_write")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                argv.push("--read-only".into());
+            }
+            let t = int_arg(args, "timeout_ms", 30_000, 120_000);
+            argv.extend(["--timeout".into(), t.to_string(), "--stream".into()]);
+            Ok((argv, Some(code.to_string())))
+        }
+        "tinker_complete" => {
+            let code = str_arg(args, "code").context("`code` is required")?;
+            let cursor = args
+                .get("cursor")
+                .and_then(Value::as_u64)
+                .context("`cursor` is required")?;
+            argv.push("complete".into());
+            if let Some(s) = site {
+                argv.push(s.into());
+            }
+            if let Some(c) = conn {
+                argv.extend(["--conn".into(), c.into()]);
+            }
+            argv.extend(["--cursor".into(), cursor.to_string(), "--json".into()]);
+            Ok((argv, Some(code.to_string())))
+        }
+        "tinker_history" => {
+            argv.push("history".into());
+            if let Some(s) = site {
+                argv.push(s.into());
+            }
+            argv.extend([
+                "--limit".into(),
+                int_arg(args, "limit", 20, 200).to_string(),
+                "--json".into(),
+            ]);
+            Ok((argv, None))
+        }
+        other => bail!("unknown tinker tool `{other}`"),
+    }
+}
+
+/// Run this same binary with `argv`, feeding `stdin`. A runner that fails is a tool error.
+fn run_self(home: Option<&str>, argv: &[String], stdin: Option<&str>) -> Result<String> {
+    use std::process::{Command, Stdio};
+    let exe = std::env::current_exe().context("finding the paddock binary")?;
+    let mut cmd = Command::new(exe);
+    if let Some(h) = home {
+        cmd.args(["--config-dir", h]);
+    }
+    let mut child = cmd
+        .args(argv)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("starting `paddock tinker`")?;
+    if let Some(mut si) = child.stdin.take() {
+        if let Some(text) = stdin {
+            let _ = si.write_all(text.as_bytes());
+        }
+    }
+    let out = child.wait_with_output()?;
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        bail!("{}", err.trim().trim_start_matches("error: "));
+    }
+    Ok(stdout)
 }
 
 // ===================================================================== tools
@@ -280,6 +410,10 @@ impl Tools {
                     let sql = str_arg(args, "sql").context("`sql` is required")?;
                     super::dbbrowse::mcp_query(self.home(), service, database, sql)
                 }
+            }
+            "tinker_run" | "tinker_complete" | "tinker_history" => {
+                let (argv, stdin) = tinker_argv(name, args)?;
+                run_self(self.home(), &argv, stdin.as_deref())
             }
             "start_service" | "stop_service" | "restart_service" => {
                 let action = name.trim_end_matches("_service");
@@ -990,6 +1124,74 @@ mod tests {
         );
         assert_eq!(r["result"]["isError"], true);
         assert!(r.get("error").is_none());
+    }
+
+    #[test]
+    fn tinker_tools_are_listed_with_schemas() {
+        let tools = tool_definitions();
+        for (name, required, ro) in [
+            ("tinker_run", vec!["code"], false),
+            ("tinker_complete", vec!["code", "cursor"], true),
+            ("tinker_history", vec![], true),
+        ] {
+            let t = tools.iter().find(|t| t["name"] == name).expect(name);
+            assert_eq!(t["inputSchema"]["type"], "object");
+            let req: Vec<&str> = t["inputSchema"]["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect();
+            assert_eq!(req, required, "{name}");
+            assert_eq!(t["annotations"]["readOnlyHint"], ro, "{name}");
+        }
+        let run = tools.iter().find(|t| t["name"] == "tinker_run").unwrap();
+        assert_eq!(
+            run["inputSchema"]["properties"]["allow_write"]["type"],
+            "boolean"
+        );
+    }
+
+    #[test]
+    fn tinker_run_is_read_only_unless_allowed() {
+        let (a, stdin) = tinker_argv(
+            "tinker_run",
+            &json!({"code": "User::count()", "site": "blog"}),
+        )
+        .unwrap();
+        assert_eq!(a[..3], ["tinker", "run", "blog"]);
+        assert!(a.contains(&"--read-only".to_string()));
+        assert!(a.contains(&"--stream".to_string()));
+        assert_eq!(stdin.as_deref(), Some("User::count()"));
+        assert!(
+            !a.iter().any(|x| x.contains("User::count")),
+            "code must not be in argv"
+        );
+        let (a, _) = tinker_argv(
+            "tinker_run",
+            &json!({"code": "x", "allow_write": true, "conn": "prod", "timeout_ms": 999999}),
+        )
+        .unwrap();
+        assert!(!a.contains(&"--read-only".to_string()));
+        let c = a.iter().position(|x| x == "--conn").unwrap();
+        assert_eq!(a[c + 1], "prod");
+        let t = a.iter().position(|x| x == "--timeout").unwrap();
+        assert_eq!(a[t + 1], "120000");
+    }
+
+    #[test]
+    fn tinker_args_are_validated() {
+        assert!(tinker_argv("tinker_run", &json!({})).is_err());
+        assert!(tinker_argv("tinker_run", &json!({"code": "1", "site": "--conn"})).is_err());
+        assert!(tinker_argv("tinker_complete", &json!({"code": "x"})).is_err());
+        let (a, s) =
+            tinker_argv("tinker_complete", &json!({"code": "User::", "cursor": 6})).unwrap();
+        assert_eq!(a, ["tinker", "complete", "--cursor", "6", "--json"]);
+        assert_eq!(s.as_deref(), Some("User::"));
+        let (a, s) =
+            tinker_argv("tinker_history", &json!({"site": "blog", "limit": 5000})).unwrap();
+        assert_eq!(a, ["tinker", "history", "blog", "--limit", "200", "--json"]);
+        assert!(s.is_none());
     }
 
     #[test]
