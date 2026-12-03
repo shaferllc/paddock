@@ -84,8 +84,9 @@ async function go(rawId: string) {
   const s = screens.find((x) => x.id === id && !x.hidden) ?? screens[0];
   const my = ++token;
   leave.forEach((f) => f()); leave = [];
-  document.querySelectorAll<HTMLDialogElement>("dialog.dlg[open]").forEach((d) => d.close());
   const changed = current !== s.id;
+  // Navigating closes the site drawer; a plain refresh of the same page (after a switch in the drawer) keeps it open.
+  if (changed) document.querySelectorAll<HTMLDialogElement>("dialog.dlg[open]").forEach((d) => d.close());
   current = s.id;
   if (location.hash !== `#/${s.id}`) history.replaceState(null, "", `#/${s.id}`);
   nav.querySelectorAll(".nav-item").forEach((b) => (b.getAttribute("data-id") === s.home ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
