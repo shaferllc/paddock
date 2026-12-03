@@ -2453,6 +2453,10 @@ fn normalize_tld(tld: &str) -> Result<String> {
 /// Which PHP binary a site should run under.
 /// Locate the `paddock-helper` binary — next to the running daemon, else on PATH.
 fn helper_path() -> Option<PathBuf> {
+    // An isolated daemon never reaches for sudo or /etc/hosts.
+    if crate::proc::isolated() {
+        return None;
+    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let cand = dir.join("paddock-helper");

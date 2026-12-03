@@ -161,6 +161,11 @@ impl Tunnels {
 
     #[cfg(unix)]
     fn kill_orphans_unix() {
+        // Machine-wide (any `jetty ... share` parented to init): an isolated
+        // daemon (integration tests) must leave other agents alone.
+        if crate::proc::isolated() {
+            return;
+        }
         let Ok(out) = std::process::Command::new("ps")
             .args(["-A", "-o", "pid=,ppid=,command="])
             .output()

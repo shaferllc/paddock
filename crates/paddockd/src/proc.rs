@@ -5,6 +5,14 @@
 
 use tokio::process::Command;
 
+/// Whether this daemon runs isolated (`PADDOCKD_ISOLATED` set): the integration
+/// tests' scratch daemon. An isolated daemon skips every machine-wide sweep (it
+/// only reaps what lives under its own data dir) and never invokes `sudo` or the
+/// privileged helper, so it cannot disturb a real daemon on the same machine.
+pub fn isolated() -> bool {
+    paddock_core::env::var_os("PADDOCKD_ISOLATED").is_some_and(|v| !v.is_empty() && v != "0")
+}
+
 /// Give the child its own process group (Unix) so it and everything it spawns
 /// can be signalled together. On Windows there are no groups: the tree is
 /// walked by `taskkill /T`, and `CREATE_NO_WINDOW` keeps console children from

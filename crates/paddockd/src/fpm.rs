@@ -861,6 +861,11 @@ fn kill_orphaned_workers() {}
 
 #[cfg(unix)]
 fn kill_orphaned_workers() {
+    // Machine-wide (any `php-fpm: pool` parented to init), not scoped to our
+    // data dir: an isolated daemon (integration tests) skips it.
+    if crate::proc::isolated() {
+        return;
+    }
     let Ok(out) = std::process::Command::new("ps")
         .args(["-A", "-o", "pid=,ppid=,comm="])
         .output()
