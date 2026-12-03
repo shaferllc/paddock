@@ -85,6 +85,9 @@ pub struct SiteSpec {
     /// `[schedule]` — how the daemon runs this project's scheduler.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<crate::workers::ScheduleSpec>,
+    /// `[deploy]` — where this project deploys. Never holds a credential.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deploy: Option<crate::deploy::DeploySpec>,
 }
 
 impl SiteSpec {
@@ -127,6 +130,16 @@ mod tests {
                 ..Default::default()
             }),
             schedule: None,
+            deploy: Some(crate::deploy::DeploySpec {
+                pre: Some("composer test".into()),
+                targets: vec![crate::deploy::Target {
+                    name: "production".into(),
+                    provider: "dply".into(),
+                    remote: "my-app".into(),
+                    branch: Some("main".into()),
+                    host: None,
+                }],
+            }),
         };
         let text = spec.to_toml();
         assert_eq!(SiteSpec::from_toml(&text).unwrap(), spec);
