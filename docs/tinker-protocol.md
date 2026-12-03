@@ -166,7 +166,18 @@ enter the page.
 
 ## 9. MCP
 
-The existing `paddock mcp` server gains `tinker_run` (code, site, conn;
-read-only unless `allow_write`), `tinker_complete`, `tinker_history`. Destructive
-use is gated: `tinker_run` defaults to a read-only DB transaction that is rolled
-back and refuses obvious writes unless `allow_write: true` is passed.
+Running PHP is arbitrary code execution, so it is **off by default** over MCP
+and a connected model can never widen it:
+
+* `tinker_run`, `tinker_complete`, `tinker_history` are only registered when the
+  server is started with `paddock mcp --allow-tinker` (never added by
+  `mcp install` without an explicit `--with-tinker` and a confirmation).
+* `tinker_run` takes only `code` and `site`. It runs **local only**, always with
+  `options.read_only=true`; the model cannot choose `allow_write` or a remote
+  connection. Remote connections are usable only if the user allowlists an id
+  at server start (`--tinker-conn <id>`). There is no MCP write mode.
+* Read-only is best-effort (DB writes rolled back, obvious write calls
+  refused). It is **not a sandbox**: the code can still read files and use the
+  network, and the tool description says so.
+* Code size and run time are capped, and each MCP-initiated run is recorded in
+  history with `source: "mcp"`.
