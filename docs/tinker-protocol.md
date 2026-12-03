@@ -16,7 +16,7 @@ contract between three workstreams that are built in parallel:
    (`crates/paddock-core/src/tinker/runner.php`, embedded with `include_str!`).
    It never needs to be installed on the target.
 2. A **transport** starts a PHP process wherever the app lives and feeds it the
-   runner on **stdin** (`php -d display_errors=0 -d error_reporting=-1 -`).
+   runner on **stdin** (`php -d display_errors=0 -d error_reporting=-1`, with **no** trailing `-`: PHP treats `-` as a file name and fails with "Could not open input file: -"; with no script argument it reads the script from stdin, so stdin must always be a pipe, never a TTY).
    The user's code and options travel as one JSON object in the environment
    variable `PADDOCK_TINKER_REQ` (base64 of JSON) so stdin stays the script.
    Transports only differ in the argv prefix (see §4).
@@ -102,9 +102,9 @@ statements in a dry boot, `new Class(`, namespaces) and emits one
 |---|---|
 | `local` | `<php-bin> -d … -` with `cwd` = app dir, PHP picked from the site's pinned version |
 | `ssh` | `ssh -T [-i key] [-p port] [-J jump] user@host 'cd <dir> && <php> -d … -'` (uses the system ssh + agent; no passwords stored; `BatchMode=yes`; host-key checking stays on) |
-| `docker` | `docker exec -i [-w dir] <container> php -d … -` |
-| `sail` | `docker compose exec -T -w /var/www/html laravel.test php -d … -` (service name configurable) |
-| `kubectl` | `kubectl exec -i [-n ns] <pod> [-c c] -- php -d … -` |
+| `docker` | `docker exec -i [-w dir] <container> php -d …` |
+| `sail` | `docker compose exec -T -w /var/www/html laravel.test php -d …` (service name configurable) |
+| `kubectl` | `kubectl exec -i [-n ns] <pod> [-c c] -- php -d …` |
 | `forge` | import sites from the Forge API (token in OS keychain) into `ssh` connections |
 | `vapor` / `cloud` | documented as "run via `vapor tinker` / `laravel cloud` CLI if installed": spawn that CLI and pipe the runner |
 

@@ -22,9 +22,11 @@ pub struct Spawn {
 }
 
 /// Something that can plan how to run the runner. `php_args` is the complete
-/// argument list for php, ending in `-` (read script from stdin), e.g.
-/// `["-d","display_errors=0","-d","error_reporting=-1","-"]`; a transport
-/// prefixes it with whatever launches php (`ssh host '…'`, `docker exec …`).
+/// argument list for php, e.g. `["-d","display_errors=0","-d","error_reporting=-1"]`.
+/// There is deliberately **no** trailing `-`: php treats `-` as a script file
+/// name and fails; with no script argument it reads the script from stdin, so
+/// the process must be spawned with a piped stdin. A transport prefixes
+/// `php_args` with whatever launches php (`ssh host '…'`, `docker exec …`).
 pub trait Transport {
     fn spawn_plan(&self, req_b64: &str, php_args: &[String]) -> Result<Spawn>;
 }
@@ -59,9 +61,9 @@ mod tests {
             php: "/usr/bin/php".into(),
             cwd: "/app".into(),
         };
-        let args = vec!["-".to_string()];
+        let args = vec!["-d".to_string(), "display_errors=0".to_string()];
         let s = t.spawn_plan("QUJD", &args).unwrap();
-        assert_eq!(s.argv, vec!["/usr/bin/php", "-"]);
+        assert_eq!(s.argv, vec!["/usr/bin/php", "-d", "display_errors=0"]);
         assert_eq!(s.env, vec![(REQ_ENV.to_string(), "QUJD".to_string())]);
         assert_eq!(s.cwd, Some(PathBuf::from("/app")));
         assert!(s.stdin_script);
