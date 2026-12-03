@@ -781,6 +781,8 @@ fn run() -> Result<()> {
         #[cfg(feature = "dply")]
         Command::Dply(cmd) => commands::dply::run(cmd, host, home, args.json),
         Command::Keel(cmd) => commands::keel::run(cmd, home, args.json),
+        #[cfg(feature = "dply")]
+        Command::Deploy(cmd) => commands::deploy::run(cmd, host, home.as_deref(), args.json),
     }
 }
 

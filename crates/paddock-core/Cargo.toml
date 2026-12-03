@@ -16,3 +16,4 @@ anyhow = { workspace = true }
 directories = { workspace = true }
 chrono = { workspace = true }
 toml_edit = "0.22"
+libc = "0.2"

@@ -615,6 +615,101 @@ pub enum Command {
     /// Keel Cloud commands (sites, deploys, secrets, domains).
     #[command(subcommand)]
     Keel(KeelCommand),
+
+    /// Deploy a site to dply or dply Edge. `run` is a dry run until you pass --confirm.
+    #[cfg(feature = "dply")]
+    #[command(subcommand)]
+    Deploy(DeployCmd),
+}
+
+/// `paddock deploy <cmd>`: where a site deploys, whether it is ready, and the deploy itself.
+///
+/// Targets live in the project's `paddock.toml` under `[[deploy.targets]]` and hold no
+/// credentials. Sign in with `paddock dply login`; the token stays in dply's own 0600 store.
+#[cfg(feature = "dply")]
+#[derive(Subcommand, Debug)]
+pub enum DeployCmd {
+    /// List a site's deploy targets and whether you're signed in to each.
+    Targets {
+        /// Linked site (default: the site linked to the current directory).
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Add a deploy target to the site's paddock.toml.
+    Add {
+        /// A short name for the target, e.g. `production`.
+        name: String,
+        #[arg(long)]
+        site: Option<String>,
+        /// `dply` (servers/sites) or `dply-edge`.
+        #[arg(long)]
+        provider: String,
+        /// The platform's id or slug for the remote site.
+        #[arg(long)]
+        remote: String,
+        /// Branch this target deploys (checked against your checkout).
+        #[arg(long)]
+        branch: Option<String>,
+        /// Platform origin for self-hosted dply (https only).
+        #[arg(long = "target-host", value_name = "URL")]
+        target_host: Option<String>,
+    },
+    /// Remove a deploy target.
+    Remove {
+        name: String,
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Show one target (offline): its settings, what the provider can do, and git state.
+    Show {
+        /// Target name (optional when the site has one).
+        name: Option<String>,
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Check that a deploy would go through: git, branch, PHP, env key names, platform lint.
+    Preflight {
+        #[arg(long)]
+        site: Option<String>,
+        /// Target name (optional when the site has one).
+        #[arg(long)]
+        to: Option<String>,
+        /// Also run the project's `[deploy] pre` command. It is a command from a file, so it only runs when asked.
+        #[arg(long)]
+        run_pre: bool,
+    },
+    /// Show what a deploy would do (a dry run). Add --confirm to deploy.
+    Run {
+        #[arg(long)]
+        site: Option<String>,
+        #[arg(long)]
+        to: Option<String>,
+        /// Actually deploy. At a terminal you are also asked to type the target's name.
+        #[arg(long)]
+        confirm: bool,
+        /// After starting, poll the platform up to SECONDS (default 300) for the result.
+        #[arg(long, value_name = "SECONDS", num_args = 0..=1, default_missing_value = "300")]
+        wait: Option<u64>,
+        /// Also run the project's `[deploy] pre` command as part of preflight.
+        #[arg(long)]
+        run_pre: bool,
+    },
+    /// Past deploys made from this machine (never contains secrets).
+    History {
+        #[arg(long)]
+        site: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// Ask the platform for a deployment's state (the latest, or --id).
+    Status {
+        #[arg(long)]
+        site: Option<String>,
+        #[arg(long)]
+        to: Option<String>,
+        #[arg(long)]
+        id: Option<String>,
+    },
 }
 
 /// `paddock keel <cmd>` — Keel Cloud, the hosted platform for Keel apps.

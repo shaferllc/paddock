@@ -12,6 +12,7 @@
 //! string that came from a remote server passes through [`clean_text`] before it
 //! is shown or written down.
 
+pub mod fsafe;
 pub mod history;
 pub mod preflight;
 pub mod provider;

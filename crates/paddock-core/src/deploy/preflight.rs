@@ -122,10 +122,7 @@ impl GitState {
 }
 
 /// Key names from a dotenv file. Values are parsed past, never kept.
-pub fn env_keys(path: &Path) -> BTreeSet<String> {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return BTreeSet::new();
-    };
+pub fn env_keys(text: &str) -> BTreeSet<String> {
     text.lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
@@ -237,13 +234,16 @@ pub fn run(inp: &Inputs, git: &GitState, provider: Option<&dyn Provider>) -> Rep
     }
 
     // ---- build scripts (informational: the platform runs its own build)
+    let package = load(inp.project, "package.json", &mut c);
+    let composer = load(inp.project, "composer.json", &mut c);
+    let composer_json = parse_json(&composer);
     let mut builds = Vec::new();
-    if let Some(v) = read_json(&inp.project.join("package.json")) {
+    if let Some(v) = parse_json(&package) {
         if v.pointer("/scripts/build").is_some() {
             builds.push("package.json `build`");
         }
     }
-    if let Some(v) = read_json(&inp.project.join("composer.json")) {
+    if let Some(v) = &composer_json {
         if v.pointer("/scripts/post-install-cmd").is_some() {
             builds.push("composer `post-install-cmd`");
         }
@@ -324,7 +324,7 @@ pub fn run(inp: &Inputs, git: &GitState, provider: Option<&dyn Provider>) -> Rep
     }
 
     // ---- PHP
-    let required = read_json(&inp.project.join("composer.json")).and_then(|v| {
+    let required = composer_json.as_ref().and_then(|v| {
         v.pointer("/require/php")
             .and_then(|p| p.as_str().map(String::from))
     });
@@ -372,10 +372,13 @@ pub fn run(inp: &Inputs, git: &GitState, provider: Option<&dyn Provider>) -> Rep
     );
 
     // ---- env (key names only)
-    let env_file = [".env", ".env.example"]
-        .iter()
-        .map(|f| inp.project.join(f))
-        .find(|p| p.is_file());
+    let mut env_file = None;
+    for name in [".env", ".env.example"] {
+        if let Some(t) = load(inp.project, name, &mut c) {
+            env_file = Some((name, t));
+            break;
+        }
+    }
     c.push(match (&env_file, &remote_keys) {
         (None, _) => Check::new("env", "Environment keys", Status::Skip, "no .env or .env.example to compare"),
         (Some(_), None) => Check::new(
@@ -384,8 +387,8 @@ pub fn run(inp: &Inputs, git: &GitState, provider: Option<&dyn Provider>) -> Rep
             Status::Skip,
             "the remote's env keys weren't available",
         ),
-        (Some(f), Some(remote)) => {
-            let local = env_keys(f);
+        (Some((fname, text)), Some(remote)) => {
+            let local = env_keys(text);
             let missing: Vec<&String> = local.difference(remote).collect();
             let extra: Vec<&String> = remote.difference(&local).collect();
             if missing.is_empty() {
@@ -393,7 +396,7 @@ pub fn run(inp: &Inputs, git: &GitState, provider: Option<&dyn Provider>) -> Rep
                     "env",
                     "Environment keys",
                     Status::Ok,
-                    format!("every key in {} is set remotely ({} remote-only)", f.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()), extra.len()),
+                    format!("every key in {} is set remotely ({} remote-only)", fname, extra.len()),
                 )
             } else {
                 Check::new(
@@ -426,8 +429,24 @@ pub fn run(inp: &Inputs, git: &GitState, provider: Option<&dyn Provider>) -> Rep
     Report::new(c)
 }
 
-fn read_json(p: &Path) -> Option<serde_json::Value> {
-    serde_json::from_slice(&std::fs::read(p).ok()?).ok()
+/// A project file through the one safe reader. A refusal becomes a failed check.
+fn load(project: &Path, name: &str, c: &mut Vec<Check>) -> Option<String> {
+    match super::fsafe::read_project_file(project, name) {
+        Ok(t) => t,
+        Err(e) => {
+            c.push(Check::new(
+                &format!("files.{name}"),
+                "Project files",
+                Status::Fail,
+                e,
+            ));
+            None
+        }
+    }
+}
+
+fn parse_json(t: &Option<String>) -> Option<serde_json::Value> {
+    serde_json::from_str(t.as_deref()?).ok()
 }
 
 /// Run the project's `[deploy] pre` command through the shell, in the project
@@ -520,7 +539,7 @@ mod tests {
             "# c\nAPP_KEY=base64:secret\nexport DB_PASSWORD = hunter2\n\nEMPTY=\n",
         )
         .unwrap();
-        let keys = env_keys(&d.join(".env"));
+        let keys = env_keys(&std::fs::read_to_string(d.join(".env")).unwrap());
         assert_eq!(
             keys.into_iter().collect::<Vec<_>>(),
             vec!["APP_KEY", "DB_PASSWORD", "EMPTY"]
@@ -543,6 +562,7 @@ mod tests {
             repo: true,
             branch: Some("dev".into()),
             commit: Some("abc1234".into()),
+            commit_full: None,
             modified: 2,
             untracked: 0,
             upstream: Some("origin/dev".into()),
@@ -559,6 +579,7 @@ mod tests {
             repo: true,
             branch: Some("main".into()),
             commit: Some("abc1234".into()),
+            commit_full: None,
             modified: 0,
             untracked: 3,
             upstream: Some("origin/main".into()),

@@ -230,11 +230,19 @@ impl Provider for DplyProvider {
         }
         let id = "remote.lint";
         let label = "dply Edge config";
-        let Some(file) = ["dply.yaml", "dply.yml", "dply.json"]
-            .iter()
-            .map(|f| project.join(f))
-            .find(|p| p.is_file())
-        else {
+        let mut found = None;
+        for f in ["dply.yaml", "dply.yml", "dply.json"] {
+            match paddock_core::deploy::fsafe::read_project_file(project, f) {
+                Ok(Some(text)) => {
+                    found = Some((f, text));
+                    break;
+                }
+                Ok(None) => {}
+                // A refusal is a failed check: never read, never uploaded.
+                Err(e) => return vec![Check::new(id, label, Status::Fail, e)],
+            }
+        }
+        let Some((name, content)) = found else {
             return vec![Check::new(
                 id,
                 label,
@@ -242,22 +250,7 @@ impl Provider for DplyProvider {
                 "no dply.yaml, dply.yml or dply.json",
             )];
         };
-        let name = file
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("dply.yaml")
-            .to_string();
-        let content = match std::fs::metadata(&file) {
-            Ok(m) if m.len() <= 256 * 1024 => std::fs::read_to_string(&file).unwrap_or_default(),
-            _ => {
-                return vec![Check::new(
-                    id,
-                    label,
-                    Status::Warn,
-                    format!("{name} is too large to lint"),
-                )]
-            }
-        };
+        let name = name.to_string();
         match ep::edge::lint(&self.client, &name, &content) {
             Err(e) => vec![Check::new(
                 id,

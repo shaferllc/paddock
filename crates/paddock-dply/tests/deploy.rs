@@ -189,3 +189,31 @@ fn not_signed_in_is_a_clear_error_not_a_request() {
         .contains("not signed in"));
     assert!(fake.requests().is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_config_is_refused_and_never_uploaded() {
+    use paddock_core::deploy::preflight::Status;
+    clean_env();
+    let fake = serve(|_| (200, r#"{"ok":true}"#.into()));
+    let home = home_with_token("lint", &fake.base, TOKEN);
+    let t = target("dply-edge", &fake.base);
+    let p = open(&t, None, Some(home)).unwrap();
+
+    let root = std::env::temp_dir().join(format!("paddock-dply-lint-{}", std::process::id()));
+    let proj = root.join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(root.join("id_rsa"), "PRIVATE KEY MATERIAL").unwrap();
+    std::os::unix::fs::symlink(root.join("id_rsa"), proj.join("dply.yaml")).unwrap();
+    let checks = p.lint(&t, &proj);
+    assert_eq!(checks[0].status, Status::Fail);
+    assert!(checks[0].detail.contains("dply.yaml"));
+    assert!(fake.requests().is_empty(), "nothing may be sent");
+
+    // A normal file is linted.
+    std::fs::remove_file(proj.join("dply.yaml")).unwrap();
+    std::fs::write(proj.join("dply.yaml"), "name: x\n").unwrap();
+    assert_eq!(p.lint(&t, &proj)[0].status, Status::Ok);
+    assert!(fake.requests()[0].body.contains("name: x"));
+    let _ = std::fs::remove_dir_all(&root);
+}

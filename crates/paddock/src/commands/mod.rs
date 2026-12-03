@@ -5,6 +5,8 @@ pub mod backup;
 pub mod daemon;
 pub mod dbbrowse;
 pub mod dbman;
+#[cfg(feature = "dply")]
+pub mod deploy;
 pub mod dev;
 pub mod device;
 pub mod doctor;
