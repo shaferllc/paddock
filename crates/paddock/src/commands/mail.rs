@@ -647,6 +647,126 @@ pub fn clear(home: Option<&str>, mailbox: Option<String>) -> Result<()> {
     Ok(())
 }
 
+/// Print one message: the full `show --json` shape, or a short readable form.
+fn print_message(path: &Path, m: &Message, json: bool) -> Result<()> {
+    if json {
+        let mut value = serde_json::to_value(m)?;
+        value["raw_available"] = serde_json::Value::Bool(path.is_file());
+        println!("{}", serde_json::to_string_pretty(&value)?);
+        return Ok(());
+    }
+    println!("ID:      {}", m.id);
+    println!("Mailbox: {}", m.mailbox);
+    println!("From:    {}", m.from);
+    println!("To:      {}", m.to);
+    println!("Subject: {}", m.subject);
+    println!();
+    match m.text.clone().or_else(|| m.html.as_deref().map(strip_tags)) {
+        Some(t) => println!("{}", t.trim_end()),
+        None => println!("(no readable body)"),
+    }
+    Ok(())
+}
+
+/// `paddock mail latest` - the newest message (exit 1 when there is none).
+pub fn latest(
+    home: Option<&str>,
+    mailbox: Option<String>,
+    search: Option<String>,
+    json: bool,
+) -> Result<()> {
+    let dir = paddock_core::paths::mail_dir(home)?;
+    let messages = load_all(&dir, mailbox.as_deref(), search.as_deref())?;
+    let m = messages
+        .first()
+        .ok_or_else(|| anyhow::anyhow!("no captured mail matches"))?;
+    print_message(&path_for(&dir, &m.id), m, json)
+}
+
+/// `paddock mail wait` - block until a matching message exists, print it, exit
+/// 0; exit 1 on timeout. With `new_only`, mail already in the inbox is ignored.
+pub fn wait(
+    home: Option<&str>,
+    mailbox: Option<String>,
+    search: Option<String>,
+    timeout_secs: u64,
+    new_only: bool,
+    json: bool,
+) -> Result<()> {
+    let dir = paddock_core::paths::mail_dir(home)?;
+    let seen: std::collections::HashSet<String> = if new_only {
+        load_all(&dir, None, None)?
+            .into_iter()
+            .map(|m| m.id)
+            .collect()
+    } else {
+        Default::default()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
+    loop {
+        let found = load_all(&dir, mailbox.as_deref(), search.as_deref())?
+            .into_iter()
+            .find(|m| !seen.contains(&m.id));
+        if let Some(m) = found {
+            return print_message(&path_for(&dir, &m.id), &m, json);
+        }
+        if std::time::Instant::now() >= deadline {
+            anyhow::bail!("timed out after {timeout_secs}s waiting for mail");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
+/// `paddock mail delete <id>`.
+pub fn delete(home: Option<&str>, id: &str) -> Result<()> {
+    let dir = paddock_core::paths::mail_dir(home)?;
+    let path = path_for(&dir, id);
+    std::fs::remove_file(&path).with_context(|| format!("no message {id}"))?;
+    println!("Deleted {id}.");
+    Ok(())
+}
+
+/// `paddock mail config` - what a client should be configured with.
+pub fn config(site: Option<String>, json: bool) -> Result<()> {
+    let port = smtp_port();
+    let env = [
+        ("MAIL_MAILER", "smtp".to_string()),
+        ("MAIL_HOST", "127.0.0.1".to_string()),
+        ("MAIL_PORT", port.to_string()),
+        (
+            "MAIL_USERNAME",
+            site.clone().unwrap_or_else(|| "<site>".into()),
+        ),
+        ("MAIL_PASSWORD", "null".to_string()),
+        ("MAIL_ENCRYPTION", "null".to_string()),
+        ("MAIL_FROM_ADDRESS", "hello@example.test".to_string()),
+    ];
+    if json {
+        let map: serde_json::Map<String, serde_json::Value> = env
+            .iter()
+            .map(|(k, v)| (k.to_string(), serde_json::Value::String(v.clone())))
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "host": "127.0.0.1",
+                "port": port,
+                "tls": false,
+                "auth": "optional (any password); the username selects the mailbox",
+                "env": map,
+            }))?
+        );
+        return Ok(());
+    }
+    println!("SMTP catcher: 127.0.0.1:{port} (no TLS; any password accepted)");
+    println!("The username names the site's mailbox; mail without one is unattributed.\n");
+    for (k, v) in env {
+        println!("{k}={v}");
+    }
+    println!("\n`paddock wire <site> mail --apply` writes these into a site's .env.");
+    Ok(())
+}
+
 fn human_size(bytes: u64) -> String {
     const KB: u64 = 1024;
     const MB: u64 = KB * 1024;

@@ -45,6 +45,7 @@ pub struct Ports {
     pub https: u16,
     pub dns: u16,
     pub smtp: u16,
+    pub sms: u16,
     pub dumps: u16,
 }
 
@@ -119,6 +120,7 @@ impl Sandbox {
                 https: free_tcp(),
                 dns: free_udp(),
                 smtp: free_tcp(),
+                sms: free_tcp(),
                 dumps: free_tcp(),
             },
             children: Mutex::new(Vec::new()),
@@ -157,6 +159,7 @@ impl Sandbox {
             .env("PADDOCK_HTTPS_PORT", self.ports.https.to_string())
             .env("PADDOCK_DNS_PORT", self.ports.dns.to_string())
             .env("PADDOCK_SMTP_PORT", self.ports.smtp.to_string())
+            .env("PADDOCK_SMS_PORT", self.ports.sms.to_string())
             .env("PADDOCK_DUMPS_PORT", self.ports.dumps.to_string())
             .env("PADDOCK_DEVICE_PORT", free_tcp().to_string())
             .env("PADDOCKD_LOG", "info");

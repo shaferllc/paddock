@@ -47,6 +47,7 @@ pub mod seams;
 pub mod setup;
 pub mod share;
 pub mod sites;
+pub mod sms;
 pub mod snapshot;
 pub mod spec;
 pub mod spx;

@@ -36,6 +36,7 @@ pub mod reverb;
 pub mod schedule;
 pub mod share;
 pub mod site_types;
+pub mod sms;
 pub mod tags;
 pub mod tinker;
 pub mod tinker_ai;

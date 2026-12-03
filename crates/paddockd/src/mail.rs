@@ -220,25 +220,53 @@ fn sanitize_mailbox(user: &str) -> Option<String> {
     (!name.is_empty() && name != "null").then_some(name)
 }
 
-/// Read the DATA payload until a lone `.` line; undo dot-stuffing.
+/// Largest DATA payload kept; the rest is read and discarded so the client
+/// still gets its `250` rather than a dropped connection.
+const MAX_MESSAGE_BYTES: usize = 25 * 1024 * 1024;
+/// Most messages kept on disk; the oldest are deleted past this.
+const MAX_MESSAGES: usize = 1000;
+
+/// Read the DATA payload until a lone `.` line; undo dot-stuffing. Bytes, not
+/// `read_line`: an 8-bit message must not abort the connection on invalid UTF-8.
 async fn read_data<R: AsyncBufReadExt + Unpin>(reader: &mut R) -> Result<String> {
     let mut body = String::new();
-    let mut line = String::new();
+    let mut buf: Vec<u8> = Vec::new();
     loop {
-        line.clear();
-        if reader.read_line(&mut line).await? == 0 {
+        buf.clear();
+        if reader.read_until(b'\n', &mut buf).await? == 0 {
             break;
         }
+        let line = String::from_utf8_lossy(&buf);
         let content = line.trim_end_matches(['\r', '\n']);
         if content == "." {
             break;
         }
         // Dot-stuffing: a leading ".." represents a literal ".".
         let content = content.strip_prefix('.').unwrap_or(content);
-        body.push_str(content);
-        body.push('\n');
+        if body.len() < MAX_MESSAGE_BYTES {
+            body.push_str(content);
+            body.push('\n');
+        }
     }
     Ok(body)
+}
+
+/// Delete the oldest `.eml` files beyond [`MAX_MESSAGES`].
+fn rotate(dir: &PathBuf) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("eml"))
+        .collect();
+    if files.len() > MAX_MESSAGES {
+        files.sort();
+        for p in &files[..files.len() - MAX_MESSAGES] {
+            let _ = std::fs::remove_file(p);
+        }
+    }
 }
 
 /// Persist a captured message as `<millis>-<seq>.eml`, prefixing envelope info
@@ -260,6 +288,7 @@ fn store(
 
     std::fs::write(&path, envelope(from, rcpts, mailbox, body))
         .with_context(|| format!("writing {}", path.display()))?;
+    rotate(dir);
     tracing::info!(file = %path.display(), mailbox = mailbox.unwrap_or("-"), "captured mail");
     Ok(())
 }

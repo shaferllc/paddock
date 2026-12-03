@@ -558,6 +558,11 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<MailCmd>,
     },
+    /// Inspect and test the local SMS catcher.
+    Sms {
+        #[command(subcommand)]
+        command: Option<SmsCmd>,
+    },
     /// Manage the background daemon service (autostart on login).
     Daemon {
         /// One of: install, uninstall, start, stop, restart, status.
@@ -813,6 +818,101 @@ pub enum MailCmd {
         /// Only this mailbox (`-` for mail with no username).
         #[arg(long)]
         mailbox: Option<String>,
+    },
+    /// Print the newest message (exit 1 when none match).
+    Latest {
+        /// Only this mailbox (`-` for mail with no username).
+        #[arg(long)]
+        mailbox: Option<String>,
+        /// Match against subject, sender, recipient and body text.
+        #[arg(long, alias = "contains")]
+        search: Option<String>,
+    },
+    /// Wait for a matching message, print it, and exit 0; exit 1 on timeout.
+    /// For scripted tests: trigger the mail, then `paddock mail wait`.
+    Wait {
+        /// Only this mailbox (`-` for mail with no username).
+        #[arg(long)]
+        mailbox: Option<String>,
+        /// Match against subject, sender, recipient and body text.
+        #[arg(long, alias = "contains")]
+        search: Option<String>,
+        /// Give up after this many seconds.
+        #[arg(long, default_value_t = 30)]
+        timeout: u64,
+        /// Ignore messages already captured when the command starts.
+        #[arg(long)]
+        new: bool,
+    },
+    /// Delete one message.
+    Delete { id: String },
+    /// Print the SMTP settings an app should use (and the matching .env keys).
+    Config {
+        /// Fill in this site's mailbox as the username.
+        #[arg(long)]
+        site: Option<String>,
+    },
+}
+
+/// Captured text messages. `paddock sms` with no subcommand lists them.
+///
+/// Point an app's SMS provider at the catcher (`paddock sms config` prints the
+/// URL). A recipient whose digits end in `0000` always fails with a
+/// provider-shaped error, and `fail-next` makes the next message fail.
+#[derive(Subcommand)]
+pub enum SmsCmd {
+    /// List captured messages, newest first (the default).
+    List {
+        /// Only messages to this number (digits compared; `+` and spaces ignored).
+        #[arg(long)]
+        to: Option<String>,
+        /// Show at most this many.
+        #[arg(long)]
+        limit: Option<usize>,
+    },
+    /// Print one message.
+    Show { id: String },
+    /// Print the newest message (exit 1 when none match).
+    Latest {
+        #[arg(long)]
+        to: Option<String>,
+    },
+    /// Wait for a matching message, print it, and exit 0; exit 1 on timeout.
+    Wait {
+        #[arg(long)]
+        to: Option<String>,
+        /// Only a message whose body contains this text.
+        #[arg(long)]
+        contains: Option<String>,
+        /// Give up after this many seconds.
+        #[arg(long, default_value_t = 30)]
+        timeout: u64,
+        /// Ignore messages already captured when the command starts.
+        #[arg(long)]
+        new: bool,
+    },
+    /// Delete every captured message.
+    Clear,
+    /// Print the catcher's port and how to point a client at it.
+    Config,
+    /// Make the next message(s) fail with a provider-shaped error.
+    FailNext {
+        /// Provider error code (Twilio code, Vonage status, or HTTP status).
+        /// Default: Twilio 20500, Vonage 5, others HTTP 500.
+        #[arg(long)]
+        code: Option<i64>,
+        /// How many messages should fail.
+        #[arg(long, default_value_t = 1)]
+        count: u32,
+    },
+    /// Send a test message into the catcher (generic endpoint).
+    Send {
+        #[arg(long, default_value = "+15551234567")]
+        to: String,
+        #[arg(long, default_value = "+15557654321")]
+        from: String,
+        #[arg(long, default_value = "Test message from paddock")]
+        body: String,
     },
 }
 

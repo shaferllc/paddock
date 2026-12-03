@@ -516,6 +516,7 @@ exit(0);
                 sb.ports.https,
                 sb.ports.dns,
                 sb.ports.smtp,
+                sb.ports.sms,
                 sb.ports.dumps,
             ],
         },

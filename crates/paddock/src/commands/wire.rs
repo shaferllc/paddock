@@ -126,6 +126,14 @@ pub fn run(home: Option<&str>, site: &str, target: &str, apply: bool, json: bool
     for n in &plan.notes {
         println!("note: {n}");
     }
+    if targets.contains(&wire::Target::Sms)
+        && matches!(fw, Framework::LaravelPhp | Framework::Other)
+    {
+        println!(
+            "\nLaravel: point the SDKs at the catcher:\n{}\n",
+            wire::LARAVEL_SMS_SNIPPET
+        );
+    }
     if changes.is_empty() && plan.wp_constants.is_empty() {
         println!("Nothing to wire.");
     } else if applied {
