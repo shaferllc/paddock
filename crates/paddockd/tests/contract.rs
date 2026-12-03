@@ -1066,10 +1066,15 @@ exit(0);
         ],
     );
     if have_php {
-        // The pool starts on the first PHP request (the requests step made one).
+        // The pool starts on the first PHP request (the requests step made one), and its
+        // stats arrive with the next status scrape, so wait for both.
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut fpm = rec.run(&["fpm"]);
-        while fpm["pools"].as_array().is_some_and(|p| p.is_empty()) && Instant::now() < deadline {
+        while fpm["pools"]
+            .as_array()
+            .is_some_and(|p| p.is_empty() || p.iter().any(|x| x["stats"].is_null()))
+            && Instant::now() < deadline
+        {
             std::thread::sleep(Duration::from_millis(300));
             sb.get("shop.test", "/");
             fpm = rec.run(&["fpm"]);

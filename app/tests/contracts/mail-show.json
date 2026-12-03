@@ -23,6 +23,7 @@
     "https://shop.test/reset/abc"
   ],
   "mailbox": "-",
+  "raw_available": true,
   "remote_resources": 0,
   "size": 0,
   "subject": "Reset your password",
