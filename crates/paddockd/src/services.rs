@@ -1316,9 +1316,12 @@ fn spawn_server(
     cmd.args(engine.start_args(&data_s, port).into_iter().map(|a| {
         // A unix socket path is capped at ~103 bytes; a deep data dir (long
         // home, long instance name) would make mysqld abort at startup. Clients
-        // use TCP, so a short port-keyed path in /tmp is just as good.
+        // use TCP, so a short port-keyed path in a private directory is fine.
         match a.strip_prefix("--socket=") {
-            Some(p) if p.len() > 100 => format!("--socket=/tmp/paddock-{port}.sock"),
+            Some(p) if p.len() > 100 => match short_socket_dir() {
+                Some(dir) => format!("--socket={}", dir.join(format!("{port}.sock")).display()),
+                None => a,
+            },
             _ => a,
         }
     }));
@@ -1337,6 +1340,39 @@ fn spawn_server(
         .kill_on_drop(true);
     cmd.spawn()
         .with_context(|| format!("spawning {}", server.display()))
+}
+
+/// A short, private directory for unix sockets whose natural path is too long.
+///
+/// Never a bare, predictable `/tmp/<name>`: another local user could pre-create
+/// it (or a symlink) and hijack or redirect the socket. This is a `0700`
+/// directory owned by us, created under the per-user temp dir, and re-checked
+/// on every use (not a symlink, ours, no group/other access).
+#[cfg(unix)]
+fn short_socket_dir() -> Option<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let uid = nix::unistd::geteuid().as_raw();
+    let dir = std::env::temp_dir().join(format!("paddock-{uid}"));
+    match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(_) => return None,
+    }
+    let meta = std::fs::symlink_metadata(&dir).ok()?;
+    let ok = meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0;
+    // A directory that is ours but has loose permissions can be tightened;
+    // anything else (someone else's, a symlink) is refused.
+    if meta.is_dir() && meta.uid() == uid && !ok {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).ok()?;
+        return Some(dir);
+    }
+    ok.then_some(dir)
+}
+
+#[cfg(not(unix))]
+fn short_socket_dir() -> Option<PathBuf> {
+    None
 }
 
 /// A UTF-8 locale that exists on this OS, for the servers we spawn.
