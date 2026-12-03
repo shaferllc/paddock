@@ -14,7 +14,9 @@ let profiles = [...mockSmtpProfiles];
 /** `?smtp=none` simulates a machine with no SMTP profile yet. */
 const noProfiles = typeof location !== "undefined" && new URLSearchParams(location.search).get("smtp") === "none";
 
-function full(m: Row, first: boolean): Row {
+function full(msg: Row, first: boolean): Row {
+  // The real `mail show` has no list-only summary fields.
+  const { preview: _p, has_html: _h, attachments_n: _n, ...m } = msg;
   const link = m.links?.[0] ?? "https://example.test/";
   const html = first
     ? `<html><head><style>body{font-family:sans-serif}.x{background:url(https://tracker.example/bg.png)}</style><script>document.title='pwned'</script></head>` +

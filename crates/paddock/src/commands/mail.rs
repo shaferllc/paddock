@@ -917,7 +917,9 @@ mod tests {
     fn parse_str(raw: &str) -> Message {
         let dir = std::env::temp_dir().join(format!("paddock-mail-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(format!("{}-0.eml", raw.len()));
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let path = dir.join(format!("{}-{n}.eml", raw.len()));
         std::fs::write(&path, raw).unwrap();
         let m = parse(&path).unwrap();
         std::fs::remove_file(&path).ok();

@@ -96,6 +96,17 @@ export async function tinkerStream(args: string[], on: (e: Row) => void, opts: O
     }
     return 0;
   }
+  if (sub === "complete") {
+    // The real CLI reads the code from stdin (never argv).
+    const code = opts.stdin ?? "";
+    const cur = Number(args[args.indexOf("--cursor") + 1] ?? code.length);
+    const before = code.slice(0, cur);
+    const items = /User::\w*$/.test(before)
+      ? [{ label: "where", kind: "method", detail: "Builder::where", insert: "where(" }, { label: "find", kind: "method", detail: "Model::find" }, { label: "count", kind: "method" }]
+      : [{ label: "UserFactory", kind: "class", detail: "Database\\Factories" }];
+    on({ items });
+    return 0;
+  }
   if (sub === "snippet") {
     if (a3 === "save") { const name = args[3]; snips = [...snips.filter((x) => x.name !== name), { name, code: opts.stdin ?? "", tags: [], site: null }]; return 0; }
     if (a3 === "import") {
