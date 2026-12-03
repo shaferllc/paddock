@@ -155,8 +155,8 @@ fn config(json: bool) -> Result<()> {
     let base = sms::base_url(port);
     let env = serde_json::json!({
         "PADDOCK_SMS_URL": base,
-        "TWILIO_SID": "ACpaddock00000000000000000000000",
-        "TWILIO_TOKEN": "paddock",
+        "TWILIO_ACCOUNT_SID": "ACpaddock00000000000000000000000",
+        "TWILIO_AUTH_TOKEN": "paddock",
         "TWILIO_FROM": "+15005550006",
         "VONAGE_KEY": "paddock",
         "VONAGE_SECRET": "paddock",

@@ -387,3 +387,139 @@ fn mail_latest_wait_delete_config() {
     sb.paddock_ok(&["mail", "delete", &id]);
     assert_eq!(sb.json(&["mail", "list"]).as_array().unwrap().len(), 0);
 }
+
+fn http_raw(
+    sb: &Sandbox,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> (u16, String) {
+    let mut s = TcpStream::connect(("127.0.0.1", sb.ports.sms)).expect("connect");
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let mut req = format!(
+        "{method} {path} HTTP/1.1\r\nConnection: close\r\nContent-Length: {}\r\n",
+        body.len()
+    );
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    req.push_str(body);
+    let _ = s.write_all(req.as_bytes());
+    let mut out = String::new();
+    let _ = s.read_to_string(&mut out);
+    let status = out
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    (
+        status,
+        out.split("\r\n\r\n").nth(1).unwrap_or("").to_string(),
+    )
+}
+
+/// Like `http` but with an explicit Host header.
+fn http_host(
+    sb: &Sandbox,
+    method: &str,
+    path: &str,
+    host: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> (u16, String) {
+    let mut h = vec![("Host", host)];
+    h.extend_from_slice(headers);
+    http_raw(sb, method, path, &h, body)
+}
+
+#[test]
+fn browsers_and_rebound_hosts_cannot_read_or_inject() {
+    let sb = started("sms-guard");
+    let port = sb.ports.sms;
+    // A normal SDK-style request works (Host 127.0.0.1:<port>, no Origin).
+    let (st, _) = http(
+        &sb,
+        "POST",
+        "/sms",
+        &[JSON],
+        r#"{"to":"+15551234567","body":"secret otp 123456"}"#,
+    );
+    assert_eq!(st, 201);
+    let own = format!("127.0.0.1:{port}");
+    let (st, body) = http_host(&sb, "GET", TWILIO, &own, &[], "");
+    assert_eq!(st, 200, "{body}");
+
+    // DNS rebinding: attacker hostname resolving to 127.0.0.1.
+    let evil = format!("evil.example:{port}");
+    let (st, body) = http_host(&sb, "GET", TWILIO, &evil, &[], "");
+    assert_eq!(st, 403);
+    assert!(!body.contains("123456"));
+    let (st, _) = http_host(
+        &sb,
+        "POST",
+        "/sms",
+        &evil,
+        &[JSON],
+        r#"{"to":"+1555","body":"x"}"#,
+    );
+    assert_eq!(st, 403);
+    // Right name, wrong port.
+    let (st, _) = http_host(&sb, "GET", TWILIO, "127.0.0.1:9", &[], "");
+    assert_eq!(st, 403);
+    // The proxied name works.
+    let (st, _) = http_host(&sb, "GET", TWILIO, "sms.test", &[], "");
+    assert_eq!(st, 200);
+
+    // Cross-origin browser requests.
+    let (st, body) = http_host(
+        &sb,
+        "GET",
+        TWILIO,
+        &own,
+        &[("Origin", "https://evil.example")],
+        "",
+    );
+    assert_eq!(st, 403);
+    assert!(!body.contains("123456"));
+    let (st, _) = http_host(
+        &sb,
+        "GET",
+        TWILIO,
+        &own,
+        &[("Sec-Fetch-Site", "cross-site")],
+        "",
+    );
+    assert_eq!(st, 403);
+    let (st, _) = http_host(
+        &sb,
+        "POST",
+        "/sms",
+        &own,
+        &[JSON, ("Origin", "https://evil.example")],
+        r#"{"to":"+1555","body":"x"}"#,
+    );
+    assert_eq!(st, 403);
+    // Preflight is refused.
+    let (st, _) = http_host(
+        &sb,
+        "OPTIONS",
+        "/sms",
+        &own,
+        &[("Access-Control-Request-Method", "POST")],
+        "",
+    );
+    assert_eq!(st, 405);
+    // A "simple" text/plain cross-site form post cannot inject.
+    let (st, _) = http_host(
+        &sb,
+        "POST",
+        "/sms",
+        &own,
+        &[("Content-Type", "text/plain")],
+        r#"{"to":"+1555","body":"x"}"#,
+    );
+    assert_eq!(st, 415);
+    assert_eq!(sb.json(&["sms", "list"]).as_array().unwrap().len(), 1);
+}

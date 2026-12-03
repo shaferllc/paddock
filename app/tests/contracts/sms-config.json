@@ -1,0 +1,21 @@
+{
+  "base_url": "http://127.0.0.1:<PORT>",
+  "endpoints": {
+    "generic": "http://127.0.0.1:<PORT>/sms",
+    "twilio": "http://127.0.0.1:<PORT>/2010-04-01/Accounts/{sid}/Messages.json",
+    "vonage": "http://127.0.0.1:<PORT>/sms/json",
+    "vonage_messages": "http://127.0.0.1:<PORT>/v1/messages"
+  },
+  "env": {
+    "PADDOCK_SMS_URL": "http://127.0.0.1:<PORT>",
+    "TWILIO_ACCOUNT_SID": "ACpaddock00000000000000000000000",
+    "TWILIO_AUTH_TOKEN": "paddock",
+    "TWILIO_FROM": "+15005550006",
+    "VONAGE_KEY": "paddock",
+    "VONAGE_SECRET": "paddock",
+    "VONAGE_SMS_FROM": "Paddock"
+  },
+  "fail_numbers": "recipients ending in 0000",
+  "port": 0,
+  "proxy_url": "http://sms.test"
+}

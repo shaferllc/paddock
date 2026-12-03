@@ -179,7 +179,71 @@ fn parse_body(content_type: &str, body: &[u8]) -> Option<Fields> {
 
 // ------------------------------------------------------------------- routing
 
+/// Reject anything a web page could send. SDKs and curl send no `Origin`, a
+/// loopback `Host`, and a form or JSON content type; a browser (cross-origin
+/// fetch, form post, DNS rebinding) fails at least one of those.
+fn browser_guard(req: &Request<Incoming>) -> Option<Resp> {
+    let deny = |why: &str| {
+        Some(json_resp(
+            StatusCode::FORBIDDEN,
+            &json!({"error": format!("forbidden: {why}")}),
+        ))
+    };
+    let host = req
+        .headers()
+        .get(hyper::header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("")
+        .to_lowercase();
+    let (name, port) = match host.rsplit_once(':') {
+        Some((n, p)) if !p.contains(']') => (n.to_string(), p.parse::<u16>().ok()),
+        _ => (host.clone(), None),
+    };
+    let ok = match name.as_str() {
+        "127.0.0.1" | "localhost" | "[::1]" => port.is_none_or(|p| p == self::port()),
+        // Reached through the proxy: the port there is the proxy's, not ours.
+        "sms.test" => true,
+        _ => false,
+    };
+    if !ok {
+        return deny("unexpected Host");
+    }
+    let h = req.headers();
+    if h.contains_key(hyper::header::ORIGIN) {
+        return deny("browser requests are not accepted");
+    }
+    if h.get("sec-fetch-site")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v != "none")
+    {
+        return deny("cross-site request");
+    }
+    if req.method() == Method::OPTIONS {
+        return Some(json_resp(
+            StatusCode::METHOD_NOT_ALLOWED,
+            &json!({"error": "CORS is not supported"}),
+        ));
+    }
+    if req.method() == Method::POST {
+        let ct = h
+            .get(hyper::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_lowercase();
+        if !(ct.contains("application/x-www-form-urlencoded") || ct.contains("json")) {
+            return Some(json_resp(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                &json!({"error": "Content-Type must be form-urlencoded or JSON"}),
+            ));
+        }
+    }
+    None
+}
+
 async fn handle(req: Request<Incoming>, dir: PathBuf) -> Resp {
+    if let Some(denied) = browser_guard(&req) {
+        return denied;
+    }
     let method = req.method().clone();
     let path = req.uri().path().trim_end_matches('/').to_string();
     let query = req.uri().query().unwrap_or("").to_string();
@@ -628,6 +692,7 @@ fn json_resp(status: StatusCode, v: &Value) -> Resp {
         .status(status)
         .header("content-type", "application/json")
         .header("cache-control", "no-store")
+        .header("x-content-type-options", "nosniff")
         .body(Full::new(Bytes::from(
             serde_json::to_vec(v).unwrap_or_default(),
         )))

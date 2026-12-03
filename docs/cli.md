@@ -40,7 +40,7 @@ Commands:
   php           List installed PHP versions, or manage them (install/uninstall/repair)
   use           Pin a PHP version for a site (or set the default with no site)
   logs          Show a local site's request log
-  tinker        Open a Laravel Tinker REPL for a site, on its pinned PHP version
+  tinker        Tinker: with no subcommand, a Laravel Tinker REPL for a site on its pinned PHP; `run`, `complete`, `drivers`, `history`, `snippet`, `trust` drive the Paddock Tinker engine (docs/tinker-protocol.md)
   start         Start the paddockd daemon
   stop          Stop the paddockd daemon
   reload        Reload config + reconcile backends without restarting the daemon
@@ -88,6 +88,7 @@ Commands:
   service       Manage services and multi-version instances
   db            Manage databases on a running service/instance
   mail          Inspect captured local mail
+  sms           Inspect and test the local SMS catcher
   daemon        Manage the background daemon service (autostart on login)
   workflow      Durable Workflow sites: status, queue worker plan, .env plan, Waterline, and the standalone server. `paddock workflow` alone shows status
   valet         Import sites from an existing Laravel Valet install
@@ -983,12 +984,611 @@ Options:
 ### `paddock tinker`
 
 ```text
-Open a Laravel Tinker REPL for a site, on its pinned PHP version
+Tinker: with no subcommand, a Laravel Tinker REPL for a site on its pinned PHP; `run`, `complete`, `drivers`, `history`, `snippet`, `trust` drive the Paddock Tinker engine (docs/tinker-protocol.md)
 
 Usage: paddock tinker [OPTIONS] [SITE]
+       paddock tinker <COMMAND>
+
+Commands:
+  ai        The AI assistant backend (keys, streaming chat, project files)
+  conn      Manage the places Tinker can run code (ssh, docker, sail, kubectl, ...)
+  run       Run PHP in a site's application context and print structured results
+  complete  Print completions for the code before `--cursor`
+  drivers   List drivers and which one each site selects (nothing is booted)
+  history   Show run history (`history clear` empties it)
+  snippet   Saved snippets
+  trust     Approve a project's paddock-tinker-driver.php (it can then be used with `--driver custom`)
+  untrust   Withdraw approval of a project's driver file
+  help      Print this message or the help of the given subcommand(s)
 
 Arguments:
   [SITE]  Site name (default: the current directory)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock tinker ai`
+
+```text
+The AI assistant backend (keys, streaming chat, project files)
+
+Usage: paddock tinker ai [OPTIONS] <COMMAND>
+
+Commands:
+  key    Store or remove an API key (the key is read from stdin, never from argv)
+  chat   Stream a chat completion. Reads a JSON request from stdin; prints NDJSON
+  files  List project files under a site root (for the `@file` picker)
+  file   Read one project file under a site root, size capped
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock tinker ai key`
+
+```text
+Store or remove an API key (the key is read from stdin, never from argv)
+
+Usage: paddock tinker ai key [OPTIONS] <COMMAND>
+
+Commands:
+  set     Read a key from stdin and store it in the OS keychain
+  clear   Remove a stored key
+  status  Which providers have a key (never the key itself)
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+###### `paddock tinker ai key set`
+
+```text
+Read a key from stdin and store it in the OS keychain
+
+Usage: paddock tinker ai key set [OPTIONS] <PROVIDER>
+
+Arguments:
+  <PROVIDER>  [possible values: anthropic, openai, mistral, custom]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+###### `paddock tinker ai key clear`
+
+```text
+Remove a stored key
+
+Usage: paddock tinker ai key clear [OPTIONS] <PROVIDER>
+
+Arguments:
+  <PROVIDER>  [possible values: anthropic, openai, mistral, custom]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+###### `paddock tinker ai key status`
+
+```text
+Which providers have a key (never the key itself)
+
+Usage: paddock tinker ai key status [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock tinker ai chat`
+
+```text
+Stream a chat completion. Reads a JSON request from stdin; prints NDJSON
+
+Usage: paddock tinker ai chat [OPTIONS] --provider <PROVIDER> --model <MODEL>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --provider <PROVIDER>      [possible values: anthropic, openai, mistral, custom]
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --model <MODEL>
+      --base-url <BASE_URL>      Base URL for `custom` (OpenAI-compatible), e.g. http://localhost:11434/v1
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --stream                   Accepted for symmetry with the docs; output is always streamed NDJSON
+      --dry-run                  Print the exact request that would be sent (without any key) and exit
+  -h, --help                     Print help
+```
+
+##### `paddock tinker ai files`
+
+```text
+List project files under a site root (for the `@file` picker)
+
+Usage: paddock tinker ai files [OPTIONS] --root <ROOT>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --root <ROOT>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --query <QUERY>            [default: ""]
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock tinker ai file`
+
+```text
+Read one project file under a site root, size capped
+
+Usage: paddock tinker ai file [OPTIONS] --root <ROOT> --path <PATH>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --root <ROOT>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --path <PATH>
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock tinker conn`
+
+```text
+Manage the places Tinker can run code (ssh, docker, sail, kubectl, ...)
+
+Usage: paddock tinker conn [OPTIONS] <COMMAND>
+
+Commands:
+  list          List saved connections
+  show          Show one connection and the command it would run
+  add           Save a connection (no secrets are stored; ssh uses your agent)
+  remove        Delete a connection
+  test          Check a connection: PHP version, app directory, framework, eval
+  import-forge  Import Laravel Forge sites as ssh connections (dry run unless --apply)
+  forge-token   Store or remove the Forge API token (read from stdin, never argv)
+  help          Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock tinker conn list`
+
+```text
+List saved connections
+
+Usage: paddock tinker conn list [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock tinker conn show`
+
+```text
+Show one connection and the command it would run
+
+Usage: paddock tinker conn show [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock tinker conn add`
+
+```text
+Save a connection (no secrets are stored; ssh uses your agent)
+
+Usage: paddock tinker conn add [OPTIONS] --kind <KIND> <ID>
+
+Arguments:
+  <ID>  Short id: a-z, 0-9, '-', '_'
+
+Options:
+      --kind <KIND>                ssh | docker | sail | kubectl | vapor | cloud
+      --json                       Emit raw JSON instead of tables (dply commands)
+      --label <LABEL>
+      --config-dir <CONFIG_DIR>    Override $HOME for config/socket resolution (testing / sandboxes)
+      --host <HOST>
+      --user <USER>
+      --port <PORT>
+      --identity <IDENTITY>        Absolute path to a private key (`~/` is expanded)
+      --jump <JUMP>                ssh jump host, [user@]host[:port]
+      --container <CONTAINER>      docker container (or the container within a kubectl pod)
+      --service <SERVICE>          sail compose service (default laravel.test)
+      --pod <POD>
+      --namespace <NAMESPACE>
+      --environment <ENVIRONMENT>  vapor/cloud environment
+      --cli <CLI>                  vapor/cloud CLI binary override
+      --path <PATH>                App directory (sail: the project directory on this machine)
+      --php <PHP>                  PHP binary on the target
+      --php-version <PHP_VERSION>
+      --env <ENV_NAMES>            Name of an env var to forward (docker/sail; value is read at run time)
+      --replace                    Overwrite an existing connection with this id
+  -h, --help                       Print help
+```
+
+##### `paddock tinker conn remove`
+
+```text
+Delete a connection
+
+Usage: paddock tinker conn remove [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock tinker conn test`
+
+```text
+Check a connection: PHP version, app directory, framework, eval
+
+Usage: paddock tinker conn test [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --timeout <TIMEOUT>        Give up after this many seconds [default: 30]
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock tinker conn import-forge`
+
+```text
+Import Laravel Forge sites as ssh connections (dry run unless --apply)
+
+Usage: paddock tinker conn import-forge [OPTIONS]
+
+Options:
+      --apply                    Write the connections (otherwise just show what would change)
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock tinker conn forge-token`
+
+```text
+Store or remove the Forge API token (read from stdin, never argv)
+
+Usage: paddock tinker conn forge-token [OPTIONS] <COMMAND>
+
+Commands:
+  set     Read the token from stdin (or prompt) and keep it in the OS keychain
+  clear   Forget the stored token
+  status  Say whether a token is stored (never prints it)
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+###### `paddock tinker conn forge-token set`
+
+```text
+Read the token from stdin (or prompt) and keep it in the OS keychain
+
+Usage: paddock tinker conn forge-token set [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+###### `paddock tinker conn forge-token clear`
+
+```text
+Forget the stored token
+
+Usage: paddock tinker conn forge-token clear [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+###### `paddock tinker conn forge-token status`
+
+```text
+Say whether a token is stored (never prints it)
+
+Usage: paddock tinker conn forge-token status [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock tinker run`
+
+```text
+Run PHP in a site's application context and print structured results
+
+Usage: paddock tinker run [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]  Site name or directory (default: the current directory)
+
+Options:
+      --conn <CONN>              Run through a saved connection instead of locally
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --file <FILE>              Read the code from a file
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --code <CODE>              The code to run (default: stdin)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --driver <DRIVER>          Driver id, or `auto` [default: auto]
+      --stream                   Print each event as one JSON line as it happens
+      --no-queries               Do not trace SQL queries
+      --timeout <TIMEOUT>        Per-run timeout in milliseconds
+      --read-only                Roll the default DB connection back and refuse write statements (Laravel)
+      --no-history               Do not record this run in history
+      --source <SOURCE>          Who is running this, recorded in history [possible values: cli, ui, mcp]
+  -h, --help                     Print help
+```
+
+#### `paddock tinker complete`
+
+```text
+Print completions for the code before `--cursor`
+
+Usage: paddock tinker complete [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --conn <CONN>
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --code <CODE>              The code (default: stdin, so it never shows up in the process list)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --cursor <CURSOR>          Byte offset of the cursor (default: end of code)
+  -h, --help                     Print help
+```
+
+#### `paddock tinker drivers`
+
+```text
+List drivers and which one each site selects (nothing is booted)
+
+Usage: paddock tinker drivers [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock tinker history`
+
+```text
+Show run history (`history clear` empties it)
+
+Usage: paddock tinker history [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]  A site name, or `clear`
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --limit <LIMIT>            [default: 20]
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock tinker snippet`
+
+```text
+Saved snippets
+
+Usage: paddock tinker snippet [OPTIONS] <COMMAND>
+
+Commands:
+  list    List snippets
+  save    Save (or overwrite) a snippet from --code, --file or stdin
+  show    Print a snippet's code
+  delete  Delete a snippet
+  import  Import snippets from a JSON file
+  export  Export all snippets as JSON (to FILE, else stdout)
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock tinker snippet list`
+
+```text
+List snippets
+
+Usage: paddock tinker snippet list [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --site <SITE>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock tinker snippet save`
+
+```text
+Save (or overwrite) a snippet from --code, --file or stdin
+
+Usage: paddock tinker snippet save [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --code <CODE>
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --file <FILE>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --tag <TAGS>
+      --site <SITE>
+  -h, --help                     Print help
+```
+
+##### `paddock tinker snippet show`
+
+```text
+Print a snippet's code
+
+Usage: paddock tinker snippet show [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock tinker snippet delete`
+
+```text
+Delete a snippet
+
+Usage: paddock tinker snippet delete [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock tinker snippet import`
+
+```text
+Import snippets from a JSON file
+
+Usage: paddock tinker snippet import [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock tinker snippet export`
+
+```text
+Export all snippets as JSON (to FILE, else stdout)
+
+Usage: paddock tinker snippet export [OPTIONS] [FILE]
+
+Arguments:
+  [FILE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock tinker trust`
+
+```text
+Approve a project's paddock-tinker-driver.php (it can then be used with `--driver custom`)
+
+Usage: paddock tinker trust [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --driver-file              Accepted for clarity: the driver file is the only thing this trusts
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+  -y, --yes                      Skip the interactive confirmation
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock tinker untrust`
+
+```text
+Withdraw approval of a project's driver file
+
+Usage: paddock tinker untrust [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
@@ -1538,10 +2138,12 @@ Commands:
   help       Print this message or the help of the given subcommand(s)
 
 Options:
-      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
-      --json                     Emit raw JSON instead of tables (dply commands)
-      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
-  -h, --help                     Print help
+      --host <HOST>                Target a specific dply host for this invocation (else the stored default)
+      --json                       Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>    Override $HOME for config/socket resolution (testing / sandboxes)
+      --allow-tinker               Also expose the Tinker tools (they execute PHP in your sites; off unless you ask)
+      --tinker-conn <TINKER_CONN>  A saved Tinker connection id the assistant may name (repeatable; needs --allow-tinker)
+  -h, --help                       Print help
 ```
 
 #### `paddock mcp install`
@@ -1576,6 +2178,9 @@ Options:
 
       --config-dir <CONFIG_DIR>
           Override $HOME for config/socket resolution (testing / sandboxes)
+
+      --with-tinker
+          Also register the Tinker tools (asks for confirmation; they execute PHP in your sites)
 
   -h, --help
           Print help (see a summary with '-h')
@@ -3891,8 +4496,16 @@ Commands:
   attachments  List a message's attachments
   save         Save one attachment to disk (index from `paddock mail attachments`)
   links        Print every link in a message — password resets, verification URLs
+  check-links  Visit a message's links and report status, final URL and time. Makes real HTTP requests (http/https only, no cookies), and only when you run it
+  spam         Score a message for spam: SpamAssassin if installed, else a built-in estimate
+  forward      Re-send a captured message to a real address through an SMTP profile. Never automatic; the UI asks for confirmation first
+  smtp         Manage the SMTP profiles `forward` sends through
   send         Send a test message into the sink, to check wiring or exercise the viewer
   clear        Delete captured messages
+  latest       Print the newest message (exit 1 when none match)
+  wait         Wait for a matching message, print it, and exit 0; exit 1 on timeout. For scripted tests: trigger the mail, then `paddock mail wait`
+  delete       Delete one message
+  config       Print the SMTP settings an app should use (and the matching .env keys)
   help         Print this message or the help of the given subcommand(s)
 
 Options:
@@ -4003,6 +4616,151 @@ Options:
   -h, --help                     Print help
 ```
 
+#### `paddock mail check-links`
+
+```text
+Visit a message's links and report status, final URL and time. Makes real HTTP requests (http/https only, no cookies), and only when you run it
+
+Usage: paddock mail check-links [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+Options:
+      --allow-private            Also visit loopback and private-network addresses (other than your own .test sites, which are always allowed). Link-local and metadata addresses are refused regardless
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock mail spam`
+
+```text
+Score a message for spam: SpamAssassin if installed, else a built-in estimate
+
+Usage: paddock mail spam [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock mail forward`
+
+```text
+Re-send a captured message to a real address through an SMTP profile. Never automatic; the UI asks for confirmation first
+
+Usage: paddock mail forward [OPTIONS] --to <TO> <ID>
+
+Arguments:
+  <ID>
+
+Options:
+      --host <HOST>                  Target a specific dply host for this invocation (else the stored default)
+      --to <TO>                      Recipient (repeatable, or comma-separated)
+      --json                         Emit raw JSON instead of tables (dply commands)
+      --smtp-profile <SMTP_PROFILE>  Profile from `paddock mail smtp list` (optional when only one exists)
+      --config-dir <CONFIG_DIR>      Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                         Print help
+```
+
+#### `paddock mail smtp`
+
+```text
+Manage the SMTP profiles `forward` sends through
+
+Usage: paddock mail smtp [OPTIONS] <COMMAND>
+
+Commands:
+  add     Add or replace a profile. Pipe the password in with --password-stdin
+  list    List profiles (never shows passwords)
+  remove  Delete a profile and its stored password
+  test    Connect and sign in, without sending anything
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock mail smtp add`
+
+```text
+Add or replace a profile. Pipe the password in with --password-stdin
+
+Usage: paddock mail smtp add [OPTIONS] --host <HOST> <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --port <PORT>              Defaults by --tls: 587 starttls, 465 tls, 25 none
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --username <USERNAME>
+      --tls <TLS>                starttls | tls | none [default: starttls]
+      --from <FROM>              Envelope sender (defaults to the message's own From)
+      --password-stdin           Read the password from the first line of stdin
+  -h, --help                     Print help
+```
+
+##### `paddock mail smtp list`
+
+```text
+List profiles (never shows passwords)
+
+Usage: paddock mail smtp list [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock mail smtp remove`
+
+```text
+Delete a profile and its stored password
+
+Usage: paddock mail smtp remove [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock mail smtp test`
+
+```text
+Connect and sign in, without sending anything
+
+Usage: paddock mail smtp test [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
 #### `paddock mail send`
 
 ```text
@@ -4034,6 +4792,224 @@ Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
       --mailbox <MAILBOX>        Only this mailbox (`-` for mail with no username)
       --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock mail latest`
+
+```text
+Print the newest message (exit 1 when none match)
+
+Usage: paddock mail latest [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --mailbox <MAILBOX>        Only this mailbox (`-` for mail with no username)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --search <SEARCH>          Match against subject, sender, recipient and body text
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock mail wait`
+
+```text
+Wait for a matching message, print it, and exit 0; exit 1 on timeout. For scripted tests: trigger the mail, then `paddock mail wait`
+
+Usage: paddock mail wait [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --mailbox <MAILBOX>        Only this mailbox (`-` for mail with no username)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --search <SEARCH>          Match against subject, sender, recipient and body text
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --timeout <TIMEOUT>        Give up after this many seconds [default: 30]
+      --new                      Ignore messages already captured when the command starts
+  -h, --help                     Print help
+```
+
+#### `paddock mail delete`
+
+```text
+Delete one message
+
+Usage: paddock mail delete [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock mail config`
+
+```text
+Print the SMTP settings an app should use (and the matching .env keys)
+
+Usage: paddock mail config [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --site <SITE>              Fill in this site's mailbox as the username
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock sms`
+
+```text
+Inspect and test the local SMS catcher
+
+Usage: paddock sms [OPTIONS] [COMMAND]
+
+Commands:
+  list       List captured messages, newest first (the default)
+  show       Print one message
+  latest     Print the newest message (exit 1 when none match)
+  wait       Wait for a matching message, print it, and exit 0; exit 1 on timeout
+  clear      Delete every captured message
+  config     Print the catcher's port and how to point a client at it
+  fail-next  Make the next message(s) fail with a provider-shaped error
+  send       Send a test message into the catcher (generic endpoint)
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock sms list`
+
+```text
+List captured messages, newest first (the default)
+
+Usage: paddock sms list [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --to <TO>                  Only messages to this number (digits compared; `+` and spaces ignored)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --limit <LIMIT>            Show at most this many
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock sms show`
+
+```text
+Print one message
+
+Usage: paddock sms show [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock sms latest`
+
+```text
+Print the newest message (exit 1 when none match)
+
+Usage: paddock sms latest [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --to <TO>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock sms wait`
+
+```text
+Wait for a matching message, print it, and exit 0; exit 1 on timeout
+
+Usage: paddock sms wait [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --to <TO>
+      --contains <CONTAINS>      Only a message whose body contains this text
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --timeout <TIMEOUT>        Give up after this many seconds [default: 30]
+      --new                      Ignore messages already captured when the command starts
+  -h, --help                     Print help
+```
+
+#### `paddock sms clear`
+
+```text
+Delete every captured message
+
+Usage: paddock sms clear [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock sms config`
+
+```text
+Print the catcher's port and how to point a client at it
+
+Usage: paddock sms config [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock sms fail-next`
+
+```text
+Make the next message(s) fail with a provider-shaped error
+
+Usage: paddock sms fail-next [OPTIONS]
+
+Options:
+      --code <CODE>              Provider error code (Twilio code, Vonage status, or HTTP status). Default: Twilio 20500, Vonage 5, others HTTP 500
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --count <COUNT>            How many messages should fail [default: 1]
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock sms send`
+
+```text
+Send a test message into the catcher (generic endpoint)
+
+Usage: paddock sms send [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --to <TO>                  [default: +15551234567]
+      --from <FROM>              [default: +15557654321]
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --body <BODY>              [default: "Test message from paddock"]
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help
 ```

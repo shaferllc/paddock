@@ -1190,6 +1190,42 @@ exit(0);
         ],
     );
 
+    // ---- sms ---------------------------------------------------------------
+    rec.run(&["sms", "send", "--body", "Your code is 482913"]);
+    let sms = rec.capture("sms-list", &["sms", "list"]);
+    need(
+        &sms,
+        "sms list",
+        &[
+            "[].id:string",
+            "[].provider:string",
+            "[].provider_id:string?",
+            "[].to:string",
+            "[].from:string",
+            "[].body:string",
+            "[].media_urls[]:string",
+            "[].status:string",
+            "[].error_code:number?",
+            "[].error_message:string?",
+            "[].received_at:number",
+            "[].date:string",
+        ],
+    );
+    let sid = sms[0]["id"].as_str().unwrap().to_string();
+    rec.capture("sms-show", &["sms", "show", &sid]);
+    let cfg = rec.capture("sms-config", &["sms", "config"]);
+    need(
+        &cfg,
+        "sms config",
+        &[
+            "port:number",
+            "base_url:string",
+            "endpoints.twilio:string",
+            "endpoints.generic:string",
+            "env:object",
+        ],
+    );
+
     // ---- doctor, services, new ---------------------------------------------
     let doc = rec.capture("doctor", &["doctor"]);
     need(
