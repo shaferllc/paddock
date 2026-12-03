@@ -166,6 +166,34 @@ pub enum Request {
     SetShare { site: String, label: Option<String> },
     /// Reconnect one site's tunnel, clearing any give-up state.
     RestartShare { site: String },
+    /// Turn sharing on (or reconfigure it) with an explicit provider. Replies
+    /// `ShareOn`. Flags left `None` keep what the site already has.
+    ShareOn {
+        site: String,
+        /// `jetty` or `cloudflare`.
+        provider: String,
+        /// Jetty reserved label.
+        #[serde(default)]
+        label: Option<String>,
+        /// Cloudflare named-tunnel public hostname; absent = a quick tunnel.
+        #[serde(default)]
+        hostname: Option<String>,
+        /// Basic-auth gate. `password: None` generates one (shown once).
+        #[serde(default)]
+        auth: Option<ShareAuthRequest>,
+        /// Seconds until sharing switches itself off.
+        #[serde(default)]
+        expires_secs: Option<u64>,
+    },
+    /// Set (`Some`) or clear (`None`) a shared site's basic-auth gate.
+    ShareAuth {
+        site: String,
+        auth: Option<ShareAuthRequest>,
+    },
+    /// Set (`Some`) or clear (`None`) a shared site's auto-off timer.
+    ShareExpiry { site: String, secs: Option<u64> },
+    /// Which tunnel providers are installed and configured.
+    ShareProviders,
     /// Every php-fpm pool paddock supervises, with php-fpm's own live counters.
     FpmStatus,
     /// Gracefully reload every php-fpm pool (SIGUSR2). Workers are replaced
@@ -351,7 +379,20 @@ pub enum Response {
     AppServers {
         servers: Vec<AppServerInfo>,
     },
-    /// Supervised Jetty tunnels.
+    /// The outcome of `ShareOn` / `ShareAuth`.
+    ShareResult {
+        message: String,
+        /// A generated basic-auth password. The only time it is ever shown.
+        #[serde(default)]
+        password: Option<Secret>,
+        #[serde(default)]
+        url: Option<String>,
+    },
+    /// Tunnel providers and whether each is ready.
+    ShareProviders {
+        providers: Vec<ShareProviderInfo>,
+    },
+    /// Supervised tunnels (Jetty and Cloudflare).
     Shares {
         shares: Vec<ShareStatusInfo>,
     },
@@ -414,6 +455,74 @@ pub struct ShareStatusInfo {
     #[serde(default)]
     pub detail: Option<String>,
     pub log: String,
+    /// `jetty` or `cloudflare`.
+    #[serde(default)]
+    pub provider: String,
+    /// `reserved` (Jetty label), `quick` (URL changes on restart) or `named`.
+    #[serde(default)]
+    pub mode: String,
+    /// `live`, `connecting`, `reconnecting` or `failed` (gave up).
+    #[serde(default)]
+    pub state: String,
+    /// Machine-readable reason for `detail`: `cloudflared_missing`,
+    /// `token_missing`, `token_invalid`, `label_not_reserved`, `jetty_missing`.
+    #[serde(default)]
+    pub problem: Option<String>,
+    /// Cloudflare named tunnel's public hostname.
+    #[serde(default)]
+    pub hostname: Option<String>,
+    /// Whether the proxy demands basic auth for this site.
+    #[serde(default)]
+    pub auth: bool,
+    #[serde(default)]
+    pub auth_user: Option<String>,
+    /// Unix seconds at which sharing turns itself off.
+    #[serde(default)]
+    pub expires_at: Option<i64>,
+    /// True when a restart hands out a different URL (quick tunnels).
+    #[serde(default)]
+    pub url_changes: bool,
+}
+
+/// A secret that never prints: `Debug` is redacted, so it is safe in any
+/// `{:?}` of a request or response; it still (de)serializes as a plain string.
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(transparent)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(***)")
+    }
+}
+
+/// Basic-auth credentials for a shared site.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShareAuthRequest {
+    pub user: String,
+    /// `None` = generate a random password and return it once.
+    #[serde(default)]
+    pub password: Option<Secret>,
+}
+
+/// One tunnel provider's readiness.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShareProviderInfo {
+    pub id: String,
+    pub name: String,
+    pub installed: bool,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+    /// Ready to share: installed, plus a token where the mode needs one.
+    pub configured: bool,
+    /// Cloudflare only: a connector token is stored.
+    #[serde(default)]
+    pub token: bool,
+    /// What to do next when it isn't ready.
+    #[serde(default)]
+    pub hint: Option<String>,
 }
 
 /// One php-fpm pool — the master paddock supervises, plus whatever php-fpm's own

@@ -561,3 +561,78 @@ export async function serviceRun(args: string[], services: Row[], versions: Row[
   }
   return "ok";
 }
+
+/* ---- sharing: Jetty + Cloudflare tunnels ---------------------------------------------------
+ * `?cloudflared=missing` pretends cloudflared isn't installed, `?token=missing` that no
+ * connector token is stored. The seeded rows cover every state the Sharing screen draws. */
+const cfMissing = params.get("cloudflared") === "missing";
+const cfNoToken = params.get("token") === "missing";
+const QUICK_WORDS = ["quiet-river", "amber-lantern", "tidy-harbor", "brisk-meadow", "calm-signal"];
+let quickN = 0;
+const quickUrl = () => `https://${QUICK_WORDS[quickN++ % QUICK_WORDS.length]}-${1200 + quickN * 37}.trycloudflare.com`;
+const JETTY_UNRESERVED = "This hostname label is not reserved for your crew. Reserve `harbor-demo` first (Domains in the Jetty dashboard, or `jetty domains`), or pick a label your crew holds and run `paddock share on <site> --label <label>`.";
+let shareRows: Row[] = [
+  { site: "beacon", provider: "jetty", mode: "reserved", label: "beacon-tom", state: "live", running: true, url: "https://beacon-tom.tunnels.usejetty.online", detail: null, problem: null, hostname: null, auth: true, auth_user: "demo", expires_at: now() + 7200, url_changes: false, pgid: 4411, log: "" },
+  { site: "harbor", provider: "jetty", mode: "reserved", label: "harbor-demo", state: "failed", running: false, url: null, detail: JETTY_UNRESERVED, problem: "label_not_reserved", hostname: null, auth: false, auth_user: null, expires_at: null, url_changes: false, pgid: null, log: "" },
+  { site: "stoop", provider: "cloudflare", mode: "quick", label: "quick", state: "live", running: true, url: "https://quiet-river-1234.trycloudflare.com", detail: null, problem: null, hostname: null, auth: false, auth_user: null, expires_at: null, url_changes: true, pgid: 4520, log: "" },
+  { site: "fathom", provider: "cloudflare", mode: "named", label: "demo.example.com", state: "connecting", running: true, url: null, detail: null, problem: null, hostname: "demo.example.com", auth: false, auth_user: null, expires_at: null, url_changes: false, pgid: 4533, log: "" },
+  { site: "docs", provider: "cloudflare", mode: "quick", label: "quick", state: "reconnecting", running: false, url: null, detail: "exited (exit status: 1) — reconnecting: ERR failed to connect to the edge", problem: null, hostname: null, auth: false, auth_user: null, expires_at: null, url_changes: true, pgid: null, log: "" },
+  { site: "mast", provider: "cloudflare", mode: "named", label: "mast.example.com", state: "failed", running: false, url: null, detail: "no Cloudflare tunnel token is stored. Run `paddock share token set cloudflare` (reads stdin), then `paddock share restart`.", problem: "token_missing", hostname: "mast.example.com", auth: false, auth_user: null, expires_at: null, url_changes: false, pgid: null, log: "" },
+];
+const sharePassword = () => Array.from({ length: 20 }, () => "abcdefghijkmnpqrstuvwxyz23456789"[Math.floor(Math.random() * 32)]).join("");
+const parseDur = (d: string): number => {
+  const m = /^(\d+)\s*(s|m|h|d)?$/i.exec(d.trim());
+  if (!m) throw fail(`\`${d}\` isn't a duration — try \`30m\`, \`2h\` or \`1d\``);
+  return Number(m[1]) * ({ s: 1, m: 60, h: 3600, d: 86400 }[(m[2] ?? "m").toLowerCase() as "s"] ?? 60);
+};
+const shareProviders = () => [
+  { id: "jetty", name: "Jetty", installed: true, version: "jetty 0.1.61", path: "/Users/tom/.local/bin/jetty", configured: true, token: false, hint: null },
+  { id: "cloudflare", name: "Cloudflare", installed: !cfMissing, version: cfMissing ? null : "cloudflared version 2025.2.1", path: cfMissing ? null : "/opt/homebrew/bin/cloudflared", configured: !cfMissing, token: !cfNoToken,
+    hint: cfMissing ? "Install cloudflared with `brew install cloudflared`." : cfNoToken ? "Quick tunnels are ready. For a named tunnel, store a connector token: `paddock share token set cloudflare`." : null },
+];
+const sharedSite = (n?: string) => { const r = shareRows.find((x) => x.site === n); if (!r) throw fail(`\`${n}\` isn't shared — \`paddock share on ${n}\` first`); return r; };
+
+export async function shareJson(args: string[]): Promise<any> {
+  const [, b, c] = args;
+  if (!b || b === "status") return { shares: shareRows };
+  if (b === "providers") return { providers: shareProviders() };
+  if (b === "on" || b === "auth") {
+    const site = c;
+    let password: string | null = null;
+    if (b === "auth") {
+      const r = sharedSite(site);
+      r.auth = !args.includes("--off"); r.auth_user = r.auth ? (arg(args, "--user") ?? "paddock") : null;
+      if (r.auth) password = sharePassword();
+      return { message: r.auth ? `\`${site}\` now asks for a password (user \`${r.auth_user}\`).` : `\`${site}\` no longer asks for a password.`, url: null, password };
+    }
+    const provider = arg(args, "--provider") ?? (arg(args, "--hostname") ? "cloudflare" : "jetty");
+    const hostname = arg(args, "--hostname"), label = arg(args, "--label") ?? args.slice(3).find((x, i, all) => !x.startsWith("-") && !(all[i - 1] ?? "").startsWith("--"));
+    if (provider === "cloudflare" && cfMissing) throw fail("cloudflared isn't installed. Install it with `brew install cloudflared`, then retry (paddock never installs it for you).");
+    if (hostname && cfNoToken && !args.includes("--token-stdin")) throw fail("a named tunnel needs its connector token: `paddock share token set cloudflare` (reads stdin), then retry.");
+    if (provider === "jetty" && !label) throw fail(`a subdomain label is required — \`paddock share on ${site} --label <label>\` (your reserved labels: \`jetty domains\`)`);
+    shareRows = shareRows.filter((x) => x.site !== site);
+    const auth = arg(args, "--auth"), exp = arg(args, "--expires");
+    if (auth) password = sharePassword();
+    const row: Row = { site, provider, mode: provider === "jetty" ? "reserved" : hostname ? "named" : "quick", label: provider === "jetty" ? label : hostname ?? "quick", state: "live", running: true, url: null, detail: null, problem: null, hostname: hostname ?? null,
+      auth: !!auth, auth_user: auth ?? null, expires_at: exp ? now() + parseDur(exp) : null, url_changes: provider === "cloudflare" && !hostname, pgid: 4600 + shareRows.length, log: "" };
+    row.url = provider === "jetty" ? `https://${label}.tunnels.usejetty.online` : hostname ? `https://${hostname}` : quickUrl();
+    shareRows.push(row);
+    const message = provider === "jetty" ? `\`${site}\` is shared at ${row.url}` : hostname ? `\`${site}\` is shared through your Cloudflare named tunnel at https://${hostname}` : `\`${site}\` is being shared through a Cloudflare quick tunnel. It changes every time the tunnel restarts.`;
+    return { message, url: row.url, password };
+  }
+  throw fail(`Not available in preview: paddock ${args.join(" ")}`);
+}
+
+export async function shareRun(args: string[]): Promise<string> {
+  const [, b, c] = args;
+  switch (b) {
+    case "off": shareRows = shareRows.filter((x) => x.site !== c); return `Sharing off for \`${c}\`.`;
+    case "restart": { const r = sharedSite(c); Object.assign(r, { state: "live", running: true, detail: null, problem: null, pgid: 4700 }); if (r.mode === "quick") r.url = quickUrl(); else if (r.mode === "named") r.url = `https://${r.hostname}`; else r.url = `https://${r.label}.tunnels.usejetty.online`; return `Reconnecting \`${c}\`.${r.mode === "quick" ? " A quick tunnel's URL changes on restart." : ""}`; }
+    case "expires": { const r = sharedSite(c); r.expires_at = args[3] === "off" ? null : now() + parseDur(args[3]); return "ok"; }
+    case "qr": { const r = sharedSite(c); return `${QR.join("\n")}\n${r.url ?? ""}`; }
+    case "logs": { sharedSite(c); return ["2025-02-01T10:00:00Z INF Starting tunnel", "2025-02-01T10:00:01Z INF Registered tunnel connection connIndex=0 location=ams01", "2025-02-01T10:00:09Z INF Connection healthy"].join("\n"); }
+    case "token": return args[2] === "clear" ? "Cloudflare tunnel token removed." : "Cloudflare tunnel token stored.";
+    case "on": case "auth": return (await shareJson(args)).message;
+  }
+  return "ok";
+}

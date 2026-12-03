@@ -410,23 +410,41 @@ async fn dispatch(
         }
         Request::Reload => mutate(state, |r| r.reload()).await,
         Request::ShareStatus => {
-            let shares = state
-                .registry
-                .lock()
-                .await
-                .share_statuses()
-                .into_iter()
-                .map(|s| paddock_core::ipc::ShareStatusInfo {
-                    site: s.site,
-                    label: s.label,
-                    running: s.running,
-                    pgid: s.pgid,
-                    url: s.url,
-                    detail: s.detail,
-                    log: s.log,
-                })
-                .collect();
+            let shares = state.registry.lock().await.share_statuses();
             Response::Shares { shares }
+        }
+        Request::ShareOn {
+            site,
+            provider,
+            label,
+            hostname,
+            auth,
+            expires_secs,
+        } => {
+            let mut reg = state.registry.lock().await;
+            share_result(reg.share_on(
+                &site,
+                &provider,
+                label.as_deref(),
+                hostname.as_deref(),
+                auth.as_ref(),
+                expires_secs,
+            ))
+        }
+        Request::ShareAuth { site, auth } => {
+            let mut reg = state.registry.lock().await;
+            share_result(reg.share_auth(&site, auth.as_ref()))
+        }
+        Request::ShareExpiry { site, secs } => mutate(state, |r| r.share_expiry(&site, secs)).await,
+        Request::ShareProviders => {
+            // Spawns `--version` probes, so it runs off the registry lock and
+            // off the async threads.
+            match tokio::task::spawn_blocking(crate::jetty::providers).await {
+                Ok(providers) => Response::ShareProviders { providers },
+                Err(e) => Response::Error {
+                    message: format!("provider probe failed: {e}"),
+                },
+            }
         }
         Request::SetShare { site, label } => {
             mutate(state, |r| r.set_share(&site, label.as_deref())).await
@@ -684,6 +702,19 @@ fn svc_result(r: Option<anyhow::Result<String>>) -> Response {
 }
 
 /// Run a registry mutation and map its `Result<String>` to a response.
+fn share_result(r: anyhow::Result<crate::registry::ShareOnResult>) -> Response {
+    match r {
+        Ok(r) => Response::ShareResult {
+            message: r.message,
+            password: r.password.map(paddock_core::ipc::Secret),
+            url: r.url,
+        },
+        Err(e) => Response::Error {
+            message: format!("{e:#}"),
+        },
+    }
+}
+
 async fn mutate(
     state: &DaemonState,
     f: impl FnOnce(&mut Registry) -> anyhow::Result<String>,

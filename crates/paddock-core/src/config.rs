@@ -340,6 +340,10 @@ pub struct Link {
     /// keeps the URL stable across restarts. See `paddock share`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub share: Option<String>,
+    /// Provider, hostname, basic-auth and expiry for `share`. Flattened so the
+    /// keys sit beside `share` and an unshared site's config is unchanged.
+    #[serde(flatten)]
+    pub share_opts: crate::share::ShareOptions,
     /// Xdebug mode for this site (overrides `default_xdebug`). A site with a
     /// mode of its own gets its own php-fpm master.
     #[serde(default, skip_serializing_if = "Option::is_none")]

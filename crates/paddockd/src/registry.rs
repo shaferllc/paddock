@@ -188,6 +188,35 @@ pub struct Registry {
     default_php_bin: PathBuf,
 }
 
+/// What turning sharing on reports back.
+pub struct ShareOnResult {
+    pub message: String,
+    /// A generated basic-auth password, shown once.
+    pub password: Option<String>,
+    pub url: Option<String>,
+}
+
+/// Hash the credentials in `req`, generating a password when none was given.
+/// Returns the stored form plus the password to show once (generated only).
+fn build_auth(
+    req: &paddock_core::ipc::ShareAuthRequest,
+) -> Result<(paddock_core::share::ShareAuth, Option<String>)> {
+    let user = req.user.trim().to_string();
+    if user.is_empty() || user.contains(':') || user.chars().any(|c| c.is_control()) {
+        anyhow::bail!("the auth username can't be empty or contain `:`")
+    }
+    match &req.password {
+        Some(p) if !p.0.is_empty() => Ok((crate::shareauth::hash_password(&user, &p.0), None)),
+        _ => {
+            let generated = crate::shareauth::generate_password();
+            Ok((
+                crate::shareauth::hash_password(&user, &generated),
+                Some(generated),
+            ))
+        }
+    }
+}
+
 impl Registry {
     pub fn load() -> Result<Self> {
         let config_path = paddock_core::paths::local_config(None)?;
@@ -258,56 +287,296 @@ impl Registry {
         self.http_port = port;
     }
 
-    /// One tunnel supervision pass.
+    /// One tunnel supervision pass: switch off sites whose share has expired,
+    /// then keep the agents of the rest alive.
     pub fn supervise_tunnels(&mut self) {
+        let now = chrono::Utc::now().timestamp();
+        let expired: Vec<String> = self
+            .config
+            .links
+            .iter()
+            .filter(|(_, l)| l.share.is_some())
+            .filter(|(_, l)| l.share_opts.expired(now))
+            .map(|(n, _)| n.clone())
+            .collect();
+        for site in expired {
+            tracing::info!(site = %site, "share expired — turning it off");
+            if let Err(e) = self.set_share(&site, None) {
+                tracing::warn!(site = %site, error = %e, "could not switch off an expired share");
+            }
+        }
         self.tunnels.supervise();
     }
 
-    /// Every supervised tunnel, for `paddock share` and the GUI.
-    pub fn share_statuses(&self) -> Vec<crate::jetty::ShareInfo> {
-        self.tunnels.statuses()
+    /// Every supervised tunnel with the site's auth/expiry settings, for
+    /// `paddock share` and the GUI.
+    pub fn share_statuses(&self) -> Vec<paddock_core::ipc::ShareStatusInfo> {
+        self.tunnels
+            .statuses()
+            .into_iter()
+            .map(|s| {
+                let opts = self.config.links.get(&s.site).map(|l| &l.share_opts);
+                paddock_core::ipc::ShareStatusInfo {
+                    site: s.site,
+                    label: s.label,
+                    running: s.running,
+                    pgid: s.pgid,
+                    url: s.url,
+                    detail: s.detail,
+                    log: s.log,
+                    provider: s.kind.provider().to_string(),
+                    mode: s.kind.mode().to_string(),
+                    state: s.state.to_string(),
+                    problem: s.problem,
+                    hostname: match &s.kind {
+                        crate::jetty::Kind::CfNamed { hostname } => Some(hostname.clone()),
+                        _ => None,
+                    },
+                    auth: opts.is_some_and(|o| o.share_auth.is_some()),
+                    auth_user: opts
+                        .and_then(|o| o.share_auth.as_ref())
+                        .map(|a| a.user.clone()),
+                    expires_at: opts.and_then(|o| o.share_expires_at),
+                    url_changes: matches!(s.kind, crate::jetty::Kind::CfQuick),
+                }
+            })
+            .collect()
+    }
+
+    /// The basic-auth gate for a site, if it is shared with one. Worktree
+    /// sites aren't links, so they never carry one.
+    pub fn share_gate(&self, site: &str) -> Option<paddock_core::share::ShareAuth> {
+        let link = self.config.links.get(site)?;
+        link.share.as_ref()?;
+        link.share_opts.share_auth.clone()
+    }
+
+    /// Whether the site has a tunnel switched on.
+    pub fn is_shared(&self, site: &str) -> bool {
+        self.config
+            .links
+            .get(site)
+            .is_some_and(|l| l.share.is_some())
     }
 
     /// Reconnect one site's tunnel, clearing any give-up state.
     pub fn restart_share(&mut self, site: &str) -> Result<String> {
         if self.tunnels.restart(site) {
-            Ok(format!("Reconnecting `{site}`."))
+            let quick = self.config.links.get(site).is_some_and(|l| {
+                l.share_opts.provider() == paddock_core::share::PROVIDER_CLOUDFLARE
+                    && l.share.as_deref() == Some(paddock_core::share::QUICK_MARKER)
+            });
+            let note = if quick {
+                " A quick tunnel's URL changes on restart — see `paddock share`."
+            } else {
+                ""
+            };
+            Ok(format!("Reconnecting `{site}`.{note}"))
         } else {
-            anyhow::bail!("`{site}` isn't shared — `paddock share on {site} <label>` first")
+            anyhow::bail!("`{site}` isn't shared — `paddock share on {site}` first")
         }
     }
 
-    /// Turn sharing on (with a reserved label) or off for one linked site.
+    /// Turn sharing on (with a reserved Jetty label) or off for one linked site.
     ///
     /// Linked-only, because the label lives on the link: a parked site has no
     /// record to hold one, and a permanent URL is exactly the kind of thing that
     /// must not silently evaporate when a directory is rescanned.
     pub fn set_share(&mut self, site: &str, label: Option<&str>) -> Result<String> {
-        let Some(link) = self.config.links.get_mut(site) else {
-            anyhow::bail!("`{site}` isn't a linked site — `paddock link` it first")
-        };
         match label {
-            Some(l) => {
-                let l = l.trim().to_lowercase();
-                if l.is_empty() {
-                    anyhow::bail!(
-                        "a subdomain label is required — `paddock share on {site} <label>`"
-                    )
-                }
-                link.share = Some(l.clone());
-                self.save()?;
-                self.reconcile();
-                Ok(format!(
-                    "`{site}` is shared at https://{l}.tunnels.usejetty.online"
-                ))
-            }
+            Some(l) => self
+                .share_on(
+                    site,
+                    paddock_core::share::PROVIDER_JETTY,
+                    Some(l),
+                    None,
+                    None,
+                    None,
+                )
+                .map(|r| r.message),
             None => {
+                let Some(link) = self.config.links.get_mut(site) else {
+                    anyhow::bail!("`{site}` isn't a linked site — `paddock link` it first")
+                };
                 link.share = None;
+                // Auth and expiry belong to one sharing session; leaving them
+                // behind would silently gate (or time out) the next one.
+                link.share_opts = Default::default();
                 self.save()?;
                 self.reconcile();
                 Ok(format!("Sharing off for `{site}`."))
             }
         }
+    }
+
+    /// Turn sharing on for a linked site with the given provider, or change
+    /// how it is shared. Options left `None` keep what the site has now.
+    pub fn share_on(
+        &mut self,
+        site: &str,
+        provider: &str,
+        label: Option<&str>,
+        hostname: Option<&str>,
+        auth: Option<&paddock_core::ipc::ShareAuthRequest>,
+        expires_secs: Option<u64>,
+    ) -> Result<ShareOnResult> {
+        use paddock_core::share as sh;
+        let Some(existing) = self.config.links.get(site) else {
+            anyhow::bail!("`{site}` isn't a linked site — `paddock link` it first")
+        };
+        let (share, provider) = match provider {
+            sh::PROVIDER_JETTY => {
+                let given = label.map(|l| l.trim().to_lowercase()).unwrap_or_default();
+                let l = if given.is_empty() {
+                    // Re-running `share on` with no label keeps the one it has.
+                    existing
+                        .share
+                        .clone()
+                        .filter(|_| existing.share_opts.provider() == sh::PROVIDER_JETTY)
+                        .unwrap_or_default()
+                } else {
+                    given
+                };
+                if l.is_empty() {
+                    anyhow::bail!(
+                        "a subdomain label is required — `paddock share on {site} --label <label>` \
+                         (your reserved labels: `jetty domains`)"
+                    )
+                }
+                (l, sh::PROVIDER_JETTY)
+            }
+            sh::PROVIDER_CLOUDFLARE => {
+                if crate::jetty::cloudflared_bin().is_none() {
+                    anyhow::bail!(
+                        "cloudflared isn't installed. Install it with `brew install cloudflared`, \
+                         then retry (paddock never installs it for you)."
+                    )
+                }
+                match hostname.map(str::trim).filter(|h| !h.is_empty()) {
+                    Some(h) => {
+                        let h = h.to_lowercase();
+                        if !sh::valid_hostname(&h) {
+                            anyhow::bail!(
+                                "`{h}` isn't a hostname — use the public hostname you mapped to \
+                                 the tunnel in Cloudflare, e.g. demo.example.com"
+                            )
+                        }
+                        if !sh::has_token() {
+                            anyhow::bail!(
+                                "a named tunnel needs its connector token: \
+                                 `paddock share token set cloudflare` (reads stdin), then retry."
+                            )
+                        }
+                        (h, sh::PROVIDER_CLOUDFLARE)
+                    }
+                    None => (sh::QUICK_MARKER.to_string(), sh::PROVIDER_CLOUDFLARE),
+                }
+            }
+            other => anyhow::bail!("unknown provider `{other}` — use `jetty` or `cloudflare`"),
+        };
+
+        let (new_auth, password) = match auth {
+            Some(req) => {
+                let (a, p) = build_auth(req)?;
+                (Some(a), p)
+            }
+            None => (None, None),
+        };
+
+        let link = self.config.links.get_mut(site).expect("checked above");
+        link.share = Some(share.clone());
+        link.share_opts.share_provider =
+            (provider != sh::PROVIDER_JETTY).then(|| provider.to_string());
+        link.share_opts.share_hostname =
+            (share.contains('.') && provider == sh::PROVIDER_CLOUDFLARE).then(|| share.clone());
+        if let Some(a) = new_auth {
+            link.share_opts.share_auth = Some(a);
+        }
+        if let Some(secs) = expires_secs {
+            link.share_opts.share_expires_at = Some(chrono::Utc::now().timestamp() + secs as i64);
+        }
+        self.save()?;
+        self.reconcile();
+
+        let (message, url) = match (provider, share.as_str()) {
+            (sh::PROVIDER_JETTY, l) => {
+                let url = format!("https://{l}.tunnels.usejetty.online");
+                (format!("`{site}` is shared at {url}"), Some(url))
+            }
+            (_, sh::QUICK_MARKER) => (
+                format!(
+                    "`{site}` is being shared through a Cloudflare quick tunnel. The URL appears \
+                     in `paddock share` in a few seconds, and it changes every time the tunnel \
+                     restarts."
+                ),
+                None,
+            ),
+            (_, h) => (
+                format!(
+                    "`{site}` is shared through your Cloudflare named tunnel at https://{h} — in \
+                     Cloudflare, point that hostname's service at http://127.0.0.1:{}",
+                    self.http_port
+                ),
+                Some(format!("https://{h}")),
+            ),
+        };
+        Ok(ShareOnResult {
+            message,
+            password,
+            url,
+        })
+    }
+
+    /// Set or clear a shared site's basic-auth gate.
+    pub fn share_auth(
+        &mut self,
+        site: &str,
+        auth: Option<&paddock_core::ipc::ShareAuthRequest>,
+    ) -> Result<ShareOnResult> {
+        let Some(link) = self.config.links.get_mut(site) else {
+            anyhow::bail!("`{site}` isn't a linked site")
+        };
+        if link.share.is_none() {
+            anyhow::bail!("`{site}` isn't shared — `paddock share on {site}` first")
+        }
+        let result = match auth {
+            None => {
+                link.share_opts.share_auth = None;
+                ShareOnResult {
+                    message: format!("`{site}` no longer asks for a password."),
+                    password: None,
+                    url: None,
+                }
+            }
+            Some(req) => {
+                let (hashed, password) = build_auth(req)?;
+                let user = hashed.user.clone();
+                link.share_opts.share_auth = Some(hashed);
+                ShareOnResult {
+                    message: format!("`{site}` now asks for a password (user `{user}`)."),
+                    password,
+                    url: None,
+                }
+            }
+        };
+        self.save()?;
+        Ok(result)
+    }
+
+    /// Set or clear a shared site's auto-off timer.
+    pub fn share_expiry(&mut self, site: &str, secs: Option<u64>) -> Result<String> {
+        let Some(link) = self.config.links.get_mut(site) else {
+            anyhow::bail!("`{site}` isn't a linked site")
+        };
+        if link.share.is_none() {
+            anyhow::bail!("`{site}` isn't shared — `paddock share on {site}` first")
+        }
+        link.share_opts.share_expires_at = secs.map(|s| chrono::Utc::now().timestamp() + s as i64);
+        self.save()?;
+        Ok(match secs {
+            Some(_) => format!("`{site}` will stop being shared automatically."),
+            None => format!("`{site}` will stay shared until you turn it off."),
+        })
     }
 
     fn save(&self) -> Result<()> {
@@ -672,8 +941,15 @@ impl Registry {
         for site in resolved.iter() {
             if let Some(label) = site.share.as_deref().filter(|s| !s.is_empty()) {
                 let host = format!("{}.{}", site.name, site.tld);
+                let provider = self
+                    .config
+                    .links
+                    .get(&site.name)
+                    .map(|l| l.share_opts.provider().to_string())
+                    .unwrap_or_default();
+                let kind = crate::jetty::Kind::from_config(&provider, label);
                 self.tunnels
-                    .ensure(&site.name, label, &host, self.http_port);
+                    .ensure(&site.name, &kind, &host, self.http_port);
                 shared.insert(site.name.clone());
             }
         }
@@ -951,6 +1227,7 @@ impl Registry {
             paddock_core::config::Link {
                 dev: None,
                 share: None,
+                share_opts: Default::default(),
                 path: path.clone(),
                 php: None,
                 secure: false,
@@ -1045,6 +1322,7 @@ impl Registry {
                     watch: None,
                     dev: None,
                     share: None,
+                    share_opts: Default::default(),
                     xdebug: None,
                     profile: false,
                     preload: None,
@@ -2294,6 +2572,7 @@ impl Registry {
                 // one — it would either fail or, worse, collide with a name the
                 // importer doesn't own. Turn sharing on explicitly per machine.
                 share: None,
+                share_opts: Default::default(),
                 path,
                 php: spec.php.clone(),
                 secure: spec.secure,

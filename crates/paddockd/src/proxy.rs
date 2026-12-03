@@ -143,13 +143,24 @@ pub(crate) async fn handle_boxed(
 
     // One lock: look up the site name, a reverse-proxy target, and a route.
     let upgrade = is_upgrade(req.headers());
-    let (site_name, proxy, route, interim, proxy_secure, reverb) = {
+    let (site_name, proxy, route, interim, proxy_secure, reverb, gate) = {
         let mut reg = registry.lock().await;
         match reg.site_for_host(&host) {
             Some(name) => {
+                let gate = reg.share_gate(&name);
+                // A shared site is reached through a tunnel whose edge already
+                // terminates TLS and talks plain http to us; bouncing that to
+                // `https://<site>.test` would send a visitor to a name that
+                // only exists on this Mac.
+                let shared = reg.is_shared(&name);
                 let proxy = reg.proxy_target(&name);
-                let route = reg.resolve_request(&name);
-                let secure = proxy.is_some() && reg.proxy_secure(&name);
+                let mut route = reg.resolve_request(&name);
+                if shared {
+                    if let Some(r) = route.as_mut() {
+                        r.secure = false;
+                    }
+                }
+                let secure = !shared && proxy.is_some() && reg.proxy_secure(&name);
                 // A secure site is redirected before its process is woken: a
                 // cleartext hit shouldn't start a compile just to be bounced.
                 let wants_https = secure || route.as_ref().map(|r| r.secure).unwrap_or(false);
@@ -161,10 +172,34 @@ pub(crate) async fn handle_boxed(
                 } else {
                     reg.gate(&name)
                 };
-                (Some(name), proxy, route, interim, secure, reverb)
+                (Some(name), proxy, route, interim, secure, reverb, gate)
             }
-            None => (None, None, None, None, false, None),
+            None => (None, None, None, None, false, None, None),
         }
+    };
+
+    // Basic-auth gate for a shared site (`paddock share on --auth`). Decided
+    // before anything is forwarded, from the `Authorization` header alone —
+    // never from `X-Forwarded-For` / `CF-Connecting-IP`, which any client can
+    // send. The credential is then removed so the app never sees it; capture
+    // below therefore never records it either.
+    let mut req = req;
+    let denied = match gate {
+        Some(auth) => {
+            let header = req
+                .headers()
+                .get(hyper::header::AUTHORIZATION)
+                .and_then(|h| h.to_str().ok())
+                .map(str::to_string);
+            let ok = tokio::task::spawn_blocking(move || {
+                crate::shareauth::check(&auth, header.as_deref())
+            })
+            .await
+            .unwrap_or(false);
+            req.headers_mut().remove(hyper::header::AUTHORIZATION);
+            (!ok).then(crate::shareauth::challenge)
+        }
+        None => None,
     };
 
     // Request capture (`paddock requests on <site>`): off unless enabled per site.
@@ -176,7 +211,9 @@ pub(crate) async fn handle_boxed(
         (req, None)
     };
 
-    let response = if proxy_secure && !https && lan.is_none() {
+    let response = if let Some(challenge) = denied {
+        challenge
+    } else if proxy_secure && !https && lan.is_none() {
         let pq = req
             .uri()
             .path_and_query()

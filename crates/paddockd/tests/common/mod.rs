@@ -181,6 +181,11 @@ impl Sandbox {
         cmd.output().expect("run paddock")
     }
 
+    /// Alias of [`Self::paddock_with_stdin`] (secrets are stdin-only).
+    pub fn paddock_stdin(&self, args: &[&str], input: &str) -> Output {
+        self.paddock_with_stdin(args, input)
+    }
+
     /// Run the real CLI with `input` piped to its stdin.
     pub fn paddock_with_stdin(&self, args: &[&str], input: &str) -> Output {
         let mut cmd = Command::new(paddock_bin());

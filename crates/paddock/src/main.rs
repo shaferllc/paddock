@@ -274,24 +274,57 @@ fn run() -> Result<()> {
         Command::Runtime { site, runtime } => {
             commands::local::set_runtime(home.as_deref(), site, runtime)
         }
-        Command::Share { command } => match command {
-            None | Some(cli::ShareCmd::Status) => {
-                commands::share::status(home.as_deref(), args.json)
+        Command::Share { command } => {
+            use cli::ShareCmd;
+            let home = home.as_deref();
+            match command {
+                None | Some(ShareCmd::Status) => commands::share::status(home, args.json),
+                Some(ShareCmd::On {
+                    site,
+                    label_pos,
+                    provider,
+                    label,
+                    hostname,
+                    token_stdin,
+                    auth,
+                    password_stdin,
+                    expires,
+                }) => commands::share::on(
+                    home,
+                    args.json,
+                    commands::share::OnArgs {
+                        site,
+                        provider,
+                        label: label.or(label_pos),
+                        hostname,
+                        token_stdin,
+                        auth,
+                        password_stdin,
+                        expires,
+                    },
+                ),
+                Some(ShareCmd::Off { site }) => commands::share::off(home, &site),
+                Some(ShareCmd::Restart { site }) => commands::share::restart(home, &site),
+                Some(ShareCmd::Providers) => commands::share::providers(home, args.json),
+                Some(ShareCmd::Token { command }) => commands::share::token(command),
+                Some(ShareCmd::Auth {
+                    site,
+                    user,
+                    password_stdin,
+                    off,
+                }) => commands::share::auth(home, args.json, &site, user, password_stdin, off),
+                Some(ShareCmd::Expires { site, duration }) => {
+                    commands::share::expires(home, &site, &duration)
+                }
+                Some(ShareCmd::Qr { site }) => commands::share::qr(home, &site),
+                Some(ShareCmd::Quick { site }) => commands::local::share(home, site),
+                Some(ShareCmd::Logs {
+                    site,
+                    lines,
+                    follow,
+                }) => commands::share::logs(home, &site, lines, follow),
             }
-            Some(cli::ShareCmd::On { site, label }) => {
-                commands::share::on(home.as_deref(), &site, &label)
-            }
-            Some(cli::ShareCmd::Off { site }) => commands::share::off(home.as_deref(), &site),
-            Some(cli::ShareCmd::Restart { site }) => {
-                commands::share::restart(home.as_deref(), &site)
-            }
-            Some(cli::ShareCmd::Quick { site }) => commands::local::share(home.as_deref(), site),
-            Some(cli::ShareCmd::Logs {
-                site,
-                lines,
-                follow,
-            }) => commands::share::logs(home.as_deref(), &site, lines, follow),
-        },
+        }
         Command::Mcp { command } => {
             use cli::McpCmd;
             let home = home.as_deref();
