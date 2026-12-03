@@ -1,0 +1,8 @@
+[
+  {
+    "command": null,
+    "host": "api.test",
+    "secure": false,
+    "target": "http://localhost:4000"
+  }
+]

@@ -349,7 +349,7 @@ export async function backupsTab(s: Row, dact: DAct): Promise<Node[]> {
       return card(h("div", { class: "rows" }, snaps.map((m) => h("div", { class: "item" },
         icon("db", 16),
         h("div", { class: "main" }, h("div", { class: "t" }, h("span", {}, m.label ?? "Snapshot"), ...(toArray(m.entries).map((e) => pill(e.kind === "database" ? (e.engine ?? "database") : e.kind === "env" ? ".env" : "files", "dim")))),
-          h("div", { class: "d" }, `${ago(m.created_unix)}  ·  ${bytes(m.size)}`)),
+          h("div", { class: "d" }, `${ago(m.created)}  ·  ${bytes(m.size)}`)),
         h("div", { class: "acts" }, btn("Restore", () => restoreDialog(s, m, dact), { small: true, icon: "refresh" }),
           btn(null, async () => { if (await confirmDialog({ title: "Delete this snapshot?", message: `${m.label ?? m.id} (${bytes(m.size)}) is removed for good.`, confirm: "Delete", danger: true })) dact(() => run(["snapshot", "delete", s.name, m.id]), "Snapshot deleted"); }, { icon: "trash", aria: `Delete snapshot ${m.id}`, kind: "ghost", small: true }))))));
     }),
@@ -362,14 +362,14 @@ function restoreDialog(s: Row, m: Row, dact: DAct) {
   const scope = select({ aria: "What to restore", value: "all", options: [{ value: "all", label: "Database and .env" }, ...(db ? [{ value: "db", label: "Database only" }] : []), ...(env ? [{ value: "env", label: ".env only" }] : [])] });
   const go = async () => {
     const flags = scope.value === "db" ? ["--db-only"] : scope.value === "env" ? ["--env-only"] : [];
-    if (!(await confirmDialog({ title: `Restore ${s.name}?`, message: `${scope.options[scope.selectedIndex].text} go back to ${new Date(m.created_unix * 1000).toLocaleString()}. Anything newer is replaced. Paddock saves the current state first, so you can undo this.`, confirm: "Restore", danger: true }))) return;
+    if (!(await confirmDialog({ title: `Restore ${s.name}?`, message: `${scope.options[scope.selectedIndex].text} go back to ${new Date(m.created).toLocaleString()}. Anything newer is replaced. Paddock saves the current state first, so you can undo this.`, confirm: "Restore", danger: true }))) return;
     dlg.close();
     dact(() => run(["snapshot", "restore", s.name, m.id, ...flags]), "Snapshot restored");
   };
   const row = (k: string, v: Node | string) => [h("div", { class: "k" }, k), h("div", { class: "v" }, v)];
   const dlg = dialog({ title: `Restore ${s.name}`, sub: m.label ?? m.id,
     body: h("div", { class: "grid" },
-      card(h("div", { class: "kv" }, ...row("Taken", `${new Date(m.created_unix * 1000).toLocaleString()} (${ago(m.created_unix)})`),
+      card(h("div", { class: "kv" }, ...row("Taken", `${new Date(m.created).toLocaleString()} (${ago(m.created)})`),
         ...row("Database", db ? `${db.engine ?? ""} ${db.db ?? ""}  ·  ${bytes(db.size)}` : "not included"), ...row(".env", env ? "included" : "not included"),
         ...row("Restore", scope))),
       ...toArray(m.notes).map((n) => h("p", { class: "dim", style: "margin:0" }, plain(String(n)))),

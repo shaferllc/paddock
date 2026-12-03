@@ -1,0 +1,27 @@
+{
+  "profiles": [
+    {
+      "builtin": false,
+      "name": "ci",
+      "php": "8.3",
+      "preload": true,
+      "profile": false,
+      "xdebug": "off"
+    },
+    {
+      "builtin": true,
+      "name": "debug",
+      "preload": false,
+      "profile": false,
+      "xdebug": "debug"
+    },
+    {
+      "builtin": true,
+      "name": "fast",
+      "preload": true,
+      "profile": false,
+      "xdebug": "off"
+    }
+  ],
+  "sites": []
+}

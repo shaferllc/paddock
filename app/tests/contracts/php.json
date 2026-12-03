@@ -1,0 +1,20 @@
+[
+  {
+    "binary": "/opt/homebrew/opt/php@8.5/bin/php",
+    "default": true,
+    "source": "homebrew",
+    "version": "8.5"
+  },
+  {
+    "binary": "/opt/homebrew/opt/php@8.4/bin/php",
+    "default": false,
+    "source": "homebrew",
+    "version": "8.4"
+  },
+  {
+    "binary": "/opt/homebrew/opt/php@8.3/bin/php",
+    "default": false,
+    "source": "homebrew",
+    "version": "8.3"
+  }
+]

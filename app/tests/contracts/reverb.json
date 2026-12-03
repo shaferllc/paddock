@@ -1,0 +1,16 @@
+{
+  "sites": [
+    {
+      "config_published": false,
+      "credentials": false,
+      "detail": null,
+      "enabled": false,
+      "log": "<SANDBOX>/h/.paddock/logs/shop-reverb.log",
+      "port": null,
+      "running": false,
+      "site": "shop",
+      "supported": true,
+      "url": "ws://shop.test/app"
+    }
+  ]
+}

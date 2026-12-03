@@ -1,0 +1,12 @@
+{
+  "installed": false,
+  "links": [],
+  "notes": [
+    "No Laravel Herd install found (looked in ~/Library/Application Support/Herd/config/valet)."
+  ],
+  "parked": [],
+  "root": null,
+  "settings": [],
+  "tld": null,
+  "tool": "herd"
+}

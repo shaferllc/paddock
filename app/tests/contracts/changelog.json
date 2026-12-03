@@ -1,0 +1,56 @@
+[
+  {
+    "date": null,
+    "sections": [
+      {
+        "items": [
+          "`paddock wire <site> [mail|s3|redis|cache|search|database|all]`: preview (default) or apply (`--apply`) the `.env` keys that point a site at the running local services and the mail catcher, with secrets masked and a `.env.paddock.bak` backup.",
+          "`paddock changelog [--json] [--since VERSION]` and `paddock update [check|channel stable|beta]`. Update checks only read the GitHub Releases API; nothing is downloaded or run.",
+          "`[[services.custom]]` in `~/.paddock/config.toml`: declare your own service (name, versions, port, start command, health check, env keys). Validated and listed by `paddock services custom`; supervision by the daemon is not wired up yet."
+        ],
+        "name": "Added"
+      },
+      {
+        "items": [
+          "Renamed from \"dply local\" / `dpl` to Paddock (`paddock`, `pdk`, `paddockd`, data dir `~/.paddock`). Existing `dpl` installs migrate automatically; the `dpl` shim and `DPL_*` environment variables keep working with a deprecation note.",
+          "Relicensed under MIT OR Apache-2.0 with community files (code of conduct, contributing, security policy) and CI.",
+          "Linking a project now suggests an adapter instead of enabling one automatically."
+        ],
+        "name": "Changed"
+      },
+      {
+        "items": [
+          "The app refreshes daemon health on focus and while hidden, closes the site drawer on navigation, and ignores empty placeholder binaries when locating the CLI.",
+          "Windows: the php-cgi pool's semaphore is closed on kill and the real DNS port is shown in the resolver hint.",
+          "Typesense no longer enables CORS."
+        ],
+        "name": "Fixed"
+      }
+    ],
+    "version": "Unreleased"
+  },
+  {
+    "date": "2026-08-08",
+    "sections": [
+      {
+        "items": [
+          "`share` runs the Jetty CLI through `cpx` when none is installed."
+        ],
+        "name": "Added"
+      }
+    ],
+    "version": "0.5.3"
+  },
+  {
+    "date": "2026-08-08",
+    "sections": [
+      {
+        "items": [
+          "Repaired the GUI Share button and made `doctor` findings actionable."
+        ],
+        "name": "Fixed"
+      }
+    ],
+    "version": "0.5.2"
+  }
+]

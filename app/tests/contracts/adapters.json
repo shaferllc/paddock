@@ -1,0 +1,67 @@
+[
+  {
+    "command": "bun run dev",
+    "custom": false,
+    "db": null,
+    "detect": {
+      "any": [
+        {
+          "file": "bun.lockb"
+        },
+        {
+          "file": "bun.lock"
+        },
+        {
+          "file": "bunfig.toml"
+        }
+      ],
+      "files": []
+    },
+    "idle_timeout": 1800,
+    "install": "brew install oven-sh/bun/bun",
+    "label": "Bun",
+    "name": "bun",
+    "ready": "tcp"
+  },
+  {
+    "command": "python3 manage.py runserver 127.0.0.1:{port}",
+    "custom": false,
+    "db": null,
+    "detect": {
+      "any": [],
+      "files": [
+        "manage.py"
+      ]
+    },
+    "idle_timeout": 1800,
+    "install": "brew install python",
+    "label": "Django",
+    "name": "django",
+    "ready": "tcp"
+  },
+  {
+    "command": "python3 -m uvicorn main:app --reload --port {port}",
+    "custom": false,
+    "db": null,
+    "detect": {
+      "any": [
+        {
+          "file": "requirements.txt",
+          "text": "fastapi"
+        },
+        {
+          "file": "pyproject.toml",
+          "text": "fastapi"
+        }
+      ],
+      "files": [
+        "main.py"
+      ]
+    },
+    "idle_timeout": 1800,
+    "install": "pip install uvicorn",
+    "label": "FastAPI",
+    "name": "fastapi",
+    "ready": "tcp"
+  }
+]

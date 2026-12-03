@@ -1,0 +1,39 @@
+{
+  "categories": [
+    "System",
+    "Daemon",
+    "Networking"
+  ],
+  "checks": [
+    {
+      "category": "System",
+      "detail": "macos (aarch64)",
+      "id": "system.platform",
+      "status": "info",
+      "title": "Platform"
+    },
+    {
+      "category": "System",
+      "detail": "0.5.3",
+      "id": "system.cli_version",
+      "status": "info",
+      "title": "paddock version"
+    },
+    {
+      "category": "System",
+      "detail": "77.39 across 10 cores — saturated",
+      "hint": "The CPU is oversubscribed, so php-fpm can't spawn workers fast enough and sites may hang. This isn't paddock — reduce background load (idle queue workers, builds, containers).",
+      "id": "system.load",
+      "status": "warn",
+      "title": "System load"
+    }
+  ],
+  "ok": true,
+  "summary": {
+    "fail": 0,
+    "info": 10,
+    "pass": 28,
+    "warn": 10
+  },
+  "title": "paddock doctor"
+}

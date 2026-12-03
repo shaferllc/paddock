@@ -1,0 +1,41 @@
+{
+  "capture": true,
+  "requests": [
+    {
+      "at_ms": 0,
+      "body_bytes": 0,
+      "body_complete": true,
+      "duration_ms": 0,
+      "host": "shop.test",
+      "https": false,
+      "id": 1,
+      "method": "GET",
+      "redacted": true,
+      "replay": false,
+      "request_body": "",
+      "request_headers": [
+        [
+          "host",
+          "shop.test"
+        ],
+        [
+          "connection",
+          "close"
+        ]
+      ],
+      "response_headers": [
+        [
+          "x-powered-by",
+          "PHP/8.5.8"
+        ],
+        [
+          "content-type",
+          "text/html; charset=UTF-8"
+        ]
+      ],
+      "status": 200,
+      "target": "/login"
+    }
+  ],
+  "site": "shop"
+}

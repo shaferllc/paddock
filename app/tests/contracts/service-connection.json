@@ -1,0 +1,45 @@
+{
+  "adopted": false,
+  "autostart": false,
+  "can_dump": true,
+  "cli": "psql -h 127.0.0.1 -p 5432 -U postgres",
+  "clients": [
+    {
+      "id": "tableplus",
+      "installed": true,
+      "label": "TablePlus"
+    },
+    {
+      "id": "dbeaver",
+      "installed": false,
+      "label": "DBeaver"
+    },
+    {
+      "id": "postico",
+      "installed": false,
+      "label": "Postico"
+    }
+  ],
+  "data_dir": null,
+  "database": "postgres",
+  "engine": "postgres",
+  "env": {
+    "DB_CONNECTION": "pgsql",
+    "DB_DATABASE": "laravel",
+    "DB_HOST": "127.0.0.1",
+    "DB_PASSWORD": "",
+    "DB_PORT": "5432",
+    "DB_USERNAME": "postgres"
+  },
+  "env_text": "DB_CONNECTION=pgsql\nDB_DATABASE=laravel\nDB_HOST=127.0.0.1\nDB_PASSWORD=\nDB_PORT=5432\nDB_USERNAME=postgres",
+  "external": true,
+  "host": "127.0.0.1",
+  "name": "postgres",
+  "password": "",
+  "port": 0,
+  "running": true,
+  "size_bytes": null,
+  "url": "postgresql://postgres@127.0.0.1:5432/postgres",
+  "username": "postgres",
+  "version": ""
+}

@@ -1,0 +1,40 @@
+{
+  "queues": [
+    {
+      "command": "php artisan queue:work --tries=3 --sleep=3 --max-time=3600",
+      "detail": null,
+      "enabled": false,
+      "failures": 0,
+      "gave_up": false,
+      "idle": false,
+      "kind": "queue:work",
+      "log": "<SANDBOX>/h/.paddock/logs/bare-queue.log",
+      "managed_by": null,
+      "mode": "always",
+      "pid": null,
+      "restarts": 0,
+      "running": false,
+      "site": "bare",
+      "started": null,
+      "watch": true
+    },
+    {
+      "command": "php artisan queue:work --tries=3 --sleep=3 --max-time=3600",
+      "detail": null,
+      "enabled": false,
+      "failures": 0,
+      "gave_up": false,
+      "idle": false,
+      "kind": "queue:work",
+      "log": "<SANDBOX>/h/.paddock/logs/shop-queue.log",
+      "managed_by": null,
+      "mode": "always",
+      "pid": null,
+      "restarts": 0,
+      "running": false,
+      "site": "shop",
+      "started": null,
+      "watch": true
+    }
+  ]
+}

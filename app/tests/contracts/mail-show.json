@@ -1,0 +1,31 @@
+{
+  "attachments": [],
+  "cc": "",
+  "date": "<TIMESTAMP>",
+  "from": "app@shop.test",
+  "headers": [
+    [
+      "X-Envelope-To",
+      "ada@example.com"
+    ],
+    [
+      "From",
+      "app@shop.test"
+    ],
+    [
+      "To",
+      "ada@example.com"
+    ]
+  ],
+  "html": null,
+  "id": "<MAILID>",
+  "links": [
+    "https://shop.test/reset/abc"
+  ],
+  "mailbox": "-",
+  "remote_resources": 0,
+  "size": 0,
+  "subject": "Reset your password",
+  "text": "Reset: https://shop.test/reset/abc\n",
+  "to": "ada@example.com"
+}

@@ -1,0 +1,23 @@
+{
+  "manager": null,
+  "sites": [
+    {
+      "name": "bare",
+      "path": "<SANDBOX>/sites/bare",
+      "source": null,
+      "version": null
+    },
+    {
+      "name": "docs",
+      "path": "<SANDBOX>/sites/docs",
+      "source": null,
+      "version": null
+    },
+    {
+      "name": "shop",
+      "path": "<SANDBOX>/sites/shop",
+      "source": null,
+      "version": null
+    }
+  ]
+}

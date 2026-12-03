@@ -1,0 +1,63 @@
+{
+  "diff": {
+    "delta_ms": 0,
+    "original_ms": 0,
+    "original_status": 200,
+    "replay_ms": 0,
+    "replay_status": 200,
+    "status_changed": false
+  },
+  "original": {
+    "at_ms": 0,
+    "body_bytes": 0,
+    "body_complete": true,
+    "duration_ms": 0,
+    "host": "shop.test",
+    "https": false,
+    "id": 1,
+    "method": "GET",
+    "redacted": true,
+    "replay": false,
+    "request_body": "",
+    "request_headers": [
+      [
+        "host",
+        "shop.test"
+      ],
+      [
+        "connection",
+        "close"
+      ]
+    ],
+    "response_headers": [
+      [
+        "x-powered-by",
+        "PHP/8.5.8"
+      ],
+      [
+        "content-type",
+        "text/html; charset=UTF-8"
+      ]
+    ],
+    "status": 200,
+    "target": "/login"
+  },
+  "replay": {
+    "body_bytes": 2,
+    "body_preview": "ok",
+    "body_truncated": false,
+    "duration_ms": 0,
+    "headers": [
+      [
+        "x-powered-by",
+        "PHP/8.5.8"
+      ],
+      [
+        "content-type",
+        "text/html; charset=UTF-8"
+      ]
+    ],
+    "status": 200
+  },
+  "site": "shop"
+}

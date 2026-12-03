@@ -1,0 +1,66 @@
+{
+  "env_plan": {
+    "changes": [],
+    "diff": "",
+    "notes": [
+      "Redis is running; switch with QUEUE_CONNECTION=redis if you want it (not changed)."
+    ]
+  },
+  "path": "<SANDBOX>/sites/shop",
+  "pending_migrations": null,
+  "redis_running": true,
+  "report": {
+    "categories": [],
+    "checks": [],
+    "ok": true,
+    "summary": {
+      "fail": 0,
+      "info": 0,
+      "pass": 0,
+      "warn": 0
+    },
+    "title": "paddock workflow status — shop"
+  },
+  "site": "shop",
+  "url": "http://shop.test:<PORT>",
+  "waterline_install_steps": [
+    "composer require durable-workflow/waterline",
+    "php artisan waterline:install"
+  ],
+  "waterline_url": null,
+  "worker": {
+    "pids": [],
+    "plan": {
+      "argv": [
+        "php",
+        "artisan",
+        "queue:work"
+      ],
+      "connection": "database",
+      "env": [],
+      "min_retry_after": 330,
+      "notes": [
+        "retry_after for the `database` connection in config/queue.php must exceed 300s (the README uses 330)."
+      ],
+      "queue": "default",
+      "supervisor": "queue:work",
+      "timeout_secs": 300
+    },
+    "running": false
+  },
+  "workflow": {
+    "config_published": false,
+    "dw_connection": null,
+    "dw_queue": null,
+    "has_env": true,
+    "horizon": false,
+    "installed": false,
+    "migrations_available": false,
+    "package": null,
+    "queue_connection": "database",
+    "version": null,
+    "waterline_installed": false,
+    "waterline_published": false,
+    "waterline_version": null
+  }
+}

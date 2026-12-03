@@ -1,0 +1,33 @@
+{
+  "snapshots": [
+    {
+      "compression": "gzip",
+      "created": "<TIMESTAMP>",
+      "entries": [
+        {
+          "db": "database/database.sqlite",
+          "engine": "sqlite",
+          "file": "database.sqlite.gz",
+          "kind": "database",
+          "raw_size": 0,
+          "sha256": "2f206f4008b2873ad017d043f65c7a889d1afee218f01c1fa30bbc711530c530",
+          "size": 0
+        },
+        {
+          "db": null,
+          "engine": null,
+          "file": "dotenv.gz",
+          "kind": "env",
+          "raw_size": 0,
+          "sha256": "87e9af498b583527fc1086d5e295b57cc44ac3e95d6bc38c13e191f15c4b2c58",
+          "size": 0
+        }
+      ],
+      "id": "<TIMESTAMP>Z-before-migrate",
+      "label": "before-migrate",
+      "notes": [],
+      "site": "shop",
+      "size": 0
+    }
+  ]
+}

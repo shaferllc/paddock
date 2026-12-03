@@ -1,0 +1,63 @@
+{
+  "daemon_up": true,
+  "db": "sqlite",
+  "db_name": null,
+  "defaults": {
+    "db": "sqlite",
+    "dir": "<SANDBOX>/parked",
+    "parked": "<SANDBOX>/parked",
+    "tld": "test"
+  },
+  "dir": "<SANDBOX>/parked/contract-probe",
+  "docroot": "<SANDBOX>/parked/contract-probe",
+  "event": "plan",
+  "machine": {
+    "cargo": true,
+    "composer": true,
+    "git": true,
+    "go": true,
+    "laravel_cli": null,
+    "laravel_installer": true,
+    "node": true,
+    "npm": true,
+    "php": true,
+    "wp_cli": true
+  },
+  "missing": [],
+  "name": "contract-probe",
+  "notes": [],
+  "services": [
+    {
+      "engine": "postgres",
+      "name": "postgres",
+      "port": 0
+    },
+    {
+      "engine": "mysql",
+      "name": "mysql",
+      "port": 0
+    },
+    {
+      "engine": "mysql",
+      "name": "mysql-3308",
+      "port": 0
+    }
+  ],
+  "stack": "laravel",
+  "stack_label": "Laravel",
+  "steps": [
+    {
+      "id": "create",
+      "label": "Create the Laravel project"
+    },
+    {
+      "id": "link",
+      "label": "Add contract-probe.test to Paddock"
+    },
+    {
+      "id": "secure",
+      "label": "Turn on HTTPS"
+    }
+  ],
+  "url": "https://contract-probe.test"
+}
