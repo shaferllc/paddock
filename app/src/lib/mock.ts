@@ -2,7 +2,8 @@
  * Shapes mirror real `dpl ... --json` output. Load with `npm run dev` (any browser);
  * `?daemon=down` starts with the daemon down, `?theme=light|dark` picks a theme. */
 import { DplError, type Row } from "./api";
-import { opsJson, opsRun, seedSites, decorateSites, serviceJson, serviceRun, OPS_NEED_DAEMON } from "./mock-ops";
+import { mailJson, mailRun } from "./mock-mail";
+import { opsJson,opsRun, seedSites, decorateSites, serviceJson, serviceRun, OPS_NEED_DAEMON } from "./mock-ops";
 
 const params = new URLSearchParams(location.search);
 const fresh = params.get("setup") === "fresh";   // first run: nothing set up yet
@@ -244,6 +245,7 @@ export async function mockJson(args: string[]): Promise<any> {
     case "services": return services;
     case "service": return b === "versions" ? versions : (await serviceJson(args, services, versions)) ?? services;
     case "mail":
+      { const r = await mailJson(args, mails); if (r !== undefined) return r; }
       if (b === "mailboxes") { const m = new Map<string, number>(); mails.forEach((x) => m.set(x.mailbox, (m.get(x.mailbox) ?? 0) + 1)); return [...m].map(([name, count]) => ({ name, count })); }
       // Real `mail show` has the full message (no preview/has_html); real `mail list` has a summary row with an attachment count.
       if (b === "show") { const { preview, has_html, attachments_n, ...full } = mails.find((m) => m.id === args[2]) ?? mails[0]; return full; }
@@ -321,7 +323,7 @@ export async function mockRun(args: string[]): Promise<string> {
     case "share": { if (b === "off") { const x = shares.find((q) => q.site === c); if (x) { x.running = false; x.url = null; } } if (b === "on") shares.push({ site: c, label: args[3], running: true, url: `https://${args[3]}.tunnels.usejetty.online`, detail: null }); return "ok"; }
     case "logs": return Array.from({ length: Number(args[args.indexOf("-n") + 1]) || 50 }, (_, i) => logLine(i)).join("\n");
     case "mcp": { const cl = mcpClients.find((x) => x.client === args[args.indexOf("--client") + 1]); if (cl) cl.installed = b === "install"; else mcpClients.forEach((x) => (x.installed = b === "install")); return "ok"; }
-    case "mail": if (b === "clear") mails.length = 0; return "ok";
+    case "mail": { const r = await mailRun(args, mails); if (r !== undefined) return r; } if (b === "clear") mails.length = 0; return "ok";
     case "db": {
       if (b === "list") return dbs.join("\n");
       if (b === "create") dbs.push(c); if (b === "drop") dbs.splice(dbs.indexOf(c), 1);

@@ -973,9 +973,14 @@ dependencies = [
  "paddock-dply",
  "paddock-keel",
  "reqwest",
+ "rustls",
+ "rustls-pemfile",
  "serde",
  "serde_json",
+ "toml",
  "toml_edit",
+ "url",
+ "webpki-roots",
 ]
 
 [[package]]

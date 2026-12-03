@@ -3,6 +3,7 @@ import { icon } from "../lib/icons";
 import { json, run, toArray, lines, dumpsSnapshot, friendly, type Row } from "../lib/api";
 import { act, app } from "../lib/ctx";
 import type { Screen } from "../lib/types";
+import { renderMessage } from "./mailview";
 
 const ago = (iso: string) => {
   const s = (Date.now() - Date.parse(iso)) / 1000;
@@ -28,14 +29,7 @@ async function mailScreen(): Promise<Node> {
     detail.replaceChildren(h("div", { class: "mail-body" }, h("div", { class: "skel skel-row" }), h("div", { class: "skel skel-row" })));
     try {
       const m = await json<Row>(["mail", "show", id]);
-      detail.replaceChildren(
-        h("div", { class: "item", style: "align-items:flex-start" }, h("div", { class: "main" }, h("div", { class: "t", style: "font-size:15px" }, m.subject || "(no subject)"),
-          h("div", { class: "d", style: "white-space:normal" }, `From ${m.from} to ${m.to}${m.cc ? `, cc ${m.cc}` : ""}  ·  ${ago(m.date)}`))),
-        h("div", { class: "mail-body" },
-          m.links?.length ? h("div", { style: "display:grid;gap:6px" }, h("span", { class: "label dimmer", style: "font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em" }, "Links"),
-            ...m.links.map((l: string) => h("div", { class: "cmd" }, h("code", {}, l), btn(null, () => copy(l, "Link copied"), { icon: "copy", aria: "Copy link", small: true, kind: "ghost" })))) : null,
-          h("pre", {}, m.text ?? (m.html ? "(HTML-only message. Open in the browser to view it.)" : "(empty)")),
-          m.attachments?.length ? h("div", { class: "dim" }, `${m.attachments.length} attachment${m.attachments.length > 1 ? "s" : ""}: ${m.attachments.map((a: Row) => a.filename).join(", ")}`) : null));
+      detail.replaceChildren(renderMessage(m, ago));
     } catch (e) { detail.replaceChildren(empty("alert", "Couldn't open message", friendly(e).message)); }
   };
   const mailboxSel = select({ aria: "Mailbox", value: "all", options: [{ value: "all", label: `All mailboxes (${list.length})` }, ...boxes.map((b) => ({ value: b.name, label: `${b.name} (${b.count})` }))], onchange: (v) => { box = v; paintList(); } });

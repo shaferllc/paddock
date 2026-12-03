@@ -758,6 +758,32 @@ pub enum MailCmd {
     },
     /// Print every link in a message — password resets, verification URLs.
     Links { id: String },
+    /// Visit a message's links and report status, final URL and time. Makes
+    /// real HTTP requests (http/https only, no cookies), and only when you run it.
+    CheckLinks {
+        id: String,
+        /// Also visit loopback and private-network addresses (other than your own
+        /// .test sites, which are always allowed). Link-local and metadata
+        /// addresses are refused regardless.
+        #[arg(long)]
+        allow_private: bool,
+    },
+    /// Score a message for spam: SpamAssassin if installed, else a built-in estimate.
+    Spam { id: String },
+    /// Re-send a captured message to a real address through an SMTP profile.
+    /// Never automatic; the UI asks for confirmation first.
+    Forward {
+        id: String,
+        /// Recipient (repeatable, or comma-separated).
+        #[arg(long, required = true)]
+        to: Vec<String>,
+        /// Profile from `paddock mail smtp list` (optional when only one exists).
+        #[arg(long)]
+        smtp_profile: Option<String>,
+    },
+    /// Manage the SMTP profiles `forward` sends through.
+    #[command(subcommand)]
+    Smtp(SmtpCmd),
     /// Send a test message into the sink, to check wiring or exercise the viewer.
     Send {
         #[arg(long, default_value = "dev@local.test")]
@@ -782,6 +808,38 @@ pub enum MailCmd {
         #[arg(long)]
         mailbox: Option<String>,
     },
+}
+
+/// SMTP profiles for `paddock mail forward`. Passwords go to the Keychain
+/// (macOS) or a 0600 file, never to config, and are only read from stdin.
+#[derive(Subcommand)]
+pub enum SmtpCmd {
+    /// Add or replace a profile. Pipe the password in with --password-stdin.
+    Add {
+        name: String,
+        #[arg(long)]
+        host: String,
+        /// Defaults by --tls: 587 starttls, 465 tls, 25 none.
+        #[arg(long)]
+        port: Option<u16>,
+        #[arg(long)]
+        username: Option<String>,
+        /// starttls | tls | none
+        #[arg(long, default_value = "starttls")]
+        tls: String,
+        /// Envelope sender (defaults to the message's own From).
+        #[arg(long)]
+        from: Option<String>,
+        /// Read the password from the first line of stdin.
+        #[arg(long)]
+        password_stdin: bool,
+    },
+    /// List profiles (never shows passwords).
+    List,
+    /// Delete a profile and its stored password.
+    Remove { name: String },
+    /// Connect and sign in, without sending anything.
+    Test { name: String },
 }
 
 /// Per-project Node operations. paddock doesn't run Node — it manages each repo's

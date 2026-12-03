@@ -655,6 +655,48 @@ fn run() -> Result<()> {
                 MailCmd::Attachments { id } => commands::mail::attachments(home, &id, args.json),
                 MailCmd::Save { id, index, out } => commands::mail::save(home, &id, index, out),
                 MailCmd::Links { id } => commands::mail::links(home, &id, args.json),
+                MailCmd::CheckLinks { id, allow_private } => {
+                    commands::mail_links::run(home, &id, args.json, allow_private)
+                }
+                MailCmd::Spam { id } => commands::mail_spam::run(home, &id, args.json),
+                MailCmd::Forward {
+                    id,
+                    to,
+                    smtp_profile,
+                } => {
+                    commands::mail_smtp::forward(home, &id, &to, smtp_profile.as_deref(), args.json)
+                }
+                MailCmd::Smtp(cmd) => {
+                    use cli::SmtpCmd;
+                    match cmd {
+                        SmtpCmd::Add {
+                            name,
+                            host,
+                            port,
+                            username,
+                            tls,
+                            from,
+                            password_stdin,
+                        } => commands::mail_smtp::smtp_add(
+                            home,
+                            commands::mail_smtp::AddArgs {
+                                name,
+                                host,
+                                port,
+                                username,
+                                tls: tls.parse()?,
+                                from,
+                                password_stdin,
+                            },
+                            args.json,
+                        ),
+                        SmtpCmd::List => commands::mail_smtp::smtp_list(home, args.json),
+                        SmtpCmd::Remove { name } => commands::mail_smtp::smtp_remove(home, &name),
+                        SmtpCmd::Test { name } => {
+                            commands::mail_smtp::smtp_test(home, &name, args.json)
+                        }
+                    }
+                }
                 MailCmd::Send {
                     to,
                     from,

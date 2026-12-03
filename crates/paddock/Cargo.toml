@@ -28,13 +28,18 @@ default = ["dply", "update-check"]
 dply = ["dep:paddock-dply"]
 # `paddock update check`: a blocking HTTPS call to the GitHub Releases API (reqwest +
 # rustls). Without it the command explains that this build cannot check.
-update-check = ["dep:reqwest"]
+update-check = []
 
 [dependencies]
 paddock-core = { workspace = true }
 paddock-dply = { workspace = true, optional = true }
 paddock-keel = { workspace = true }
-reqwest = { workspace = true, optional = true }
+reqwest = { workspace = true }
+toml = { workspace = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2"
+webpki-roots = "1"
+url = "2"
 clap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
