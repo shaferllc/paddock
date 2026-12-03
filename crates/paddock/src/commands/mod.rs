@@ -35,6 +35,7 @@ pub mod share;
 pub mod site_types;
 pub mod tags;
 pub mod tinker;
+pub mod tinker_conn;
 pub mod update;
 pub mod valet;
 pub mod wire;

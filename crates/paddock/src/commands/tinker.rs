@@ -15,6 +15,7 @@ use crate::cli::{TinkerCmd, TinkerRunArgs, TinkerSnippetCmd};
 
 pub fn run(home: Option<&str>, cmd: TinkerCmd, json: bool) -> Result<()> {
     match cmd {
+        TinkerCmd::Conn { command } => crate::commands::tinker_conn::run(home, command, json),
         TinkerCmd::Run(a) => run_code(home, a, json),
         TinkerCmd::Complete {
             site,

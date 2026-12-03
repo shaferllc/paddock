@@ -1913,9 +1913,13 @@ pub enum WorkflowCmd {
 }
 
 /// `paddock tinker <subcommand>`.
-// NOTE(connections agent): add `Conn { .. }` here (handler in commands/tinker_conn.rs).
 #[derive(Subcommand)]
 pub enum TinkerCmd {
+    /// Manage the places Tinker can run code (ssh, docker, sail, kubectl, ...).
+    Conn {
+        #[command(subcommand)]
+        command: crate::commands::tinker_conn::ConnCmd,
+    },
     /// Run PHP in a site's application context and print structured results.
     Run(TinkerRunArgs),
     /// Print completions for the code before `--cursor`.

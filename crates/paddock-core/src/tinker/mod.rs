@@ -1,6 +1,7 @@
 //! Paddock Tinker engine: runner script, request/event types, execution,
 //! history and snippets. Wire contract: `docs/tinker-protocol.md`.
 
+pub mod conn;
 pub mod drivers;
 pub mod events;
 pub mod history;
@@ -30,20 +31,28 @@ pub fn dir(home: Option<&str>) -> crate::Result<PathBuf> {
     Ok(crate::paths::paddock_dir(home)?.join("tinker"))
 }
 
-/// Pick the transport for a connection id.
-///
-/// TODO(connections agent): replace the `Some(_)` arm with a lookup into
-/// `conn.rs` (`~/.paddock/tinker/connections.toml`) returning ssh/docker/etc.
-/// `None` means "run locally"; callers that know the site's php binary and
-/// directory build [`Local`] themselves (see [`run`]), so this placeholder only
-/// exists to give the connections work a single registration point.
+/// Pick the transport for a connection id. `None` means "run locally"; callers
+/// that know the site's php binary and directory build [`Local`] themselves
+/// (see [`run`]). A saved connection (`~/.paddock/tinker/connections.toml`)
+/// becomes its ssh/docker/sail/kubectl transport.
 pub fn transport_for(conn_id: Option<&str>) -> Result<Box<dyn Transport>> {
+    transport_for_home(None, conn_id)
+}
+
+pub fn transport_for_home(home: Option<&str>, conn_id: Option<&str>) -> Result<Box<dyn Transport>> {
     match conn_id {
         None => Ok(Box::new(Local {
             php: PathBuf::from("php"),
             cwd: std::env::current_dir()?,
         })),
-        Some(_) => anyhow::bail!("connections not available yet"),
+        Some(id) => {
+            let store = conn::ConnStore::open(home)?;
+            let c = store.get(id)?.with_context(|| {
+                format!("no connection `{id}` (see `paddock tinker conn list`)")
+            })?;
+            let h = crate::paths::paddock_dir(home).ok();
+            c.transport(h.as_deref().and_then(|d| d.parent()))
+        }
     }
 }
 
@@ -345,7 +354,7 @@ pub fn run(
             php: target.php.clone(),
             cwd: target.dir.clone(),
         }),
-        Some(_) => transport_for(conn)?,
+        Some(_) => transport_for_home(home, conn)?,
     };
     if let Some(c) = transport.remote_cwd() {
         req.cwd = c;
