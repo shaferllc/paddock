@@ -1072,7 +1072,7 @@ fn write_conf(
          listen.backlog = 256\n\
          pm = ondemand\n\
          pm.max_children = {max_children}\n\
-         pm.process_idle_timeout = 300s\n\
+         pm.process_idle_timeout = 60s\n\
          pm.max_requests = 2000\n\
          pm.status_path = {STATUS_PATH}\n\
          ping.path = {PING_PATH}\n\

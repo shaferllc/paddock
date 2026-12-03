@@ -24,13 +24,61 @@ fn run_out(bin: &std::path::Path, args: &[&str]) -> Option<String> {
 /// Probe the machine once.
 pub fn gather_facts(home: Option<&str>) -> Facts {
     let mut facts = Facts::empty();
+    // Two PHP spawns per installed version made every `sites --json` poll take
+    // seconds. The answers only change when PHP is upgraded or an extension is
+    // (un)installed, so cache them on disk for a few minutes, keyed on the
+    // resolved binary and its mtime.
+    let cache_path = paddock_core::paths::state_dir(home)
+        .ok()
+        .map(|d| d.join("php-facts.json"));
+    let mut cache: BTreeMap<String, serde_json::Value> = cache_path
+        .as_ref()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    let bucket = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() / 600)
+        .unwrap_or(0);
+    let mut dirty = false;
     for v in paddock_core::php::detect() {
-        let full =
-            run_out(&v.binary, &["-n", "-r", "echo PHP_VERSION;"]).map(|s| s.trim().to_string());
-        let extensions = run_out(&v.binary, &["-m"])
-            .map(|s| health::parse_php_modules(&s))
-            .unwrap_or_default();
-        facts.php.insert(v.version, PhpFact { full, extensions });
+        let real = std::fs::canonicalize(&v.binary).unwrap_or_else(|_| v.binary.clone());
+        let mtime = std::fs::metadata(&real)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let stamp = format!("{}|{mtime}|{bucket}", real.display());
+        let key = v.binary.display().to_string();
+        let hit = cache
+            .get(&key)
+            .filter(|e| e["stamp"] == serde_json::json!(stamp))
+            .map(|e| {
+                let full = e["full"].as_str().map(str::to_string);
+                let extensions = e["extensions"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default();
+                PhpFact { full, extensions }
+            });
+        let fact = hit.unwrap_or_else(|| {
+            let full = run_out(&v.binary, &["-n", "-r", "echo PHP_VERSION;"])
+                .map(|s| s.trim().to_string());
+            let extensions = run_out(&v.binary, &["-m"])
+                .map(|s| health::parse_php_modules(&s))
+                .unwrap_or_default();
+            cache.insert(
+                key,
+                serde_json::json!({"stamp": stamp, "full": full, "extensions": extensions}),
+            );
+            dirty = true;
+            PhpFact { full, extensions }
+        });
+        facts.php.insert(v.version, fact);
+    }
+    if let (true, Some(p)) = (dirty, cache_path) {
+        let _ = std::fs::write(p, serde_json::to_vec(&cache).unwrap_or_default());
     }
     facts.path_php = paddock_core::php::default_version();
     let tool = |name: &str, arg: &str| {
