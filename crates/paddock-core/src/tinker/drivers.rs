@@ -83,7 +83,9 @@ mod tests {
     #[test]
     fn catalogue_matches_the_runner() {
         let php = include_str!("runner.php");
-        let start = php.find("public static function table()").expect("table() exists");
+        let start = php
+            .find("public static function table()")
+            .expect("table() exists");
         let table = &php[start..start + php[start..].find("];\n    }").unwrap()];
         let ids: Vec<String> = table
             .split("'id' => '")

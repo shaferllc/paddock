@@ -170,3 +170,47 @@ The existing `paddock mcp` server gains `tinker_run` (code, site, conn;
 read-only unless `allow_write`), `tinker_complete`, `tinker_history`. Destructive
 use is gated: `tinker_run` defaults to a read-only DB transaction that is rolled
 back and refuses obvious writes unless `allow_write: true` is passed.
+
+## 10. Engine additions (all backward compatible)
+
+* **No trailing `-`**: php reads the runner from stdin when given no script
+  argument (`php -` fails with "Could not open input file: -"). Stdin must be a pipe.
+* **Request**: `mode` may be `run` (default), `complete`, or `detect` (emit one
+  `drivers` event, boot nothing). Extra `nonce` (per-run secret) and options
+  `read_only` (Laravel: wrap the default connection in a rolled-back transaction
+  and block write statements), `max_nodes` (global node budget, default 20000),
+  `custom_driver_trusted` (set only by the host, see below).
+* **Nonce**: when set, the runner stamps every event with `"n":"<nonce>"`
+  (always the last key). The CLI accepts only stamped lines as events, strips the
+  stamp, and re-emits any other stdout line (user code writing to STDOUT) as a
+  `stdout` event with `line:null`. `paddock tinker run --stream` therefore always
+  emits clean NDJSON that starts with `start` and ends with exactly one `end`
+  (synthesised `error`+`end` when php died, timed out, or was cancelled; error
+  classes `RunnerError`, `Timeout`, `Cancelled`).
+* **Events**: `drivers` (`selected`, `drivers[{id,label,detected,present?,trusted?}]`);
+  `completions` gains `prefix`; `result` for a magic comment (`// time`,
+  `// queries`, `// memory`) carries `magic` plus numeric fields (`ms`, `count`,
+  `bytes`/`peak`/`delta`) and a human string value; string nodes may carry
+  `encoding:"base64"` (binary) and `class`; int nodes outside the JS safe range
+  carry `s` (decimal string); float nodes for NAN/INF have `v:null,repr`;
+  object/model nodes carry `id`; model nodes carry `key`. Intermediate (non-last)
+  expression statements that evaluate to `null` are not reported unless marked
+  `//?`; the last expression always is. User-code frames/files are named `tinker`.
+* **Custom driver trust** (`paddock-tinker-driver.php` is repository-controlled code):
+  detection, `auto`, `complete` and `drivers` never execute it (`custom` is shown
+  as `present`, never `detected`). It loads only for an explicit `driver:"custom"`
+  when the host sets `options.custom_driver_trusted` because
+  `~/.paddock/tinker/trusted.json` (canonical project path -> sha256) matches the
+  file; editing the file revokes trust. Otherwise the runner emits a `warning`
+  telling the user to run `paddock tinker trust <site>` and falls back to `auto`.
+  Only the interactive/`--yes` `trust` CLI command writes the store; connections
+  other than local never get `custom_driver_trusted`.
+* **CLI**: `paddock tinker run [SITE] ... [--read-only] [--no-history]`,
+  `complete [SITE] --code S [--cursor N]` (prints NDJSON), `drivers [SITE]`,
+  `history [SITE|clear] [--limit N]`, `snippet list|save|show|delete|import|export`,
+  `trust [SITE] [--yes]`, `untrust [SITE]`. With `--json` (no `--stream`) `run`
+  prints `{ok, events[]}`. Exit status: 0 when the code ran fine, 1 when it
+  errored (non-stream mode).
+* **Rust**: `paddock_core::tinker::{run, execute, locate, php_args, transport_for}`;
+  `Transport::remote_cwd()` (default `None`) lets a transport supply the app
+  directory on the target.

@@ -34,6 +34,7 @@ pub mod schedule;
 pub mod share;
 pub mod site_types;
 pub mod tags;
+pub mod tinker;
 pub mod update;
 pub mod valet;
 pub mod wire;

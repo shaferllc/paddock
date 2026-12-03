@@ -17,7 +17,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use serde_json::Value;
 
 pub use events::{parse_line, Event, Line, Node};
 pub use request::{Options, Request};
@@ -94,7 +93,11 @@ pub fn locate(home: Option<&str>, site: Option<&str>) -> Result<Target> {
         .as_deref()
         .and_then(crate::php::resolve)
         .unwrap_or_else(crate::php::default_binary);
-    Ok(Target { dir, php, site: name })
+    Ok(Target {
+        dir,
+        php,
+        site: name,
+    })
 }
 
 #[derive(Debug, Default, Clone)]
@@ -160,8 +163,8 @@ fn kill_group(pid: u32) {
     }
 }
 
-fn raw_stdout(text: &str) -> Value {
-    serde_json::json!({"t":"stdout","line":null,"text":text})
+fn raw_stdout(text: &str) -> String {
+    serde_json::json!({"t":"stdout","line":null,"text":text}).to_string()
 }
 
 /// Start the planned process, pipe the runner to it, and feed every event to
@@ -171,7 +174,7 @@ fn raw_stdout(text: &str) -> Value {
 pub fn execute(
     spawn: &Spawn,
     opts: &ExecOptions,
-    on_event: &mut dyn FnMut(Event, Value),
+    on_event: &mut dyn FnMut(Event, String),
 ) -> Result<Outcome> {
     let (prog, args) = spawn.argv.split_first().context("empty command")?;
     let mut cmd = Command::new(prog);
@@ -217,7 +220,12 @@ pub fn execute(
                     || cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst));
                 let late = limit.is_some_and(|l| start.elapsed() >= l);
                 if cancelled || late {
-                    let _ = state.compare_exchange(0, if cancelled { 2 } else { 1 }, Ordering::SeqCst, Ordering::SeqCst);
+                    let _ = state.compare_exchange(
+                        0,
+                        if cancelled { 2 } else { 1 },
+                        Ordering::SeqCst,
+                        Ordering::SeqCst,
+                    );
                     kill_group(pid);
                     return;
                 }
@@ -251,7 +259,13 @@ pub fn execute(
             }
             Line::Output(o) => {
                 let t = format!("{o}\n");
-                on_event(Event::Stdout { line: None, text: t.clone() }, raw_stdout(&t));
+                on_event(
+                    Event::Stdout {
+                        line: None,
+                        text: t.clone(),
+                    },
+                    raw_stdout(&t),
+                );
             }
         }
     }
@@ -272,13 +286,22 @@ pub fn execute(
         let (class, message) = if outcome.cancelled {
             ("Cancelled", "The run was cancelled.".to_string())
         } else if outcome.timed_out {
-            ("Timeout", format!("The run exceeded {} ms and was killed.", opts.wall_timeout_ms))
+            (
+                "Timeout",
+                format!(
+                    "The run exceeded {} ms and was killed.",
+                    opts.wall_timeout_ms
+                ),
+            )
         } else {
             let e = outcome.stderr.trim();
             (
                 "RunnerError",
                 if e.is_empty() {
-                    format!("php exited with status {:?} without finishing the run.", outcome.exit_code)
+                    format!(
+                        "php exited with status {:?} without finishing the run.",
+                        outcome.exit_code
+                    )
                 } else {
                     e.to_string()
                 },
@@ -291,10 +314,15 @@ pub fn execute(
             line: 0,
             trace: vec![],
         };
-        let raw = serde_json::to_value(&err)?;
+        let raw = serde_json::to_string(&err)?;
         on_event(err, raw);
-        let end = Event::End { ms: 0.0, memory_peak: 0, queries: 0, ok: false };
-        let raw = serde_json::to_value(&end)?;
+        let end = Event::End {
+            ms: 0.0,
+            memory_peak: 0,
+            queries: 0,
+            ok: false,
+        };
+        let raw = serde_json::to_string(&end)?;
         on_event(end, raw);
         outcome.ok = false;
     }
@@ -310,10 +338,13 @@ pub fn run(
     conn: Option<&str>,
     mut req: Request,
     cancel: Option<Arc<AtomicBool>>,
-    on_event: &mut dyn FnMut(Event, Value),
+    on_event: &mut dyn FnMut(Event, String),
 ) -> Result<Outcome> {
     let transport: Box<dyn Transport> = match conn {
-        None => Box::new(Local { php: target.php.clone(), cwd: target.dir.clone() }),
+        None => Box::new(Local {
+            php: target.php.clone(),
+            cwd: target.dir.clone(),
+        }),
         Some(_) => transport_for(conn)?,
     };
     if let Some(c) = transport.remote_cwd() {
@@ -336,7 +367,11 @@ pub fn run(
     };
     execute(
         &spawn,
-        &ExecOptions { wall_timeout_ms: wall, cancel, nonce: Some(nonce) },
+        &ExecOptions {
+            wall_timeout_ms: wall,
+            cancel,
+            nonce: Some(nonce),
+        },
         on_event,
     )
 }

@@ -137,13 +137,19 @@ pub fn delete_in(dir: &Path, name: &str) -> Result<bool> {
 pub fn parse_import(text: &str) -> Result<Vec<Snippet>> {
     let v: serde_json::Value = serde_json::from_str(text)?;
     let v = match v {
-        serde_json::Value::Object(mut o) if o.contains_key("snippets") => o.remove("snippets").unwrap_or_default(),
+        serde_json::Value::Object(mut o) if o.contains_key("snippets") => {
+            o.remove("snippets").unwrap_or_default()
+        }
         other => other,
     };
     let list = match v {
         serde_json::Value::Array(a) => a,
         obj @ serde_json::Value::Object(_) => vec![obj],
-        _ => return Err(CoreError::Message("expected a snippet object or an array of them".into())),
+        _ => {
+            return Err(CoreError::Message(
+                "expected a snippet object or an array of them".into(),
+            ))
+        }
     };
     let mut out = Vec::new();
     for item in list {
@@ -153,7 +159,10 @@ pub fn parse_import(text: &str) -> Result<Vec<Snippet>> {
 }
 
 pub fn export_json(snippets: &[Snippet]) -> Result<String> {
-    Ok(serde_json::to_string_pretty(&serde_json::json!({ "version": 1, "snippets": snippets }))? + "\n")
+    Ok(
+        serde_json::to_string_pretty(&serde_json::json!({ "version": 1, "snippets": snippets }))?
+            + "\n",
+    )
 }
 
 #[cfg(test)]
@@ -161,7 +170,8 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("paddock-tinker-snip-{name}-{}", std::process::id()));
+        let d =
+            std::env::temp_dir().join(format!("paddock-tinker-snip-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         d
     }
@@ -190,12 +200,18 @@ mod tests {
         save_in(&d, &snip("Count users", None)).unwrap();
         save_in(&d, &snip("Alpha", Some("shop"))).unwrap();
         let all = list_in(&d, None).unwrap();
-        assert_eq!(all.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Alpha", "Count users"]);
+        assert_eq!(
+            all.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            ["Alpha", "Count users"]
+        );
         assert!(!all[0].updated.is_empty());
         // A snippet pinned to another site is hidden, an unpinned one is not.
         let other = list_in(&d, Some("blog")).unwrap();
         assert_eq!(other.len(), 1);
-        assert_eq!(get_in(&d, "count users").unwrap().unwrap().code, "User::count()");
+        assert_eq!(
+            get_in(&d, "count users").unwrap().unwrap().code,
+            "User::count()"
+        );
         assert!(delete_in(&d, "Alpha").unwrap());
         assert!(!delete_in(&d, "Alpha").unwrap());
     }
@@ -216,8 +232,18 @@ mod tests {
         let all = vec![snip("a", None), snip("b", Some("s"))];
         let text = export_json(&all).unwrap();
         assert_eq!(parse_import(&text).unwrap().len(), 2);
-        assert_eq!(parse_import(&serde_json::to_string(&all).unwrap()).unwrap().len(), 2);
-        assert_eq!(parse_import(&serde_json::to_string(&all[0]).unwrap()).unwrap().len(), 1);
+        assert_eq!(
+            parse_import(&serde_json::to_string(&all).unwrap())
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            parse_import(&serde_json::to_string(&all[0]).unwrap())
+                .unwrap()
+                .len(),
+            1
+        );
         assert!(parse_import("42").is_err());
     }
 

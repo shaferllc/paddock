@@ -145,7 +145,8 @@ mod tests {
     }
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("paddock-tinker-hist-{name}-{}", std::process::id()));
+        let d =
+            std::env::temp_dir().join(format!("paddock-tinker-hist-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         d.join("history.jsonl")
     }
@@ -157,7 +158,10 @@ mod tests {
             append_at(&f, &entry(c, Some(s)), MAX_BYTES).unwrap();
         }
         let all = list_at(&f, None, 10).unwrap();
-        assert_eq!(all.iter().map(|e| e.code.as_str()).collect::<Vec<_>>(), ["c", "b", "a"]);
+        assert_eq!(
+            all.iter().map(|e| e.code.as_str()).collect::<Vec<_>>(),
+            ["c", "b", "a"]
+        );
         let x = list_at(&f, Some("x"), 10).unwrap();
         assert_eq!(x.len(), 2);
         assert_eq!(list_at(&f, None, 1).unwrap().len(), 1);

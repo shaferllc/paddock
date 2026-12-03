@@ -46,14 +46,21 @@ fn load(p: &Path) -> BTreeMap<String, String> {
 
 fn save(p: &Path, m: &BTreeMap<String, String>) -> Result<()> {
     if let Some(d) = p.parent() {
-        fs::create_dir_all(d).map_err(|source| CoreError::Io { path: d.to_path_buf(), source })?;
+        fs::create_dir_all(d).map_err(|source| CoreError::Io {
+            path: d.to_path_buf(),
+            source,
+        })?;
     }
-    fs::write(p, serde_json::to_string_pretty(m)? + "\n")
-        .map_err(|source| CoreError::Io { path: p.to_path_buf(), source })
+    fs::write(p, serde_json::to_string_pretty(m)? + "\n").map_err(|source| CoreError::Io {
+        path: p.to_path_buf(),
+        source,
+    })
 }
 
 pub fn file_hash(project: &Path) -> Option<String> {
-    fs::read(project.join(DRIVER_FILE)).ok().map(|b| sha256_hex(&b))
+    fs::read(project.join(DRIVER_FILE))
+        .ok()
+        .map(|b| sha256_hex(&b))
 }
 
 pub fn state(home: Option<&str>, project: &Path) -> State {

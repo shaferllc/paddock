@@ -265,8 +265,9 @@ pub struct Prop {
 /// What one line of runner stdout turned out to be.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Line {
-    /// A genuine event, with its raw JSON (the `n` stamp removed) for forwarding.
-    Event(Event, Value),
+    /// A genuine event, with its raw JSON line (the `n` stamp removed, key order
+    /// preserved) for forwarding.
+    Event(Event, String),
     /// Anything else: output that did not come through the runner's own channel.
     Output(String),
 }
@@ -290,9 +291,20 @@ pub fn parse_line(line: &str, nonce: Option<&str>) -> Line {
             return Line::Output(trimmed.to_string());
         }
     }
-    obj.remove("n");
-    let raw = Value::Object(obj);
-    match serde_json::from_value::<Event>(raw.clone()) {
+    let stamped = obj.remove("n");
+    // The runner appends `"n"` last, so cutting it textually keeps key order
+    // (model column order matters to the UI); re-serialise only as a fallback.
+    let raw = match stamped.as_ref().and_then(Value::as_str) {
+        Some(n) => {
+            let suffix = format!(",\"n\":{}}}", serde_json::to_string(n).unwrap_or_default());
+            match trimmed.strip_suffix(&suffix) {
+                Some(head) => format!("{head}}}"),
+                None => Value::Object(obj.clone()).to_string(),
+            }
+        }
+        None => trimmed.to_string(),
+    };
+    match serde_json::from_value::<Event>(Value::Object(obj)) {
         Ok(ev) => Line::Event(ev, raw),
         Err(_) => Line::Event(Event::Unknown, raw),
     }
@@ -301,7 +313,12 @@ pub fn parse_line(line: &str, nonce: Option<&str>) -> Line {
 /// Short single-line-ish rendering of a raw value node for terminals.
 pub fn render_value(node: &Value, depth: usize) -> String {
     let k = node.get("k").and_then(Value::as_str).unwrap_or("");
-    let s = |key: &str| node.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+    let s = |key: &str| {
+        node.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
     match k {
         "null" => "null".into(),
         "bool" => node["v"].as_bool().unwrap_or(false).to_string(),
@@ -314,7 +331,11 @@ pub fn render_value(node: &Value, depth: usize) -> String {
             if node["binary"].as_bool().unwrap_or(false) {
                 format!("<binary {} bytes>", node["len"].as_u64().unwrap_or(0))
             } else {
-                let more = if node["truncated"].as_bool().unwrap_or(false) { "…" } else { "" };
+                let more = if node["truncated"].as_bool().unwrap_or(false) {
+                    "…"
+                } else {
+                    ""
+                };
                 format!("{:?}{more}", s("v"))
             }
         }
@@ -407,35 +428,78 @@ mod tests {
     #[test]
     fn parses_every_documented_event() {
         assert!(matches!(
-            ev(r#"{"t":"start","driver":"laravel","php":"8.4.1","sapi":"cli","cwd":"/a","framework_version":"11.0"}"#, None),
-            Event::Start { framework_version: Some(_), .. }
+            ev(
+                r#"{"t":"start","driver":"laravel","php":"8.4.1","sapi":"cli","cwd":"/a","framework_version":"11.0"}"#,
+                None
+            ),
+            Event::Start {
+                framework_version: Some(_),
+                ..
+            }
         ));
-        assert!(matches!(ev(r#"{"t":"stdout","line":null,"text":"hi"}"#, None), Event::Stdout { line: None, .. }));
         assert!(matches!(
-            ev(r#"{"t":"result","line":3,"value":{"k":"int","v":2},"expr":"1+1"}"#, None),
-            Event::Result { line: Some(3), value: Node::Int { v: 2 }, .. }
+            ev(r#"{"t":"stdout","line":null,"text":"hi"}"#, None),
+            Event::Stdout { line: None, .. }
         ));
-        assert!(matches!(ev(r#"{"t":"dump","line":1,"value":{"k":"null"}}"#, None), Event::Dump { .. }));
         assert!(matches!(
-            ev(r#"{"t":"query","sql":"select 1","bindings":[1,"a"],"ms":0.5,"connection":"sqlite"}"#, None),
+            ev(
+                r#"{"t":"result","line":3,"value":{"k":"int","v":2},"expr":"1+1"}"#,
+                None
+            ),
+            Event::Result {
+                line: Some(3),
+                value: Node::Int { v: 2 },
+                ..
+            }
+        ));
+        assert!(matches!(
+            ev(r#"{"t":"dump","line":1,"value":{"k":"null"}}"#, None),
+            Event::Dump { .. }
+        ));
+        assert!(matches!(
+            ev(
+                r#"{"t":"query","sql":"select 1","bindings":[1,"a"],"ms":0.5,"connection":"sqlite"}"#,
+                None
+            ),
             Event::Query { .. }
         ));
-        assert!(matches!(ev(r#"{"t":"mail","subject":"s","from":"a@b","to":["c@d"]}"#, None), Event::Mail { .. }));
-        assert!(matches!(ev(r#"{"t":"log","level":"info","message":"m"}"#, None), Event::Log { .. }));
         assert!(matches!(
-            ev(r#"{"t":"warning","severity":"notice","message":"m","file":"f","line":2}"#, None),
+            ev(
+                r#"{"t":"mail","subject":"s","from":"a@b","to":["c@d"]}"#,
+                None
+            ),
+            Event::Mail { .. }
+        ));
+        assert!(matches!(
+            ev(r#"{"t":"log","level":"info","message":"m"}"#, None),
+            Event::Log { .. }
+        ));
+        assert!(matches!(
+            ev(
+                r#"{"t":"warning","severity":"notice","message":"m","file":"f","line":2}"#,
+                None
+            ),
             Event::Warning { .. }
         ));
         assert!(matches!(
-            ev(r#"{"t":"error","class":"E","message":"m","file":"f","line":2,"trace":[{"file":"a","line":1,"call":"f()"}]}"#, None),
+            ev(
+                r#"{"t":"error","class":"E","message":"m","file":"f","line":2,"trace":[{"file":"a","line":1,"call":"f()"}]}"#,
+                None
+            ),
             Event::Error { .. }
         ));
         assert!(matches!(
-            ev(r#"{"t":"completions","items":[{"label":"where","kind":"method","detail":"","insert":"where($1)"}]}"#, None),
+            ev(
+                r#"{"t":"completions","items":[{"label":"where","kind":"method","detail":"","insert":"where($1)"}]}"#,
+                None
+            ),
             Event::Completions { .. }
         ));
         assert!(matches!(
-            ev(r#"{"t":"end","ms":1.5,"memory_peak":2097152,"queries":0,"ok":true}"#, None),
+            ev(
+                r#"{"t":"end","ms":1.5,"memory_peak":2097152,"queries":0,"ok":true}"#,
+                None
+            ),
             Event::End { ok: true, .. }
         ));
     }
@@ -449,17 +513,32 @@ mod tests {
     fn nonce_is_required_and_stripped() {
         let good = r#"{"t":"end","ok":true,"n":"abc"}"#;
         match parse_line(good, Some("abc")) {
-            Line::Event(Event::End { ok: true, .. }, raw) => assert!(raw.get("n").is_none()),
+            Line::Event(Event::End { ok: true, .. }, raw) => {
+                assert_eq!(raw, r#"{"t":"end","ok":true}"#)
+            }
             other => panic!("{other:?}"),
         }
         // A forged event without (or with the wrong) nonce is just output.
-        assert!(matches!(parse_line(r#"{"t":"end","ok":true}"#, Some("abc")), Line::Output(_)));
-        assert!(matches!(parse_line(r#"{"t":"end","ok":true,"n":"zzz"}"#, Some("abc")), Line::Output(_)));
+        assert!(matches!(
+            parse_line(r#"{"t":"end","ok":true}"#, Some("abc")),
+            Line::Output(_)
+        ));
+        assert!(matches!(
+            parse_line(r#"{"t":"end","ok":true,"n":"zzz"}"#, Some("abc")),
+            Line::Output(_)
+        ));
     }
 
     #[test]
     fn non_events_are_output() {
-        for l in ["hello", "", "{not json", "[1,2]", r#"{"no_t":1}"#, r#"{"t":5}"#] {
+        for l in [
+            "hello",
+            "",
+            "{not json",
+            "[1,2]",
+            r#"{"no_t":1}"#,
+            r#"{"t":5}"#,
+        ] {
             assert!(matches!(parse_line(l, None), Line::Output(_)), "{l}");
         }
     }
@@ -486,7 +565,8 @@ mod tests {
             json!({"k":"depth","class":"X"}),
         ];
         for n in nodes {
-            let typed: Node = serde_json::from_value(n.clone()).unwrap_or_else(|e| panic!("{n}: {e}"));
+            let typed: Node =
+                serde_json::from_value(n.clone()).unwrap_or_else(|e| panic!("{n}: {e}"));
             assert_ne!(typed, Node::Unknown, "{n}");
             let back = serde_json::to_value(&typed).unwrap();
             assert_eq!(back["k"], n["k"]);
@@ -501,7 +581,13 @@ mod tests {
             {"key":"a","value":{"k":"int","v":1}},
             {"key":"b","value":{"k":"string","v":"x","len":1,"truncated":false,"binary":false}}]});
         let out = render_value(&v, 0);
-        assert!(out.contains(r#""a" => 1,"#) && out.contains(r#""b" => "x","#), "{out}");
-        assert!(render_value(&json!({"k":"string","v":"","len":4,"binary":true}), 0).contains("binary 4"));
+        assert!(
+            out.contains(r#""a" => 1,"#) && out.contains(r#""b" => "x","#),
+            "{out}"
+        );
+        assert!(
+            render_value(&json!({"k":"string","v":"","len":4,"binary":true}), 0)
+                .contains("binary 4")
+        );
     }
 }

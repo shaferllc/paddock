@@ -38,13 +38,25 @@ fn tmp(name: &str) -> PathBuf {
 }
 
 fn target(php: &Path, dir: &Path) -> Target {
-    Target { dir: dir.to_path_buf(), php: php.to_path_buf(), site: None }
+    Target {
+        dir: dir.to_path_buf(),
+        php: php.to_path_buf(),
+        site: None,
+    }
 }
 
 fn exec(php: &Path, dir: &Path, req: Request) -> Vec<Value> {
     let home = tmp("home");
     let mut out = Vec::new();
-    tinker::run(Some(home.to_str().unwrap()), &target(php, dir), None, req, None, &mut |_, raw| out.push(raw)).unwrap();
+    tinker::run(
+        Some(home.to_str().unwrap()),
+        &target(php, dir),
+        None,
+        req,
+        None,
+        &mut |_, raw| out.push(serde_json::from_str(&raw).unwrap()),
+    )
+    .unwrap();
     out
 }
 
@@ -76,7 +88,11 @@ fn assert_framed(ev: &[Value]) {
 fn scalars_arrays_objects() {
     let php = need_php!();
     let d = tmp("values");
-    let ev = run_code(&php, &d, r#"1; 1.5; "s"; true; [1,2]; ["a"=>1]; new stdClass; null;"#);
+    let ev = run_code(
+        &php,
+        &d,
+        r#"1; 1.5; "s"; true; [1,2]; ["a"=>1]; new stdClass; null;"#,
+    );
     assert_framed(&ev);
     let r = results(&ev);
     assert_eq!(r[0]["value"]["k"], "int");
@@ -105,16 +121,27 @@ fn recursion_and_limits() {
         },
     );
     let r = results(&ev);
-    let by = |expr: &str| r.iter().find(|x| x["expr"] == expr).unwrap_or_else(|| panic!("{expr}: {ev:?}"))["value"].clone();
+    let by = |expr: &str| {
+        r.iter()
+            .find(|x| x["expr"] == expr)
+            .unwrap_or_else(|| panic!("{expr}: {ev:?}"))["value"]
+            .clone()
+    };
     assert_eq!(by("$o")["props"][0]["value"]["k"], "recursion");
     let range = &by("range(1, 50)");
     assert_eq!(range["len"], 50);
     assert_eq!(range["truncated"], true);
     assert_eq!(range["items"].as_array().unwrap().len(), 5);
     let s = &by("str_repeat(\"x\", 100)");
-    assert_eq!((s["len"].as_u64(), s["truncated"].clone()), (Some(100), Value::Bool(true)));
+    assert_eq!(
+        (s["len"].as_u64(), s["truncated"].clone()),
+        (Some(100), Value::Bool(true))
+    );
     assert_eq!(s["v"].as_str().unwrap().len(), 16);
-    assert_eq!(by("[[[[1]]]]")["items"][0]["value"]["items"][0]["value"]["items"][0]["value"]["k"], "depth");
+    assert_eq!(
+        by("[[[[1]]]]")["items"][0]["value"]["items"][0]["value"]["items"][0]["value"]["k"],
+        "depth"
+    );
 }
 
 #[test]
@@ -136,13 +163,20 @@ fn unicode_and_binary_strings() {
 fn echo_and_results_keep_source_order_and_lines() {
     let php = need_php!();
     let d = tmp("order");
-    let ev = run_code(&php, &d, "echo \"one\\n\";\n$x = 2;\necho \"three\\n\";\n$x + 1");
+    let ev = run_code(
+        &php,
+        &d,
+        "echo \"one\\n\";\n$x = 2;\necho \"three\\n\";\n$x + 1",
+    );
     let kinds: Vec<(&str, i64)> = ev
         .iter()
         .filter(|e| e["t"] == "stdout" || e["t"] == "result")
         .map(|e| (e["t"].as_str().unwrap(), e["line"].as_i64().unwrap()))
         .collect();
-    assert_eq!(kinds, [("stdout", 1), ("result", 2), ("stdout", 3), ("result", 4)]);
+    assert_eq!(
+        kinds,
+        [("stdout", 1), ("result", 2), ("stdout", 3), ("result", 4)]
+    );
 }
 
 #[test]
@@ -156,7 +190,9 @@ fn exceptions_and_warnings() {
     );
     assert_framed(&ev);
     let w = of(&ev, "warning");
-    assert!(w.iter().any(|x| x["message"].as_str().unwrap().contains("nope") && x["line"] == 2));
+    assert!(w
+        .iter()
+        .any(|x| x["message"].as_str().unwrap().contains("nope") && x["line"] == 2));
     assert!(w.iter().any(|x| x["message"] == "careful"));
     let e = of(&ev, "error");
     assert_eq!(e.len(), 1);
@@ -198,7 +234,9 @@ fn magic_comments() {
     let ev = run_code(&php, &d, code);
     let r = results(&ev);
     // forced null shown, skipped line absent, time stat attached to its line
-    assert!(r.iter().any(|x| x["expr"] == "$b = null" && x["value"]["k"] == "null"));
+    assert!(r
+        .iter()
+        .any(|x| x["expr"] == "$b = null" && x["value"]["k"] == "null"));
     assert!(!r.iter().any(|x| x["expr"] == "$d = 9"));
     assert!(r.iter().any(|x| x["magic"] == "time" && x["line"] == 5));
     assert_eq!(of(&ev, "dump").len(), 1);
@@ -237,23 +275,35 @@ ob_end_clean();
 exit(7);
 "#;
     let home = tmp("home2");
-    let mut ev = Vec::new();
+    let mut ev: Vec<Value> = Vec::new();
     let out = tinker::run(
         Some(home.to_str().unwrap()),
         &target(&php, &d),
         None,
         Request::run(code, d.to_str().unwrap()),
         None,
-        &mut |_, raw| ev.push(raw),
+        &mut |_, raw| ev.push(serde_json::from_str(&raw).unwrap()),
     )
     .unwrap();
     assert_framed(&ev);
-    assert!(of(&ev, "error").is_empty(), "nothing forged got through: {ev:?}");
+    assert!(
+        of(&ev, "error").is_empty(),
+        "nothing forged got through: {ev:?}"
+    );
     assert_eq!(ev.last().unwrap()["ok"], true);
-    let text: String = of(&ev, "stdout").iter().map(|e| e["text"].as_str().unwrap().to_string()).collect();
+    let text: String = of(&ev, "stdout")
+        .iter()
+        .map(|e| e["text"].as_str().unwrap().to_string())
+        .collect();
     assert!(text.contains(r#"{"t":"end","ok":true}"#), "{text}");
-    assert!(text.contains("raw line") && text.contains("Forged") && text.contains("from shutdown"), "{text}");
-    assert!(!text.contains("from destructor"), "post-end output is dropped: {text}");
+    assert!(
+        text.contains("raw line") && text.contains("Forged") && text.contains("from shutdown"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("from destructor"),
+        "post-end output is dropped: {text}"
+    );
     assert!(out.ok);
 }
 
@@ -273,9 +323,14 @@ fn php_timeout_and_wall_clock_kill() {
     let php = need_php!();
     let d = tmp("timeout");
     let t = std::time::Instant::now();
-    let ev = run_opts(&php, &d, "echo 'a'; while (true) {}", |r| r.options.timeout_ms = 1000);
+    let ev = run_opts(&php, &d, "echo 'a'; while (true) {}", |r| {
+        r.options.timeout_ms = 1000
+    });
     assert_framed(&ev);
-    assert!(of(&ev, "error")[0]["message"].as_str().unwrap().contains("Maximum execution time"));
+    assert!(of(&ev, "error")[0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("Maximum execution time"));
     assert!(t.elapsed().as_secs() < 8);
     // sleep() does not count against PHP's CPU-time limit; the wall clock kill catches it.
     let t = std::time::Instant::now();
@@ -298,7 +353,7 @@ fn cancel_kills_the_process_group() {
         f2.store(true, std::sync::atomic::Ordering::SeqCst);
     });
     let home = tmp("home3");
-    let mut ev = Vec::new();
+    let mut ev: Vec<Value> = Vec::new();
     let t = std::time::Instant::now();
     let out = tinker::run(
         Some(home.to_str().unwrap()),
@@ -306,7 +361,7 @@ fn cancel_kills_the_process_group() {
         None,
         Request::run("sleep(30);", d.to_str().unwrap()),
         Some(flag),
-        &mut |_, raw| ev.push(raw),
+        &mut |_, raw| ev.push(serde_json::from_str(&raw).unwrap()),
     )
     .unwrap();
     assert!(out.cancelled && t.elapsed().as_secs() < 5);
@@ -326,11 +381,20 @@ fn completions_for_a_class_defined_in_the_snippet() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|i| format!("{}:{}", i["kind"].as_str().unwrap(), i["label"].as_str().unwrap()))
+            .map(|i| {
+                format!(
+                    "{}:{}",
+                    i["kind"].as_str().unwrap(),
+                    i["label"].as_str().unwrap()
+                )
+            })
             .collect::<Vec<_>>()
     };
     let st = comp(format!("{src}Widget::"));
-    assert!(st.contains(&"method:make".to_string()) && st.contains(&"const:SIZE".to_string()), "{st:?}");
+    assert!(
+        st.contains(&"method:make".to_string()) && st.contains(&"const:SIZE".to_string()),
+        "{st:?}"
+    );
     assert!(!st.contains(&"method:spin".to_string()));
     let inst = comp(format!("{src}$w = new Widget;\n$w->s"));
     assert_eq!(inst, ["method:spin"]);
@@ -363,7 +427,9 @@ fn detection_never_executes_project_files_and_reports_drivers() {
     let drivers = &of(&ev, "drivers")[0];
     assert_eq!(drivers["selected"], "wordpress");
     let list = drivers["drivers"].as_array().unwrap();
-    assert!(list.iter().any(|x| x["id"] == "wordpress" && x["detected"] == true));
+    assert!(list
+        .iter()
+        .any(|x| x["id"] == "wordpress" && x["detected"] == true));
     assert!(list.iter().any(|x| x["id"] == "plain"));
 }
 
@@ -382,7 +448,15 @@ fn untrusted_custom_driver_is_never_loaded() {
     // detect, auto, complete: never loaded; custom reported present but not detected.
     let ev = exec(&php, &d, Request::detect(d.to_str().unwrap()));
     let c = of(&ev, "drivers")[0]["drivers"][0].clone();
-    assert_eq!((c["id"].as_str(), c["present"].as_bool(), c["detected"].as_bool(), c["trusted"].as_bool()), (Some("custom"), Some(true), Some(false), Some(false)));
+    assert_eq!(
+        (
+            c["id"].as_str(),
+            c["present"].as_bool(),
+            c["detected"].as_bool(),
+            c["trusted"].as_bool()
+        ),
+        (Some("custom"), Some(true), Some(false), Some(false))
+    );
     assert_ne!(of(&ev, "drivers")[0]["selected"], "custom");
     let ev = run_code(&php, &d, "1+1");
     assert_ne!(ev[0]["driver"], "custom");
@@ -392,7 +466,10 @@ fn untrusted_custom_driver_is_never_loaded() {
     // Explicitly asking for it while untrusted: refused with a warning, falls back.
     let ev = run_opts(&php, &d, "1+1", |r| r.driver = "custom".into());
     assert_ne!(ev[0]["driver"], "custom");
-    assert!(of(&ev, "warning").iter().any(|w| w["message"].as_str().unwrap().contains("paddock tinker trust")));
+    assert!(of(&ev, "warning").iter().any(|w| w["message"]
+        .as_str()
+        .unwrap()
+        .contains("paddock tinker trust")));
     assert!(!marker.exists());
 }
 
@@ -412,8 +489,11 @@ fn trusted_custom_driver_loads_only_when_explicit_and_revokes_on_edit() {
         r.driver = driver.into();
         // a caller cannot self-trust
         r.options.custom_driver_trusted = true;
-        let mut ev = Vec::new();
-        tinker::run(Some(h), &target(&php, &d), None, r, None, &mut |_, raw| ev.push(raw)).unwrap();
+        let mut ev: Vec<Value> = Vec::new();
+        tinker::run(Some(h), &target(&php, &d), None, r, None, &mut |_, raw| {
+            ev.push(serde_json::from_str(&raw).unwrap())
+        })
+        .unwrap();
         ev
     };
     // trusted but not explicit: still not loaded
@@ -431,7 +511,9 @@ fn trusted_custom_driver_loads_only_when_explicit_and_revokes_on_edit() {
     let ev = run("custom");
     assert_ne!(ev[0]["driver"], "custom");
     assert!(!marker.exists());
-    assert!(of(&ev, "warning").iter().any(|w| w["message"].as_str().unwrap().contains("trust")));
+    assert!(of(&ev, "warning")
+        .iter()
+        .any(|w| w["message"].as_str().unwrap().contains("trust")));
 }
 
 /// Optional: run read-only evals against a real Laravel app, e.g.
