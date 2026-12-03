@@ -352,3 +352,32 @@ impl Drop for Sandbox {
 pub fn exists(p: &Path) -> bool {
     p.exists()
 }
+
+impl Sandbox {
+    /// An unspawned `paddock <args>` command in this sandbox's environment,
+    /// for tests that need to hold stdin/stdout open (the MCP server).
+    pub fn command(&self, args: &[&str]) -> Command {
+        let mut cmd = Command::new(paddock_bin());
+        cmd.args(args).current_dir(&self.root);
+        self.apply_env(&mut cmd);
+        cmd
+    }
+
+    /// SIGTERM the daemon and wait for it to exit: the clean-shutdown path
+    /// (supervised children are stopped), as opposed to `kill9_daemon`.
+    pub fn term_daemon(&self) {
+        let mut kids = self.children.lock().unwrap();
+        for c in kids.iter_mut() {
+            let _ = Command::new("/bin/kill")
+                .args(["-TERM", &c.id().to_string()])
+                .status();
+            let end = Instant::now() + Duration::from_secs(30);
+            while Instant::now() < end && c.try_wait().unwrap().is_none() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        kids.clear();
+    }
+}

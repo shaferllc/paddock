@@ -97,7 +97,17 @@ pub struct ExportEnv {
 /// boundary: `/Users/me` does not match `/Users/mem/x`). The flag is false when
 /// the path is outside home and stays absolute.
 pub fn tokenize_path(path: &Path, home: &Path) -> (String, bool) {
-    if let Ok(rel) = path.strip_prefix(home) {
+    // Site paths are stored canonical, so a home reached through a symlink
+    // (macOS /var -> /private/var, a symlinked /home) must match by its real path too.
+    let rel = path
+        .strip_prefix(home)
+        .ok()
+        .map(Path::to_path_buf)
+        .or_else(|| {
+            let real = home.canonicalize().ok()?;
+            path.strip_prefix(real).ok().map(Path::to_path_buf)
+        });
+    if let Some(rel) = rel {
         let rel = rel.to_string_lossy().replace('\\', "/");
         return if rel.is_empty() {
             ("~".into(), true)
@@ -729,6 +739,21 @@ mod tests {
         );
         assert_eq!(expand_path("~", other), PathBuf::from("/home/ann"));
         assert_eq!(expand_path("/srv/www", other), PathBuf::from("/srv/www"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_home_behind_a_symlink_still_tokenizes_canonical_site_paths() {
+        let base = std::env::temp_dir().join(format!("paddock-tok-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("real/Sites/a")).unwrap();
+        std::os::unix::fs::symlink(base.join("real"), base.join("link")).unwrap();
+        let canonical = base.join("real").canonicalize().unwrap().join("Sites/a");
+        assert_eq!(
+            tokenize_path(&canonical, &base.join("link")),
+            ("~/Sites/a".into(), true)
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
