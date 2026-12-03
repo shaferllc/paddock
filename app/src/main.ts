@@ -1,7 +1,7 @@
 import "./style.css";
 import { h, btn, kbd, skeleton, toast, tabs } from "./lib/dom";
 import { icon } from "./lib/icons";
-import { initBackend, isMock, getHealth, onHealth, refreshHealth, startDaemon, friendly, has, run, IN_TAURI } from "./lib/api";
+import { invalidate, initBackend, isMock, getHealth, onHealth, refreshHealth, startDaemon, friendly, has, run, IN_TAURI } from "./lib/api";
 import { app, loadFailed } from "./lib/ctx";
 import { openPalette, registerCommands, type Cmd } from "./lib/palette";
 import { openNewSite } from "./lib/newsite";
@@ -112,7 +112,7 @@ async function go(rawId: string) {
   }
 }
 app.go = (id) => go(id);
-app.reload = () => go(current);
+app.reload = () => { invalidate(); go(current); };
 app.onLeave = (fn) => leave.push(fn);
 
 /* ---- command palette sources ---------------------------------------------- */

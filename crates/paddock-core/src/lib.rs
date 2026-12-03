@@ -40,6 +40,7 @@ pub mod node;
 pub mod paths;
 pub mod php;
 pub mod platform;
+pub mod probe;
 pub mod reqlog;
 pub mod reverb;
 pub mod seams;

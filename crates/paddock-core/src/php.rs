@@ -217,16 +217,11 @@ pub fn default_version() -> Option<String> {
 /// so a broken extension's startup warning can't pollute the output — the
 /// version is a compile-time constant and needs no ini.
 pub fn version_of(bin: &std::path::Path) -> Option<String> {
-    let out = Command::new(bin)
-        .arg("-n")
-        .arg("-r")
-        .arg("echo PHP_MAJOR_VERSION.'.'.PHP_MINOR_VERSION;")
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let out = crate::probe::output(
+        bin,
+        &["-n", "-r", "echo PHP_MAJOR_VERSION.'.'.PHP_MINOR_VERSION;"],
+    )?;
+    let v = out.trim().to_string();
     if v.is_empty() || !v.contains('.') {
         None
     } else {

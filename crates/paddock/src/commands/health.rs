@@ -15,10 +15,7 @@ use paddock_core::config::{LocalConfig, ServicesConfig};
 use paddock_core::health::{self, Facts, Finding, PhpFact, ServiceFact, Severity, SiteCtx};
 
 fn run_out(bin: &std::path::Path, args: &[&str]) -> Option<String> {
-    let out = Command::new(bin).args(args).output().ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    paddock_core::probe::output(bin, args)
 }
 
 /// Probe the machine once.
@@ -69,8 +66,14 @@ pub fn gather_facts(home: Option<&str>) -> Facts {
         let fact = hit.unwrap_or_else(|| {
             let full = run_out(&v.binary, &["-n", "-r", "echo PHP_VERSION;"])
                 .map(|s| s.trim().to_string());
-            let extensions = run_out(&v.binary, &["-m"])
-                .map(|s| health::parse_php_modules(&s))
+            // Extensions depend on ini files, not just the binary, so this one
+            // is only cached for the 10-minute bucket above.
+            let extensions = Command::new(&v.binary)
+                .arg("-m")
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| health::parse_php_modules(&String::from_utf8_lossy(&o.stdout)))
                 .unwrap_or_default();
             cache.insert(
                 key,

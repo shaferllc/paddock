@@ -45,9 +45,32 @@ async function call<T>(cmd: string, payload: Row, mockFn: (m: MockMod) => Promis
 
 /** `dpl <args> --json`, decoded. */
 const A = (a: string | string[]) => (typeof a === "string" ? [a] : a);
-export const json = <T = any>(args: string | string[]) => call<T>("paddock_json", { args: A(args) }, (m) => m.mockJson(A(args)));
+// Reads are cheap to repeat but not free (each one is a process spawn plus a
+// daemon round trip), and screens often ask for the same thing twice in a row:
+// the sidebar badge and the page, a drawer and the list behind it. Share one
+// in-flight request, and reuse a result for a few seconds. Anything that runs
+// a command may have changed state, so it clears the cache.
+const JSON_TTL_MS = 4000;
+const jsonCache = new Map<string, { at: number; p: Promise<any> }>();
+export const invalidate = () => jsonCache.clear();
+export const json = <T = any>(args: string | string[]) => {
+  const key = A(args).join("\u0000");
+  const hit = jsonCache.get(key);
+  if (hit && Date.now() - hit.at < JSON_TTL_MS) return hit.p as Promise<T>;
+  const p = call<T>("paddock_json", { args: A(args) }, (m) => m.mockJson(A(args)));
+  jsonCache.set(key, { at: Date.now(), p });
+  // A failure must not be served again; drop it so the next caller retries.
+  p.catch(() => { if (jsonCache.get(key)?.p === p) jsonCache.delete(key); });
+  return p;
+};
 /** `dpl <args>`, trimmed stdout. */
-export const run = (args: string | string[]) => call<string>("paddock_run", { args: A(args) }, (m) => m.mockRun(A(args)));
+const READ_ONLY = new Set(["status", "ping", "version", "logs", "paths", "changelog"]);
+export const run = (args: string | string[]) => {
+  const reads = READ_ONLY.has(A(args)[0]);
+  if (!reads) invalidate();
+  const p = call<string>("paddock_run", { args: A(args) }, (m) => m.mockRun(A(args)));
+  return reads ? p : p.finally(invalidate);
+};
 export const toArray = (v: any): Row[] => (Array.isArray(v) ? v : v ? [v] : []);
 export const lines = (s: string) => s.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim());
 

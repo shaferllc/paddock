@@ -56,19 +56,42 @@ pub fn build(home: Option<&str>) -> Report {
         _ => None,
     };
 
-    check_system(&mut c, home);
-    crate::commands::migrate::check_legacy(&mut c, home);
-    check_daemon(&mut c, home, sites.is_some());
-    check_networking(&mut c, home, sites.as_ref().map(|(_, p, _)| *p));
-    check_tls(&mut c, home);
-    check_php(&mut c, home);
-    check_sites(&mut c, home, sites.as_ref().map(|(s, _, _)| s.as_slice()));
-    check_dependencies(&mut c, home);
-    check_services(&mut c, home);
-    if let Some((sites, _, _)) = sites.as_ref() {
-        crate::commands::workflow::doctor_checks(&mut c, home, sites);
+    // `PADDOCK_DOCTOR_TIMING=1` prints how long each group of checks took.
+    let timing = std::env::var_os("PADDOCK_DOCTOR_TIMING").is_some();
+    macro_rules! step {
+        ($name:expr, $e:expr) => {{
+            let t = std::time::Instant::now();
+            $e;
+            if timing {
+                eprintln!("{:>6} ms  {}", t.elapsed().as_millis(), $name);
+            }
+        }};
     }
-    check_tooling(&mut c);
+    step!("system", check_system(&mut c, home));
+    step!(
+        "legacy",
+        crate::commands::migrate::check_legacy(&mut c, home)
+    );
+    step!("daemon", check_daemon(&mut c, home, sites.is_some()));
+    step!(
+        "networking",
+        check_networking(&mut c, home, sites.as_ref().map(|(_, p, _)| *p))
+    );
+    step!("tls", check_tls(&mut c, home));
+    step!("php", check_php(&mut c, home));
+    step!(
+        "sites",
+        check_sites(&mut c, home, sites.as_ref().map(|(s, _, _)| s.as_slice()))
+    );
+    step!("dependencies", check_dependencies(&mut c, home));
+    step!("services", check_services(&mut c, home));
+    if let Some((sites, _, _)) = sites.as_ref() {
+        step!(
+            "workflow",
+            crate::commands::workflow::doctor_checks(&mut c, home, sites)
+        );
+    }
+    step!("tooling", check_tooling(&mut c));
 
     Report::new("paddock doctor", None, &CATEGORIES, c.0)
 }
@@ -845,8 +868,24 @@ fn check_php(c: &mut Checks, home: Option<&str>) {
 
     // A version that can't load its own extensions starts, but fatals at runtime
     // in ways that look like application bugs.
-    for v in &versions {
-        let errors = paddock_core::php::startup_load_errors(&v.binary);
+    // Each probe is a PHP process spawn (~0.3 s). Run them side by side, and
+    // warm the `php --ini` cache the legacy-loader check below reads.
+    let all_errors: Vec<Vec<String>> = std::thread::scope(|sc| {
+        let handles: Vec<_> = versions
+            .iter()
+            .map(|v| {
+                sc.spawn(move || {
+                    let _ = paddock_core::xdebug::system_conf_dir(&v.binary);
+                    paddock_core::php::startup_load_errors(&v.binary)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_default())
+            .collect()
+    });
+    for (v, errors) in versions.iter().zip(all_errors) {
         if errors.is_empty() {
             continue;
         }
