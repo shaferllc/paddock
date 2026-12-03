@@ -138,6 +138,17 @@ pub struct Policy {
     pub allow_private: bool,
     /// The user's own site hostnames (`shop.test`), lowercase.
     pub local_hosts: Vec<String>,
+    /// Ports the Paddock proxy listens on, besides 80 and 443.
+    pub proxy_ports: Vec<u16>,
+}
+
+fn is_loopback(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.octets()[0] == 127,
+        IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v| v.octets()[0] == 127)
+        }
+    }
 }
 
 impl Policy {
@@ -160,9 +171,15 @@ impl Policy {
                 }
             }
         }
+        let port = |name: &str| paddock_core::env::var(name).and_then(|v| v.parse::<u16>().ok());
+        let proxy_ports = ["PADDOCK_HTTP_PORT", "PADDOCK_HTTPS_PORT"]
+            .iter()
+            .filter_map(|n| port(n))
+            .collect();
         Policy {
             allow_private,
             local_hosts,
+            proxy_ports,
         }
     }
 
@@ -175,7 +192,17 @@ impl Policy {
     }
 
     /// Check every address `host` resolved to. `Err` is the reason shown to the user.
-    pub fn check(&self, host: &str, addrs: &[IpAddr]) -> std::result::Result<(), String> {
+    ///
+    /// A registered site hostname is exempt from the private-address rule only
+    /// on the proxy's ports (80, 443, the configured ones) and only when every
+    /// address is loopback: `shop.test:5432`, or a `shop.test` that resolves to
+    /// the LAN, is a way to probe other services, not a link to a site.
+    pub fn check(
+        &self,
+        host: &str,
+        port: u16,
+        addrs: &[IpAddr],
+    ) -> std::result::Result<(), String> {
         let mut private = false;
         for ip in addrs {
             match classify(*ip) {
@@ -184,7 +211,10 @@ impl Policy {
                 Addr::Public => {}
             }
         }
-        if private && !(self.allow_private || self.is_local_host(host)) {
+        let site = self.is_local_host(host)
+            && (port == 80 || port == 443 || self.proxy_ports.contains(&port))
+            && addrs.iter().all(is_loopback);
+        if private && !(self.allow_private || site) {
             return Err("blocked: private address".to_string());
         }
         Ok(())
@@ -286,7 +316,7 @@ fn follow(
             },
             None => return fail("no host in URL".into()),
         };
-        if let Err(why) = policy.check(&host_text, &addrs) {
+        if let Err(why) = policy.check(&host_text, port, &addrs) {
             return Fetched::Blocked {
                 why,
                 redirects: hops,
@@ -539,27 +569,35 @@ mod tests {
     #[test]
     fn policy_blocks_private_unless_allowed_or_a_local_site() {
         let strict = Policy::default();
-        assert!(strict.check("example.com", &[ip("93.184.216.34")]).is_ok());
+        assert!(strict
+            .check("example.com", 80, &[ip("93.184.216.34")])
+            .is_ok());
         assert_eq!(
-            strict.check("example.com", &[ip("127.0.0.1")]).unwrap_err(),
+            strict
+                .check("example.com", 80, &[ip("127.0.0.1")])
+                .unwrap_err(),
             "blocked: private address"
         );
         let local = Policy {
             allow_private: false,
             local_hosts: vec!["shop.test".into()],
+            proxy_ports: vec![],
         };
-        assert!(local.check("shop.test", &[ip("127.0.0.1")]).is_ok());
-        assert!(local.check("Shop.Test.", &[ip("::1")]).is_ok());
-        assert!(local.check("feature.shop.test", &[ip("127.0.0.1")]).is_ok());
-        assert!(local.check("notshop.test", &[ip("127.0.0.1")]).is_err());
+        assert!(local.check("shop.test", 80, &[ip("127.0.0.1")]).is_ok());
+        assert!(local.check("Shop.Test.", 80, &[ip("::1")]).is_ok());
         assert!(local
-            .check("shop.test.evil.com", &[ip("127.0.0.1")])
+            .check("feature.shop.test", 80, &[ip("127.0.0.1")])
+            .is_ok());
+        assert!(local.check("notshop.test", 80, &[ip("127.0.0.1")]).is_err());
+        assert!(local
+            .check("shop.test.evil.com", 80, &[ip("127.0.0.1")])
             .is_err());
         let open = Policy {
             allow_private: true,
             local_hosts: vec![],
+            proxy_ports: vec![],
         };
-        assert!(open.check("x.test", &[ip("192.168.1.5")]).is_ok());
+        assert!(open.check("x.test", 80, &[ip("192.168.1.5")]).is_ok());
     }
 
     #[test]
@@ -567,6 +605,7 @@ mod tests {
         let open = Policy {
             allow_private: true,
             local_hosts: vec!["shop.test".into()],
+            proxy_ports: vec![],
         };
         for a in [
             "169.254.169.254",
@@ -574,7 +613,7 @@ mod tests {
             "0.0.0.0",
             "::ffff:169.254.169.254",
         ] {
-            let e = open.check("shop.test", &[ip(a)]).unwrap_err();
+            let e = open.check("shop.test", 80, &[ip(a)]).unwrap_err();
             assert!(e.starts_with("blocked:"), "{a}: {e}");
         }
     }
@@ -583,11 +622,11 @@ mod tests {
     fn every_resolved_address_is_checked_not_just_the_first() {
         let p = Policy::default();
         let e = p
-            .check("x.test", &[ip("93.184.216.34"), ip("169.254.169.254")])
+            .check("x.test", 80, &[ip("93.184.216.34"), ip("169.254.169.254")])
             .unwrap_err();
         assert!(e.contains("link-local"), "{e}");
         assert!(p
-            .check("x.test", &[ip("93.184.216.34"), ip("10.0.0.1")])
+            .check("x.test", 80, &[ip("93.184.216.34"), ip("10.0.0.1")])
             .is_err());
     }
 
@@ -658,6 +697,7 @@ mod tests {
         Policy {
             allow_private: true,
             local_hosts: vec![],
+            proxy_ports: vec![],
         }
     }
 
@@ -723,6 +763,7 @@ mod tests {
         let policy = Policy {
             allow_private: false,
             local_hosts: vec!["shop.test".into()],
+            proxy_ports: vec![port],
         };
         let dns = |host: &str, _p: u16| -> std::io::Result<Vec<IpAddr>> {
             Ok(match host {
@@ -787,6 +828,7 @@ mod tests {
         let policy = Policy {
             allow_private: false,
             local_hosts: vec!["shop.test".into()],
+            proxy_ports: vec![port],
         };
         let dns = |host: &str, _p: u16| -> std::io::Result<Vec<IpAddr>> {
             Ok(match host {
@@ -809,6 +851,7 @@ mod tests {
         let policy = Policy {
             allow_private: false,
             local_hosts: vec!["shop.test".into()],
+            proxy_ports: vec![port],
         };
         let calls = AtomicUsize::new(0);
         let dns = |_h: &str, _p: u16| -> std::io::Result<Vec<IpAddr>> {
@@ -853,6 +896,82 @@ mod tests {
         };
         let r = check_one(&open(), &real, &format!("http://127.0.0.1:{port}/"));
         assert!(!r.ok && r.status.is_none() && r.error.is_some() && !r.blocked);
+    }
+
+    #[test]
+    fn a_site_hostname_is_exempt_only_on_proxy_ports_and_only_for_loopback() {
+        let p = Policy {
+            allow_private: false,
+            local_hosts: vec!["shop.test".into()],
+            proxy_ports: vec![8080],
+        };
+        let lo = [ip("127.0.0.1")];
+        assert!(p.check("shop.test", 80, &lo).is_ok());
+        assert!(p.check("shop.test", 443, &lo).is_ok());
+        assert!(
+            p.check("shop.test", 8080, &lo).is_ok(),
+            "configured proxy port"
+        );
+        assert!(p.check("shop.test", 80, &[ip("::1")]).is_ok());
+        for port in [5432, 6379, 3306, 9000, 81] {
+            assert_eq!(
+                p.check("shop.test", port, &lo).unwrap_err(),
+                "blocked: private address",
+                "port {port}"
+            );
+        }
+        // A site name that resolves to the LAN, or to loopback plus the LAN.
+        assert!(p.check("shop.test", 80, &[ip("10.0.0.5")]).is_err());
+        assert!(p
+            .check("shop.test", 80, &[ip("127.0.0.1"), ip("192.168.1.9")])
+            .is_err());
+        // The explicit flag overrides all of it (but never the hard blocks).
+        let open = Policy {
+            allow_private: true,
+            ..p.clone()
+        };
+        assert!(open.check("shop.test", 5432, &lo).is_ok());
+        assert!(open.check("shop.test", 80, &[ip("10.0.0.5")]).is_ok());
+        assert!(open
+            .check("shop.test", 80, &[ip("169.254.169.254")])
+            .is_err());
+    }
+
+    #[test]
+    fn a_redirect_from_a_site_to_another_local_port_is_blocked() {
+        let port = serve(8, |req| {
+            let target = if req.contains("/db") {
+                "http://shop.test:5432/"
+            } else {
+                "http://localhost:5432/"
+            };
+            resp("302 Found", &format!("Location: {target}\r\n"))
+        });
+        let dns = |host: &str, _p: u16| -> std::io::Result<Vec<IpAddr>> {
+            Ok(match host {
+                "shop.test" | "localhost" => vec![ip("127.0.0.1")],
+                _ => vec![],
+            })
+        };
+        let policy = Policy {
+            allow_private: false,
+            local_hosts: vec!["shop.test".into()],
+            proxy_ports: vec![port],
+        };
+        for path in ["db", "lo"] {
+            let r = check_one(&policy, &dns, &format!("http://shop.test:{port}/{path}"));
+            assert!(r.blocked, "{path}: {r:?}");
+            assert_eq!(r.error.as_deref(), Some("blocked: private address"));
+            assert_eq!(r.redirects, 1);
+        }
+        // With --allow-private the hop is attempted (nothing listens on :5432
+        // here, so it fails to connect rather than being blocked).
+        let open = Policy {
+            allow_private: true,
+            ..policy
+        };
+        let r = check_one(&open, &dns, &format!("http://shop.test:{port}/db"));
+        assert!(!r.blocked, "{r:?}");
     }
 
     #[test]
