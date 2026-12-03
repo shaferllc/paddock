@@ -135,16 +135,23 @@ async fn paddock_run(args: Vec<String>) -> Result<String, String> {
 /// event `{id, line}`, then `{id, done: true, code}`. Used by the New site wizard so progress is live.
 /// Stderr is forwarded too, as `{id, line, stderr: true}`.
 #[tauri::command]
-async fn paddock_stream(app: tauri::AppHandle, id: String, args: Vec<String>) -> Result<i32, String> {
+async fn paddock_stream(app: tauri::AppHandle, id: String, args: Vec<String>, stdin: Option<String>) -> Result<i32, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let bin = resolve_binary()?;
-        let mut child = Command::new(bin)
-            .args(&args)
-            .stdin(std::process::Stdio::null())
+        let mut cmd = Command::new(bin);
+        cmd.args(&args)
+            .stdin(if stdin.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() })
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .map_err(|e| e.to_string())?;
+            .stderr(std::process::Stdio::piped());
+        // Own process group so Cancel can stop the whole tree (php, ssh, ...), not just the CLI.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+        if let (Some(text), Some(mut si)) = (stdin, child.stdin.take()) {
+            // A writer thread: a big request must not deadlock against a child that is writing output.
+            std::thread::spawn(move || { let _ = std::io::Write::write_all(&mut si, text.as_bytes()); });
+        }
+        STREAMS.lock().unwrap().insert(id.clone(), child.id());
         let err = child.stderr.take();
         let (app2, id2) = (app.clone(), id.clone());
         let t = std::thread::spawn(move || {
@@ -161,11 +168,24 @@ async fn paddock_stream(app: tauri::AppHandle, id: String, args: Vec<String>) ->
         }
         let _ = t.join();
         let code = child.wait().map_err(|e| e.to_string())?.code().unwrap_or(-1);
+        STREAMS.lock().unwrap().remove(&id);
         let _ = app.emit("paddock-stream", serde_json::json!({"id": id, "done": true, "code": code}));
         Ok(code)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Live `paddock_stream` children by stream id (their pid is also their process-group id).
+static STREAMS: std::sync::Mutex<std::collections::BTreeMap<String, u32>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Stop a running `paddock_stream` (SIGTERM to its whole process group). Unknown ids are ignored.
+#[tauri::command]
+fn paddock_cancel(id: String) {
+    let pid = STREAMS.lock().unwrap().get(&id).copied();
+    if let Some(pid) = pid {
+        let _ = Command::new("kill").args(["-TERM", &format!("-{pid}")]).status();
+    }
 }
 
 /// Native folder picker without a plugin: `osascript` on macOS, `zenity` elsewhere.
@@ -317,7 +337,7 @@ fn show_main(app: &tauri::AppHandle) {
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            paddock_json, paddock_run, paddock_stream, pick_folder, open_path, run_fix, paddock_has, paddock_path, dumps_snapshot,
+            paddock_json, paddock_run, paddock_stream, paddock_cancel, pick_folder, open_path, run_fix, paddock_has, paddock_path, dumps_snapshot,
             dpl_json, dpl_run, dpl_has, dpl_path
         ])
         .setup(|app| {

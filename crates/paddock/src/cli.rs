@@ -302,6 +302,12 @@ pub enum Command {
     Mcp {
         #[command(subcommand)]
         command: Option<McpCmd>,
+        /// Also expose the Tinker tools (they execute PHP in your sites; off unless you ask).
+        #[arg(long)]
+        allow_tinker: bool,
+        /// A saved Tinker connection id the assistant may name (repeatable; needs --allow-tinker).
+        #[arg(long = "tinker-conn")]
+        tinker_conn: Vec<String>,
     },
     /// Per-site backups: database + .env snapshots you can list, restore and prune.
     Snapshot {
@@ -1672,6 +1678,9 @@ pub enum McpCmd {
         /// Command the client should run (default: this `paddock` binary's full path).
         #[arg(long)]
         command: Option<String>,
+        /// Also register the Tinker tools (asks for confirmation; they execute PHP in your sites).
+        #[arg(long)]
+        with_tinker: bool,
     },
     /// Remove the `paddock` entry from an AI client's config.
     Uninstall {

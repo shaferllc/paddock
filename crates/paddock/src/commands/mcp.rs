@@ -26,7 +26,11 @@ const SERVER_NAME: &str = "paddock";
 const LEGACY_SERVER_NAME: &str = "dpl";
 
 fn is_ours_json(e: &Value) -> bool {
-    e.get("args") == Some(&json!(["mcp"]))
+    let a = e.get("args").and_then(Value::as_array);
+    a.is_some_and(|a| {
+        a.first().and_then(Value::as_str) == Some("mcp")
+            && (a.len() == 1 || (a.len() == 2 && a[1] == "--allow-tinker"))
+    })
 }
 const LATEST_PROTOCOL: &str = "2025-06-18";
 const KNOWN_PROTOCOLS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -36,9 +40,10 @@ const MAX_TEXT: usize = 60_000;
 // ============================================================ JSON-RPC server
 
 /// Serve MCP on stdin/stdout until the client closes the pipe.
-pub fn serve(home: Option<&str>) -> Result<()> {
+pub fn serve(home: Option<&str>, opts: McpOpts) -> Result<()> {
     let tools = Tools {
         home: home.map(str::to_string),
+        opts: opts.clone(),
     };
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
@@ -47,7 +52,7 @@ pub fn serve(home: Option<&str>) -> Result<()> {
         if line.trim().is_empty() {
             continue;
         }
-        if let Some(reply) = handle_line(&line, &|name, args| tools.call(name, args)) {
+        if let Some(reply) = handle_line(&line, &opts, &|name, args| tools.call(name, args)) {
             writeln!(out, "{reply}")?;
             out.flush()?;
         }
@@ -56,7 +61,11 @@ pub fn serve(home: Option<&str>) -> Result<()> {
 }
 
 /// One inbound line → the line to send back, if any.
-fn handle_line(line: &str, call: &dyn Fn(&str, &Value) -> Result<String>) -> Option<String> {
+fn handle_line(
+    line: &str,
+    opts: &McpOpts,
+    call: &dyn Fn(&str, &Value) -> Result<String>,
+) -> Option<String> {
     let msg: Value = match serde_json::from_str(line) {
         Ok(v) => v,
         Err(e) => {
@@ -67,16 +76,20 @@ fn handle_line(line: &str, call: &dyn Fn(&str, &Value) -> Result<String>) -> Opt
     };
     let reply = match msg {
         Value::Array(batch) => {
-            let replies: Vec<Value> = batch.iter().filter_map(|m| handle(m, call)).collect();
+            let replies: Vec<Value> = batch.iter().filter_map(|m| handle(m, opts, call)).collect();
             (!replies.is_empty()).then_some(Value::Array(replies))
         }
-        single => handle(&single, call),
+        single => handle(&single, opts, call),
     };
     reply.map(|v| v.to_string())
 }
 
 /// One JSON-RPC message → its reply. `None` for notifications (no `id`).
-fn handle(msg: &Value, call: &dyn Fn(&str, &Value) -> Result<String>) -> Option<Value> {
+fn handle(
+    msg: &Value,
+    opts: &McpOpts,
+    call: &dyn Fn(&str, &Value) -> Result<String>,
+) -> Option<Value> {
     let id = msg.get("id").cloned();
     let method = msg.get("method").and_then(Value::as_str);
     // A message without a method is a response to us; we never send requests.
@@ -106,12 +119,12 @@ fn handle(msg: &Value, call: &dyn Fn(&str, &Value) -> Result<String>) -> Option<
             )
         }
         "ping" => ok_reply(&id, json!({})),
-        "tools/list" => ok_reply(&id, json!({ "tools": tool_definitions() })),
+        "tools/list" => ok_reply(&id, json!({ "tools": tool_definitions(opts) })),
         "tools/call" => {
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return Some(error_reply(&id, -32602, "tools/call needs a tool `name`"));
             };
-            if !tool_definitions().iter().any(|t| t["name"] == name) {
+            if !tool_definitions(opts).iter().any(|t| t["name"] == name) {
                 return Some(error_reply(&id, -32602, &format!("unknown tool `{name}`")));
             }
             let args = params
@@ -161,7 +174,15 @@ fn tool(name: &str, description: &str, props: Value, required: &[&str], read_onl
     })
 }
 
-fn tool_definitions() -> Vec<Value> {
+fn tool_definitions(opts: &McpOpts) -> Vec<Value> {
+    let mut v = base_tool_definitions();
+    if opts.allow_tinker {
+        v.extend(tinker_tool_definitions(opts));
+    }
+    v
+}
+
+fn base_tool_definitions() -> Vec<Value> {
     let site =
         json!({ "type": "string", "description": "Site name, e.g. `myapp` (see list_sites)" });
     let svc =
@@ -223,30 +244,58 @@ fn tool_definitions() -> Vec<Value> {
             &["service", "database", "sql"],
             true,
         ),
+        tool("start_service", "Start a database/cache service.", json!({ "name": svc }), &["name"], false),
+        tool("stop_service", "Stop a database/cache service.", json!({ "name": svc }), &["name"], false),
+        tool("restart_service", "Restart a database/cache service.", json!({ "name": svc }), &["name"], false),
+    ]
+}
+
+// ================================================================== tinker
+
+const TINKER_MAX_CODE: usize = 20_000;
+const TINKER_MAX_MS: usize = 10_000;
+
+/// Server-start options. Tinker executes PHP, so it is opt-in and the model cannot widen it.
+#[derive(Clone, Debug, Default)]
+pub struct McpOpts {
+    /// `paddock mcp --allow-tinker`
+    pub allow_tinker: bool,
+    /// `--tinker-conn <id>` (repeatable): the only remote connections a model may name.
+    pub tinker_conns: Vec<String>,
+}
+
+fn tinker_tool_definitions(opts: &McpOpts) -> Vec<Value> {
+    let site =
+        json!({ "type": "string", "description": "Site name, e.g. `myapp` (see list_sites)" });
+    let mut run_props = json!({
+        "code": { "type": "string", "description": "PHP statements, without the opening <?php tag (max 20 KB)" },
+        "site": site,
+        "timeout_ms": { "type": "integer", "description": "Kill the run after this many ms (default and max 10000)" },
+    });
+    let mut complete_props = json!({
+        "code": { "type": "string", "description": "The PHP source" },
+        "cursor": { "type": "integer", "description": "Byte offset of the cursor in `code`" },
+        "site": site,
+    });
+    if !opts.tinker_conns.is_empty() {
+        let conn = json!({ "type": "string", "enum": opts.tinker_conns, "description": "One of the connections the user allowed for MCP; omit to run locally" });
+        run_props["conn"] = conn.clone();
+        complete_props["conn"] = conn;
+    }
+    vec![
         tool(
             "tinker_run",
-            "Run PHP in a site's application context (Paddock Tinker: Laravel, WordPress, Symfony, plain Composer…). Returns the NDJSON event stream (result/dump/query/error/end). Read-only by default: database writes are blocked and rolled back unless `allow_write` is true.",
-            json!({
-                "code": { "type": "string", "description": "PHP statements, without the opening <?php tag" },
-                "site": site,
-                "conn": { "type": "string", "description": "Saved Tinker connection id (SSH, Docker, Sail…); omit to run locally" },
-                "allow_write": { "type": "boolean", "description": "Allow writes to the database and filesystem (default false)" },
-                "timeout_ms": { "type": "integer", "description": "Kill the run after this many ms (default 30000, max 120000)" },
-            }),
+            "Executes PHP code in the site's application context. Read-only mode is best-effort (database writes are rolled back and obvious write calls refused) and is NOT a sandbox: the code can still read files and make network requests.",
+            run_props,
             &["code"],
             false,
         ),
         tool(
             "tinker_complete",
-            "Code completions (classes, methods, properties, functions) at a cursor position, resolved against the booted application.",
-            json!({
-                "code": { "type": "string", "description": "The PHP source" },
-                "cursor": { "type": "integer", "description": "Byte offset of the cursor in `code`" },
-                "site": site,
-                "conn": { "type": "string", "description": "Saved Tinker connection id" },
-            }),
+            "Code completions (classes, methods, properties, functions) at a cursor position, resolved by booting the site's application.",
+            complete_props,
             &["code", "cursor"],
-            true,
+            false,
         ),
         tool(
             "tinker_history",
@@ -258,28 +307,50 @@ fn tool_definitions() -> Vec<Value> {
             &[],
             true,
         ),
-        tool("start_service", "Start a database/cache service.", json!({ "name": svc }), &["name"], false),
-        tool("stop_service", "Stop a database/cache service.", json!({ "name": svc }), &["name"], false),
-        tool("restart_service", "Restart a database/cache service.", json!({ "name": svc }), &["name"], false),
     ]
 }
 
-// ================================================================== tinker
-
 /// Build the `paddock tinker …` argv (and optional stdin) for a Tinker MCP tool call.
-/// Code always travels on stdin, never argv, so it is not visible in `ps` and has no length limit.
-fn tinker_argv(name: &str, args: &Value) -> Result<(Vec<String>, Option<String>)> {
-    let mut argv: Vec<String> = vec!["tinker".into()];
-    let site = str_arg(args, "site");
-    let conn = str_arg(args, "conn");
-    for v in [site, conn].into_iter().flatten() {
-        if v.starts_with('-') || v.contains(['\0', '\n']) {
-            bail!("`{v}` isn't a valid site or connection name");
+/// Code travels on stdin, never argv. Runs are always `--read-only` and local unless the
+/// user allowlisted a connection at server start; model-supplied `allow_write` or any other
+/// unknown property is rejected, never honoured.
+fn tinker_argv(name: &str, args: &Value, opts: &McpOpts) -> Result<(Vec<String>, Option<String>)> {
+    let allowed: &[&str] = match name {
+        "tinker_run" => &["code", "site", "timeout_ms", "conn"],
+        "tinker_complete" => &["code", "cursor", "site", "conn"],
+        "tinker_history" => &["site", "limit"],
+        other => bail!("unknown tinker tool `{other}`"),
+    };
+    if let Some(obj) = args.as_object() {
+        if let Some(bad) = obj.keys().find(|k| !allowed.contains(&k.as_str())) {
+            bail!("unsupported argument `{bad}`");
         }
     }
+    let mut argv: Vec<String> = vec!["tinker".into()];
+    let site = str_arg(args, "site");
+    if let Some(v) = site {
+        if v.starts_with('-') || v.contains(['\0', '\n']) {
+            bail!("`{v}` isn't a valid site name");
+        }
+    }
+    let conn = match str_arg(args, "conn") {
+        None => None,
+        Some(c) if opts.tinker_conns.iter().any(|x| x == c) => Some(c),
+        Some(c) => bail!("connection `{c}` isn't allowed over MCP"),
+    };
+    let code = || -> Result<String> {
+        let code = str_arg(args, "code").context("`code` is required")?;
+        if code.len() > TINKER_MAX_CODE {
+            bail!(
+                "`code` is too large ({} bytes, max {TINKER_MAX_CODE})",
+                code.len()
+            );
+        }
+        Ok(code.to_string())
+    };
     match name {
         "tinker_run" => {
-            let code = str_arg(args, "code").context("`code` is required")?;
+            let code = code()?;
             argv.push("run".into());
             if let Some(s) = site {
                 argv.push(s.into());
@@ -287,19 +358,19 @@ fn tinker_argv(name: &str, args: &Value) -> Result<(Vec<String>, Option<String>)
             if let Some(c) = conn {
                 argv.extend(["--conn".into(), c.into()]);
             }
-            if !args
-                .get("allow_write")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-            {
-                argv.push("--read-only".into());
-            }
-            let t = int_arg(args, "timeout_ms", 30_000, 120_000);
-            argv.extend(["--timeout".into(), t.to_string(), "--stream".into()]);
-            Ok((argv, Some(code.to_string())))
+            let t = int_arg(args, "timeout_ms", TINKER_MAX_MS, TINKER_MAX_MS);
+            argv.extend([
+                "--read-only".into(),
+                "--source".into(),
+                "mcp".into(),
+                "--timeout".into(),
+                t.to_string(),
+                "--stream".into(),
+            ]);
+            Ok((argv, Some(code)))
         }
         "tinker_complete" => {
-            let code = str_arg(args, "code").context("`code` is required")?;
+            let code = code()?;
             let cursor = args
                 .get("cursor")
                 .and_then(Value::as_u64)
@@ -312,9 +383,9 @@ fn tinker_argv(name: &str, args: &Value) -> Result<(Vec<String>, Option<String>)
                 argv.extend(["--conn".into(), c.into()]);
             }
             argv.extend(["--cursor".into(), cursor.to_string(), "--json".into()]);
-            Ok((argv, Some(code.to_string())))
+            Ok((argv, Some(code)))
         }
-        "tinker_history" => {
+        _ => {
             argv.push("history".into());
             if let Some(s) = site {
                 argv.push(s.into());
@@ -326,7 +397,6 @@ fn tinker_argv(name: &str, args: &Value) -> Result<(Vec<String>, Option<String>)
             ]);
             Ok((argv, None))
         }
-        other => bail!("unknown tinker tool `{other}`"),
     }
 }
 
@@ -363,6 +433,7 @@ fn run_self(home: Option<&str>, argv: &[String], stdin: Option<&str>) -> Result<
 
 struct Tools {
     home: Option<String>,
+    opts: McpOpts,
 }
 
 fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
@@ -412,7 +483,10 @@ impl Tools {
                 }
             }
             "tinker_run" | "tinker_complete" | "tinker_history" => {
-                let (argv, stdin) = tinker_argv(name, args)?;
+                if !self.opts.allow_tinker {
+                    bail!("unknown tool `{name}`");
+                }
+                let (argv, stdin) = tinker_argv(name, args, &self.opts)?;
                 run_self(self.home(), &argv, stdin.as_deref())
             }
             "start_service" | "stop_service" | "restart_service" => {
@@ -746,12 +820,22 @@ impl Client {
     }
 
     /// The server entry this client expects.
+    #[cfg(test)]
     fn entry(self, command: &str) -> Value {
+        self.entry_with(command, false)
+    }
+
+    fn entry_with(self, command: &str, tinker: bool) -> Value {
+        let args = if tinker {
+            json!(["mcp", "--allow-tinker"])
+        } else {
+            json!(["mcp"])
+        };
         match self {
             Client::ClaudeCode | Client::Vscode => {
-                json!({ "type": "stdio", "command": command, "args": ["mcp"] })
+                json!({ "type": "stdio", "command": command, "args": args })
             }
-            _ => json!({ "command": command, "args": ["mcp"] }),
+            _ => json!({ "command": command, "args": args }),
         }
     }
 }
@@ -833,12 +917,19 @@ fn parse_json_object(existing: Option<&str>) -> Result<Value> {
 }
 
 fn is_ours_toml(e: &toml_edit::Item) -> bool {
-    e.get("args")
-        .and_then(|a| a.as_array())
-        .is_some_and(|a| a.len() == 1 && a.get(0).and_then(|v| v.as_str()) == Some("mcp"))
+    e.get("args").and_then(|a| a.as_array()).is_some_and(|a| {
+        a.get(0).and_then(|v| v.as_str()) == Some("mcp")
+            && (a.len() == 1
+                || (a.len() == 2 && a.get(1).and_then(|v| v.as_str()) == Some("--allow-tinker")))
+    })
 }
 
+#[cfg(test)]
 fn toml_install(existing: Option<&str>, command: &str) -> Result<String> {
+    toml_install_with(existing, command, false)
+}
+
+fn toml_install_with(existing: Option<&str>, command: &str, tinker: bool) -> Result<String> {
     use toml_edit::{value, Array, DocumentMut, Item, Table};
     let mut doc: DocumentMut = existing
         .unwrap_or("")
@@ -856,6 +947,9 @@ fn toml_install(existing: Option<&str>, command: &str) -> Result<String> {
     entry.insert("command", value(command));
     let mut args = Array::new();
     args.push("mcp");
+    if tinker {
+        args.push("--allow-tinker");
+    }
     entry.insert("args", value(args));
     servers.insert(SERVER_NAME, Item::Table(entry));
     if servers.get(LEGACY_SERVER_NAME).is_some_and(is_ours_toml) {
@@ -937,8 +1031,31 @@ fn user_home(home: Option<&str>) -> Result<PathBuf> {
     Ok(paddock_core::paths::home(home)?)
 }
 
-pub fn install(home: Option<&str>, client: ClientArg, command: Option<String>) -> Result<()> {
+/// The interactive confirmation for `--with-tinker`. Refuses when there is no terminal.
+fn confirm_tinker() -> Result<bool> {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {
+        bail!("--with-tinker needs an interactive terminal to confirm");
+    }
+    eprintln!(
+        "This lets AI assistants run PHP code inside your local sites (read-only mode is best-effort,\n\
+         NOT a sandbox: the code can still read files and use the network). Type `yes` to allow it:"
+    );
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(line.trim() == "yes")
+}
+
+pub fn install(
+    home: Option<&str>,
+    client: ClientArg,
+    command: Option<String>,
+    with_tinker: bool,
+) -> Result<()> {
     let h = user_home(home)?;
+    if with_tinker && !confirm_tinker()? {
+        bail!("not enabling Tinker for MCP; run again without --with-tinker");
+    }
     let command = match command {
         Some(c) => c,
         // GUI clients don't inherit the shell's PATH, so name the binary outright.
@@ -954,8 +1071,12 @@ pub fn install(home: Option<&str>, client: ClientArg, command: Option<String>) -
         let result = (|| -> Result<()> {
             let existing = read_existing(&path)?;
             let out = match &fmt {
-                Format::Json { key } => json_install(existing.as_deref(), key, c.entry(&command))?,
-                Format::Toml => toml_install(existing.as_deref(), &command)?,
+                Format::Json { key } => json_install(
+                    existing.as_deref(),
+                    key,
+                    c.entry_with(&command, with_tinker),
+                )?,
+                Format::Toml => toml_install_with(existing.as_deref(), &command, with_tinker)?,
             };
             write_atomic(&path, &out)
         })();
@@ -1056,6 +1177,10 @@ mod tests {
     use super::*;
 
     fn run(line: &str) -> Value {
+        run_with(line, &McpOpts::default())
+    }
+
+    fn run_with(line: &str, opts: &McpOpts) -> Value {
         let call = |name: &str, args: &Value| -> Result<String> {
             match name {
                 "list_php" => Ok("php!".into()),
@@ -1063,7 +1188,7 @@ mod tests {
                 _ => Ok("ok".into()),
             }
         };
-        serde_json::from_str(&handle_line(line, &call).expect("a reply")).unwrap()
+        serde_json::from_str(&handle_line(line, opts, &call).expect("a reply")).unwrap()
     }
 
     #[test]
@@ -1086,6 +1211,7 @@ mod tests {
         let call = |_: &str, _: &Value| -> Result<String> { Ok(String::new()) };
         assert!(handle_line(
             r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            &McpOpts::default(),
             &call
         )
         .is_none());
@@ -1126,72 +1252,149 @@ mod tests {
         assert!(r.get("error").is_none());
     }
 
-    #[test]
-    fn tinker_tools_are_listed_with_schemas() {
-        let tools = tool_definitions();
-        for (name, required, ro) in [
-            ("tinker_run", vec!["code"], false),
-            ("tinker_complete", vec!["code", "cursor"], true),
-            ("tinker_history", vec![], true),
-        ] {
-            let t = tools.iter().find(|t| t["name"] == name).expect(name);
-            assert_eq!(t["inputSchema"]["type"], "object");
-            let req: Vec<&str> = t["inputSchema"]["required"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_str().unwrap())
-                .collect();
-            assert_eq!(req, required, "{name}");
-            assert_eq!(t["annotations"]["readOnlyHint"], ro, "{name}");
+    fn on() -> McpOpts {
+        McpOpts {
+            allow_tinker: true,
+            tinker_conns: vec![],
         }
-        let run = tools.iter().find(|t| t["name"] == "tinker_run").unwrap();
-        assert_eq!(
-            run["inputSchema"]["properties"]["allow_write"]["type"],
-            "boolean"
-        );
+    }
+
+    fn listed(opts: &McpOpts) -> Vec<String> {
+        let r = run_with(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#, opts);
+        r["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect()
     }
 
     #[test]
-    fn tinker_run_is_read_only_unless_allowed() {
+    fn tinker_tools_are_absent_without_the_flag() {
+        let names = listed(&McpOpts::default());
+        assert!(names.contains(&"list_sites".to_string()));
+        assert!(!names.iter().any(|n| n.starts_with("tinker_")));
+        let r = run(
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tinker_run","arguments":{"code":"1"}}}"#,
+        );
+        assert_eq!(r["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn tinker_tools_are_listed_with_the_flag_and_a_narrow_schema() {
+        let names = listed(&on());
+        for n in ["tinker_run", "tinker_complete", "tinker_history"] {
+            assert!(names.contains(&n.to_string()), "{n}");
+        }
+        let defs = tool_definitions(&on());
+        let run = defs.iter().find(|t| t["name"] == "tinker_run").unwrap();
+        let props = run["inputSchema"]["properties"].as_object().unwrap();
+        assert!(props.contains_key("code") && props.contains_key("site"));
+        assert!(!props.contains_key("allow_write") && !props.contains_key("conn"));
+        let d = run["description"].as_str().unwrap();
+        assert!(!d.to_lowercase().contains("safe") && d.contains("NOT a sandbox"));
+        let with_conn = McpOpts {
+            allow_tinker: true,
+            tinker_conns: vec!["staging".into()],
+        };
+        let defs = tool_definitions(&with_conn);
+        let run = defs.iter().find(|t| t["name"] == "tinker_run").unwrap();
+        assert_eq!(
+            run["inputSchema"]["properties"]["conn"]["enum"],
+            json!(["staging"])
+        );
+        assert!(run["inputSchema"]["properties"]
+            .get("allow_write")
+            .is_none());
+    }
+
+    #[test]
+    fn tinker_run_is_always_read_only_local_and_marked_mcp() {
         let (a, stdin) = tinker_argv(
             "tinker_run",
             &json!({"code": "User::count()", "site": "blog"}),
+            &on(),
         )
         .unwrap();
         assert_eq!(a[..3], ["tinker", "run", "blog"]);
         assert!(a.contains(&"--read-only".to_string()));
-        assert!(a.contains(&"--stream".to_string()));
+        assert!(!a.contains(&"--conn".to_string()));
+        let s = a.iter().position(|x| x == "--source").unwrap();
+        assert_eq!(a[s + 1], "mcp");
         assert_eq!(stdin.as_deref(), Some("User::count()"));
-        assert!(
-            !a.iter().any(|x| x.contains("User::count")),
-            "code must not be in argv"
-        );
+        assert!(!a.iter().any(|x| x.contains("User::count")));
         let (a, _) = tinker_argv(
             "tinker_run",
-            &json!({"code": "x", "allow_write": true, "conn": "prod", "timeout_ms": 999999}),
+            &json!({"code": "x", "timeout_ms": 999999}),
+            &on(),
         )
         .unwrap();
-        assert!(!a.contains(&"--read-only".to_string()));
-        let c = a.iter().position(|x| x == "--conn").unwrap();
-        assert_eq!(a[c + 1], "prod");
         let t = a.iter().position(|x| x == "--timeout").unwrap();
-        assert_eq!(a[t + 1], "120000");
+        assert_eq!(a[t + 1], "10000");
     }
 
     #[test]
-    fn tinker_args_are_validated() {
-        assert!(tinker_argv("tinker_run", &json!({})).is_err());
-        assert!(tinker_argv("tinker_run", &json!({"code": "1", "site": "--conn"})).is_err());
-        assert!(tinker_argv("tinker_complete", &json!({"code": "x"})).is_err());
-        let (a, s) =
-            tinker_argv("tinker_complete", &json!({"code": "User::", "cursor": 6})).unwrap();
+    fn model_cannot_widen_tinker() {
+        let j = |v: Value| tinker_argv("tinker_run", &v, &on());
+        assert!(j(json!({"code": "1", "allow_write": true})).is_err());
+        assert!(j(json!({"code": "1", "read_only": false})).is_err());
+        assert!(j(json!({"code": "1", "conn": "x"})).is_err());
+        assert!(j(json!({"code": "1", "site": "--conn"})).is_err());
+        let allow = McpOpts {
+            allow_tinker: true,
+            tinker_conns: vec!["staging".into()],
+        };
+        assert!(tinker_argv("tinker_run", &json!({"code": "1", "conn": "prod"}), &allow).is_err());
+        let (a, _) = tinker_argv(
+            "tinker_run",
+            &json!({"code": "1", "conn": "staging"}),
+            &allow,
+        )
+        .unwrap();
+        assert!(a.contains(&"--read-only".to_string()));
+        let c = a.iter().position(|x| x == "--conn").unwrap();
+        assert_eq!(a[c + 1], "staging");
+    }
+
+    #[test]
+    fn tinker_input_is_bounded_and_validated() {
+        assert!(tinker_argv("tinker_run", &json!({}), &on()).is_err());
+        let big = "a".repeat(TINKER_MAX_CODE + 1);
+        assert!(tinker_argv("tinker_run", &json!({"code": big}), &on()).is_err());
+        assert!(tinker_argv("tinker_complete", &json!({"code": "x"}), &on()).is_err());
+        let (a, s) = tinker_argv(
+            "tinker_complete",
+            &json!({"code": "User::", "cursor": 6}),
+            &on(),
+        )
+        .unwrap();
         assert_eq!(a, ["tinker", "complete", "--cursor", "6", "--json"]);
         assert_eq!(s.as_deref(), Some("User::"));
-        let (a, s) =
-            tinker_argv("tinker_history", &json!({"site": "blog", "limit": 5000})).unwrap();
+        let (a, s) = tinker_argv(
+            "tinker_history",
+            &json!({"site": "blog", "limit": 5000}),
+            &on(),
+        )
+        .unwrap();
         assert_eq!(a, ["tinker", "history", "blog", "--limit", "200", "--json"]);
         assert!(s.is_none());
+    }
+
+    #[test]
+    fn install_entry_only_has_the_tinker_flag_when_asked() {
+        assert_eq!(Client::Cursor.entry("/bin/paddock")["args"], json!(["mcp"]));
+        assert_eq!(
+            Client::Cursor.entry_with("/bin/paddock", true)["args"],
+            json!(["mcp", "--allow-tinker"])
+        );
+        assert!(is_ours_json(&Client::Cursor.entry_with("p", true)));
+        assert!(!is_ours_json(
+            &json!({"command":"p","args":["mcp","--evil"]})
+        ));
+        assert!(toml_install_with(None, "p", true)
+            .unwrap()
+            .contains("--allow-tinker"));
+        assert!(!toml_install(None, "p").unwrap().contains("--allow-tinker"));
     }
 
     #[test]
@@ -1362,7 +1565,7 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join(".claude.json"), r#"{"projects":{"a":1}}"#).unwrap();
 
-        install(Some(&h), ClientArg::All, Some("/x/paddock".into())).unwrap();
+        install(Some(&h), ClientArg::All, Some("/x/paddock".into()), false).unwrap();
         for c in ClientArg::All.clients() {
             let (path, fmt) = c.config(&home);
             let text = std::fs::read_to_string(&path).unwrap();

@@ -166,10 +166,23 @@ enter the page.
 
 ## 9. MCP
 
-The existing `paddock mcp` server gains `tinker_run` (code, site, conn;
-read-only unless `allow_write`), `tinker_complete`, `tinker_history`. Destructive
-use is gated: `tinker_run` defaults to a read-only DB transaction that is rolled
-back and refuses obvious writes unless `allow_write: true` is passed.
+Tinker executes PHP, so it is **off over MCP by default**. `paddock mcp --allow-tinker`
+is the only way to register `tinker_run`, `tinker_complete` and `tinker_history`; without the
+flag they are absent from `tools/list` and uncallable. `paddock mcp install` never adds the
+flag unless the user passes `--with-tinker` and types `yes` at an interactive prompt.
+
+With the flag:
+
+* `tinker_run` takes only `code` (max 20 KB), `site` and `timeout_ms` (default and max 10 s).
+  It always runs local and read-only (`--read-only`, i.e. `options.read_only=true`) and
+  passes `--source mcp` so the engine records the run in history with `"source":"mcp"`.
+  The model cannot choose write access: `allow_write`, `read_only` and any other unknown
+  property are rejected. There is no write mode over MCP in this version.
+* Remote connections are reachable only if the user allowlists ids at server start
+  (`--tinker-conn <id>`, repeatable). Only then does the schema gain a `conn` enum, and
+  any other value is rejected.
+* Read-only mode is best-effort (DB writes rolled back, obvious write calls refused) and
+  **not a sandbox**: code can still read files and use the network. The tool description says so.
 
 ## 10. Additions from the UI + AI + MCP workstream
 
@@ -178,8 +191,9 @@ back and refuses obvious writes unless `allow_write: true` is passed.
   driver's equivalent), refuse obvious writes (`file_put_contents`, `unlink`, `Storage::put`,
   `Mail::send`, queue dispatch…) with an `error` event, and never send mail/notifications.
   CLI: `paddock tinker run … --read-only` sets it. The MCP `tinker_run` tool passes it
-  unless the caller sets `allow_write: true`.
-* **stdin code**: `paddock tinker run [SITE] [--conn ID] [--read-only] [--timeout MS] --stream`
+  (the MCP server never offers a way to turn it off).
+* **`--source mcp|ui|cli`** on `tinker run`: stored as `source` in the history entry.
+* **stdin code**: `paddock tinker run [SITE] [--conn ID] [--read-only] [--source S] [--timeout MS] --stream`
   reads the code from stdin when neither `--code` nor `--file` is given (the MCP tools and the
   UI rely on this so code never appears in argv). `paddock tinker complete [SITE] --cursor N --json`
   likewise reads the code from stdin when `--code` is omitted.
