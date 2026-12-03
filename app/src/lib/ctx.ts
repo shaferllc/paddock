@@ -4,7 +4,7 @@ import { APP_NAME } from "./brand";
 
 /** Hooks the shell fills in so screens can navigate / refresh without importing it. */
 export const app = {
-  reload: () => {}, go: (_id: string, _arg?: string) => {}, openSite: (_name: string) => {},
+  reload: () => {}, go: (_id: string, _arg?: string) => {}, openSite: (_name: string, _tab?: string) => {},
   onLeave: (_fn: () => void) => {},
 };
 
