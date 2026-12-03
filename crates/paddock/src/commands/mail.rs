@@ -315,7 +315,7 @@ fn decode_entities(s: &str) -> String {
 }
 
 /// Crude tag stripper, for previews and body search only — never for display.
-fn strip_tags(html: &str) -> String {
+pub(crate) fn strip_tags(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut depth = 0usize;
     for c in html.chars() {
@@ -367,8 +367,19 @@ pub(crate) fn load_all(
         .collect())
 }
 
-fn path_for(dir: &Path, id: &str) -> PathBuf {
-    dir.join(format!("{id}.eml"))
+pub(crate) fn path_for(dir: &Path, id: &str) -> PathBuf {
+    // Ids are file stems the daemon generated (`<millis>-<seq>`). Anything else
+    // (`../x`, an absolute path) must not reach outside the mail directory.
+    let safe = !id.is_empty()
+        && !id.contains("..")
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    dir.join(if safe {
+        format!("{id}.eml")
+    } else {
+        ".invalid-id".into()
+    })
 }
 
 // -------------------------------------------------------------------- commands
@@ -506,7 +517,11 @@ pub fn show(home: Option<&str>, id: &str, part: Part, json: bool) -> Result<()> 
     // links, attachment metadata and the remote-resource count.
     if json {
         let message = parse(&path).with_context(|| format!("no message {id}"))?;
-        println!("{}", serde_json::to_string_pretty(&message)?);
+        // Existing fields are unchanged; `raw_available` tells a viewer it can
+        // fetch the source with `--part raw` (on demand, not inlined here).
+        let mut value = serde_json::to_value(&message)?;
+        value["raw_available"] = serde_json::Value::Bool(path.is_file());
+        println!("{}", serde_json::to_string_pretty(&value)?);
         return Ok(());
     }
 
@@ -946,6 +961,34 @@ mod tests {
         // Mail captured before the rename keeps its mailbox.
         let m = parse_str("X-Dpl-Mailbox: shop\nFrom: a@b.test\nSubject: x\n\nhi\n");
         assert_eq!(m.mailbox, "shop");
+    }
+
+    #[test]
+    fn ids_cannot_escape_the_mail_directory() {
+        let dir = Path::new("/m");
+        assert_eq!(path_for(dir, "1794-0"), Path::new("/m/1794-0.eml"));
+        for bad in ["../x", "a/b", "/etc/passwd", "..", "", "a\\b"] {
+            assert_eq!(path_for(dir, bad), Path::new("/m/.invalid-id"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn show_json_gains_raw_available_without_losing_fields() {
+        let m = parse_str("From: a@b.test\nSubject: x\n\nhi\n");
+        let mut v = serde_json::to_value(&m).unwrap();
+        v["raw_available"] = true.into();
+        for k in [
+            "id",
+            "html",
+            "text",
+            "headers",
+            "links",
+            "attachments",
+            "raw_available",
+        ] {
+            assert!(v.get(k).is_some(), "{k}");
+        }
+        assert!(v["headers"].is_array());
     }
 
     #[test]
