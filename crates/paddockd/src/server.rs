@@ -481,7 +481,7 @@ async fn dispatch(
                     services: svc.list(),
                 },
                 "versions" => Response::Versions {
-                    versions: svc.available_versions(engine.as_deref()),
+                    versions: svc.available_versions(engine.as_deref().or(name.as_deref())),
                 },
                 "create" => match (name.as_deref(), engine.as_deref()) {
                     (Some(n), Some(e)) => {

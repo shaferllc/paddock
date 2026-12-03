@@ -90,6 +90,7 @@ pub struct Sandbox {
     pub home: PathBuf,
     pub ports: Ports,
     children: Mutex<Vec<Child>>,
+    extra_env: Mutex<Vec<(String, String)>>,
 }
 
 impl Sandbox {
@@ -121,6 +122,7 @@ impl Sandbox {
                 dumps: free_tcp(),
             },
             children: Mutex::new(Vec::new()),
+            extra_env: Mutex::new(Vec::new()),
         };
         // Pre-create ~/.paddock so a CLI run before the daemon never migrates.
         std::fs::create_dir_all(sb.home.join(".paddock")).unwrap();
@@ -158,6 +160,17 @@ impl Sandbox {
             .env("PADDOCK_DUMPS_PORT", self.ports.dumps.to_string())
             .env("PADDOCK_DEVICE_PORT", free_tcp().to_string())
             .env("PADDOCKD_LOG", "info");
+        for (k, v) in self.extra_env.lock().unwrap().iter() {
+            cmd.env(k, v);
+        }
+    }
+
+    /// Extra environment for every process started after this call.
+    pub fn set_env(&self, key: &str, val: &str) {
+        self.extra_env
+            .lock()
+            .unwrap()
+            .push((key.to_string(), val.to_string()));
     }
 
     /// Run the real CLI against this sandbox.

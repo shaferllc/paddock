@@ -150,8 +150,8 @@ impl Services {
             .cloned()
             .collect();
         for n in stale {
-            if let Some(mut c) = self.running.remove(&n) {
-                let _ = c.start_kill();
+            if let Some(c) = self.running.remove(&n) {
+                shutdown(c, None);
             }
         }
         let instances = self.config.instances.clone();
@@ -283,8 +283,8 @@ impl Services {
             bail!("`{name}` is managed by another app (e.g. DBngin) - stop it there.");
         }
         match self.running.remove(name) {
-            Some(mut c) => {
-                let _ = c.start_kill();
+            Some(c) => {
+                shutdown(c, self.engine_of(name));
                 crate::events::record("service.down", None, format!("{name} stopped"));
                 Ok(format!("Stopped `{name}`."))
             }
@@ -309,8 +309,8 @@ impl Services {
     }
 
     pub fn delete(&mut self, name: &str) -> Result<String> {
-        if let Some(mut c) = self.running.remove(name) {
-            let _ = c.start_kill();
+        if let Some(c) = self.running.remove(name) {
+            shutdown(c, self.engine_of(name));
         }
         let before = self.config.instances.len();
         let adopted = self
@@ -331,6 +331,14 @@ impl Services {
         Ok(format!(
             "Deleted instance `{name}` (data kept under ~/.paddock/services/{name}; `paddock service purge {name}` removes it)."
         ))
+    }
+
+    fn engine_of(&self, name: &str) -> Option<Engine> {
+        self.config
+            .instances
+            .iter()
+            .find(|i| i.name == name)
+            .and_then(|i| engine_by_name(&i.engine))
     }
 
     /// A port something already listens on, or another instance owns.
@@ -612,6 +620,18 @@ pub(crate) fn port_open(port: u16) -> bool {
 /// default port, and nine above it for the database engines, where a second
 /// version of the same engine usually lands.
 fn external_candidates() -> Vec<(Engine, u16)> {
+    // An isolated (test) daemon must not probe the machine's real database
+    // ports; it scans only the `engine:port,...` list it was handed.
+    if crate::proc::isolated() {
+        return paddock_core::env::var("PADDOCKD_EXTERNAL_PORTS")
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|p| {
+                let (e, port) = p.trim().split_once(':')?;
+                Some((engine_by_name(e)?, port.parse().ok()?))
+            })
+            .collect();
+    }
     let mut v = Vec::new();
     for e in catalog::CATALOG.iter() {
         v.push((e, e.default_port));
@@ -630,9 +650,81 @@ fn external_candidates() -> Vec<(Engine, u16)> {
 /// True once the engine answers its catalog health check.
 fn is_healthy(engine: Engine, port: u16) -> bool {
     match engine.health {
+        Health::Tcp if matches!(engine.conn, Conn::Pgsql) => pg_ready(port),
+        Health::Tcp if matches!(engine.conn, Conn::Mysql(_)) => mysql_ready(port),
         Health::Tcp => port_open(port),
         Health::Http(path) => http_ok(port, path),
     }
+}
+
+/// Stop a server the way it expects: SIGINT (fast shutdown) for Postgres,
+/// SIGTERM for the rest, then SIGKILL if it has not exited after ~10s. A bare
+/// SIGKILL forces crash recovery on the next start, and leaks Postgres' SysV
+/// shared-memory segment each time; macOS allows only 32 of those machine-wide,
+/// after which no Postgres anywhere can start ("No space left on device").
+fn shutdown(mut child: Child, engine: Option<Engine>) {
+    let sig = if engine.is_some_and(|e| matches!(e.conn, Conn::Pgsql)) {
+        "-INT"
+    } else {
+        "-TERM"
+    };
+    if let Some(pid) = child.id() {
+        let _ = std::process::Command::new("/bin/kill")
+            .args([sig, &pid.to_string()])
+            .status();
+        for _ in 0..100 {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    let _ = child.start_kill();
+    let _ = child.try_wait();
+}
+
+/// True once Postgres accepts sessions. The port opens while it is still
+/// recovering ("the database system is starting up"), so open the protocol: a
+/// startup message is answered with `R` (authentication) when ready and `E`
+/// (error) while starting.
+fn pg_ready(port: u16) -> bool {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::Duration;
+    let Ok(mut s) = TcpStream::connect_timeout(
+        &SocketAddr::from(([127, 0, 0, 1], port)),
+        Duration::from_millis(250),
+    ) else {
+        return false;
+    };
+    let _ = s.set_read_timeout(Some(Duration::from_millis(1000)));
+    let params = b"user\0postgres\0\0";
+    let len = (4 + 4 + params.len()) as u32;
+    let mut msg = len.to_be_bytes().to_vec();
+    msg.extend_from_slice(&196608u32.to_be_bytes());
+    msg.extend_from_slice(params);
+    if s.write_all(&msg).is_err() {
+        return false;
+    }
+    let mut first = [0u8; 1];
+    s.read_exact(&mut first).is_ok() && first[0] == b'R'
+}
+
+/// True once MySQL/MariaDB sends its handshake greeting (protocol version 10);
+/// before that the socket may accept and then drop the connection.
+fn mysql_ready(port: u16) -> bool {
+    use std::io::Read;
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::Duration;
+    let Ok(mut s) = TcpStream::connect_timeout(
+        &SocketAddr::from(([127, 0, 0, 1], port)),
+        Duration::from_millis(250),
+    ) else {
+        return false;
+    };
+    let _ = s.set_read_timeout(Some(Duration::from_millis(1000)));
+    let mut head = [0u8; 5];
+    s.read_exact(&mut head).is_ok() && head[4] == 10
 }
 
 /// Wait up to ~8s for the health check; returns a suffix for the status message.
@@ -795,8 +887,8 @@ impl Services {
 
     /// Kill a running instance and wait (up to 10s) for its port to free up.
     fn stop_and_wait(&mut self, name: &str, port: u16) {
-        if let Some(mut c) = self.running.remove(name) {
-            let _ = c.start_kill();
+        if let Some(c) = self.running.remove(name) {
+            shutdown(c, self.engine_of(name));
         }
         for _ in 0..100 {
             if !port_open(port) {
@@ -876,7 +968,8 @@ impl Services {
                 to_dir.display()
             );
         }
-        let port = catalog::next_free_port(e, e.default_port, |x| self.port_taken(x))
+        // The next free port above the source's, so a clone lands beside it.
+        let port = catalog::next_free_port(e, inst.port, |x| self.port_taken(x))
             .context("no free port available")?;
 
         let was_running = self.running.contains_key(src);
@@ -1220,7 +1313,15 @@ fn spawn_server(
     let errlog = log.try_clone().ok();
     let data_s = data.to_string_lossy();
     let mut cmd = Command::new(&server);
-    cmd.args(engine.start_args(&data_s, port));
+    cmd.args(engine.start_args(&data_s, port).into_iter().map(|a| {
+        // A unix socket path is capped at ~103 bytes; a deep data dir (long
+        // home, long instance name) would make mysqld abort at startup. Clients
+        // use TCP, so a short port-keyed path in /tmp is just as good.
+        match a.strip_prefix("--socket=") {
+            Some(p) if p.len() > 100 => format!("--socket=/tmp/paddock-{port}.sock"),
+            _ => a,
+        }
+    }));
     cmd.envs(engine.start_env(&data_s, port));
     // launchd gives the daemon no locale; Postgres then dies with "postmaster
     // became multithreaded during startup — set LC_ALL" on macOS.
