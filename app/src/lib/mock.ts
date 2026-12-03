@@ -2,6 +2,7 @@
  * Shapes mirror real `dpl ... --json` output. Load with `npm run dev` (any browser);
  * `?daemon=down` starts with the daemon down, `?theme=light|dark` picks a theme. */
 import { DplError, type Row } from "./api";
+import { opsJson, opsRun, seedSites, decorateSites, OPS_NEED_DAEMON } from "./mock-ops";
 
 const params = new URLSearchParams(location.search);
 const fresh = params.get("setup") === "fresh";   // first run: nothing set up yet
@@ -12,7 +13,7 @@ const tools = { laravel: false, goAir: true, rust: false };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const DOWN = () => new DplError("The dpl daemon isn't running.", true);
 
-const NEEDS_DAEMON = new Set(["status", "ping", "sites", "services", "service", "db", "mail", "tld", "proxies", "proxy", "unproxy", "tags", "xdebug", "profile", "preload", "node", "fpm", "octane", "dev", "share", "worktree", "logs", "link", "park", "unlink", "relink", "secure", "unsecure", "use", "runtime", "adapter", "goravel", "reload", "restart", "repair", "open"]);
+const NEEDS_DAEMON = new Set(["status", "ping", "sites", "services", "service", "db", "mail", "tld", "proxies", "proxy", "unproxy", "tags", "xdebug", "profile", "preload", "node", "fpm", "octane", "dev", "share", "worktree", "logs", "link", "park", "unlink", "relink", "secure", "unsecure", "use", "runtime", "adapter", "goravel", "reload", "restart", "repair", "open", ...OPS_NEED_DAEMON]);
 
 const mk = (name: string, o: Row = {}): Row => ({
   name, host: `${name}.test`, url: `http://${name}.test`, path: `/Users/tom/Projects/${name}`, docroot: `/Users/tom/Projects/${name}/public`,
@@ -39,6 +40,7 @@ const sites: Row[] = [
   mk("sextant", { source: "parked", php: "8.5", framework: "Laravel 12", secure: true }),
 ];
 if (fresh || params.get("sites") === "none") sites.length = 0;
+seedSites(sites);
 const phpVersions = [
   { version: "8.5", formula: "php@8.5", installed: true, broken: false, active: true, installed_version: "8.5.8" },
   { version: "8.4", formula: "php@8.4", installed: true, broken: false, active: false, installed_version: "8.4.23" },
@@ -228,7 +230,7 @@ export async function mockJson(args: string[]): Promise<any> {
   needDaemon(args);
   const [a, b] = args;
   switch (a) {
-    case "sites": return sites;
+    case "sites": return decorateSites(sites);
     case "php": return b === "available" ? phpVersions : phpVersions.filter((p) => p.installed).map((p) => ({ binary: `/opt/homebrew/opt/php@${p.version}/bin/php`, default: p.active, source: "homebrew", version: p.version }));
     case "new": return newPlan(args);
     case "import": return importPlan(b);
@@ -254,7 +256,7 @@ export async function mockJson(args: string[]): Promise<any> {
     case "share": return { shares };
     case "worktree": return [{ branch: "main", locked: false, main: true, path: "/Users/tom/Projects/beacon", site: "beacon", url: "http://beacon.test" }, { branch: "feature/invoices", locked: false, main: false, path: "/Users/tom/Projects/beacon-invoices", site: "beacon-invoices", url: "http://feature-invoices.beacon.test" }, { branch: "fix/ci", locked: true, main: false, path: "/Users/tom/orca/beacon-ci", site: null, url: null }];
     case "valet": return { installed: true, tld: "test", parked: ["/Users/tom/Sites"], linked: [{ name: "legacy-crm", path: "/Users/tom/Projects/legacy-crm", exists: true }, { name: "gone", path: "/Users/tom/Projects/gone", exists: false }] };
-    default: throw new DplError(`Not available in preview: dpl ${args.join(" ")}`);
+    default: { const r = await opsJson(args); if (r !== undefined) return r; throw new DplError(`Not available in preview: paddock ${args.join(" ")}`); }
   }
 }
 
@@ -330,6 +332,6 @@ export async function mockRun(args: string[]): Promise<string> {
     case "import": await sleep(700); if (args.includes("--apply")) { importedHerd = true; ["invoices", "portfolio"].forEach((n) => { if (!site(n)) sites.push(mk(n, { path: `/Users/tom/Code/${n}`, framework: "Laravel 12" })); }); } return "Imported 2 sites, 1 parked folder";
     case "valet": return "Imported 2 sites";
     case "setup": case "trust": setupDone = true; daemonUp = true; return "ok";
-    default: return "ok";
+    default: return (await opsRun(args)) ?? "ok";
   }
 }

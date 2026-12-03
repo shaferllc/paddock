@@ -5,14 +5,17 @@ export const IN_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" i
 
 /** A failure already translated into something a person can read. */
 export class DplError extends Error {
-  constructor(message: string, public down = false, public raw = "") { super(message); }
+  /** `stale`: the running daemon is older than this app and doesn't know the operation. */
+  constructor(message: string, public down = false, public raw = "", public stale = false) { super(message); }
 }
 
 const DOWN = /could not reach (dpld|paddockd)|isn't serving|is the daemon running|connection refused|no such file or directory.*(dpld|paddockd)\.sock/i;
+const STALE = /unknown operation|client is newer than daemon|unknown (?:device|requests|db|queue|schedule|reverb|workers?) action|unrecognized subcommand/i;
 export function friendly(e: unknown): DplError {
   if (e instanceof DplError) return e;
   const raw = typeof e === "string" ? e : (e as Error)?.message ?? String(e);
   if (DOWN.test(raw)) return new DplError("The background service isn't running.", true, raw);
+  if (STALE.test(raw)) return new DplError("Restart Paddock to enable this. The background service is older than the app.", false, raw, true);
   if (/Couldn't find the `(dpl|paddock)` binary/i.test(raw)) return new DplError("The Paddock command-line tool wasn't found. Reinstall the app, or set PADDOCK_BIN.", false, raw);
   let msg = raw.trim().replace(/^error:\s*/i, "").replace(/^daemon error:\s*/i, "");
   // Never surface raw JSON / stack noise.

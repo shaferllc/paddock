@@ -7,7 +7,9 @@ import { openPalette, registerCommands, type Cmd } from "./lib/palette";
 import { openNewSite } from "./lib/newsite";
 import type { Screen, NavItem } from "./lib/types";
 import { APP_NAME } from "./lib/brand";
-import { siteScreens, sitesCache, primeSites } from "./screens/sites";
+import { siteScreens, sitesCache, primeSites, fixAllSites } from "./screens/sites";
+import { toolScreens, exportSetup, importSetup } from "./screens/tools";
+import { pickSite } from "./lib/ui";
 import { runtimeScreens } from "./screens/runtimes";
 import { serviceScreens } from "./screens/services";
 import { debugScreens } from "./screens/debug";
@@ -27,7 +29,10 @@ const NAV: NavItem[] = [
 ];
 /** Old ids from earlier versions still resolve. */
 const ALIAS: Record<string, string> = { php: "rt-php", node: "rt-node", mcp: "ai", debug: "mail" };
-const screens: Screen[] = [...siteScreens, ...runtimeScreens, ...serviceScreens, ...debugScreens, ...extraScreens, ...systemScreens];
+// Settings tabs read General, Backups, Advanced, About; Updates and History are pages under About and Advanced.
+const [backupsScreen, ...toolPages] = toolScreens;
+const settingsScreens = systemScreens.flatMap((s) => (s.id === "settings" ? [s, backupsScreen] : [s]));
+const screens: Screen[] = [...siteScreens, ...runtimeScreens, ...serviceScreens, ...debugScreens, ...extraScreens, ...settingsScreens, ...toolPages];
 let current = "";
 let leave: (() => void)[] = [];
 let token = 0;
@@ -79,8 +84,9 @@ async function go(rawId: string) {
   const s = screens.find((x) => x.id === id && !x.hidden) ?? screens[0];
   const my = ++token;
   leave.forEach((f) => f()); leave = [];
-  document.querySelectorAll<HTMLDialogElement>("dialog.dlg[open]").forEach((d) => d.close());
   const changed = current !== s.id;
+  // Navigating closes the site drawer; a plain refresh of the same page (after a switch in the drawer) keeps it open.
+  if (changed) document.querySelectorAll<HTMLDialogElement>("dialog.dlg[open]").forEach((d) => d.close());
   current = s.id;
   if (location.hash !== `#/${s.id}`) history.replaceState(null, "", `#/${s.id}`);
   nav.querySelectorAll(".nav-item").forEach((b) => (b.getAttribute("data-id") === s.home ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
@@ -117,6 +123,15 @@ registerCommands((): Cmd[] => [
   { id: "daemon-restart", label: `Restart ${APP_NAME}`, group: "Actions", icon: "refresh", keywords: "daemon dpld service", run: async () => { try { await run(["restart"]); toast(`${APP_NAME} restarted`); refreshHealth(); app.reload(); } catch (e) { toast(friendly(e).message, "bad"); } } },
   { id: "refresh", label: "Refresh this page", group: "Actions", icon: "refresh", run: () => app.reload() },
   { id: "doctor-run", label: "Check my setup", group: "Actions", icon: "pulse", keywords: "doctor health diagnose problems", run: () => go("doctor") },
+  { id: "health-fix", label: "Fix site problems", group: "Actions", icon: "wrench", keywords: "health php extension service fix safe sites", run: () => fixAllSites() },
+  { id: "snapshot-now", label: "Take a snapshot of a site", group: "Actions", icon: "download", keywords: "backup database env snapshot", run: () => withSite("Take a snapshot", "Snapshot", (n) => run(["snapshot", "create", n]).then(() => toast(`Snapshot of ${n} saved`))) },
+  { id: "site-server", label: "Reverb, queue and scheduler for a site", group: "Actions", icon: "bolt", keywords: "websockets horizon workers cron schedule jobs failed", run: () => withSite("Server tools", "Open", (n) => app.openSite(n, "server")) },
+  { id: "site-debug", label: "Capture requests or test on a phone", group: "Actions", icon: "bug", keywords: "requests replay device phone qr lan", run: () => withSite("Debug a site", "Open", (n) => app.openSite(n, "debug")) },
+  { id: "site-restore", label: "Restore a snapshot", group: "Actions", icon: "refresh", keywords: "backup rollback database", run: () => withSite("Restore a snapshot", "Open", (n) => app.openSite(n, "backups")) },
+  { id: "device-off", label: "Turn off phone testing", group: "Actions", icon: "stop", keywords: "device lan helper", run: () => run(["device", "off"]).then(() => toast("Phone testing is off")).catch((e) => toast(friendly(e).message, "bad")) },
+  { id: "setup-export", label: "Export my setup", group: "Actions", icon: "upload", keywords: "backup move mac machine config", run: () => exportSetup() },
+  { id: "setup-import", label: "Import a setup", group: "Actions", icon: "download", keywords: "restore move mac machine config", run: () => importSetup() },
+  { id: "update-check", label: "Check for updates", group: "Actions", icon: "download", keywords: "upgrade version release whats new changelog", run: () => go("updates") },
   { id: "theme", label: "Switch light or dark", group: "Actions", icon: "moon", hint: themePref(), keywords: "theme dark light appearance", run: () => cycleTheme() },
   { id: "theme-dark", label: "Use dark theme", group: "Actions", icon: "moon", run: () => setTheme("dark") },
   { id: "theme-light", label: "Use light theme", group: "Actions", icon: "sun", run: () => setTheme("light") },
@@ -125,6 +140,18 @@ registerCommands((): Cmd[] => sitesCache().flatMap((s) => [
   { id: `site-${s.name}`, label: `Site: ${s.name}`, group: "Sites", icon: "globe", hint: s.host, keywords: `${s.framework ?? ""} ${(s.tags ?? []).join(" ")}`, run: () => app.openSite(s.name) },
   { id: `open-${s.name}`, label: `Open ${s.host} in browser`, group: "Sites", icon: "external", keywords: "browser visit", run: () => run(["open", s.name]).catch((e) => toast(friendly(e).message, "bad")) },
 ]));
+// Deep links into a site's tabs. Only sites that can run workers get them, so the list stays short.
+registerCommands((): Cmd[] => sitesCache().filter((s) => s.queue).flatMap((s) => [
+  { id: `server-${s.name}`, label: `${s.name}: Reverb, queue, scheduler`, group: "Sites", icon: "bolt", keywords: "server websockets horizon workers cron jobs", run: () => app.openSite(s.name, "server") },
+  { id: `backups-${s.name}`, label: `${s.name}: Backups`, group: "Sites", icon: "download", keywords: "snapshot restore template", run: () => app.openSite(s.name, "backups") },
+]));
+/** Palette actions that need a site: ask which one, then do the thing. */
+async function withSite(title: string, confirm: string, fn: (name: string) => unknown) {
+  const sites = sitesCache();
+  if (!sites.length) { toast("Add a site first.", "bad"); return; }
+  const name = await pickSite({ title, sites, confirm });
+  if (name) try { await fn(name); } catch (e) { toast(friendly(e).message, "bad"); }
+}
 
 document.addEventListener("keydown", (e) => {
   const mod = e.metaKey || e.ctrlKey;

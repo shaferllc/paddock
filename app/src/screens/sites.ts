@@ -6,6 +6,8 @@ import { setupState, welcome, allSet, welcomeState, setWelcome, toolsState, dete
 import { openNewSite } from "../lib/newsite";
 import { APP_NAME } from "../lib/brand";
 import type { Screen } from "../lib/types";
+import { section } from "../lib/ui";
+import { serverTab, debugTab, backupsTab, healthBlock, envBlock } from "./sitetabs";
 
 let cache: Row[] = [];
 export const sitesCache = () => cache;
@@ -22,6 +24,33 @@ const describe = (s: Row) => {
   else if (s.site_type || s.kind === "node") bits.push("starts when you open it");
   return bits.join("  ·  ");
 };
+
+/* ---- site health: a badge per site, and a one-click fix for what is safe ---- */
+const unhealthy = (s: Row) => !!s.health && s.health.ok === false && (s.health.warnings + s.health.errors) > 0;
+/** `paddock health [site] --fix` runs only the remedies marked safe, then reports what is left. */
+async function fixHealth(site?: string): Promise<{ fixed: number; left: number }> {
+  const r = await json(["health", ...(site ? [site] : []), "--fix"]);
+  const left = toArray(r.sites).flatMap((x) => toArray(x.findings)).filter((f) => f.severity !== "info").length;
+  return { fixed: toArray(r.applied).filter((a) => a.ok).length, left };
+}
+async function quickFix(name: string) {
+  try {
+    const { fixed, left } = await fixHealth(name);
+    if (!fixed) { toast("Nothing here is safe to fix automatically. Here's what's wrong.", "info"); openSite(name, "overview"); return; }
+    toast(left ? `Fixed ${fixed}. ${left} still need you.` : `Fixed ${fixed}. ${name} is all clear.`);
+    app.reload();
+  } catch (e) { toast(friendly(e).message, "bad"); }
+}
+/** Confirm, then run every safe fix for every site. Also used by the command palette. */
+export async function fixAllSites() {
+  if (!(await confirmDialog({ title: "Fix what's safe?", message: "Paddock switches PHP to the version a project asks for, installs missing PHP extensions and starts services a project declares. It never edits your code or .env.", confirm: "Fix them" }))) return;
+  try { const { fixed, left } = await fixHealth(); toast(fixed ? `Fixed ${fixed}.${left ? ` ${left} still need you.` : " All clear."}` : "Nothing was safe to fix automatically.", fixed ? "ok" : "info"); app.reload(); }
+  catch (e) { toast(friendly(e).message, "bad"); }
+}
+function healthBanner(n: number) {
+  return listCard(listRow({ icon: "alert", tone: "warn", title: `${n} ${n === 1 ? "site needs" : "sites need"} a look`, desc: "Something a project asks for isn't set up. Open a site to see what.",
+    trailing: [btn("Fix what's safe", fixAllSites, { small: true, kind: "soft", icon: "wrench" })] }));
+}
 
 /* ========================== Sites list ========================== */
 async function sitesScreen(): Promise<Node> {
@@ -41,8 +70,9 @@ async function sitesScreen(): Promise<Node> {
   const row = (s: Row) => listRow({
     icon: h("div", { class: `row-ico ${s.serving ? "on" : ""}` }, initials(s.name)),
     title: s.name, desc: describe(s), label: s.name, go: () => openSite(s.name),
-    badge: s.dev_running ? pill(s.dev_port ? `running :${s.dev_port}` : "running", "ok", true) : null,
+    badge: [s.dev_running ? pill(s.dev_port ? `running :${s.dev_port}` : "running", "ok", true) : null, unhealthy(s) ? pill(`${s.health.warnings + s.health.errors} to look at`, s.health.errors ? "bad" : "warn", true) : null],
     trailing: [
+      unhealthy(s) ? btn("Fix", () => quickFix(s.name), { small: true, kind: "soft", icon: "wrench", title: "Apply the safe fixes. If there are none, opens the details." }) : null,
       isPhp(s) && versions.length ? select({ aria: `PHP version for ${s.name}`, value: s.php, options: versions.map((v) => ({ value: v, label: `PHP ${v}` })), onchange: (v) => act(() => run(["use", v, s.name]), `${s.name} now uses PHP ${v}`, { reload: false }) }) : null,
       h("label", { class: "mini" }, "HTTPS", toggle(!!s.secure, `Secure ${s.name} with HTTPS`, (on) => act(() => run([on ? "secure" : "unsecure", s.name]), on ? "HTTPS is on" : "HTTPS is off", { reload: false }).then((ok) => { if (!ok) throw new Error("x"); }))),
     ],
@@ -61,6 +91,7 @@ async function sitesScreen(): Promise<Node> {
     showWelcome ? welcome({ setup, sites: list.length, tools, imports }) : celebrate ? allSet(list.length, list[0]?.name) : null,
     heroHead("globe", "Sites", "Every project you add gets its own address ending in .test. Turn on HTTPS and pick a PHP version right here.",
       btn("Add existing", () => openNewSite("existing"), { icon: "folder" }), btn("New site", add, { kind: "primary", icon: "plus", big: true })),
+    list.some(unhealthy) ? healthBanner(list.filter(unhealthy).length) : null,
     list.length > 6 ? h("div", { class: "toolbar" }, h("div", { class: "search-wrap grow" }, icon("search", 14), search)) : null,
     list.length ? rowsEl : card(empty("globe", down ? "Your sites will show up here" : "No sites yet",
       down ? `Finish the setup above and ${APP_NAME} starts serving your projects.` : "Start a new project in one click, or point Paddock at a folder you already have. Laravel, WordPress, Node and plain HTML all work.",
@@ -80,19 +111,22 @@ export function openSite(name: string, startTab = "overview") {
     catch (e) { const err = friendly(e); body.replaceChildren(empty("alert", "Couldn't load this site", err.down ? `${APP_NAME} isn't running yet. Start it from the Sites page.` : err.message, btn("Try again", paint))); return; }
     if (!s) { body.replaceChildren(empty("globe", "Site not found", "It may have been removed.", btn("Close", () => dlg.close()))); return; }
     titleEl.replaceChildren(h("h2", {}, s.name), h("p", { class: "sub mono" }, s.url));
-    const tabEl = tabs([{ id: "overview", label: "Overview" }, { id: "tools", label: "Share & tools" }, { id: "worktrees", label: "Branches" }, { id: "logs", label: "Requests" }], tab, (id) => { tab = id; paint(); });
+    const tabEl = tabs([{ id: "overview", label: "Overview" }, { id: "server", label: "Server" }, { id: "debug", label: "Debug" }, { id: "backups", label: "Backups" }, { id: "tools", label: "Share & tools" }, { id: "worktrees", label: "Branches" }], tab, (id) => { tab = id; paint(); });
     const panel = h("div", { class: "grid" });
     body.replaceChildren(tabEl, panel);
     const dact = async (fn: () => Promise<unknown>, msg?: string) => { if (await act(fn, msg, { reload: false })) { await paint(); app.reload(); } };
     if (tab === "overview") panel.replaceChildren(...(await overview(s, dact)));
     else if (tab === "tools") panel.replaceChildren(...(await tools(s, dact)));
     else if (tab === "worktrees") panel.replaceChildren(...(await worktrees(s, dact)));
-    else panel.replaceChildren(...logs(s));
+    else if (tab === "server") panel.replaceChildren(...(await serverTab(s, dact)));
+    else if (tab === "debug") panel.replaceChildren(...(await debugTab(s, dact)), advanced("Access log", ...logs(s)));
+    else if (tab === "backups") panel.replaceChildren(...(await backupsTab(s, dact)));
+    else panel.replaceChildren(...(await overview(s, dact)));
   };
   body.replaceChildren(h("div", { class: "skel skel-row" }), h("div", { class: "skel skel-row" }));
   paint();
 }
-app.openSite = (n) => openSite(n);
+app.openSite = (n, tab) => openSite(n, tab);
 type DAct = (fn: () => Promise<unknown>, msg?: string) => Promise<void>;
 const pathRow = (label: string, v: string) => [h("div", { class: "k" }, label), h("div", { class: "v mono" }, h("span", { style: "flex:1;min-width:0" }, v), btn(null, () => copy(v, "Path copied"), { icon: "copy", aria: `Copy ${label}`, kind: "ghost", small: true }))];
 
@@ -114,6 +148,8 @@ async function overview(s: Row, dact: DAct): Promise<Node[]> {
       ...(isPhp(s) ? [listRow({ icon: "php", title: "PHP version", desc: s.requires_php ? `This project asks for ${s.requires_php}.` : "The version this site runs on.",
         trailing: [select({ aria: "PHP version", value: s.php, options: phps.map((p) => ({ value: p.version, label: `PHP ${p.version}` })), onchange: (v) => dact(() => run(["use", v, s.name]), `PHP ${v} selected`) })] })] : []),
       ...(suggested && typeVal !== suggested.name ? [listRow({ icon: "sparkle", title: `Looks like a ${suggested.label} project`, desc: "Turn it on so it starts when you open the site.", trailing: [btn(`Turn on ${suggested.label}`, () => enable(suggested), { kind: "soft", small: true })] })] : [])),
+    section("Health", () => healthBlock(s, dact)),
+    section(null, () => envBlock(s, dact)),
     advanced("Advanced",
       card(h("div", { class: "kv" },
         ...(isPhp(s) ? [h("div", { class: "k" }, "How PHP runs"), h("div", { class: "v" }, select({ aria: "How PHP runs", value: s.runtime ?? "fpm", options: RUNTIMES, onchange: (v) => dact(() => run(["runtime", s.name, v]), "PHP setup changed") }))] : []),
