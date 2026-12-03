@@ -46,6 +46,8 @@ pub mod reverb;
 pub mod seams;
 pub mod setup;
 pub mod share;
+pub mod shellinit;
+pub mod shims;
 pub mod sites;
 pub mod snapshot;
 pub mod spec;

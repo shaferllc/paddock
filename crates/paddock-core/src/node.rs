@@ -351,6 +351,21 @@ pub fn pinned_invocation(
     command: &str,
     args: &[String],
 ) -> Invocation {
+    pinned_invocation_with(manager, nvm_script, pin, command, args, false)
+}
+
+/// [`pinned_invocation`], optionally passing the pinned version to the manager
+/// by value (`explicit`) instead of having it read the version file from the
+/// working directory. Terminal shims need that: the user may be in a
+/// subdirectory of the project that holds `.nvmrc`.
+pub fn pinned_invocation_with(
+    manager: Option<Manager>,
+    nvm_script: Option<&Path>,
+    pin: Option<&Pin>,
+    command: &str,
+    args: &[String],
+    explicit: bool,
+) -> Invocation {
     let direct = || Invocation {
         program: command.to_string(),
         args: args.to_vec(),
@@ -371,6 +386,7 @@ pub fn pinned_invocation(
             Some(v) => Switch::Version(v),
             None => return direct(),
         },
+        Some(p) if explicit => Switch::Version(p.version.trim().to_string()),
         Some(_) => Switch::VersionFile,
     };
 

@@ -57,6 +57,9 @@ pub fn output(bin: &Path, args: &[&str]) -> Option<String> {
     if let (Some(k), Some(f)) = (key, file) {
         cache.insert(k, text.clone());
         // Best effort, via a temp file so a concurrent reader never sees half.
+        if let Some(dir) = f.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
         let tmp = f.with_extension(format!("tmp{}", std::process::id()));
         if std::fs::write(&tmp, serde_json::to_vec(&cache).unwrap_or_default()).is_ok() {
             let _ = std::fs::rename(&tmp, &f);

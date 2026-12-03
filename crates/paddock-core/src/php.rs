@@ -203,6 +203,27 @@ pub fn resolve(version: &str) -> Option<PathBuf> {
         .map(|p| p.binary)
 }
 
+/// The Homebrew keg binary for an exact `major.minor` (`php@8.3`), found by
+/// name alone: no process is spawned, so it costs a few stats. A keg's name is
+/// authoritative for its version. `None` if `version` is not `N.N` or no such
+/// keg exists; callers then fall back to [`detect`].
+pub fn keg_binary(version: &str) -> Option<PathBuf> {
+    let (major, minor) = version.split_once('.')?;
+    let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    if !digits(major) || !digits(minor) {
+        return None;
+    }
+    BREW_PREFIXES
+        .iter()
+        .map(|p| {
+            PathBuf::from(p)
+                .join("opt")
+                .join(format!("php@{version}"))
+                .join("bin/php")
+        })
+        .find(|b| b.is_file())
+}
+
 /// The default `php` on `PATH`, if any.
 pub fn default_binary() -> PathBuf {
     which("php").unwrap_or_else(|| PathBuf::from("php"))

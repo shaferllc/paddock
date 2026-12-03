@@ -1,0 +1,927 @@
+//! Terminal shims: `php`, `composer`, `node`, `npm`... that follow the site you
+//! are standing in.
+//!
+//! `~/.paddock/bin` holds one tiny launcher per tool. Each launcher hands the
+//! command line to `paddock __shim <tool> ...`, which calls [`plan`] to decide
+//! what to run for the current directory and then execs it. Nothing here talks
+//! to the daemon: the answer comes from `config.toml` and the project's own
+//! files, so a shim costs one process start plus a few stats.
+//!
+//! PHP resolution order for a directory (first that names an installed
+//! version wins; an uninstalled pin warns and falls through):
+//! 1. the registered site's pin (`link.php`, `paddock php use`),
+//! 2. a `.php-version` file, nearest first,
+//! 3. the newest installed PHP satisfying `composer.json` `require.php`,
+//! 4. `default_php` from the config,
+//! 5. whatever `php` the system `PATH` finds (never a shim: [`crate::tools`]
+//!    skips this directory).
+//!
+//! Node tools follow the project's `.nvmrc`/`.node-version`/`engines.node`
+//! through the user's own fnm/nvm; with no manager or no pin they run as
+//! `PATH` finds them.
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use crate::config::LocalConfig;
+use crate::constraint::{Dialect, Version};
+use crate::error::{CoreError, Result};
+use crate::php::PhpVersion;
+
+/// Tools whose binary is chosen by PHP version.
+pub const PHP_TOOLS: &[&str] = &["php", "php-config", "phpize", "composer", "laravel"];
+/// Tools whose binary is chosen by Node version.
+pub const NODE_TOOLS: &[&str] = &["node", "npm", "npx", "pnpm", "yarn"];
+
+/// Which version axis a tool follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Family {
+    Php,
+    Node,
+}
+
+/// The family of a shimmed tool, `None` if `tool` is not one we shim.
+pub fn family(tool: &str) -> Option<Family> {
+    if PHP_TOOLS.contains(&tool) {
+        Some(Family::Php)
+    } else if NODE_TOOLS.contains(&tool) {
+        Some(Family::Node)
+    } else {
+        None
+    }
+}
+
+/// Every shimmed tool name.
+pub fn all_tools() -> impl Iterator<Item = &'static str> {
+    PHP_TOOLS.iter().chain(NODE_TOOLS.iter()).copied()
+}
+
+/// `~/.paddock/bin`: where the shims live.
+pub fn shims_dir(home: Option<&str>) -> Result<PathBuf> {
+    Ok(crate::paths::paddock_dir(home)?.join("bin"))
+}
+
+/// Why a binary was chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Source {
+    /// The registered site pins a PHP version.
+    SitePin,
+    /// A `.php-version` file.
+    PhpVersionFile,
+    /// `composer.json` `require.php`.
+    ComposerConstraint,
+    /// `default_php` in the Paddock config.
+    Default,
+    /// Nothing pinned: the system `PATH`.
+    Path,
+    /// A Node pin file (`.nvmrc`, `.node-version`, `package.json`).
+    NodePin,
+}
+
+/// What a shim will run for a directory, and why.
+#[derive(Debug, Clone, Serialize)]
+pub struct Plan {
+    pub tool: String,
+    pub source: Source,
+    /// PHP `major.minor` or the Node pin as written; `None` when unpinned.
+    pub version: Option<String>,
+    /// The real binary behind the tool, when it is known up front (Node via a
+    /// manager is resolved by the manager at run time, so `None`).
+    pub binary: Option<PathBuf>,
+    /// What is exec'd...
+    pub program: PathBuf,
+    /// ...with these arguments before the user's own.
+    pub prefix: Vec<String>,
+    /// The user's arguments are already inside `prefix` (nvm); do not append.
+    #[serde(skip)]
+    pub args_embedded: bool,
+    /// Registered site containing the directory, if any.
+    pub site: Option<String>,
+    /// The project directory the answer came from.
+    pub project: Option<PathBuf>,
+    /// One sentence explaining the choice.
+    pub reason: String,
+    /// Things worth telling the user (a pin that is not installed).
+    pub warnings: Vec<String>,
+}
+
+/// Environment lookups, injectable for tests.
+pub struct Env<'a> {
+    pub config: &'a LocalConfig,
+    /// Installed PHP versions, queried only when a version is wanted.
+    pub installed: &'a dyn Fn() -> Vec<PhpVersion>,
+    /// Cheap exact lookup of one `major.minor` (no process spawned), tried
+    /// before the full `installed` scan.
+    pub keg: &'a dyn Fn(&str) -> Option<PathBuf>,
+    /// Find an executable on the system `PATH` (never a shim).
+    pub find: &'a dyn Fn(&str) -> Option<PathBuf>,
+    /// Node manager and pin handling; `None` manager = run as PATH finds it.
+    pub node_manager: Option<crate::node::Manager>,
+    pub nvm_script: Option<PathBuf>,
+    /// The user's own arguments. Only nvm needs them (its command runs
+    /// inside a shell line, so they must be quoted into it); everything else
+    /// appends them at exec time.
+    pub user_args: &'a [String],
+}
+
+/// The registered site whose project root contains `cwd` (deepest wins).
+pub fn find_site(config: &LocalConfig, cwd: &Path) -> Option<crate::sites::ResolvedSite> {
+    let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    let mut best: Option<(usize, crate::sites::ResolvedSite)> = None;
+    for site in crate::sites::resolve(config) {
+        let root = site
+            .path
+            .canonicalize()
+            .unwrap_or_else(|_| site.path.clone());
+        if cwd.starts_with(&root) {
+            let depth = root.components().count();
+            if best.as_ref().is_none_or(|(d, _)| depth > *d) {
+                best = Some((depth, site));
+            }
+        }
+    }
+    best.map(|(_, s)| s)
+}
+
+/// Parse a `.php-version` body: first non-blank, non-comment line, optional
+/// leading `v`, reduced to `major.minor` (or `major`).
+pub fn parse_php_version_file(text: &str) -> Option<String> {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#'))?;
+    let line = line.strip_prefix('v').unwrap_or(line);
+    let mut parts = line.split('.');
+    let major = parts.next()?;
+    if major.is_empty() || !major.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    match parts.next() {
+        Some(minor) if !minor.is_empty() && minor.chars().all(|c| c.is_ascii_digit()) => {
+            Some(format!("{major}.{minor}"))
+        }
+        Some(_) => None,
+        None => Some(major.to_string()),
+    }
+}
+
+/// Newest installed version matching `wanted` (`8.3` exact line, or `8` any 8.x).
+fn pick_installed<'a>(installed: &'a [PhpVersion], wanted: &str) -> Option<&'a PhpVersion> {
+    let mut hits: Vec<&PhpVersion> = installed
+        .iter()
+        .filter(|p| {
+            p.version == wanted
+                || (!wanted.contains('.') && p.version.split('.').next() == Some(wanted))
+        })
+        .collect();
+    hits.sort_by_key(|p| std::cmp::Reverse(Version::parse(&p.version)));
+    hits.into_iter().next()
+}
+
+/// Looks versions up lazily: an exact `N.N` first by keg name (a few stats),
+/// and only when that misses does it scan everything (spawning probes).
+struct Finder<'e, 'a> {
+    env: &'e Env<'a>,
+    all: Option<Vec<PhpVersion>>,
+}
+
+impl Finder<'_, '_> {
+    fn all(&mut self) -> &Vec<PhpVersion> {
+        let env = self.env;
+        self.all.get_or_insert_with(|| (env.installed)())
+    }
+
+    fn find(&mut self, wanted: &str) -> Option<PhpVersion> {
+        if self.all.is_none() {
+            if let Some(binary) = (self.env.keg)(wanted) {
+                return Some(PhpVersion {
+                    version: wanted.to_string(),
+                    binary,
+                    source: "homebrew".into(),
+                });
+            }
+        }
+        pick_installed(self.all(), wanted).cloned()
+    }
+}
+
+/// Directories from `cwd` up to and including `top` (or the filesystem root).
+fn ancestors_to<'a>(cwd: &'a Path, top: Option<&'a Path>) -> impl Iterator<Item = &'a Path> {
+    let mut done = false;
+    cwd.ancestors().take_while(move |d| {
+        if done {
+            return false;
+        }
+        if Some(*d) == top {
+            done = true;
+        }
+        true
+    })
+}
+
+/// Choose the PHP for `cwd`. Pure given its inputs; the heart of the shims.
+fn choose_php(env: &Env, cwd: &Path) -> PhpChoice {
+    let site = find_site(env.config, cwd);
+    // Walk in the lexical cwd, bounded by the site root as registered.
+    let canon = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    let top = site
+        .as_ref()
+        .map(|s| s.path.canonicalize().unwrap_or_else(|_| s.path.clone()));
+    let mut warnings = Vec::new();
+    let mut finder = Finder { env, all: None };
+
+    // 1. site pin
+    if let Some(s) = &site {
+        if let Some(pin) = env.config.links.get(&s.name).and_then(|l| l.php.clone()) {
+            match finder.find(&pin) {
+                Some(p) => {
+                    return PhpChoice {
+                        source: Source::SitePin,
+                        reason: format!("site \"{}\" is pinned to PHP {pin}", s.name),
+                        php: Some(p),
+                        site,
+                        project: top,
+                        warnings,
+                    }
+                }
+                None => warnings.push(format!(
+                    "site \"{}\" is pinned to PHP {pin}, which is not installed; falling back",
+                    s.name
+                )),
+            }
+        }
+    }
+
+    // 2. .php-version, nearest first
+    for dir in ancestors_to(&canon, top.as_deref()) {
+        let file = dir.join(".php-version");
+        let Some(wanted) = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|t| parse_php_version_file(&t))
+        else {
+            continue;
+        };
+        match finder.find(&wanted) {
+            Some(p) => {
+                return PhpChoice {
+                    source: Source::PhpVersionFile,
+                    reason: format!("{} says PHP {wanted}", file.display()),
+                    php: Some(p),
+                    site,
+                    project: Some(dir.to_path_buf()),
+                    warnings,
+                }
+            }
+            None => warnings.push(format!(
+                "{} asks for PHP {wanted}, which is not installed; falling back",
+                file.display()
+            )),
+        }
+        break;
+    }
+
+    // 3. composer.json require.php: nearest composer.json decides
+    for dir in ancestors_to(&canon, top.as_deref()) {
+        if !dir.join("composer.json").is_file() {
+            continue;
+        }
+        if let Some(constraint) = crate::sites::detect_required_php(dir) {
+            let mut all = finder.all().clone();
+            all.sort_by_key(|p| std::cmp::Reverse(Version::parse(&p.version)));
+            if let Some(p) = all.iter().find(|p| {
+                crate::constraint::satisfies(&p.version, &constraint, Dialect::Composer)
+                    == Some(true)
+            }) {
+                return PhpChoice {
+                    source: Source::ComposerConstraint,
+                    reason: format!(
+                        "{}/composer.json requires php {constraint}; newest installed match",
+                        dir.display()
+                    ),
+                    php: Some(p.clone()),
+                    site,
+                    project: Some(dir.to_path_buf()),
+                    warnings,
+                };
+            }
+            warnings.push(format!(
+                "{}/composer.json requires php {constraint}; no installed version satisfies it",
+                dir.display()
+            ));
+        }
+        break;
+    }
+
+    // 4. default_php
+    if let Some(def) = &env.config.default_php {
+        match finder.find(def) {
+            Some(p) => {
+                return PhpChoice {
+                    source: Source::Default,
+                    reason: format!("no pin here; Paddock's default PHP is {def}"),
+                    php: Some(p),
+                    site,
+                    project: top,
+                    warnings,
+                }
+            }
+            None => warnings.push(format!(
+                "the default PHP {def} is not installed; using the system php"
+            )),
+        }
+    }
+
+    // 5. system PATH
+    PhpChoice {
+        source: Source::Path,
+        reason: "nothing pins a version here; using the php on PATH".into(),
+        php: None,
+        site,
+        project: top,
+        warnings,
+    }
+}
+
+struct PhpChoice {
+    source: Source,
+    reason: String,
+    php: Option<PhpVersion>,
+    site: Option<crate::sites::ResolvedSite>,
+    project: Option<PathBuf>,
+    warnings: Vec<String>,
+}
+
+/// Is `path` a script whose shebang runs php (composer, laravel installer)?
+fn php_script(path: &Path) -> bool {
+    use std::io::Read;
+    let mut buf = [0u8; 128];
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return false;
+    };
+    let n = f.read(&mut buf).unwrap_or(0);
+    let head = String::from_utf8_lossy(&buf[..n]);
+    head.starts_with("#!") && head.lines().next().is_some_and(|l| l.contains("php"))
+}
+
+/// Decide what `tool` should run in `cwd`.
+pub fn plan(tool: &str, cwd: &Path, env: &Env) -> Result<Plan> {
+    match family(tool) {
+        Some(Family::Php) => plan_php(tool, cwd, env),
+        Some(Family::Node) => plan_node(tool, cwd, env),
+        None => Err(CoreError::Message(format!(
+            "`{tool}` is not a tool Paddock shims (try: {})",
+            all_tools().collect::<Vec<_>>().join(", ")
+        ))),
+    }
+}
+
+fn plan_php(tool: &str, cwd: &Path, env: &Env) -> Result<Plan> {
+    let choice = choose_php(env, cwd);
+    let php_bin = match &choice.php {
+        Some(p) => Some(p.binary.clone()),
+        None => (env.find)("php"),
+    };
+    let missing = |what: &str| {
+        CoreError::Message(format!(
+            "paddock: {what} not found. Install PHP (`paddock php install 8.4`) or fix PATH."
+        ))
+    };
+
+    let (program, prefix, binary) = match tool {
+        "php" => {
+            let b = php_bin.ok_or_else(|| missing("php"))?;
+            (b.clone(), vec![], b)
+        }
+        "php-config" | "phpize" => {
+            // Siblings of the chosen php (same keg), else whatever PATH has.
+            let sibling = php_bin
+                .as_ref()
+                .and_then(|b| b.parent().map(|d| d.join(tool)))
+                .filter(|p| p.is_file());
+            let b = sibling
+                .or_else(|| (env.find)(tool))
+                .ok_or_else(|| missing(tool))?;
+            (b.clone(), vec![], b)
+        }
+        _ => {
+            // composer, laravel: scripts that start with `#!/usr/bin/env php`.
+            // Run them through the chosen php explicitly, so the choice does
+            // not depend on this shim directory being on PATH.
+            let real = (env.find)(tool).ok_or_else(|| missing(tool))?;
+            match (&php_bin, php_script(&real)) {
+                (Some(php), true) => (php.clone(), vec![real.to_string_lossy().into_owned()], real),
+                _ => (real.clone(), vec![], real),
+            }
+        }
+    };
+
+    Ok(Plan {
+        tool: tool.into(),
+        source: choice.source,
+        version: choice.php.as_ref().map(|p| p.version.clone()),
+        binary: Some(binary),
+        program,
+        prefix,
+        args_embedded: false,
+        site: choice.site.map(|s| s.name),
+        project: choice.project,
+        reason: choice.reason,
+        warnings: choice.warnings,
+    })
+}
+
+fn plan_node(tool: &str, cwd: &Path, env: &Env) -> Result<Plan> {
+    let site = find_site(env.config, cwd);
+    let canon = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    let top = site
+        .as_ref()
+        .map(|s| s.path.canonicalize().unwrap_or_else(|_| s.path.clone()));
+    let found = ancestors_to(&canon, top.as_deref())
+        .find_map(|d| crate::node::read_pin(d).map(|p| (d.to_path_buf(), p)));
+    let (project, pin) = match found {
+        Some((d, p)) => (Some(d), Some(p)),
+        None => (top, None),
+    };
+    let embed = env.node_manager == Some(crate::node::Manager::Nvm);
+    // Pass the version by value unless the pin file is right here.
+    let explicit = project.as_deref() != Some(canon.as_path());
+    let inv = crate::node::pinned_invocation_with(
+        env.node_manager,
+        env.nvm_script.as_deref(),
+        pin.as_ref(),
+        tool,
+        if embed { env.user_args } else { &[] },
+        explicit,
+    );
+    let wrapped = inv.program != tool;
+    let (program, prefix, binary) = if wrapped {
+        // `fnm`/`sh` themselves are looked up as PATH finds them.
+        let prog = (env.find)(&inv.program).unwrap_or_else(|| PathBuf::from(&inv.program));
+        (prog, inv.args, None)
+    } else {
+        let real = (env.find)(tool).ok_or_else(|| {
+            CoreError::Message(format!(
+                "paddock: {tool} not found. Install Node (`fnm install --lts`) or fix PATH."
+            ))
+        })?;
+        (real.clone(), vec![], Some(real))
+    };
+
+    let (source, version, reason) = match (&pin, wrapped) {
+        (Some(p), true) => (
+            Source::NodePin,
+            Some(p.version.clone()),
+            format!("{} says Node {}", p.source.as_str(), p.version),
+        ),
+        (Some(p), false) => (
+            Source::Path,
+            Some(p.version.clone()),
+            format!(
+                "{} says Node {}, but no Node manager (fnm/nvm) is available; using PATH",
+                p.source.as_str(),
+                p.version
+            ),
+        ),
+        (None, _) => (
+            Source::Path,
+            None,
+            "nothing pins Node here; using the node on PATH".to_string(),
+        ),
+    };
+    Ok(Plan {
+        tool: tool.into(),
+        source,
+        version,
+        binary,
+        program,
+        prefix,
+        args_embedded: wrapped && embed,
+        site: site.map(|s| s.name),
+        project,
+        reason,
+        warnings: vec![],
+    })
+}
+
+// ---- shim files -----------------------------------------------------------
+
+/// Single-quote a word for `sh`.
+pub fn sh_quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', r"'\''"))
+}
+
+/// Body of the unix launcher for `tool`, pointing at the `paddock` binary.
+pub fn unix_shim(tool: &str, paddock: &Path) -> String {
+    format!(
+        "#!/bin/sh\n# Paddock shim for {tool}. Rewritten by `paddock shims sync`; do not edit.\nexec {} __shim {tool} \"$@\"\n",
+        sh_quote(&paddock.to_string_lossy())
+    )
+}
+
+/// Body of the Windows `.cmd` launcher for `tool`.
+pub fn cmd_shim(tool: &str, paddock: &Path) -> String {
+    // `"` cannot appear in a Windows path; `%` is doubled for batch.
+    let exe = paddock.to_string_lossy().replace('%', "%%");
+    format!("@echo off\r\nrem Paddock shim for {tool}. Rewritten by `paddock shims sync`.\r\n\"{exe}\" __shim {tool} %*\r\nexit /b %ERRORLEVEL%\r\n")
+}
+
+/// File name of the launcher for `tool` on this platform.
+pub fn shim_file_name(tool: &str) -> String {
+    if cfg!(windows) {
+        format!("{tool}.cmd")
+    } else {
+        tool.to_string()
+    }
+}
+
+/// What [`sync`] did to one shim.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SyncEntry {
+    pub tool: String,
+    pub path: PathBuf,
+    /// `created`, `updated` or `unchanged`.
+    pub action: &'static str,
+}
+
+/// Create or refresh every shim in `dir` so each points at `paddock`. Only
+/// files Paddock owns are touched; idempotent.
+pub fn sync(dir: &Path, paddock: &Path) -> Result<Vec<SyncEntry>> {
+    std::fs::create_dir_all(dir).map_err(|e| CoreError::io(dir, e))?;
+    let mut out = Vec::new();
+    for tool in all_tools() {
+        let path = dir.join(shim_file_name(tool));
+        let body = if cfg!(windows) {
+            cmd_shim(tool, paddock)
+        } else {
+            unix_shim(tool, paddock)
+        };
+        let existing = std::fs::read_to_string(&path).ok();
+        let action = match existing {
+            Some(ref e) if *e == body => "unchanged",
+            Some(_) => "updated",
+            None => "created",
+        };
+        if action != "unchanged" {
+            std::fs::write(&path, &body).map_err(|e| CoreError::io(&path, e))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                    .map_err(|e| CoreError::io(&path, e))?;
+            }
+        }
+        out.push(SyncEntry {
+            tool: tool.into(),
+            path,
+            action,
+        });
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Link;
+    use std::cell::Cell;
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("pdk-shims-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d.canonicalize().unwrap()
+    }
+
+    fn php(version: &str) -> PhpVersion {
+        PhpVersion {
+            version: version.into(),
+            binary: PathBuf::from(format!("/fake/php@{version}/bin/php")),
+            source: "test".into(),
+        }
+    }
+
+    fn run(config: &LocalConfig, cwd: &Path, tool: &str, installed: Vec<PhpVersion>) -> Plan {
+        let inst = move || installed.clone();
+        let find = |name: &str| Some(PathBuf::from(format!("/usr/bin/{name}")));
+        let env = Env {
+            config,
+            installed: &inst,
+            keg: &|_| None,
+            find: &find,
+            node_manager: None,
+            nvm_script: None,
+            user_args: &[],
+        };
+        plan(tool, cwd, &env).unwrap()
+    }
+
+    fn link(dir: &Path, pin: Option<&str>) -> Link {
+        serde_json::from_value(serde_json::json!({"path": dir, "php": pin})).unwrap()
+    }
+
+    fn linked(dir: &Path, name: &str, pin: Option<&str>) -> LocalConfig {
+        let mut c = LocalConfig::default();
+        c.links.insert(name.into(), link(dir, pin));
+        c
+    }
+
+    #[test]
+    fn site_pin_beats_php_version_file_and_composer() {
+        let d = scratch("order");
+        std::fs::write(d.join(".php-version"), "8.2\n").unwrap();
+        std::fs::write(d.join("composer.json"), r#"{"require":{"php":"^8.4"}}"#).unwrap();
+        let mut c = linked(&d, "blog", Some("8.3"));
+        c.default_php = Some("8.4".into());
+        let all = vec![php("8.4"), php("8.3"), php("8.2")];
+        let p = run(&c, &d, "php", all.clone());
+        assert_eq!(p.source, Source::SitePin);
+        assert_eq!(p.version.as_deref(), Some("8.3"));
+        assert_eq!(p.program, PathBuf::from("/fake/php@8.3/bin/php"));
+        assert_eq!(p.site.as_deref(), Some("blog"));
+
+        // Without the pin: .php-version, then composer, then default.
+        let c2 = linked(&d, "blog", None);
+        assert_eq!(
+            run(&c2, &d, "php", all.clone()).source,
+            Source::PhpVersionFile
+        );
+        std::fs::remove_file(d.join(".php-version")).unwrap();
+        let p = run(&c2, &d, "php", all.clone());
+        assert_eq!(p.source, Source::ComposerConstraint);
+        assert_eq!(p.version.as_deref(), Some("8.4"));
+        std::fs::remove_file(d.join("composer.json")).unwrap();
+        let mut c3 = linked(&d, "blog", None);
+        c3.default_php = Some("8.2".into());
+        let p = run(&c3, &d, "php", all.clone());
+        assert_eq!(
+            (p.source, p.version.as_deref()),
+            (Source::Default, Some("8.2"))
+        );
+        let p = run(&linked(&d, "blog", None), &d, "php", all);
+        assert_eq!(p.source, Source::Path);
+        assert_eq!(p.program, PathBuf::from("/usr/bin/php"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn composer_picks_newest_satisfying_not_just_newest() {
+        let d = scratch("composer");
+        std::fs::write(
+            d.join("composer.json"),
+            r#"{"require":{"php":"^8.1 <8.4"}}"#,
+        )
+        .unwrap();
+        let p = run(
+            &LocalConfig::default(),
+            &d,
+            "php",
+            vec![php("8.4"), php("8.3"), php("8.1")],
+        );
+        assert_eq!(p.version.as_deref(), Some("8.3"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn walks_up_from_a_subdirectory_and_stops_at_the_site_root() {
+        let d = scratch("walk");
+        let site = d.join("site");
+        let deep = site.join("app/Http");
+        std::fs::create_dir_all(&deep).unwrap();
+        // A .php-version above the site must not leak in.
+        std::fs::write(d.join(".php-version"), "7.4").unwrap();
+        std::fs::write(site.join(".php-version"), "8.2").unwrap();
+        let c = linked(&site, "site", None);
+        let p = run(&c, &deep, "php", vec![php("8.2"), php("7.4")]);
+        assert_eq!(p.version.as_deref(), Some("8.2"));
+        assert_eq!(p.site.as_deref(), Some("site"));
+        std::fs::remove_file(site.join(".php-version")).unwrap();
+        let p = run(&c, &deep, "php", vec![php("8.2"), php("7.4")]);
+        assert_eq!(p.source, Source::Path, "must not read {}", d.display());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn missing_pin_warns_and_falls_through() {
+        let d = scratch("missing");
+        let mut c = linked(&d, "x", Some("8.0"));
+        c.default_php = Some("8.3".into());
+        let p = run(&c, &d, "php", vec![php("8.3")]);
+        assert_eq!(p.source, Source::Default);
+        assert_eq!(p.warnings.len(), 1);
+        assert!(p.warnings[0].contains("8.0"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn installed_probe_runs_only_when_a_version_is_wanted() {
+        let d = scratch("lazy");
+        let calls = Cell::new(0);
+        let inst = || {
+            calls.set(calls.get() + 1);
+            vec![]
+        };
+        let find = |n: &str| Some(PathBuf::from(format!("/usr/bin/{n}")));
+        let c = LocalConfig::default();
+        let env = Env {
+            config: &c,
+            installed: &inst,
+            keg: &|_| None,
+            find: &find,
+            node_manager: None,
+            nvm_script: None,
+            user_args: &[],
+        };
+        plan("php", &d, &env).unwrap();
+        assert_eq!(calls.get(), 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn hostile_site_names_and_paths_are_just_data() {
+        let d = scratch("hostile");
+        let site = d.join("it's a \"site\" $(x) `y`");
+        std::fs::create_dir_all(&site).unwrap();
+        let c = linked(&site, "it's a \"site\" $(x)", Some("8.3"));
+        let p = run(&c, &site, "php", vec![php("8.3")]);
+        assert_eq!(p.site.as_deref(), Some("it's a \"site\" $(x)"));
+        assert_eq!(p.version.as_deref(), Some("8.3"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn deepest_registered_site_wins() {
+        let d = scratch("nested");
+        let inner = d.join("packages/inner");
+        std::fs::create_dir_all(&inner).unwrap();
+        let mut c = linked(&d, "outer", Some("8.2"));
+        c.links.insert("inner".into(), link(&inner, Some("8.4")));
+        let all = vec![php("8.4"), php("8.2")];
+        assert_eq!(
+            run(&c, &inner, "php", all.clone()).version.as_deref(),
+            Some("8.4")
+        );
+        assert_eq!(run(&c, &d, "php", all).version.as_deref(), Some("8.2"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn php_version_file_parsing() {
+        assert_eq!(parse_php_version_file("8.3\n").as_deref(), Some("8.3"));
+        assert_eq!(parse_php_version_file("v8.3.12").as_deref(), Some("8.3"));
+        assert_eq!(
+            parse_php_version_file("# hi\n\n 8.1 \n").as_deref(),
+            Some("8.1")
+        );
+        assert_eq!(parse_php_version_file("8").as_deref(), Some("8"));
+        assert_eq!(parse_php_version_file("latest"), None);
+        assert_eq!(parse_php_version_file(""), None);
+    }
+
+    #[test]
+    fn major_only_pin_picks_newest_of_that_major() {
+        let all = vec![php("8.4"), php("8.2"), php("7.4")];
+        assert_eq!(pick_installed(&all, "8").unwrap().version, "8.4");
+        assert_eq!(pick_installed(&all, "7").unwrap().version, "7.4");
+        assert!(pick_installed(&all, "8.3").is_none());
+    }
+
+    #[test]
+    fn node_without_a_manager_runs_path_node() {
+        let d = scratch("node");
+        std::fs::write(d.join(".nvmrc"), "20\n").unwrap();
+        let p = run(&LocalConfig::default(), &d, "node", vec![]);
+        assert_eq!(p.source, Source::Path);
+        assert_eq!(p.version.as_deref(), Some("20"));
+        assert_eq!(p.program, PathBuf::from("/usr/bin/node"));
+        assert!(p.reason.contains(".nvmrc"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn node_with_fnm_wraps_the_command() {
+        let d = scratch("fnm");
+        std::fs::write(d.join(".nvmrc"), "20\n").unwrap();
+        let c = LocalConfig::default();
+        let inst = Vec::new;
+        let find = |n: &str| Some(PathBuf::from(format!("/bin/{n}")));
+        let env = Env {
+            config: &c,
+            installed: &inst,
+            keg: &|_| None,
+            find: &find,
+            node_manager: Some(crate::node::Manager::Fnm),
+            nvm_script: None,
+            user_args: &[],
+        };
+        let p = plan("npm", &d, &env).unwrap();
+        assert_eq!(p.source, Source::NodePin);
+        assert_eq!(p.program, PathBuf::from("/bin/fnm"));
+        assert_eq!(p.prefix, ["exec", "--using-file", "--", "npm"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn composer_script_runs_through_the_chosen_php() {
+        let d = scratch("composerbin");
+        let fake = d.join("composer");
+        std::fs::write(&fake, "#!/usr/bin/env php\n<?php\n").unwrap();
+        let c = linked(&d, "s", Some("8.3"));
+        let inst = || vec![php("8.3")];
+        let fake2 = fake.clone();
+        let find = move |_: &str| Some(fake2.clone());
+        let env = Env {
+            config: &c,
+            installed: &inst,
+            keg: &|_| None,
+            find: &find,
+            node_manager: None,
+            nvm_script: None,
+            user_args: &[],
+        };
+        let p = plan("composer", &d, &env).unwrap();
+        assert_eq!(p.program, PathBuf::from("/fake/php@8.3/bin/php"));
+        assert_eq!(p.prefix, [fake.to_string_lossy().to_string()]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_exact_pin_found_by_keg_name_skips_the_full_scan() {
+        let d = scratch("keg");
+        let c = linked(&d, "k", Some("8.3"));
+        let calls = Cell::new(0);
+        let inst = || {
+            calls.set(calls.get() + 1);
+            vec![]
+        };
+        let keg = |v: &str| Some(PathBuf::from(format!("/brew/php@{v}/bin/php")));
+        let find = |n: &str| Some(PathBuf::from(format!("/usr/bin/{n}")));
+        let env = Env {
+            config: &c,
+            installed: &inst,
+            keg: &keg,
+            find: &find,
+            node_manager: None,
+            nvm_script: None,
+            user_args: &[],
+        };
+        let p = plan("php", &d, &env).unwrap();
+        assert_eq!(p.program, PathBuf::from("/brew/php@8.3/bin/php"));
+        assert_eq!(calls.get(), 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn unknown_tool_is_rejected() {
+        let c = LocalConfig::default();
+        let inst = Vec::new;
+        let find = |_: &str| None;
+        let env = Env {
+            config: &c,
+            installed: &inst,
+            keg: &|_| None,
+            find: &find,
+            node_manager: None,
+            nvm_script: None,
+            user_args: &[],
+        };
+        assert!(plan("ruby", Path::new("/"), &env).is_err());
+    }
+
+    #[test]
+    fn unix_shim_quotes_hostile_paths() {
+        let s = unix_shim("php", Path::new("/Users/o'neil/My Apps/paddock"));
+        assert!(s.starts_with("#!/bin/sh\n"));
+        assert!(s.contains(r#"exec '/Users/o'\''neil/My Apps/paddock' __shim php "$@""#));
+    }
+
+    #[test]
+    fn cmd_shim_shape() {
+        let s = cmd_shim("npm", Path::new(r"C:\Program Files\Paddock\paddock.exe"));
+        assert!(s.contains(r#""C:\Program Files\Paddock\paddock.exe" __shim npm %*"#));
+        assert!(s.contains("\r\n"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sync_is_idempotent_and_executable() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = scratch("sync");
+        let bin = d.join("bin");
+        let exe = Path::new("/opt/paddock/paddock");
+        let first = sync(&bin, exe).unwrap();
+        assert!(first.iter().all(|e| e.action == "created"));
+        assert_eq!(first.len(), all_tools().count());
+        let mode = std::fs::metadata(bin.join("php"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o111, 0o111);
+        let again = sync(&bin, exe).unwrap();
+        assert!(again.iter().all(|e| e.action == "unchanged"));
+        let moved = sync(&bin, Path::new("/elsewhere/paddock")).unwrap();
+        assert!(moved.iter().all(|e| e.action == "updated"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

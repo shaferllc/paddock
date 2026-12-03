@@ -38,6 +38,15 @@ fn main() {
 }
 
 fn run() -> Result<()> {
+    // The terminal shims call `paddock __shim <tool> ...`. Handle that before
+    // clap and the migration check: it must start fast and never print help.
+    let mut argv = std::env::args_os().skip(1);
+    if argv.next().is_some_and(|a| a == "__shim") {
+        if let Some(tool) = argv.next() {
+            commands::terminal::exec_shim(&tool.to_string_lossy(), argv.collect());
+        }
+    }
+
     let args = Cli::parse();
     #[cfg(feature = "dply")]
     let host = args.host.as_deref();
@@ -245,6 +254,19 @@ fn run() -> Result<()> {
         Command::Restart => commands::local::restart(home.as_deref()),
         Command::Repair => commands::local::repair_backends(home.as_deref()),
         Command::Paths => commands::local::paths(home.as_deref()),
+        Command::ShellInit {
+            shell,
+            install,
+            uninstall,
+            dry_run,
+        } => commands::terminal::shell_init(home.as_deref(), shell, install, uninstall, dry_run),
+        Command::Which { tool } => commands::terminal::which(home.as_deref(), &tool, args.json),
+        Command::Shims { command } => match command {
+            None | Some(cli::ShimsCmd::List) => {
+                commands::terminal::shims_list(home.as_deref(), args.json)
+            }
+            Some(cli::ShimsCmd::Sync) => commands::terminal::shims_sync(home.as_deref(), args.json),
+        },
         Command::Doctor => commands::doctor::run(home.as_deref(), args.json),
         Command::Env { cmd } => match cmd {
             None | Some(cli::EnvCmd::List) => commands::env::list(home.as_deref(), args.json),

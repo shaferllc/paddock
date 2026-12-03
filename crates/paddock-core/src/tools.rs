@@ -33,7 +33,7 @@ pub fn which(name: &str) -> Option<PathBuf> {
 
 /// `which`, against an explicit `PATH`. Split out so tests can vary the search
 /// path without mutating the process environment, which every other test shares.
-fn which_in(name: &str, path: Option<OsString>) -> Option<PathBuf> {
+pub fn which_in(name: &str, path: Option<OsString>) -> Option<PathBuf> {
     // An absolute or relative path is not a name to look up.
     if name.contains('/') {
         let direct = PathBuf::from(name);
@@ -43,7 +43,9 @@ fn which_in(name: &str, path: Option<OsString>) -> Option<PathBuf> {
     if let Some(path) = path {
         for dir in std::env::split_paths(&path) {
             let candidate = dir.join(name);
-            if is_executable(&candidate) {
+            // Never resolve a tool to Paddock's own terminal shim: it would
+            // answer "which php?" with a launcher that asks us again.
+            if is_executable(&candidate) && !is_shims_dir(&dir) {
                 return Some(candidate);
             }
         }
@@ -53,6 +55,19 @@ fn which_in(name: &str, path: Option<OsString>) -> Option<PathBuf> {
         .iter()
         .map(|dir| Path::new(dir).join(name))
         .find(|candidate| is_executable(candidate))
+}
+
+/// Is `dir` the terminal-shims directory (`~/.paddock/bin`)? Only called for
+/// a directory that already holds a match, so the canonicalising stays rare.
+fn is_shims_dir(dir: &Path) -> bool {
+    let Ok(shims) = crate::shims::shims_dir(None) else {
+        return false;
+    };
+    dir == shims
+        || matches!(
+            (dir.canonicalize(), shims.canonicalize()),
+            (Ok(a), Ok(b)) if a == b
+        )
 }
 
 /// A regular file we may execute. A directory named `php` is not `php`.

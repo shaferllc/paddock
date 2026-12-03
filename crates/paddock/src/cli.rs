@@ -386,6 +386,35 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<PreloadCmd>,
     },
+    /// Print the snippet that puts Paddock's terminal shims (`php`, `composer`,
+    /// `node`, `npm`...) first on PATH, so each site's own PHP and Node versions
+    /// apply in your shell. Prints only, unless you pass `--install`.
+    #[command(name = "shell-init")]
+    ShellInit {
+        /// bash, zsh, fish or powershell (default: detected from $SHELL).
+        shell: Option<String>,
+        /// Append an idempotent, marked block to your shell's rc file and
+        /// create the shims. Prints exactly what it will change first.
+        #[arg(long, conflicts_with = "uninstall")]
+        install: bool,
+        /// Remove that block again.
+        #[arg(long)]
+        uninstall: bool,
+        /// With --install/--uninstall: show the change, write nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Show which binary and version a terminal shim would run in this
+    /// directory, and why: `paddock which php`, `paddock which node --json`.
+    Which {
+        /// php, php-config, phpize, composer, laravel, node, npm, npx, pnpm or yarn.
+        tool: String,
+    },
+    /// Manage the terminal shims in `~/.paddock/bin` (`paddock shims` lists them).
+    Shims {
+        #[command(subcommand)]
+        command: Option<ShimsCmd>,
+    },
     /// Per-project Node version, via fnm/nvm. `paddock node` shows each site's pinned
     /// version; `use` writes its `.nvmrc`; `install` installs a version; `deps`
     /// and `run` fan a package-manager command out across every site.
@@ -846,6 +875,15 @@ pub enum SmtpCmd {
     Remove { name: String },
     /// Connect and sign in, without sending anything.
     Test { name: String },
+}
+
+/// Terminal shim housekeeping.
+#[derive(Subcommand)]
+pub enum ShimsCmd {
+    /// Show the shims directory and each shim's state (default).
+    List,
+    /// Create or refresh the shims so they point at this `paddock` binary.
+    Sync,
 }
 
 /// Per-project Node operations. paddock doesn't run Node — it manages each repo's
