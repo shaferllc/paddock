@@ -33,6 +33,9 @@ pub struct Entry {
     /// First line of the error message, when the run failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Who started the run: `cli` (default, omitted), `ui` or `mcp`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 fn io(path: &Path, source: std::io::Error) -> CoreError {
@@ -141,6 +144,7 @@ mod tests {
             ok: true,
             ms: 1.0,
             error: None,
+            source: None,
         }
     }
 

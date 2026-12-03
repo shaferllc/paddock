@@ -325,14 +325,26 @@ fn run() -> Result<()> {
                 }) => commands::share::logs(home, &site, lines, follow),
             }
         }
-        Command::Mcp { command } => {
+        Command::Mcp {
+            command,
+            allow_tinker,
+            tinker_conn,
+        } => {
             use cli::McpCmd;
             let home = home.as_deref();
             match command {
-                None => commands::mcp::serve(home),
-                Some(McpCmd::Install { client, command }) => {
-                    commands::mcp::install(home, client, command)
-                }
+                None => commands::mcp::serve(
+                    home,
+                    commands::mcp::McpOpts {
+                        allow_tinker,
+                        tinker_conns: if allow_tinker { tinker_conn } else { vec![] },
+                    },
+                ),
+                Some(McpCmd::Install {
+                    client,
+                    command,
+                    with_tinker,
+                }) => commands::mcp::install(home, client, command, with_tinker),
                 Some(McpCmd::Uninstall { client }) => commands::mcp::uninstall(home, client),
                 Some(McpCmd::Status { client }) => commands::mcp::status(home, client, args.json),
             }

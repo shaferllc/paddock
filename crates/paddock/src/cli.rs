@@ -305,6 +305,12 @@ pub enum Command {
     Mcp {
         #[command(subcommand)]
         command: Option<McpCmd>,
+        /// Also expose the Tinker tools (they execute PHP in your sites; off unless you ask).
+        #[arg(long)]
+        allow_tinker: bool,
+        /// A saved Tinker connection id the assistant may name (repeatable; needs --allow-tinker).
+        #[arg(long = "tinker-conn")]
+        tinker_conn: Vec<String>,
     },
     /// Per-site backups: database + .env snapshots you can list, restore and prune.
     Snapshot {
@@ -1809,6 +1815,9 @@ pub enum McpCmd {
         /// Command the client should run (default: this `paddock` binary's full path).
         #[arg(long)]
         command: Option<String>,
+        /// Also register the Tinker tools (asks for confirmation; they execute PHP in your sites).
+        #[arg(long)]
+        with_tinker: bool,
     },
     /// Remove the `paddock` entry from an AI client's config.
     Uninstall {
@@ -2049,6 +2058,11 @@ pub enum WorkflowCmd {
 /// `paddock tinker <subcommand>`.
 #[derive(Subcommand)]
 pub enum TinkerCmd {
+    /// The AI assistant backend (keys, streaming chat, project files).
+    Ai {
+        #[command(subcommand)]
+        cmd: crate::commands::tinker_ai::AiCmd,
+    },
     /// Manage the places Tinker can run code (ssh, docker, sail, kubectl, ...).
     Conn {
         #[command(subcommand)]
@@ -2061,8 +2075,9 @@ pub enum TinkerCmd {
         site: Option<String>,
         #[arg(long)]
         conn: Option<String>,
+        /// The code (default: stdin, so it never shows up in the process list).
         #[arg(long)]
-        code: String,
+        code: Option<String>,
         /// Byte offset of the cursor (default: end of code).
         #[arg(long)]
         cursor: Option<usize>,
@@ -2126,6 +2141,9 @@ pub struct TinkerRunArgs {
     /// Do not record this run in history.
     #[arg(long)]
     pub no_history: bool,
+    /// Who is running this, recorded in history.
+    #[arg(long, value_parser = ["cli", "ui", "mcp"])]
+    pub source: Option<String>,
 }
 
 #[derive(Subcommand)]

@@ -232,3 +232,31 @@ and a connected model can never widen it:
 * **Rust**: `paddock_core::tinker::{run, execute, locate, php_args, transport_for}`;
   `Transport::remote_cwd()` (default `None`) lets a transport supply the app
   directory on the target.
+
+## 11. Additions from the UI + AI + MCP workstream
+
+* **`options.read_only`** (request option, bool, default false). When true the runner must
+  run the user code inside a database transaction that is always rolled back (or the
+  driver's equivalent), refuse obvious writes (`file_put_contents`, `unlink`, `Storage::put`,
+  `Mail::send`, queue dispatch…) with an `error` event, and never send mail/notifications.
+  CLI: `paddock tinker run … --read-only` sets it. The MCP `tinker_run` tool passes it
+  (the MCP server never offers a way to turn it off).
+* **`--source mcp|ui|cli`** on `tinker run`: stored as `source` in the history entry.
+* **stdin code**: `paddock tinker run [SITE] [--conn ID] [--read-only] [--source S] [--timeout MS] --stream`
+  reads the code from stdin when neither `--code` nor `--file` is given (the MCP tools and the
+  UI rely on this so code never appears in argv). `paddock tinker complete [SITE] --cursor N --json`
+  likewise reads the code from stdin when `--code` is omitted.
+* **AI backend** (`crates/paddock/src/commands/tinker_ai.rs`):
+  * `paddock tinker ai key set|clear <anthropic|openai|mistral|custom>`: key on stdin
+    (macOS Keychain service `paddock-ai` via `security -i`, else `~/.paddock/tinker/ai-keys.json`, mode 0600);
+    `paddock tinker ai key status` prints `{"anthropic":true,…}` (never a key).
+  * `paddock tinker ai chat --provider P --model M [--base-url U] [--dry-run]`: stdin is
+    `{"messages":[{"role","content"}],"context":{"code?","output?","files?":[{"path","content"}],"site?"},"max_tokens?"}`;
+    stdout is NDJSON `{"t":"delta","text"}` … `{"t":"done"}` or `{"t":"error","message"}`.
+    `--dry-run` prints `{"t":"request","provider","url","body"}` (no key) so the UI can show exactly what will be sent.
+  * `paddock tinker ai files --root DIR [--query Q]` (JSON array of relative paths) and
+    `paddock tinker ai file --root DIR --path REL` (`{path,size,truncated,content}`): project
+    files under the site root only; `.env*`, keys, `vendor/`, `node_modules/`, symlinks and
+    files over 64 KiB (truncated) are refused or skipped.
+* The Tauri `paddock_stream` command gained an optional `stdin` string and a `paddock_cancel`
+  command (kills the child by stream id) so the UI can send code on stdin and Cancel a run.

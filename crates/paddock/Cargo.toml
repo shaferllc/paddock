@@ -21,7 +21,9 @@ name = "pdk"
 path = "src/bin/pdk.rs"
 
 [features]
-default = ["dply", "update-check"]
+default = ["dply", "update-check", "ai"]
+# `paddock tinker ai chat`: streams a chat completion from the chosen provider (reqwest).
+ai = []
 # The dply.io platform client: `paddock login/logout/whoami`, `paddock dply ...` and
 # `paddock parity`. Everything else works with no account, so build with
 # `--no-default-features` for a purely local tool.

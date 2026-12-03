@@ -16,6 +16,7 @@ use crate::cli::{TinkerCmd, TinkerRunArgs, TinkerSnippetCmd};
 pub fn run(home: Option<&str>, cmd: TinkerCmd, json: bool) -> Result<()> {
     match cmd {
         TinkerCmd::Conn { command } => crate::commands::tinker_conn::run(home, command, json),
+        TinkerCmd::Ai { cmd } => crate::commands::tinker_ai::run(home, cmd),
         TinkerCmd::Run(a) => run_code(home, a, json),
         TinkerCmd::Complete {
             site,
@@ -122,6 +123,7 @@ fn run_code(home: Option<&str>, a: TinkerRunArgs, json: bool) -> Result<()> {
                 ok,
                 ms,
                 error,
+                source: a.source.clone().filter(|s| s != "cli"),
             },
         );
     }
@@ -192,9 +194,10 @@ fn complete(
     home: Option<&str>,
     site: Option<String>,
     conn: Option<String>,
-    code: String,
+    code: Option<String>,
     cursor: Option<usize>,
 ) -> Result<()> {
+    let code = read_code(code, None)?;
     let target = tinker::locate(home, site.as_deref())?;
     let cursor = cursor.unwrap_or(code.len());
     let req = Request::complete(code, cursor, target.dir.to_string_lossy());
