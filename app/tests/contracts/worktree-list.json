@@ -1,0 +1,10 @@
+[
+  {
+    "branch": "master",
+    "locked": false,
+    "main": true,
+    "path": "<SANDBOX>/sites/shop",
+    "site": "shop",
+    "url": "http://shop.test"
+  }
+]

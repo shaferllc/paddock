@@ -93,7 +93,7 @@ const envSteps = (p: Row, name: string): Row[] => {
 };
 
 /* ---- requests, device -------------------------------------------------------------- */
-const REDACTED = "[redacted]";
+const REDACTED = "[REDACTED]";
 const reqs: Record<string, { on: boolean; persist: boolean; items: Row[] }> = {};
 const mkReq = (id: number, method: string, target: string, status: number, ms: number, body = "", replay = false): Row => ({
   id, at_ms: Date.now() - (30 - id) * 4000, method, host: "beacon.test", target, https: true, status, duration_ms: ms, replay, redacted: true,
@@ -102,9 +102,9 @@ const mkReq = (id: number, method: string, target: string, status: number, ms: n
   response_headers: [["Content-Type", "application/json"], ["Set-Cookie", REDACTED], ["X-Request-Id", `req-${id}`]],
 });
 const seedReqs = () => [
-  mkReq(5, "POST", "/api/orders", 201, 142, '{"sku":"BX-204","qty":2,"token":"[redacted]"}'),
+  mkReq(5, "POST", "/api/orders", 201, 142, '{"sku":"BX-204","qty":2,"token":"[REDACTED]"}'),
   mkReq(4, "GET", "/api/orders/18", 200, 38),
-  mkReq(3, "POST", "/login?password=%5Bredacted%5D", 302, 211, "email=ada%40example.com&password=%5Bredacted%5D"),
+  mkReq(3, "POST", "/login?password=%5BREDACTED%5D", 302, 211, "email=ada%40example.com&password=%5BREDACTED%5D"),
   mkReq(2, "GET", "/dashboard", 500, 903),
   mkReq(1, "GET", "/", 200, 24),
 ];
@@ -121,7 +121,7 @@ const mkSnap = (site: string, ago: number, label: string | null, size: number, e
   const d = new Date(t * 1000);
   const id = `${d.toISOString().replace(/[-:]/g, "").slice(0, 15)}Z${label ? "-" + label : ""}`;
   return { id, site, label, created: d.toISOString().replace(/\.\d+Z/, "Z"), created_unix: t, size, compression: "gzip", notes: [],
-    entries: [{ kind: "database", file: "db.sql.gz", size: size - 2048, raw_size: (size - 2048) * 6, sha256: "ab12", engine: "postgres", db: site }, ...(env ? [{ kind: "env", file: "env.snapshot", size: 2048, raw_size: 2048, sha256: "cd34" }] : [])] };
+    entries: [{ kind: "database", file: "db.sql.gz", size: size - 2048, raw_size: (size - 2048) * 6, sha256: "ab12", engine: "postgres", db: site }, ...(env ? [{ kind: "env", file: "dotenv.gz", size: 2048, raw_size: 2048, sha256: "cd34", engine: null, db: null }] : [])] };
 };
 let snaps: Row[] = [
   mkSnap("beacon", 3600, "before-migrate", 8_400_000), mkSnap("beacon", 86400 * 2, null, 7_900_000), mkSnap("beacon", 86400 * 9, "pre-restore", 7_100_000),
@@ -163,14 +163,14 @@ function wirePlan(name: string, target: string, apply: boolean): Row {
 /* ---- history ----------------------------------------------------------------------- */
 const hist = (ago: number, kind: string, msg: string, site?: string, ms?: number): Row => ({ ts: now() - ago, kind, msg, ...(site ? { site } : {}), ...(ms ? { ms } : {}) });
 const events: Row[] = [
-  hist(240, "service_up", "postgres-17 is back", undefined),
-  hist(900, "fpm_restart", "php-fpm 8.4 restarted after 3 slow requests", "harbor"),
-  hist(3600, "slow_reconcile", "reconcile took 2.4s", undefined, 2400),
-  hist(7200, "daemon_start", "paddockd 0.5.3 started"),
-  hist(7260, "daemon_crash", "previous run ended without a clean stop"),
-  hist(20000, "backend_restart", "node dev server for fathom restarted", "fathom"),
-  hist(61000, "service_down", "redis stopped answering", undefined),
-  hist(80000, "daemon_start", "paddockd 0.5.3 started"),
+  hist(240, "service.up", "postgres-17 is back", undefined),
+  hist(900, "fpm.respawned", "php-fpm 8.4 restarted after 3 slow requests", "harbor"),
+  hist(3600, "reconcile.slow", "reconcile took 2.4s", undefined, 2400),
+  hist(7200, "daemon.start", "paddockd 0.5.3 started"),
+  hist(7260, "daemon.crash_restart", "previous run ended without a clean stop"),
+  hist(20000, "backend.restart", "node dev server for fathom restarted", "fathom"),
+  hist(61000, "service.down", "redis stopped answering", undefined),
+  hist(80000, "daemon.start", "paddockd 0.5.3 started"),
 ];
 
 /* ---- update & changelog ------------------------------------------------------------ */
@@ -187,7 +187,8 @@ const workflowStatus = (name: string): Row => {
   const installed = name === "beacon";
   return { site: name, path: s?.path, url: s?.url, workflow: { installed, package: installed ? "laravel-workflow/laravel-workflow" : null, version: installed ? "1.0.28" : null, config_published: installed, waterline_installed: installed, waterline_version: "1.0.4", waterline_published: true, horizon: true, queue_connection: "sync", dw_connection: null, dw_queue: null, migrations_available: true, has_env: true },
     waterline_url: installed ? `${s?.url}/waterline` : null, waterline_install_steps: ["composer require laravel-workflow/waterline", "php artisan waterline:install"],
-    worker: { running: false, pids: [], plan: { argv: ["php", "artisan", "queue:work", "redis", "--queue=default", "--timeout=300"], env: [], connection: "redis", queue: "default", timeout_secs: 300, min_retry_after: 330, supervisor: "queue" } },
+    worker: { running: false, pids: [], plan: { argv: ["php", "artisan", "queue:work", "redis", "--queue=default", "--timeout=300"], env: [], connection: "redis", queue: "default", timeout_secs: 300, min_retry_after: 330, notes: ["retry_after for the `redis` connection in config/queue.php must exceed 300s (the README uses 330)."], supervisor: "queue:work" } },
+    report: { title: `paddock workflow status — ${name}`, ok: true, summary: { pass: 0, warn: 0, fail: 0, info: 0 }, categories: [], checks: [] },
     redis_running: true, pending_migrations: 2, env_plan: { changes: [{ key: "QUEUE_CONNECTION", old: "sync", new: "redis" }], diff: "- QUEUE_CONNECTION=sync\n+ QUEUE_CONNECTION=redis", notes: [] } };
 };
 
@@ -223,7 +224,8 @@ export async function opsJson(args: string[]): Promise<any | undefined> {
       const cur = ctx.sites.filter((s) => s.env_profile).map((s) => ({ site: s.name, profile: s.env_profile, matches: !s.env_profile_modified }));
       return { profiles, sites: cur };
     }
-    case "snapshot": return { snapshots: snaps.filter((s) => !sitePos(args, 2) || s.site === sitePos(args, 2)).sort((x, y) => y.created_unix - x.created_unix) };
+    // `created_unix` is only our sort key: the real manifest JSON has `created` (ISO 8601) and no unix time.
+    case "snapshot": return { snapshots: snaps.filter((s) => !sitePos(args, 2) || s.site === sitePos(args, 2)).sort((x, y) => y.created_unix - x.created_unix).map(({ created_unix, ...m }) => m) };
     case "template": return { templates };
     case "history": {
       const since = arg(args, "--since") ?? "24h"; const secs = /(\d+)([mhd])/.exec(since); const win = secs ? Number(secs[1]) * { m: 60, h: 3600, d: 86400 }[secs[2] as "m"] : 86400;
@@ -241,8 +243,10 @@ export async function opsJson(args: string[]): Promise<any | undefined> {
     case "workflow": return workflowStatus(sitePos(args, 2) ?? "beacon");
     case "import-setup": {
       const apply = args.includes("--apply");
-      const actions = ["add TLD .localhost", "default PHP 8.4", "park /Users/tom/Sites", "link invoices -> /Users/tom/Code/invoices", "tag invoices: client", "service postgres-17 (postgres 17, :5432)"];
-      return { applied: apply, actions: actions.map((l) => ({ label: l })), results: apply ? actions.map((l, i) => ({ action: l, ok: i !== 3, detail: i !== 3 ? "ok" : "folder /Users/tom/Code/invoices doesn't exist" })) : [], missing: ["composer (brew install composer)"], notes: ["Settings from the export were applied to sites that already exist."] };
+      // Real `actions` are tagged objects (`do` + fields), not labelled rows; `results` (apply only) carry the text labels.
+      const actions: Row[] = [{ do: "add_tld", name: "localhost" }, { do: "set_default_php", version: "8.4" }, { do: "park", path: "/Users/tom/Sites" }, { do: "link", name: "invoices", path: "/Users/tom/Code/invoices" }, { do: "set_tags", site: "invoices", tags: ["client"] }, { do: "create_service", name: "postgres-17", engine: "postgres", version: "17", port: 5432 }];
+      const labels = ["add TLD .localhost", "default PHP 8.4", "park /Users/tom/Sites", "link invoices -> /Users/tom/Code/invoices", "tag invoices: client", "service postgres-17 (postgres 17, :5432)"];
+      return { applied: apply, actions, results: apply ? labels.map((l, i) => ({ action: l, ok: i !== 3, detail: i !== 3 ? "ok" : "folder /Users/tom/Code/invoices doesn't exist" })) : [], missing: ["install composer (exporter had 2.8.4)"], notes: ["Settings from the export were applied to sites that already exist."] };
     }
   }
   return undefined;
@@ -258,15 +262,15 @@ function reverbInfo(s: Row): Row {
 function requests(args: string[]): Row {
   const [, b] = args; const name = sitePos(args, 2);
   const st = (n: string) => (reqs[n] ??= { on: false, persist: false, items: [] });
-  if (b === "status") return { sites: Object.entries(reqs).filter(([, v]) => v.on).map(([n, v]) => ({ site: n, captured: v.items.length, persist: v.persist })) };
+  if (b === "status") return { body_cap_bytes: 65536, ring_cap: 100, sites:Object.entries(reqs).filter(([, v]) => v.on).map(([n, v]) => ({ site: n, captured: v.items.length, persist: v.persist })) };
   const s = lar(name); const r = st(s.name);
-  if (b === "list") return { site: s.name, capture: r.on, requests: r.items.slice(0, Number(arg(args, "-n") ?? 20)).map(({ request_body, request_headers, response_headers, ...row }) => row) };
+  if (b === "list") return { site: s.name, capture: r.on, requests: r.items.slice(0, Number(arg(args, "-n") ?? 20)) }; // the real list carries the full records (headers and bodies too)
   if (b === "show") { const it = r.items.find((x) => x.id === Number(args[3])) ?? r.items[0]; if (!it) throw fail(`no captured request #${args[3]} for \`${s.name}\` (it may have been evicted)`); return { site: s.name, request: it }; }
   if (b === "replay") {
     const it = r.items.find((x) => x.id === Number(args[3])); if (!it) throw fail(`no captured request #${args[3]} for \`${s.name}\``);
     const next = Math.max(...r.items.map((x) => x.id)) + 1; const status = it.status === 500 ? 200 : it.status; const ms = Math.round(it.duration_ms * 0.6);
     r.items.unshift({ ...mkReq(next, it.method, it.target, status, ms, it.request_body, true) });
-    return { site: s.name, original: { id: it.id, method: it.method, target: it.target }, diff: { original_status: it.status, replay_status: status, status_changed: status !== it.status, original_ms: it.duration_ms, replay_ms: ms, delta_ms: ms - it.duration_ms }, replay: { headers: [["Content-Type", "application/json"], ["X-Paddock-Replay", "1"]], body_bytes: 64, body_truncated: false, body_preview: '{"ok":true,"order":{"id":18,"status":"paid"}}' } };
+    return { site: s.name, original: it, diff:{ original_status: it.status, replay_status: status, status_changed: status !== it.status, original_ms: it.duration_ms, replay_ms: ms, delta_ms: ms - it.duration_ms }, replay: { status, duration_ms: ms, headers: [["Content-Type", "application/json"], ["X-Paddock-Replay", "1"]], body_bytes: 64, body_truncated: false, body_preview: '{"ok":true,"order":{"id":18,"status":"paid"}}' } };
   }
   throw fail(`unknown requests action \`${b}\``);
 }

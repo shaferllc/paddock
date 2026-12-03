@@ -1,0 +1,12 @@
+{
+  "installed": false,
+  "links": [],
+  "notes": [
+    "No Laravel Valet install found (looked in ~/.config/valet and ~/.valet)."
+  ],
+  "parked": [],
+  "root": null,
+  "settings": [],
+  "tld": null,
+  "tool": "valet"
+}

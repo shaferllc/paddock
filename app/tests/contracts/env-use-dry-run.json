@@ -1,0 +1,26 @@
+{
+  "dry_run": true,
+  "profile": "ci",
+  "site": "shop",
+  "steps": [
+    {
+      "argv": [
+        "paddock",
+        "use",
+        "8.3"
+      ],
+      "verb": "use_php",
+      "version": "8.3"
+    },
+    {
+      "argv": [
+        "paddock",
+        "preload",
+        "on"
+      ],
+      "script": "paddock-preload.php",
+      "verb": "preload"
+    }
+  ],
+  "warnings": []
+}

@@ -1,0 +1,21 @@
+{
+  "list_error": null,
+  "schedule": {
+    "detail": null,
+    "enabled": false,
+    "last": null,
+    "next_run": null,
+    "running": false,
+    "runs": 0,
+    "site": "shop",
+    "skipped": 0,
+    "timeout_secs": 300
+  },
+  "tasks": [
+    {
+      "command": "php artisan inspire",
+      "expression": "* * * * *",
+      "next_due": "28 seconds from now"
+    }
+  ]
+}

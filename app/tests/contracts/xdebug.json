@@ -1,0 +1,24 @@
+{
+  "client_port": 9003,
+  "ide_key": "PHPSTORM",
+  "sites": [
+    {
+      "installed": true,
+      "mode": "off",
+      "name": "bare",
+      "php": null
+    },
+    {
+      "installed": true,
+      "mode": "off",
+      "name": "docs",
+      "php": null
+    },
+    {
+      "installed": true,
+      "mode": "off",
+      "name": "shop",
+      "php": null
+    }
+  ]
+}

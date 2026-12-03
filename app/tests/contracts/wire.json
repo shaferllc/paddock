@@ -1,0 +1,41 @@
+{
+  "applied": false,
+  "backup": null,
+  "changes": [
+    {
+      "key": "MAIL_MAILER",
+      "new": "smtp",
+      "old": null,
+      "secret": false,
+      "status": "add",
+      "target": "mail"
+    },
+    {
+      "key": "MAIL_HOST",
+      "new": "127.0.0.1",
+      "old": null,
+      "secret": false,
+      "status": "add",
+      "target": "mail"
+    },
+    {
+      "key": "MAIL_PORT",
+      "new": "60893",
+      "old": null,
+      "secret": false,
+      "status": "add",
+      "target": "mail"
+    }
+  ],
+  "dry_run": true,
+  "env_exists": true,
+  "env_file": "<SANDBOX>/sites/shop/.env",
+  "framework": "laravel_php",
+  "notes": [
+    "s3: no such service is set up (see `paddock service create`)",
+    "search: no such service is set up (see `paddock service create`)",
+    "database: using `postgres`; also running: mysql, mysql-3308"
+  ],
+  "site": "shop",
+  "wp_constants": []
+}

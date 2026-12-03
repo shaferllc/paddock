@@ -1,0 +1,9 @@
+[
+  {
+    "class": "App\\Jobs\\Boom",
+    "connection": "database",
+    "failed_at": "2026-12-02 23:13:00",
+    "id": "c2d80d0a-8687-4028-b9a9-1640277043b3",
+    "queue": "emails"
+  }
+]

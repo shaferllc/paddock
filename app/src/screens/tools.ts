@@ -25,7 +25,7 @@ async function backupsScreen(): Promise<Node> {
       const by = new Map<string, Row[]>();
       all.forEach((m) => by.set(m.site, [...(by.get(m.site) ?? []), m]));
       return listCard(...[...by].map(([site, ms]) => {
-        const newest = Math.max(...ms.map((m) => m.created_unix));
+        const newest = Math.max(...ms.map((m) => Date.parse(m.created)));
         return listRow({ icon: "db", title: site, desc: `${ms.length} snapshot${ms.length > 1 ? "s" : ""}  ·  ${bytes(ms.reduce((a, m) => a + m.size, 0))}  ·  latest ${ago(newest)}`, go: () => app.openSite(site, "backups") });
       }));
     }),
@@ -62,6 +62,24 @@ export async function exportSetup() {
   await act(() => run(["export", "--out", out]), `Saved ${out}`, { reload: false });
 }
 
+/** `import-setup --json` lists each planned action as a tagged object (`{ do: "add_tld", name }`); only the
+ * `results` of `--apply` carry a text label. Wording mirrors the CLI's own (crates/paddock/src/commands/backup.rs). */
+export function setupActionLabel(a: Row | string): string {
+  if (typeof a === "string") return a;
+  switch (a.do) {
+    case "add_tld": return `add TLD .${a.name}`;
+    case "set_default_php": return `default PHP ${a.version}`;
+    case "park": return `park ${a.path}`;
+    case "link": return `link ${a.name} -> ${a.path}`;
+    case "apply_settings":
+    case "apply_spec": return `apply settings to ${a.name}`;
+    case "set_tags": return `tag ${a.site}: ${toArray(a.tags).join(", ")}`;
+    case "add_proxy": return `proxy ${a.name} -> ${a.target}`;
+    case "create_service": return `service ${a.name} (${a.engine} ${a.version}, :${a.port})`;
+    default: return String(a.label ?? a.do ?? "change");
+  }
+}
+
 export function importSetup() {
   const path = input({ aria: "Setup file", placeholder: "/Users/you/paddock-setup.toml", mono: true, onenter: () => preview() });
   const preview = async () => {
@@ -83,7 +101,7 @@ export function importSetup() {
     };
     const dlg2 = dialog({ title: "What this would do", sub: f, wide: true,
       body: h("div", { class: "grid" },
-        actions.length ? card(h("div", { class: "rows" }, actions.map((a) => h("div", { class: "item" }, icon("arrow", 15), h("div", { class: "main" }, h("div", { class: "t" }, h("span", {}, a.label ?? String(a))))))))
+        actions.length ? card(h("div", { class: "rows" }, actions.map((a) => h("div", { class: "item" }, icon("arrow", 15), h("div", { class: "main" }, h("div", { class: "t" }, h("span", {}, setupActionLabel(a))))))))
           : card(empty("check", "Already set up", "This Mac already matches the file.")),
         ...(toArray(plan.missing).length ? [h("div", {}, h("p", { class: "dim", style: "margin:0 0 6px" }, "Still needed on this Mac"), pre(toArray(plan.missing).map((m) => `• ${m}`).join("\n")))] : []),
         ...toArray(plan.notes).map((n) => h("p", { class: "dim", style: "margin:0" }, plainText(String(n))))),
@@ -136,8 +154,12 @@ function release(v: Row) {
 
 /* ========================== Daemon history ========================== */
 const KIND: Record<string, { tone: Tone; word: string }> = {
-  daemon_start: { tone: "ok", word: "started" }, daemon_crash: { tone: "bad", word: "crashed" }, service_down: { tone: "bad", word: "service down" }, service_up: { tone: "ok", word: "service up" },
-  fpm_restart: { tone: "warn", word: "PHP restarted" }, backend_restart: { tone: "warn", word: "app restarted" }, slow_reconcile: { tone: "dim", word: "slow" },
+  // The daemon's real event kinds (crates/paddock-core/src/events.rs): dotted, not snake_case.
+  "daemon.start": { tone: "ok", word: "started" }, "daemon.stop": { tone: "dim", word: "stopped" }, "daemon.crash_restart": { tone: "bad", word: "crashed" },
+  "service.up": { tone: "ok", word: "service up" }, "service.down": { tone: "bad", word: "service down" }, "service.fail": { tone: "bad", word: "service failed" },
+  "fpm.died": { tone: "bad", word: "PHP died" }, "fpm.respawned": { tone: "warn", word: "PHP restarted" }, "fpm.respawn_failed": { tone: "bad", word: "PHP won't restart" },
+  "backend.start": { tone: "ok", word: "app started" }, "backend.restart": { tone: "warn", word: "app restarted" }, "backend.fail": { tone: "bad", word: "app failed" },
+  reconcile: { tone: "dim", word: "refreshed" }, "reconcile.slow": { tone: "warn", word: "slow" },
 };
 async function historyScreen(): Promise<Node> {
   let since = "24h", site = "";
@@ -155,7 +177,7 @@ async function historyScreen(): Promise<Node> {
         h("div", { class: "stat" }, h("div", { class: "k" }, "Crashes"), h("div", { class: "v", style: up.crashes ? "color:var(--bad)" : "" }, String(up.crashes ?? 0)))),
       h("p", { class: "sec-note", style: "margin:0" }, up.summary ?? ""),
       evs.length ? card(h("div", { class: "rows" }, evs.map((e) => {
-        const k = KIND[e.kind] ?? { tone: "dim" as Tone, word: String(e.kind).replace(/_/g, " ") };
+        const k = KIND[e.kind] ?? { tone: "dim" as Tone, word: String(e.kind).replace(/[._]/g, " ") };
         return h("div", { class: "item", style: "align-items:flex-start;padding-block:9px" }, h("span", { class: "hist-time", title: new Date(e.ts * 1000).toLocaleString() }, ago(e.ts)),
           h("div", { class: "main" }, h("div", { class: "t" }, pill(k.word, k.tone, true), e.site ? pill(e.site, "dim") : null), h("div", { class: "d", style: "white-space:normal" }, e.msg + (e.ms ? ` (${e.ms} ms)` : ""))));
       }))) : card(empty("pulse", "Nothing happened", since === "24h" ? "No restarts, crashes or service changes in the last day." : "No events in that time.")));

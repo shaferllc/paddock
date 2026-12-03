@@ -47,8 +47,8 @@ const phpVersions = [
   { version: "8.3", formula: "php@8.3", installed: true, broken: false, active: false, installed_version: "8.3.32" },
   { version: "8.2", formula: "php@8.2", installed: true, broken: true, active: false, installed_version: "8.2.32" },
   { version: "8.1", formula: "php@8.1", installed: true, broken: false, active: false, installed_version: "8.1.34" },
-  { version: "8.0", formula: "php@8.0", installed: false, broken: false, active: false },
-  { version: "7.4", formula: "php@7.4", installed: false, broken: false, active: false },
+  { version: "8.0", formula: "php@8.0", installed: false, broken: false, active: false, installed_version: null },
+  { version: "7.4", formula: "php@7.4", installed: false, broken: false, active: false, installed_version: null },
 ];
 const services: Row[] = [
   { engine: "postgres", name: "postgres-17", port: 5432, installed: true, running: true, external: false, version: "17", env: { DB_CONNECTION: "pgsql", DB_HOST: "127.0.0.1", DB_PORT: "5432", DB_DATABASE: "laravel", DB_USERNAME: "postgres", DB_PASSWORD: "" } },
@@ -94,7 +94,7 @@ const adapters = [
   ["laravel-go", "Laravel Go", "laravel dev"], ["laravel-rust", "Laravel Rust", "laravel dev"], ["goravel", "Goravel", "air || go run ."], ["ruskit", "Ruskit", "cargo kit dev"], ["renox", "Renox", "rnx serve"],
   ["bun", "Bun", "bun run dev"], ["django", "Django", "python3 manage.py runserver 127.0.0.1:{port}"], ["fastapi", "FastAPI", "python3 -m uvicorn main:app --reload --port {port}"],
   ["go", "Go", "go run ."], ["rack", "Rack", "bundle exec rackup -p {port}"], ["rails", "Rails", "bin/rails server -p {port}"], ["rust", "Rust (cargo run)", "cargo run"],
-].map(([name, label, command]) => ({ name, label, command, custom: false, db: null, idle_timeout: 1800, ready: "tcp" }));
+].map(([name, label, command]) => ({ name, label, command, custom: false, db: null, idle_timeout: 1800, ready: "tcp", install: null, detect: { files: [], any: [] } }));
 const mcpClients = [
   { client: "claude-code", config: "/Users/tom/.claude.json", installed: true }, { client: "cursor", config: "/Users/tom/.cursor/mcp.json", installed: false },
   { client: "vscode", config: "/Users/tom/Library/Application Support/Code/User/mcp.json", installed: false }, { client: "windsurf", config: "/Users/tom/.codeium/windsurf/mcp_config.json", installed: false },
@@ -237,7 +237,7 @@ export async function mockJson(args: string[]): Promise<any> {
   const [a, b] = args;
   switch (a) {
     case "sites": return decorateSites(sites);
-    case "php": return b === "available" ? phpVersions : phpVersions.filter((p) => p.installed).map((p) => ({ binary: `/opt/homebrew/opt/php@${p.version}/bin/php`, default: p.active, source: "homebrew", version: p.version }));
+    case "php": if (b === "ext-available") return ["redis", "imagick", "swoole", "xdebug", "mongodb", "memcached"].map((name) => ({ name })); return b === "available" ? phpVersions : phpVersions.filter((p) => p.installed).map((p) => ({ binary: `/opt/homebrew/opt/php@${p.version}/bin/php`, default: p.active, source: "homebrew", version: p.version }));
     case "new": return newPlan(args);
     case "import": return importPlan(b);
     case "adapters": return adapters;
@@ -245,12 +245,13 @@ export async function mockJson(args: string[]): Promise<any> {
     case "service": return b === "versions" ? versions : (await serviceJson(args, services, versions)) ?? services;
     case "mail":
       if (b === "mailboxes") { const m = new Map<string, number>(); mails.forEach((x) => m.set(x.mailbox, (m.get(x.mailbox) ?? 0) + 1)); return [...m].map(([name, count]) => ({ name, count })); }
-      if (b === "show") return mails.find((m) => m.id === args[2]) ?? mails[0];
-      return mails.map(({ text, html, links, headers, attachments, ...r }) => ({ ...r, attachments: attachments.length }));
+      // Real `mail show` has the full message (no preview/has_html); real `mail list` has a summary row with an attachment count.
+      if (b === "show") { const { preview, has_html, attachments_n, ...full } = mails.find((m) => m.id === args[2]) ?? mails[0]; return full; }
+      return mails.map(({ id, mailbox, subject, from, to, date, size, preview, has_html, attachments }) => ({ id, mailbox, subject, from, to, date, size, preview, has_html, attachments: attachments.length }));
     case "doctor": return doctor();
     case "mcp": return mcpClients;
     case "tld": return tlds;
-    case "proxies": return proxies;
+    case "proxies": return proxies.map(({ name, ...p }) => p); // real rows have `host`, not `name`
     case "tags": return { tags: [...new Set(sites.flatMap((s) => s.tags))].map((t) => ({ tag: t, sites: sites.filter((s) => s.tags.includes(t)).map((s) => s.name) })) };
     case "xdebug": return { client_port: 9003, ide_key: "PHPSTORM", sites: sites.filter((s) => s.php).map((s) => ({ name: s.name, php: s.php, mode: s.xdebug, installed: s.xdebug_installed })) };
     case "profile": return { sites: sites.filter((s) => s.php).map((s) => ({ name: s.name, php: s.php, installed: s.profile_installed, profiling: s.profile, url: `${s.url}/?SPX_UI_URI=/&SPX_KEY=dpl-local` })) };

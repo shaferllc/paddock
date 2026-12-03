@@ -1,0 +1,25 @@
+{
+  "sites": [
+    {
+      "installed": true,
+      "name": "bare",
+      "php": null,
+      "profiling": false,
+      "url": "http://bare.test/?SPX_UI_URI=/&SPX_KEY=paddock-local"
+    },
+    {
+      "installed": true,
+      "name": "docs",
+      "php": null,
+      "profiling": false,
+      "url": "http://docs.test/?SPX_UI_URI=/&SPX_KEY=paddock-local"
+    },
+    {
+      "installed": true,
+      "name": "shop",
+      "php": null,
+      "profiling": false,
+      "url": "http://shop.test/?SPX_UI_URI=/&SPX_KEY=paddock-local"
+    }
+  ]
+}

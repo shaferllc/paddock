@@ -1,0 +1,19 @@
+{
+  "sites": [
+    {
+      "name": "bare",
+      "php": null,
+      "preload": null
+    },
+    {
+      "name": "docs",
+      "php": null,
+      "preload": null
+    },
+    {
+      "name": "shop",
+      "php": null,
+      "preload": null
+    }
+  ]
+}

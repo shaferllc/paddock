@@ -1,0 +1,20 @@
+{
+  "sites": [
+    {
+      "findings": [
+        {
+          "id": "env.app_key",
+          "message": "APP_KEY is empty in .env, so encrypted values and sessions will fail. Run `php artisan key:generate`.",
+          "severity": "error"
+        }
+      ],
+      "name": "shop",
+      "path": "<SANDBOX>/sites/shop",
+      "summary": {
+        "errors": 1,
+        "ok": false,
+        "warnings": 0
+      }
+    }
+  ]
+}

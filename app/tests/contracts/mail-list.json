@@ -1,0 +1,14 @@
+[
+  {
+    "attachments": 0,
+    "date": "<TIMESTAMP>",
+    "from": "app@shop.test",
+    "has_html": false,
+    "id": "<MAILID>",
+    "mailbox": "-",
+    "preview": "Reset: https://shop.test/reset/abc",
+    "size": 0,
+    "subject": "Reset your password",
+    "to": "ada@example.com"
+  }
+]

@@ -1,0 +1,51 @@
+{
+  "sites": [
+    {
+      "findings": [
+        {
+          "id": "vendor.missing",
+          "message": "Dependencies aren't installed: there's no vendor/ directory. Run `composer install`.",
+          "severity": "error"
+        },
+        {
+          "id": "env.missing",
+          "message": "There's no .env file. Copy .env.example to .env and fill it in.",
+          "severity": "error"
+        }
+      ],
+      "name": "bare",
+      "path": "<SANDBOX>/sites/bare",
+      "summary": {
+        "errors": 2,
+        "ok": false,
+        "warnings": 0
+      }
+    },
+    {
+      "findings": [],
+      "name": "docs",
+      "path": "<SANDBOX>/sites/docs",
+      "summary": {
+        "errors": 0,
+        "ok": true,
+        "warnings": 0
+      }
+    },
+    {
+      "findings": [
+        {
+          "id": "env.app_key",
+          "message": "APP_KEY is empty in .env, so encrypted values and sessions will fail. Run `php artisan key:generate`.",
+          "severity": "error"
+        }
+      ],
+      "name": "shop",
+      "path": "<SANDBOX>/sites/shop",
+      "summary": {
+        "errors": 1,
+        "ok": false,
+        "warnings": 0
+      }
+    }
+  ]
+}

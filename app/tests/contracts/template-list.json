@@ -1,0 +1,14 @@
+{
+  "templates": [
+    {
+      "bytes": 0,
+      "created": "<TIMESTAMP>",
+      "env_excluded": true,
+      "files": 4,
+      "framework": "Laravel (^12.0)",
+      "name": "client-starter",
+      "skipped_symlinks": 0,
+      "source_site": "shop"
+    }
+  ]
+}

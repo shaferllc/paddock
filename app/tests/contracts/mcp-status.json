@@ -1,0 +1,17 @@
+[
+  {
+    "client": "claude-code",
+    "config": "<SANDBOX>/h/.claude.json",
+    "installed": false
+  },
+  {
+    "client": "cursor",
+    "config": "<SANDBOX>/h/.cursor/mcp.json",
+    "installed": false
+  },
+  {
+    "client": "vscode",
+    "config": "<SANDBOX>/h/Library/Application Support/Code/User/mcp.json",
+    "installed": false
+  }
+]

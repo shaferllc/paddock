@@ -1,0 +1,26 @@
+[
+  {
+    "active": true,
+    "broken": false,
+    "formula": "php@8.5",
+    "installed": true,
+    "installed_version": "8.5.8",
+    "version": "8.5"
+  },
+  {
+    "active": false,
+    "broken": false,
+    "formula": "php@8.4",
+    "installed": true,
+    "installed_version": "8.4.23",
+    "version": "8.4"
+  },
+  {
+    "active": false,
+    "broken": false,
+    "formula": "php@8.3",
+    "installed": true,
+    "installed_version": "8.3.32",
+    "version": "8.3"
+  }
+]
