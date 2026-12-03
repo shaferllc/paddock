@@ -1,6 +1,6 @@
 import { h, btn, pill, input, field, card, empty, toggle, confirmDialog, copy, mono, sectionTitle, toast, heroHead, listRow, listCard, footerCard, advanced, type Tone, type Kid } from "../lib/dom";
 import { icon } from "../lib/icons";
-import { json, run, runFix, toArray, lines, dpl_path, getHealth, startDaemon, refreshHealth, friendly, type Row } from "../lib/api";
+import { json, run, runFix, toArray, lines, dpl_path, getHealth, startDaemon, refreshHealth, friendly, has, type Row } from "../lib/api";
 import { act, app } from "../lib/ctx";
 import { setupState, adminDialog } from "../lib/onboarding";
 import { APP_NAME } from "../lib/brand";
@@ -123,7 +123,8 @@ async function advancedScreen(): Promise<Node> {
     listCard(
       listRow({ icon: "pulse", title: "Health check", desc: "Look for problems and fix them.", go: () => app.go("doctor") }),
       listRow({ icon: "shield", title: "Set up", desc: "Addresses, trusted HTTPS and ports 80/443.", go: () => app.go("setup") }),
-      listRow({ icon: "gauge", title: "Performance", desc: "Worker pools, Octane and dev servers.", go: () => app.go("tuning") })),
+      listRow({ icon: "gauge", title: "Performance", desc: "Worker pools, Octane and dev servers.", go: () => app.go("tuning") }),
+      ...(await has("history") ? [listRow({ icon: "list", title: "History", desc: "Restarts, crashes and slow moments of the background service.", go: () => app.go("history") })] : [])),
     sectionTitle("If something feels stuck"),
     listCard(
       listRow({ icon: "refresh", title: "Reload settings", desc: "Re-read your configuration without stopping anything.", trailing: [btn("Reload", () => act(() => run(["reload"]), "Reloaded", { reload: false }), { small: true })] }),
@@ -144,7 +145,9 @@ async function aboutScreen(): Promise<Node> {
     heroHead("info", `About ${APP_NAME}`, "Local sites on your Mac, with HTTPS, PHP, databases and more, without the setup."),
     card(h("div", { class: "kv" }, h("div", { class: "k" }, "Versions"), h("div", { class: "v mono", style: "white-space:pre-line" }, ver || "Not available"),
       h("div", { class: "k" }, "Files"), h("div", { class: "v mono", style: "white-space:pre-line;font-size:12px" }, paths || "Not available"))),
-    listCard(listRow({ icon: "command", title: "Keyboard shortcuts", desc: "Every key and command, in one list.", go: () => app.go("shortcuts") })));
+    listCard(
+      ...(await has("update") ? [listRow({ icon: "download", title: "Updates and what's new", desc: "Check for a newer version and read the changelog.", go: () => app.go("updates") })] : []),
+      listRow({ icon: "command", title: "Keyboard shortcuts", desc: "Every key and command, in one list.", go: () => app.go("shortcuts") })));
 }
 void mono; void field; void lines;
 export const systemScreens: Screen[] = [

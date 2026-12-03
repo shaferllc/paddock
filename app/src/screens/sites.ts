@@ -41,14 +41,15 @@ async function quickFix(name: string) {
     app.reload();
   } catch (e) { toast(friendly(e).message, "bad"); }
 }
+/** Confirm, then run every safe fix for every site. Also used by the command palette. */
+export async function fixAllSites() {
+  if (!(await confirmDialog({ title: "Fix what's safe?", message: "Paddock switches PHP to the version a project asks for, installs missing PHP extensions and starts services a project declares. It never edits your code or .env.", confirm: "Fix them" }))) return;
+  try { const { fixed, left } = await fixHealth(); toast(fixed ? `Fixed ${fixed}.${left ? ` ${left} still need you.` : " All clear."}` : "Nothing was safe to fix automatically.", fixed ? "ok" : "info"); app.reload(); }
+  catch (e) { toast(friendly(e).message, "bad"); }
+}
 function healthBanner(n: number) {
-  const fixAll = async () => {
-    if (!(await confirmDialog({ title: "Fix what's safe?", message: "Paddock switches PHP to the version a project asks for, installs missing PHP extensions and starts services a project declares. It never edits your code or .env.", confirm: "Fix them" }))) return;
-    try { const { fixed, left } = await fixHealth(); toast(fixed ? `Fixed ${fixed}.${left ? ` ${left} still need you.` : " All clear."}` : "Nothing was safe to fix automatically.", fixed ? "ok" : "info"); app.reload(); }
-    catch (e) { toast(friendly(e).message, "bad"); }
-  };
   return listCard(listRow({ icon: "alert", tone: "warn", title: `${n} ${n === 1 ? "site needs" : "sites need"} a look`, desc: "Something a project asks for isn't set up. Open a site to see what.",
-    trailing: [btn("Fix what's safe", fixAll, { small: true, kind: "soft", icon: "wrench" })] }));
+    trailing: [btn("Fix what's safe", fixAllSites, { small: true, kind: "soft", icon: "wrench" })] }));
 }
 
 /* ========================== Sites list ========================== */
