@@ -481,10 +481,15 @@ pub enum Command {
     },
     /// Manage services and multi-version instances.
     Service {
-        /// list | versions | install | create | start | stop | restart | delete | info.
+        /// list | versions | install | create | start | stop | restart | delete | info, or the
+        /// per-instance tools: connection | open | autostart | port | clone | import | purge |
+        /// dump | load | backup | backups | restore.
         action: String,
         /// Instance name; engine (versions); or engine[@version] (install).
         name: Option<String>,
+        /// Second argument: on|off (autostart), a port, a new name (clone/import),
+        /// a label (backup) or a backup id (restore).
+        arg: Option<String>,
         /// Engine for create/versions (see `paddock service versions`): postgres, mysql, mariadb, mongodb, valkey, redis, meilisearch, typesense, rustfs, opensearch, memcached.
         #[arg(long)]
         engine: Option<String>,
@@ -494,6 +499,15 @@ pub enum Command {
         /// Port for create (default: first free above the engine default).
         #[arg(long)]
         port: Option<u16>,
+        /// Database for dump/load, or the one `open`/`connection` should point at.
+        #[arg(long)]
+        db: Option<String>,
+        /// Dump file for dump (out) / load (in: .sql, .sql.gz or a Postgres custom-format .dump).
+        #[arg(long)]
+        file: Option<String>,
+        /// App for `open`: tableplus | sequel-ace | dbeaver | postico (default: the first installed that fits).
+        #[arg(long = "with")]
+        with_app: Option<String>,
     },
     /// Manage databases on a running service/instance.
     Db {

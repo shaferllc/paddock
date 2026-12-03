@@ -194,6 +194,23 @@ pub enum Request {
         #[serde(default)]
         port: Option<u16>,
     },
+    /// Instance operations that need more than `Service` carries.
+    /// `action` ∈ autostart|port|clone|import|purge|dump|load|backup|restore.
+    ServiceOp {
+        action: String,
+        /// The instance (for `import`, the external service's listed name).
+        name: String,
+        /// autostart: on|off. port: the new port. clone/import: the new name.
+        /// backup: a label. restore: a backup id (default latest).
+        #[serde(default)]
+        arg: Option<String>,
+        /// dump/load: the file (absolute; the CLI resolves it).
+        #[serde(default)]
+        file: Option<String>,
+        /// dump/load: the database.
+        #[serde(default)]
+        db: Option<String>,
+    },
     /// Database operation. `action` ∈ list|create|drop|backup|restore. `port`
     /// targets a specific instance (else the engine's default port); `file` is
     /// the dump path for backup/restore.
@@ -697,6 +714,17 @@ pub struct ServiceInfo {
     /// Version label for a managed instance (empty for external services).
     #[serde(default)]
     pub version: String,
+    /// Starts with the daemon. Absent from an older daemon: assume yes.
+    #[serde(default = "default_true")]
+    pub autostart: bool,
+    /// A running service we were told to point at (`service import`), not one
+    /// we supervise.
+    #[serde(default)]
+    pub adopted: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// An installed engine version we can spin an instance from.

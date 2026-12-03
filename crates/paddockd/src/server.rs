@@ -501,6 +501,41 @@ async fn dispatch(
                 },
             }
         }
+        Request::ServiceOp {
+            action,
+            name,
+            arg,
+            file,
+            db,
+        } => {
+            let mut svc = state.services.lock().await;
+            let need = |v: &Option<String>, what: &str| {
+                v.clone()
+                    .ok_or_else(|| anyhow::anyhow!("{action} needs {what}"))
+            };
+            let r: anyhow::Result<String> = (|| match action.as_str() {
+                "autostart" => match need(&arg, "on or off")?.as_str() {
+                    "on" | "true" | "yes" => svc.set_autostart(&name, true),
+                    "off" | "false" | "no" => svc.set_autostart(&name, false),
+                    other => anyhow::bail!("autostart takes on or off, not `{other}`"),
+                },
+                "port" => {
+                    let p: u16 = need(&arg, "a port")?
+                        .parse()
+                        .map_err(|_| anyhow::anyhow!("that isn't a valid port"))?;
+                    svc.set_port(&name, p)
+                }
+                "clone" => svc.clone_instance(&name, &need(&arg, "a new name")?),
+                "import" => svc.import_external(&name, arg.as_deref()),
+                "purge" => svc.purge(&name),
+                "dump" => svc.dump(&name, &need(&db, "a database")?, &need(&file, "a file")?),
+                "load" => svc.load(&name, &need(&db, "a database")?, &need(&file, "a file")?),
+                "backup" => svc.backup(&name, arg.as_deref()),
+                "restore" => svc.restore(&name, arg.as_deref()),
+                other => anyhow::bail!("unknown service action: {other}"),
+            })();
+            svc_result(Some(r))
+        }
         Request::Db {
             action,
             engine,

@@ -17,7 +17,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use paddock_core::catalog::{self, Health, Init, ServiceDef, Sql};
+use paddock_core::catalog::{self, Conn, Health, Init, ServiceDef, Sql};
+use paddock_core::dbtools;
 use paddock_core::config::{ServiceInstance, ServicesConfig};
 use paddock_core::ipc::{ServiceInfo, VersionInfo};
 use tokio::process::{Child, Command};
@@ -86,37 +87,48 @@ impl Services {
         out
     }
 
-    /// Managed instances plus any external default-port engines.
+    /// Managed instances plus any external engines found listening.
     pub fn list(&self) -> Vec<ServiceInfo> {
         let mut out: Vec<ServiceInfo> = Vec::new();
         let mut ports_taken = std::collections::BTreeSet::new();
 
         for inst in &self.config.instances {
-            ports_taken.insert(inst.port);
+            ports_taken.extend(
+                engine_by_name(&inst.engine).map_or(vec![inst.port], |e| e.ports(inst.port)),
+            );
             out.push(ServiceInfo {
                 name: inst.name.clone(),
                 engine: inst.engine.clone(),
                 port: inst.port,
                 installed: true,
-                running: self.running.contains_key(&inst.name),
-                external: false,
+                running: if inst.external {
+                    port_open(inst.port)
+                } else {
+                    self.running.contains_key(&inst.name)
+                },
+                external: inst.external,
                 version: inst.version.clone(),
+                autostart: inst.autostart,
+                adopted: inst.external,
             });
         }
 
-        // External engines on their default port (DBngin/Postgres.app/brew).
-        for e in catalog::CATALOG.iter() {
-            let port = e.default_port;
+        // External engines (DBngin/Postgres.app/brew): on the default port, and
+        // for the database engines a few ports above it, where a second
+        // version usually lands.
+        for (e, port) in external_candidates() {
             if !ports_taken.contains(&port) && port_open(port) {
                 ports_taken.insert(port);
                 out.push(ServiceInfo {
-                    name: e.name.to_string(),
+                    name: dbtools::external_name(e, port),
                     engine: e.name.to_string(),
                     port,
                     installed: true,
                     running: true,
                     external: true,
                     version: String::new(),
+                    autostart: false,
+                    adopted: false,
                 });
             }
         }
@@ -144,6 +156,10 @@ impl Services {
         }
         let instances = self.config.instances.clone();
         for inst in instances {
+            // Adopted instances belong to another app; autostart-off ones wait to be started.
+            if inst.external || !inst.autostart {
+                continue;
+            }
             if !self.running.contains_key(&inst.name) && !port_open(inst.port) {
                 if let Err(e) = self.spawn_instance(&inst) {
                     tracing::warn!(instance = %inst.name, error = %e, "could not start instance");
@@ -208,12 +224,7 @@ impl Services {
                 .context("no free port available")?,
         };
 
-        let inst = ServiceInstance {
-            name: name.to_string(),
-            engine: e.name.to_string(),
-            version,
-            port,
-        };
+        let inst = ServiceInstance::managed(name, e.name, &version, port);
         self.spawn_instance(&inst)?;
         self.config.instances.push(inst.clone());
         self.save()?;
@@ -233,6 +244,9 @@ impl Services {
             .find(|i| i.name == name)
             .cloned()
         {
+            if inst.external {
+                bail!("`{name}` is managed by another app (e.g. DBngin) - start it there.");
+            }
             if self.running.contains_key(name) {
                 return Ok(format!("`{name}` is already running."));
             }
@@ -260,6 +274,9 @@ impl Services {
     }
 
     pub fn stop(&mut self, name: &str) -> Result<String> {
+        if self.config.instances.iter().any(|i| i.name == name && i.external) {
+            bail!("`{name}` is managed by another app (e.g. DBngin) - stop it there.");
+        }
         match self.running.remove(name) {
             Some(mut c) => {
                 let _ = c.start_kill();
@@ -291,11 +308,21 @@ impl Services {
             let _ = c.start_kill();
         }
         let before = self.config.instances.len();
+        let adopted = self
+            .config
+            .instances
+            .iter()
+            .any(|i| i.name == name && i.external);
         self.config.instances.retain(|i| i.name != name);
         if self.config.instances.len() == before {
             bail!("no managed instance `{name}`");
         }
         self.save()?;
+        if adopted {
+            return Ok(format!(
+                "Stopped tracking `{name}`. It is still running, untouched."
+            ));
+        }
         Ok(format!(
             "Deleted instance `{name}` (data dir left under ~/.paddock/services/{name})."
         ))
@@ -312,6 +339,9 @@ impl Services {
     }
 
     fn spawn_instance(&mut self, inst: &ServiceInstance) -> Result<()> {
+        if inst.external {
+            bail!("`{}` is managed by another app; paddock never starts it", inst.name);
+        }
         let e = engine_by_name(&inst.engine).context("bad engine")?;
         let bin_dir = bin_dir_for(e, &inst.version)
             .with_context(|| format!("{} {} binaries not found", inst.engine, inst.version))?;
@@ -570,6 +600,22 @@ pub(crate) fn port_open(port: u16) -> bool {
     .is_ok()
 }
 
+/// Engines (with the port to probe) that another app might be running: every
+/// default port, and nine above it for the database engines, where a second
+/// version of the same engine usually lands.
+fn external_candidates() -> Vec<(Engine, u16)> {
+    let mut v = Vec::new();
+    for e in catalog::CATALOG.iter() {
+        v.push((e, e.default_port));
+        if matches!(e.conn, Conn::Pgsql | Conn::Mysql(_) | Conn::Redis | Conn::Mongo) {
+            for p in e.default_port + 1..e.default_port + 10 {
+                v.push((e, p));
+            }
+        }
+    }
+    v
+}
+
 /// True once the engine answers its catalog health check.
 fn is_healthy(engine: Engine, port: u16) -> bool {
     match engine.health {
@@ -717,6 +763,366 @@ fn version_key(v: &str) -> Vec<u32> {
         .filter(|s| !s.is_empty())
         .filter_map(|s| s.parse().ok())
         .collect()
+}
+
+// ---- Databases screen: per-instance operations ----
+
+impl Services {
+    /// Index of a managed (not adopted) instance.
+    fn managed_idx(&self, name: &str) -> Result<usize> {
+        let i = self
+            .config
+            .instances
+            .iter()
+            .position(|i| i.name == name)
+            .with_context(|| format!("no managed instance `{name}`"))?;
+        if self.config.instances[i].external {
+            bail!("`{name}` is managed by another app (e.g. DBngin); paddock only points at it");
+        }
+        Ok(i)
+    }
+
+    /// Kill a running instance and wait (up to 10s) for its port to free up.
+    fn stop_and_wait(&mut self, name: &str, port: u16) {
+        if let Some(mut c) = self.running.remove(name) {
+            let _ = c.start_kill();
+        }
+        for _ in 0..100 {
+            if !port_open(port) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
+    fn start_again(&mut self, inst: &ServiceInstance) -> Result<()> {
+        self.spawn_instance(inst)?;
+        if let Some(e) = engine_by_name(&inst.engine) {
+            wait_healthy(e, inst.port);
+        }
+        Ok(())
+    }
+
+    pub fn set_autostart(&mut self, name: &str, on: bool) -> Result<String> {
+        let i = self.managed_idx(name)?;
+        self.config.instances[i].autostart = on;
+        self.save()?;
+        Ok(format!(
+            "`{name}` will {} when you log in.",
+            if on { "start" } else { "no longer start" }
+        ))
+    }
+
+    pub fn set_port(&mut self, name: &str, port: u16) -> Result<String> {
+        let i = self.managed_idx(name)?;
+        let inst = self.config.instances[i].clone();
+        if inst.port == port {
+            return Ok(format!("`{name}` is already on port {port}."));
+        }
+        let e = engine_by_name(&inst.engine).context("bad engine")?;
+        let own = e.ports(inst.port);
+        if let Some(msg) =
+            catalog::conflict_message(e, port, |x| !own.contains(&x) && self.port_taken(x))
+        {
+            bail!("{msg}");
+        }
+        let was_running = self.running.contains_key(name);
+        if was_running {
+            self.stop_and_wait(name, inst.port);
+        }
+        self.config.instances[i].port = port;
+        self.save()?;
+        if was_running {
+            let moved = self.config.instances[i].clone();
+            self.start_again(&moved)?;
+        }
+        Ok(format!(
+            "`{name}` now uses port {port}. Update the DB_PORT in any .env that pointed at {}.",
+            inst.port
+        ))
+    }
+
+    /// Copy a managed instance's data into a new instance on the next free
+    /// port. The source is stopped for the copy (a live data dir is never
+    /// copied) and started again afterwards.
+    pub fn clone_instance(&mut self, src: &str, new: &str) -> Result<String> {
+        valid_name(new)?;
+        if self.config.instances.iter().any(|i| i.name == new) {
+            bail!("an instance named `{new}` already exists");
+        }
+        let i = self.managed_idx(src)?;
+        let inst = self.config.instances[i].clone();
+        let e = engine_by_name(&inst.engine).context("bad engine")?;
+        let root = paddock_core::paths::services_dir(None)?;
+        let from = root.join(&inst.name).join("data");
+        if !from.is_dir() {
+            bail!("`{src}` has no data directory yet - start it once first");
+        }
+        let to_dir = root.join(new);
+        if to_dir.exists() {
+            bail!("{} already exists", to_dir.display());
+        }
+        let port = catalog::next_free_port(e, e.default_port, |x| self.port_taken(x))
+            .context("no free port available")?;
+
+        let was_running = self.running.contains_key(src);
+        if was_running {
+            self.stop_and_wait(src, inst.port);
+        }
+        let copied = std::fs::create_dir_all(&to_dir)
+            .context("creating the clone's folder")
+            .and_then(|_| copy_dir(&from, &to_dir.join("data")));
+        if let Err(err) = copied {
+            let _ = std::fs::remove_dir_all(&to_dir);
+            if was_running {
+                let _ = self.start_again(&inst);
+            }
+            return Err(err);
+        }
+        dbtools::strip_pid_files(&to_dir.join("data"));
+        let mut copy = ServiceInstance::managed(new, &inst.engine, &inst.version, port);
+        copy.autostart = inst.autostart;
+        self.config.instances.push(copy.clone());
+        self.save()?;
+        if was_running {
+            let _ = self.start_again(&inst);
+        }
+        self.start_again(&copy)?;
+        Ok(format!("Cloned `{src}` to `{new}` on port {port}."))
+    }
+
+    /// Register a running service started by another app, without touching it.
+    pub fn import_external(&mut self, listed: &str, as_name: Option<&str>) -> Result<String> {
+        let found = self
+            .list()
+            .into_iter()
+            .find(|s| s.name == listed && s.external && !s.adopted)
+            .with_context(|| format!("no external service named `{listed}` is running"))?;
+        let name = as_name.unwrap_or(listed);
+        valid_name(name)?;
+        if self.config.instances.iter().any(|i| i.name == name) {
+            bail!("an instance named `{name}` already exists");
+        }
+        self.config.instances.push(ServiceInstance {
+            name: name.to_string(),
+            engine: found.engine.clone(),
+            version: String::new(),
+            port: found.port,
+            autostart: false,
+            external: true,
+        });
+        self.save()?;
+        Ok(format!(
+            "Added `{name}` ({} on port {}). It stays managed by the app that started it.",
+            found.engine, found.port
+        ))
+    }
+
+    /// Delete an instance and erase its data folder.
+    pub fn purge(&mut self, name: &str) -> Result<String> {
+        valid_name(name)?;
+        let i = self.managed_idx(name)?;
+        let port = self.config.instances[i].port;
+        self.stop_and_wait(name, port);
+        self.config.instances.remove(i);
+        self.save()?;
+        let dir = paddock_core::paths::services_dir(None)?.join(name);
+        if dir.is_dir() {
+            std::fs::remove_dir_all(&dir)
+                .with_context(|| format!("removing {}", dir.display()))?;
+        }
+        Ok(format!("Deleted `{name}` and its data."))
+    }
+
+    /// Engine, port and the instance's own bin dir, for a running SQL instance.
+    fn sql_target(&self, name: &str) -> Result<(Engine, u16, Option<PathBuf>)> {
+        let inst = self
+            .config
+            .instances
+            .iter()
+            .find(|i| i.name == name)
+            .with_context(|| format!("no instance named `{name}`"))?;
+        let e = engine_by_name(&inst.engine).context("bad engine")?;
+        if e.sql.is_none() {
+            bail!(
+                "dump, load and backup work on postgres, mysql and mariadb, not {}",
+                e.name
+            );
+        }
+        if !port_open(inst.port) {
+            bail!("`{name}` is not running - start it first");
+        }
+        let bin = if inst.external {
+            None
+        } else {
+            bin_dir_for(e, &inst.version)
+        };
+        Ok((e, inst.port, bin))
+    }
+
+    /// Plain-SQL dump of one database, by the instance's own `pg_dump`/`mysqldump`.
+    pub fn dump(&self, name: &str, db: &str, file: &str) -> Result<String> {
+        let (e, port, bin) = self.sql_target(name)?;
+        db_backup_in(e, port, db, Some(file), bin.as_deref())
+    }
+
+    /// Load a `.sql`, `.sql.gz` or Postgres custom-format (`.dump`) file into `db`.
+    pub fn load(&self, name: &str, db: &str, file: &str) -> Result<String> {
+        valid_db_name(db)?;
+        let (e, port, bin) = self.sql_target(name)?;
+        let mut head = [0u8; 8];
+        let n = {
+            use std::io::Read;
+            std::fs::File::open(file)
+                .with_context(|| format!("opening {file}"))?
+                .read(&mut head)?
+        };
+        match dbtools::sniff_dump(&head[..n]) {
+            dbtools::DumpFormat::Gzip => {
+                let tmp = scratch_file("load.sql");
+                paddock_core::snapshot::gunzip_file(Path::new(file), &tmp, true)
+                    .map_err(|m| anyhow::anyhow!(m))?;
+                let r = self.load(name, db, &tmp.to_string_lossy());
+                let _ = std::fs::remove_file(&tmp);
+                r.map(|_| format!("Loaded {file} into `{db}`."))
+            }
+            dbtools::DumpFormat::PgCustom => {
+                if !matches!(e.sql, Some(Sql::Postgres)) {
+                    bail!(
+                        "{file} is a PostgreSQL custom-format dump; this is a {} instance",
+                        e.name
+                    );
+                }
+                let _ = db_create(e, port, db);
+                let tool = client_in(e, bin.as_deref(), "pg_restore")?;
+                let out = std::process::Command::new(&tool)
+                    .args(["-h", "127.0.0.1", "-p", &port.to_string(), "-U", "postgres"])
+                    .args(["--no-owner", "--no-privileges", "-d", db, file])
+                    .output()
+                    .with_context(|| format!("running {}", tool.display()))?;
+                if !out.status.success() {
+                    bail!(
+                        "pg_restore failed: {}",
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    );
+                }
+                Ok(format!("Loaded {file} into `{db}`."))
+            }
+            dbtools::DumpFormat::Sql => db_restore_in(e, port, db, file, bin.as_deref())
+                .map(|_| format!("Loaded {file} into `{db}`.")),
+        }
+    }
+
+    /// Dump every user database into one backup (the snapshot store's builder,
+    /// manifest and checksums, rooted in `instance-backups`).
+    pub fn backup(&self, name: &str, label: Option<&str>) -> Result<String> {
+        use paddock_core::snapshot::{self, EntryKind};
+        let (e, port, bin) = self.sql_target(name)?;
+        let dbs: Vec<String> = db_list(e, port)?
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|d| !dbtools::is_system_db(d) && valid_db_name(d).is_ok())
+            .collect();
+        if dbs.is_empty() {
+            bail!("`{name}` has no databases to back up yet");
+        }
+        let root = paddock_core::paths::instance_backups_dir(None)?;
+        let mut b = snapshot::Builder::begin(&root, name, label, snapshot::now_unix())
+            .map_err(|m| anyhow::anyhow!(m))?;
+        for db in &dbs {
+            let tmp = scratch_file(&format!("{db}.sql"));
+            let dumped = db_backup_in(e, port, db, Some(&tmp.to_string_lossy()), bin.as_deref());
+            let added = dumped.and_then(|_| {
+                b.add_file(EntryKind::Database, &format!("{db}.sql"), &tmp)
+                    .map(|en| {
+                        en.engine = Some(e.name.to_string());
+                        en.db = Some(db.clone());
+                        en.port = Some(port);
+                    })
+                    .map_err(|m| anyhow::anyhow!(m))
+            });
+            let _ = std::fs::remove_file(&tmp);
+            added?;
+        }
+        let m = b.finish().map_err(|m| anyhow::anyhow!(m))?;
+        Ok(format!(
+            "Backed up {} database(s) of `{name}` ({}). Backup id: {}",
+            dbs.len(),
+            dbs.join(", "),
+            m.id
+        ))
+    }
+
+    /// Restore a backup (default: the latest) into the instance. A
+    /// `pre-restore` backup is taken first so this can be undone.
+    pub fn restore(&self, name: &str, want: Option<&str>) -> Result<String> {
+        use paddock_core::snapshot::{self, EntryKind};
+        let (e, port, _) = self.sql_target(name)?;
+        let root = paddock_core::paths::instance_backups_dir(None)?;
+        let id = snapshot::resolve_id(&root, name, want.unwrap_or("latest"))
+            .map_err(|m| anyhow::anyhow!(m))?;
+        let m = snapshot::load(&root, name, &id).map_err(|m| anyhow::anyhow!(m))?;
+        let problems = snapshot::verify(&root, &m);
+        if !problems.is_empty() {
+            bail!("backup {id} is damaged: {}", problems.join("; "));
+        }
+        self.backup(name, Some("pre-restore"))
+            .context("could not take the safety backup first, so nothing was changed")?;
+        let dir = snapshot::site_dir(&root, name).join(&id);
+        let mut restored = Vec::new();
+        for en in m.entries.iter().filter(|x| x.kind == EntryKind::Database) {
+            let Some(db) = en.db.as_deref() else { continue };
+            let tmp = scratch_file(&format!("{db}.sql"));
+            snapshot::gunzip_file(&dir.join(&en.file), &tmp, en.file.ends_with(".gz"))
+                .map_err(|m| anyhow::anyhow!(m))?;
+            let r = db_restore_swap(e, port, db, &tmp.to_string_lossy());
+            let _ = std::fs::remove_file(&tmp);
+            r?;
+            restored.push(db.to_string());
+        }
+        Ok(format!(
+            "Restored {} from backup {id}. The state before is saved as `pre-restore`.",
+            restored.join(", ")
+        ))
+    }
+}
+
+/// A fresh path in the system temp dir that does not exist yet.
+fn scratch_file(tail: &str) -> PathBuf {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static N: AtomicU32 = AtomicU32::new(0);
+    std::env::temp_dir().join(format!(
+        "paddock-{}-{}-{tail}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+/// Copy a directory tree. On macOS `cp -c` makes copy-on-write clones, which
+/// is instant and costs no space on APFS; it falls back to a plain copy.
+fn copy_dir(from: &Path, to: &Path) -> Result<()> {
+    if cfg!(target_os = "macos") {
+        let ok = std::process::Command::new("cp")
+            .arg("-Rc")
+            .arg(from)
+            .arg(to)
+            .status()
+            .is_ok_and(|s| s.success());
+        if ok {
+            return Ok(());
+        }
+        let _ = std::fs::remove_dir_all(to);
+    }
+    let st = std::process::Command::new("cp")
+        .arg("-R")
+        .arg(from)
+        .arg(to)
+        .status()
+        .context("running cp")?;
+    if !st.success() {
+        bail!("copying {} failed", from.display());
+    }
+    Ok(())
 }
 
 // ---- init + spawn ----
@@ -939,7 +1345,13 @@ fn db_drop(engine: Engine, port: u16, name: &str) -> Result<String> {
 
 /// Back up a database to a `.sql` file (plain SQL dump). Defaults the path to
 /// `~/.paddock/backups/<engine>-<db>.sql` when none is given.
-fn db_backup(engine: Engine, port: u16, db: &str, file: Option<&str>) -> Result<String> {
+fn db_backup_in(
+    engine: Engine,
+    port: u16,
+    db: &str,
+    file: Option<&str>,
+    bin_dir: Option<&Path>,
+) -> Result<String> {
     valid_db_name(db)?;
     let out_path = match file {
         Some(f) => PathBuf::from(f),
@@ -975,7 +1387,7 @@ fn db_backup(engine: Engine, port: u16, db: &str, file: Option<&str>) -> Result<
         ),
         None => bail!("backup not supported for this service"),
     };
-    let bin = client(engine, tool)?;
+    let bin = client_in(engine, bin_dir, tool)?;
     let dump = std::process::Command::new(&bin)
         .args(&args)
         .output()
@@ -995,8 +1407,18 @@ fn db_backup(engine: Engine, port: u16, db: &str, file: Option<&str>) -> Result<
     ))
 }
 
+fn db_backup(engine: Engine, port: u16, db: &str, file: Option<&str>) -> Result<String> {
+    db_backup_in(engine, port, db, file, None)
+}
+
 /// Restore a database from a `.sql` dump (creates the DB if needed).
-fn db_restore(engine: Engine, port: u16, db: &str, file: &str) -> Result<String> {
+fn db_restore_in(
+    engine: Engine,
+    port: u16,
+    db: &str,
+    file: &str,
+    bin_dir: Option<&Path>,
+) -> Result<String> {
     valid_db_name(db)?;
     let sql = std::fs::read(file).with_context(|| format!("reading {file}"))?;
     // Ensure the target database exists.
@@ -1029,7 +1451,7 @@ fn db_restore(engine: Engine, port: u16, db: &str, file: &str) -> Result<String>
         ),
         None => bail!("restore not supported for this service"),
     };
-    let bin = client(engine, tool)?;
+    let bin = client_in(engine, bin_dir, tool)?;
     let mut child = std::process::Command::new(&bin)
         .args(&args)
         .stdin(std::process::Stdio::piped())
@@ -1052,6 +1474,10 @@ fn db_restore(engine: Engine, port: u16, db: &str, file: &str) -> Result<String>
         );
     }
     Ok(format!("Restored `{db}` from {file}."))
+}
+
+fn db_restore(engine: Engine, port: u16, db: &str, file: &str) -> Result<String> {
+    db_restore_in(engine, port, db, file, None)
 }
 
 /// Restore a dump so a bad dump can't leave a half-loaded live database.
@@ -1328,6 +1754,15 @@ pub fn pg_db_size(port: u16, name: &str) -> Result<String> {
 }
 
 fn client(engine: Engine, tool: &str) -> Result<PathBuf> {
+    client_in(engine, None, tool)
+}
+
+/// A client tool, preferring `bin_dir` (an instance's own version, so a dump
+/// is made by the `pg_dump` that matches the server) over any other install.
+fn client_in(engine: Engine, bin_dir: Option<&Path>, tool: &str) -> Result<PathBuf> {
+    if let Some(cand) = bin_dir.map(|d| d.join(tool)).filter(|c| c.is_file()) {
+        return Ok(cand);
+    }
     for dir in engine_bin_dirs(engine) {
         let cand = dir.join(tool);
         if cand.is_file() {
@@ -1420,5 +1855,144 @@ mod read_only_tests {
         ] {
             assert!(ok(q).is_err(), "should reject: {q}");
         }
+    }
+}
+
+#[cfg(test)]
+mod instance_tests {
+    use super::*;
+
+    /// A registry kept in a temp file, never the real `~/.paddock`.
+    fn registry(instances: Vec<ServiceInstance>) -> (Services, PathBuf) {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static N: AtomicU32 = AtomicU32::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "paddock-svc-test-{}-{}.toml",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_file(&path);
+        (
+            Services {
+                config: ServicesConfig { instances },
+                config_path: path.clone(),
+                running: BTreeMap::new(),
+            },
+            path,
+        )
+    }
+
+    fn adopted(name: &str, port: u16) -> ServiceInstance {
+        ServiceInstance {
+            external: true,
+            autostart: false,
+            ..ServiceInstance::managed(name, "postgres", "", port)
+        }
+    }
+
+    #[test]
+    fn autostart_is_saved_and_listed() {
+        let (mut s, path) = registry(vec![ServiceInstance::managed("pg", "postgres", "17", 54999)]);
+        assert!(s.list().iter().find(|i| i.name == "pg").unwrap().autostart);
+        s.set_autostart("pg", false).unwrap();
+        assert!(!s.list().iter().find(|i| i.name == "pg").unwrap().autostart);
+        let on_disk = ServicesConfig::load(&path).unwrap();
+        assert!(!on_disk.instances[0].autostart);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn adopted_instances_are_never_touched() {
+        let (mut s, path) = registry(vec![adopted("dbngin-pg", 54998)]);
+        for r in [
+            s.start("dbngin-pg"),
+            s.stop("dbngin-pg"),
+            s.restart("dbngin-pg"),
+            s.set_port("dbngin-pg", 54997),
+            s.set_autostart("dbngin-pg", true),
+            s.clone_instance("dbngin-pg", "copy"),
+            s.purge("dbngin-pg"),
+        ] {
+            let msg = format!("{:#}", r.unwrap_err());
+            assert!(msg.contains("another app"), "{msg}");
+        }
+        // The config still holds it, unchanged.
+        assert_eq!(s.config.instances.len(), 1);
+        assert!(s.config.instances[0].external);
+        // Listing shows it as adopted + external, and spawn is refused outright.
+        let row = s.list().into_iter().find(|i| i.name == "dbngin-pg").unwrap();
+        assert!(row.external && row.adopted && !row.autostart);
+        let inst = s.config.instances[0].clone();
+        assert!(s.spawn_instance(&inst).is_err());
+        // Deleting only unregisters.
+        let msg = s.delete("dbngin-pg").unwrap();
+        assert!(msg.contains("untouched"), "{msg}");
+        assert!(s.config.instances.is_empty());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn import_needs_a_running_external_service() {
+        let (mut s, path) = registry(vec![]);
+        let msg = format!("{:#}", s.import_external("postgres-5439", None).unwrap_err());
+        assert!(msg.contains("no external service"), "{msg}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn an_adopted_port_is_listed_once_and_not_offered_again() {
+        // A real listener stands in for DBngin's server.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let (mut s, path) = registry(vec![]);
+        s.config.instances.push(adopted("x", port));
+        let msg = format!("{:#}", s.import_external("x", None).unwrap_err());
+        assert!(msg.contains("no external service"), "{msg}");
+        let rows: Vec<_> = s.list().into_iter().filter(|i| i.port == port).collect();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].running && rows[0].adopted);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn port_change_refuses_a_busy_port_before_touching_anything() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let busy = l.local_addr().unwrap().port();
+        let (mut s, path) = registry(vec![ServiceInstance::managed("pg", "postgres", "17", 54990)]);
+        let msg = format!("{:#}", s.set_port("pg", busy).unwrap_err());
+        assert!(msg.contains("already in use"), "{msg}");
+        assert_eq!(s.config.instances[0].port, 54990);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn clone_rejects_taken_and_invalid_names() {
+        let (mut s, path) = registry(vec![ServiceInstance::managed("pg", "postgres", "17", 54991)]);
+        assert!(s.clone_instance("pg", "pg").is_err());
+        assert!(s.clone_instance("pg", "bad name!").is_err());
+        assert!(s.clone_instance("nope", "x").is_err());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn external_scan_covers_default_ports_and_a_window_for_databases() {
+        let c = external_candidates();
+        let has = |e: &str, p: u16| c.iter().any(|(d, port)| d.name == e && *port == p);
+        assert!(has("postgres", 5432) && has("postgres", 5433) && has("postgres", 5441));
+        assert!(!has("postgres", 5442));
+        assert!(has("meilisearch", 7700));
+        assert!(!has("meilisearch", 7701), "only database engines get a window");
+    }
+
+    #[test]
+    fn dump_and_backup_refuse_non_sql_and_stopped_instances() {
+        let (s, path) = registry(vec![
+            ServiceInstance::managed("cache", "valkey", "8", 54992),
+            ServiceInstance::managed("pg", "postgres", "17", 54993),
+        ]);
+        assert!(s.dump("cache", "x", "/tmp/x.sql").is_err());
+        let msg = format!("{:#}", s.backup("pg", None).unwrap_err());
+        assert!(msg.contains("not running"), "{msg}");
+        let _ = std::fs::remove_file(path);
     }
 }

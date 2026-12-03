@@ -549,9 +549,30 @@ fn run() -> Result<()> {
         Command::Service {
             action,
             name,
+            arg,
+            db,
+            file,
+            with_app,
+            ..
+        } if commands::dbman::handles(&action) => commands::dbman::run(
+            home.as_deref(),
+            commands::dbman::Args {
+                action,
+                name,
+                arg,
+                db,
+                file,
+                with: with_app,
+                json: args.json,
+            },
+        ),
+        Command::Service {
+            action,
+            name,
             engine,
             version,
             port,
+            ..
         } => commands::local::service(
             home.as_deref(),
             action,

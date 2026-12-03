@@ -931,6 +931,7 @@ pub fn services(home: Option<&str>, json: bool) -> Result<()> {
                 let arr: Vec<_> = services.iter().map(|s| serde_json::json!({
                     "name": s.name, "engine": s.engine, "port": s.port, "version": s.version,
                     "installed": s.installed, "running": s.running, "external": s.external,
+                    "autostart": s.autostart, "adopted": s.adopted,
                     // Laravel-style .env variables to reach this instance.
                     "env": paddock_core::catalog::find(&s.engine)
                         .map(|d| paddock_core::catalog::env_vars(d, s.port, None))
@@ -1325,7 +1326,17 @@ fn service_info(home: Option<&str>, target: &str) -> Result<()> {
         .iter()
         .find(|s| s.name == target)
         .with_context(|| format!("no service named `{target}`"))?;
-    let (url, cmd) = connection_strings(&s.engine, s.port);
+    let conn = paddock_core::catalog::find(&s.engine)
+        .map(|d| paddock_core::dbtools::connection(d, s.port, None));
+    let (url, cmd) = conn
+        .as_ref()
+        .map(|c| (c.url.clone(), c.cli.clone()))
+        .unwrap_or_else(|| (format!("127.0.0.1:{}", s.port), String::new()));
+    let user = conn
+        .as_ref()
+        .map(|c| c.username.clone())
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| "-".into());
     println!(
         "{}  ({}{})",
         s.name,
@@ -1338,38 +1349,11 @@ fn service_info(home: Option<&str>, target: &str) -> Result<()> {
     );
     println!("  host      127.0.0.1");
     println!("  port      {}", s.port);
-    println!("  user      {}", default_user(&s.engine));
+    println!("  user      {user}");
     println!("  password  (none)");
     println!("  url       {url}");
     println!("  connect   {cmd}");
     Ok(())
-}
-
-fn default_user(engine: &str) -> &'static str {
-    match engine {
-        "postgres" => "postgres",
-        "mysql" | "mariadb" => "root",
-        _ => "-",
-    }
-}
-
-/// (connection URL, client command) for an engine on a port.
-fn connection_strings(engine: &str, port: u16) -> (String, String) {
-    match engine {
-        "postgres" => (
-            format!("postgresql://postgres@127.0.0.1:{port}/postgres"),
-            format!("psql -h 127.0.0.1 -p {port} -U postgres"),
-        ),
-        "mysql" | "mariadb" => (
-            format!("mysql://root@127.0.0.1:{port}"),
-            format!("mysql -h 127.0.0.1 -P {port} -u root"),
-        ),
-        "redis" | "valkey" => (
-            format!("redis://127.0.0.1:{port}"),
-            format!("redis-cli -p {port}"),
-        ),
-        _ => (format!("127.0.0.1:{port}"), String::new()),
-    }
 }
 
 /// `paddock up`: apply the project's `paddock.toml`, or capture one with `--save`.

@@ -1,0 +1,434 @@
+//! `paddock service connection|open|autostart|port|clone|import|purge|dump|load|backup|backups|restore`
+//! — the per-instance operations behind the Databases screen.
+//!
+//! The daemon owns anything that changes an instance or runs its tools
+//! (`Request::ServiceOp`). Reading connection details, sizing a data folder,
+//! listing backups and launching a GUI client are done here, in the CLI, so
+//! they work with no daemon round-trip beyond `list`.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use paddock_core::catalog::{self, ServiceDef};
+use paddock_core::dbtools::{self, Client};
+use paddock_core::ipc::{Request, Response, ServiceInfo};
+use paddock_core::snapshot;
+
+use crate::daemon;
+
+/// Actions this module handles (the rest stay in `local::service`).
+pub fn handles(action: &str) -> bool {
+    matches!(
+        action,
+        "connection"
+            | "open"
+            | "autostart"
+            | "port"
+            | "clone"
+            | "import"
+            | "purge"
+            | "dump"
+            | "load"
+            | "backup"
+            | "backups"
+            | "restore"
+    )
+}
+
+pub struct Args {
+    pub action: String,
+    pub name: Option<String>,
+    /// Second positional: on|off, a port, a new name, a label or a backup id.
+    pub arg: Option<String>,
+    pub db: Option<String>,
+    pub file: Option<String>,
+    pub with: Option<String>,
+    pub json: bool,
+}
+
+pub fn run(home: Option<&str>, a: Args) -> Result<()> {
+    let name = a
+        .name
+        .clone()
+        .with_context(|| format!("usage: paddock service {} <name>", a.action))?;
+    match a.action.as_str() {
+        "connection" => connection(home, &name, a.db.as_deref(), a.json),
+        "open" => open(home, &name, a.with.as_deref(), a.db.as_deref()),
+        "backups" => backups(home, &name, a.json),
+        _ => op(home, &a, &name),
+    }
+}
+
+fn list(home: Option<&str>) -> Result<Vec<ServiceInfo>> {
+    let req = Request::Service {
+        action: "list".into(),
+        name: None,
+        engine: None,
+        version: None,
+        port: None,
+    };
+    match daemon::call(req, home)? {
+        Response::ServiceList { services } => Ok(services),
+        other => bail!("unexpected daemon response: {other:?}"),
+    }
+}
+
+fn find(services: &[ServiceInfo], name: &str) -> Result<ServiceInfo> {
+    services
+        .iter()
+        .find(|s| s.name == name)
+        .cloned()
+        .with_context(|| format!("no service named `{name}` (see `paddock services`)"))
+}
+
+fn def_of(s: &ServiceInfo) -> Result<&'static ServiceDef> {
+    catalog::find(&s.engine).with_context(|| format!("unknown engine `{}`", s.engine))
+}
+
+/// Daemon operations that change or run an instance.
+fn op(home: Option<&str>, a: &Args, name: &str) -> Result<()> {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let user_home = paddock_core::paths::home(None).unwrap_or_default();
+    // The daemon runs under launchd with another working directory, so every
+    // path is made absolute here.
+    let abs = |f: &str| dbtools::absolutize(f, &user_home, &cwd).to_string_lossy().into_owned();
+    let (action, arg, file, db) = match a.action.as_str() {
+        "autostart" => (
+            "autostart",
+            Some(
+                a.arg
+                    .clone()
+                    .context("usage: paddock service autostart <name> on|off")?,
+            ),
+            None,
+            None,
+        ),
+        "port" => (
+            "port",
+            Some(a.arg.clone().context("usage: paddock service port <name> <port>")?),
+            None,
+            None,
+        ),
+        "clone" => {
+            let services = list(home)?;
+            let new = a.arg.clone().unwrap_or_else(|| {
+                dbtools::clone_name(name, |n| services.iter().any(|s| s.name == n))
+            });
+            ("clone", Some(new), None, None)
+        }
+        "import" => ("import", a.arg.clone(), None, None),
+        "purge" => ("purge", None, None, None),
+        "dump" => {
+            let db = a
+                .db
+                .clone()
+                .context("usage: paddock service dump <name> --db <database> [--file out.sql]")?;
+            let file = match &a.file {
+                Some(f) => abs(f),
+                None => {
+                    let dir = paddock_core::paths::paddock_dir(home)?.join("backups");
+                    std::fs::create_dir_all(&dir).ok();
+                    dir.join(format!("{name}-{db}.sql")).to_string_lossy().into_owned()
+                }
+            };
+            ("dump", None, Some(file), Some(db))
+        }
+        "load" => {
+            let db = a
+                .db
+                .clone()
+                .context("usage: paddock service load <name> --db <database> --file dump.sql")?;
+            let file = a.file.as_deref().context("--file <dump> is required")?;
+            let file = abs(file);
+            if !Path::new(&file).is_file() {
+                bail!("no such file: {file}");
+            }
+            ("load", None, Some(file), Some(db))
+        }
+        "backup" => ("backup", a.arg.clone(), None, None),
+        "restore" => ("restore", a.arg.clone(), None, None),
+        other => bail!("unknown service action: {other}"),
+    };
+    let req = Request::ServiceOp {
+        action: action.into(),
+        name: name.into(),
+        arg,
+        file,
+        db,
+    };
+    match daemon::call(req, home)? {
+        Response::Message { text } => {
+            println!("{text}");
+            Ok(())
+        }
+        Response::Ok => Ok(()),
+        other => crate::commands::unexpected(other),
+    }
+}
+
+// ----------------------------------------------------------- connection
+
+/// What the Databases screen shows and copies for one instance.
+pub fn connection_json(
+    s: &ServiceInfo,
+    def: &ServiceDef,
+    database: Option<&str>,
+    data: Option<(&Path, u64)>,
+    roots: &[PathBuf],
+) -> serde_json::Value {
+    let c = dbtools::connection(def, s.port, database);
+    let clients: Vec<_> = Client::ALL
+        .into_iter()
+        .filter(|cl| cl.supports(def))
+        .map(|cl| {
+            serde_json::json!({
+                "id": cl.id(), "label": cl.label(),
+                "installed": cl.installed_app(roots).is_some(),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "name": s.name, "engine": s.engine, "version": s.version,
+        "running": s.running, "external": s.external, "adopted": s.adopted,
+        "autostart": s.autostart,
+        "host": c.host, "port": c.port, "username": c.username, "password": c.password,
+        "database": c.database, "url": c.url, "cli": c.cli,
+        "env": c.env, "env_text": dbtools::env_snippet(&c.env),
+        "can_dump": def.sql.is_some(),
+        "data_dir": data.map(|(p, _)| p.to_string_lossy().into_owned()),
+        "size_bytes": data.map(|(_, n)| n),
+        "clients": clients,
+    })
+}
+
+fn data_of(home: Option<&str>, s: &ServiceInfo) -> Option<(PathBuf, u64)> {
+    if s.external {
+        return None; // not ours; we don't guess another app's layout
+    }
+    let dir = paddock_core::paths::services_dir(home).ok()?.join(&s.name).join("data");
+    let size = dbtools::dir_size(&dir);
+    Some((dir, size))
+}
+
+fn connection(home: Option<&str>, name: &str, db: Option<&str>, json: bool) -> Result<()> {
+    let s = find(&list(home)?, name)?;
+    let def = def_of(&s)?;
+    let user_home = paddock_core::paths::home(None).unwrap_or_default();
+    let data = data_of(home, &s);
+    let v = connection_json(
+        &s,
+        def,
+        db,
+        data.as_ref().map(|(p, n)| (p.as_path(), *n)),
+        &dbtools::app_roots(&user_home),
+    );
+    if json {
+        println!("{}", serde_json::to_string_pretty(&v)?);
+        return Ok(());
+    }
+    let g = |k: &str| v[k].as_str().unwrap_or("").to_string();
+    println!("{}  ({} {})", s.name, s.engine, s.version);
+    println!("  host      {}", g("host"));
+    println!("  port      {}", s.port);
+    println!("  user      {}", if g("username").is_empty() { "-".into() } else { g("username") });
+    println!("  password  (none)");
+    println!("  url       {}", g("url"));
+    println!("  connect   {}", g("cli"));
+    println!("\n{}", g("env_text"));
+    Ok(())
+}
+
+// ----------------------------------------------------------------- open
+
+/// Which app to open and with what URL, or why it can't be done.
+pub fn open_plan(
+    s: &ServiceInfo,
+    def: &ServiceDef,
+    with: Option<&str>,
+    database: Option<&str>,
+    roots: &[PathBuf],
+) -> Result<(&'static str, String)> {
+    let client = match with {
+        Some(w) => {
+            let c = Client::parse(w).with_context(|| {
+                format!(
+                    "unknown app `{w}` (try {})",
+                    Client::ALL.map(|c| c.id()).join(", ")
+                )
+            })?;
+            if !c.supports(def) {
+                bail!("{} can't open a {} instance", c.label(), def.name);
+            }
+            c
+        }
+        None => Client::ALL
+            .into_iter()
+            .find(|c| c.supports(def) && c.installed_app(roots).is_some())
+            .with_context(|| {
+                format!(
+                    "no database app that opens {} is installed (TablePlus, Sequel Ace, DBeaver or Postico)",
+                    def.name
+                )
+            })?,
+    };
+    let app = client
+        .installed_app(roots)
+        .with_context(|| format!("{} isn't installed", client.label()))?;
+    Ok((app, dbtools::connection(def, s.port, database).url))
+}
+
+fn open(home: Option<&str>, name: &str, with: Option<&str>, db: Option<&str>) -> Result<()> {
+    let s = find(&list(home)?, name)?;
+    if !s.running {
+        bail!("`{name}` isn't running - start it first");
+    }
+    let def = def_of(&s)?;
+    let user_home = paddock_core::paths::home(None).unwrap_or_default();
+    let (app, url) = open_plan(&s, def, with, db, &dbtools::app_roots(&user_home))?;
+    if !cfg!(target_os = "macos") {
+        bail!("opening a database app is only supported on macOS");
+    }
+    let st = std::process::Command::new("open")
+        .args(dbtools::open_argv(app, &url))
+        .status()
+        .context("running open")?;
+    if !st.success() {
+        bail!("`open -a {app}` failed");
+    }
+    println!("Opened {name} in {app}.");
+    Ok(())
+}
+
+// -------------------------------------------------------------- backups
+
+fn backups(home: Option<&str>, name: &str, json: bool) -> Result<()> {
+    let root = paddock_core::paths::instance_backups_dir(home)?;
+    let all = snapshot::list_site(&root, name);
+    if json {
+        let arr: Vec<_> = all
+            .iter()
+            .rev()
+            .map(|m| {
+                serde_json::json!({
+                    "id": m.id, "label": m.label, "created": m.created,
+                    "created_unix": m.created_unix, "size": m.total_size(),
+                    "databases": m.entries.iter().filter_map(|e| e.db.clone()).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&arr)?);
+        return Ok(());
+    }
+    if all.is_empty() {
+        println!("No backups of `{name}`. Make one with `paddock service backup {name}`.");
+    }
+    for m in all.iter().rev() {
+        println!(
+            "{}  {} KB  {}",
+            m.id,
+            m.total_size() / 1024,
+            m.entries.iter().filter_map(|e| e.db.as_deref()).collect::<Vec<_>>().join(", ")
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(engine: &str, port: u16) -> ServiceInfo {
+        ServiceInfo {
+            name: "x".into(),
+            engine: engine.into(),
+            port,
+            installed: true,
+            running: true,
+            external: false,
+            version: "17".into(),
+            autostart: true,
+            adopted: false,
+        }
+    }
+
+    fn apps(names: &[&str]) -> (Vec<PathBuf>, PathBuf) {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static N: AtomicU32 = AtomicU32::new(0);
+        let d = std::env::temp_dir().join(format!(
+            "paddock-dbman-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        for n in names {
+            std::fs::create_dir_all(d.join(format!("{n}.app"))).unwrap();
+        }
+        std::fs::create_dir_all(&d).unwrap();
+        (vec![d.clone()], d)
+    }
+
+    #[test]
+    fn handles_only_the_new_actions() {
+        for a in ["connection", "open", "autostart", "port", "clone", "import", "purge", "dump", "load", "backup", "backups", "restore"] {
+            assert!(handles(a), "{a}");
+        }
+        for a in ["list", "versions", "install", "create", "start", "stop", "restart", "delete", "info"] {
+            assert!(!handles(a), "{a} must keep its existing path");
+        }
+    }
+
+    #[test]
+    fn connection_json_carries_what_the_screen_copies() {
+        let (roots, d) = apps(&["Postico", "TablePlus"]);
+        let s = info("postgres", 5433);
+        let def = catalog::find("postgres").unwrap();
+        let v = connection_json(&s, def, None, Some((Path::new("/d"), 42)), &roots);
+        assert_eq!(v["port"], 5433);
+        assert_eq!(v["username"], "postgres");
+        assert_eq!(v["env"]["DB_HOST"], "127.0.0.1");
+        assert!(v["env_text"].as_str().unwrap().contains("DB_PORT=5433"));
+        assert_eq!(v["size_bytes"], 42);
+        assert_eq!(v["can_dump"], true);
+        // Postgres: TablePlus, DBeaver and Postico (not Sequel Ace); only two are installed.
+        let ids: Vec<_> = v["clients"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["tableplus", "dbeaver", "postico"]);
+        let installed: Vec<_> = v["clients"].as_array().unwrap().iter().filter(|c| c["installed"] == true).map(|c| c["id"].as_str().unwrap()).collect();
+        assert_eq!(installed, ["tableplus", "postico"]);
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn adopted_instance_has_no_data_size() {
+        let mut s = info("postgres", 5432);
+        s.external = true;
+        s.adopted = true;
+        let def = catalog::find("postgres").unwrap();
+        let v = connection_json(&s, def, None, None, &[]);
+        assert!(v["size_bytes"].is_null() && v["data_dir"].is_null());
+        assert!(data_of(None, &s).is_none());
+    }
+
+    #[test]
+    fn open_picks_an_installed_supported_app() {
+        let (roots, d) = apps(&["Sequel Ace", "Postico 2"]);
+        let def = catalog::find("mysql").unwrap();
+        let s = info("mysql", 3307);
+        let (app, url) = open_plan(&s, def, None, Some("shop"), &roots).unwrap();
+        assert_eq!(app, "Sequel Ace");
+        assert_eq!(url, "mysql://root@127.0.0.1:3307/shop");
+        // Explicit choice that doesn't fit the engine, or isn't installed.
+        assert!(open_plan(&s, def, Some("postico"), None, &roots).unwrap_err().to_string().contains("can't open"));
+        assert!(open_plan(&s, def, Some("dbeaver"), None, &roots).unwrap_err().to_string().contains("isn't installed"));
+        assert!(open_plan(&s, def, Some("nope"), None, &roots).unwrap_err().to_string().contains("unknown app"));
+        let pg = catalog::find("postgres").unwrap();
+        let (app, _) = open_plan(&info("postgres", 5432), pg, Some("postico"), None, &roots).unwrap();
+        assert_eq!(app, "Postico 2");
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn open_without_any_app_says_so() {
+        let def = catalog::find("valkey").unwrap();
+        let err = open_plan(&info("valkey", 6379), def, None, None, &[]).unwrap_err();
+        assert!(err.to_string().contains("no database app"), "{err}");
+    }
+}

@@ -201,6 +201,12 @@ pub fn snapshots_dir(override_home: Option<&str>) -> Result<PathBuf> {
     Ok(paddock_dir(override_home)?.join("snapshots"))
 }
 
+/// `~/.paddock/instance-backups` — whole-instance backups (`paddock service backup`),
+/// kept apart from per-site snapshots so neither's pruning touches the other.
+pub fn instance_backups_dir(override_home: Option<&str>) -> Result<PathBuf> {
+    Ok(paddock_dir(override_home)?.join("instance-backups"))
+}
+
 /// `~/.paddock/templates` — starter templates (`paddock template`).
 pub fn templates_dir(override_home: Option<&str>) -> Result<PathBuf> {
     Ok(paddock_dir(override_home)?.join("templates"))

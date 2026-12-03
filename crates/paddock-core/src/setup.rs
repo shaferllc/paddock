@@ -860,12 +860,7 @@ mod tests {
             },
         );
         let svc = ServicesConfig {
-            instances: vec![ServiceInstance {
-                name: "pg".into(),
-                engine: "postgres".into(),
-                version: "17.0".into(),
-                port: 5433,
-            }],
+            instances: vec![ServiceInstance::managed("pg", "postgres", "17.0", 5433)],
         };
         let doc = build(&cfg, &svc, &env(home.to_str().unwrap()));
         let text = to_toml(&doc).unwrap();
@@ -936,12 +931,7 @@ mod tests {
                 },
             ],
             tags: BTreeMap::from([("blog".to_string(), vec!["x".to_string()])]),
-            services: vec![ServiceInstance {
-                name: "pg".into(),
-                engine: "postgres".into(),
-                version: "17.0".into(),
-                port: 5433,
-            }],
+            services: vec![ServiceInstance::managed("pg", "postgres", "17.0", 5433)],
             tools: BTreeMap::from([("composer".to_string(), "2".to_string())]),
             ..Default::default()
         };

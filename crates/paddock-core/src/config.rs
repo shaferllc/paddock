@@ -219,6 +219,35 @@ pub struct ServiceInstance {
     pub version: String,
     /// Loopback port this instance listens on.
     pub port: u16,
+    /// Start with the daemon (i.e. on login). Older files have no key and
+    /// meant "yes", so that's the default.
+    #[serde(default = "yes")]
+    pub autostart: bool,
+    /// An instance started by another app (DBngin, Postgres.app, brew) that we
+    /// only point at: never spawned, stopped, moved or cloned.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub external: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+impl ServiceInstance {
+    /// A managed instance (we run it), starting with the daemon.
+    pub fn managed(name: &str, engine: &str, version: &str, port: u16) -> Self {
+        ServiceInstance {
+            name: name.into(),
+            engine: engine.into(),
+            version: version.into(),
+            port,
+            autostart: true,
+            external: false,
+        }
+    }
 }
 
 /// The service-instance registry (`~/.paddock/services.toml`).
@@ -426,5 +455,33 @@ mod tag_tests {
             normalize_tags(["wip", "archive", "client-x"]),
             vec!["archive", "client-x", "wip"]
         );
+    }
+}
+
+#[cfg(test)]
+mod service_instance_tests {
+    use super::*;
+
+    #[test]
+    fn old_files_without_the_new_keys_still_parse_and_autostart() {
+        let cfg: ServicesConfig = toml::from_str(
+            "[[instances]]\nname = \"pg\"\nengine = \"postgres\"\nversion = \"17.0\"\nport = 5433\n",
+        )
+        .unwrap();
+        let i = &cfg.instances[0];
+        assert!(i.autostart, "an instance saved before autostart existed kept starting");
+        assert!(!i.external);
+    }
+
+    #[test]
+    fn new_keys_round_trip_and_external_stays_out_of_managed_files() {
+        let mut i = ServiceInstance::managed("pg", "postgres", "17.0", 5433);
+        i.autostart = false;
+        let cfg = ServicesConfig { instances: vec![i] };
+        let text = toml::to_string_pretty(&cfg).unwrap();
+        assert!(text.contains("autostart = false"));
+        assert!(!text.contains("external"));
+        let back: ServicesConfig = toml::from_str(&text).unwrap();
+        assert!(!back.instances[0].autostart);
     }
 }
