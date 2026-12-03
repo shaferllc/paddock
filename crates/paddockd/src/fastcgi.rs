@@ -36,11 +36,29 @@ pub async fn request(
 ) -> Result<FcgiResponse> {
     // Bounded connect: a wedged php-fpm master must not hang the request
     // forever (a truly dead port refuses fast; a stuck one would hang).
-    let mut stream =
-        tokio::time::timeout(std::time::Duration::from_secs(5), TcpStream::connect(addr))
-            .await
-            .map_err(|_| anyhow::anyhow!("timed out connecting to php-fpm at {addr}"))?
-            .with_context(|| format!("connecting to php-fpm at {addr}"))?;
+    //
+    // A master spawned a moment ago (daemon start, first request to a site) is
+    // not listening yet and refuses connections for a few hundred ms. Nothing
+    // has been sent at that point, so retrying is safe, and beats a 502.
+    let started = std::time::Instant::now();
+    let mut stream = loop {
+        let attempt =
+            tokio::time::timeout(std::time::Duration::from_secs(5), TcpStream::connect(addr))
+                .await
+                .map_err(|_| anyhow::anyhow!("timed out connecting to php-fpm at {addr}"))?;
+        match attempt {
+            Ok(s) => break s,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::ConnectionRefused
+                    && started.elapsed() < std::time::Duration::from_secs(3) =>
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+            }
+            Err(e) => {
+                return Err(e).with_context(|| format!("connecting to php-fpm at {addr}"));
+            }
+        }
+    };
 
     // BEGIN_REQUEST: role=RESPONDER, flags=0 (close after request).
     let begin = [0u8, FCGI_RESPONDER, 0, 0, 0, 0, 0, 0];

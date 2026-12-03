@@ -19,6 +19,9 @@ step "clippy -D warnings" cargo clippy --offline --workspace --all-targets -- -D
 step "unit + integration tests (workspace)" cargo test --offline --workspace --exclude paddockd
 step "paddockd unit tests" cargo test --offline -p paddockd --bins
 step "end-to-end tests" cargo test --offline -p paddockd --test e2e
+# UI tests: Playwright against the mock-mode dev server (needs `npm install` and
+# `npx playwright install chromium` once).
+step "UI tests (Playwright, mock mode)" bash -c 'cd app && npm test --silent'
 
 echo
 echo "==== summary ===="

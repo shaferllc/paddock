@@ -145,9 +145,21 @@ fn php_site_is_served_when_php_is_installed() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("index.php"), "<?php echo 'php-ok-', 6*7;").unwrap();
     sb.paddock_ok(&["link", dir.to_str().unwrap(), "--name", "phpsite"]);
+    // No retry loop on purpose: the very first request must succeed even
+    // though php-fpm was spawned a moment ago (regression: it used to 502).
     let (status, body) = sb.get("phpsite.test", "/");
     if status != 200 {
-        // php-fpm may be absent even when the CLI php is present.
+        // php-fpm may be absent even when the CLI php is present. Say why.
+        eprintln!("{}", sb.log_tail());
+        if let Ok(rd) = std::fs::read_dir(sb.root.join("home/.paddock/php")) {
+            for e in rd.flatten() {
+                for f in ["fpm.log", "php-fpm.conf"] {
+                    if let Ok(t) = std::fs::read_to_string(e.path().join(f)) {
+                        eprintln!("--- {}/{f}\n{t}", e.file_name().to_string_lossy());
+                    }
+                }
+            }
+        }
         return skip(&format!("php-fpm not usable here (status {status})"));
     }
     assert!(body.contains("php-ok-42"), "{body}");
