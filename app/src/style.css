@@ -515,3 +515,14 @@ pre.qr { margin: 0; padding: 10px 14px; background: #fff; color: #000; border-ra
 .stp-row.fail { color: var(--bad); }
 .stp-err { color: var(--bad); margin-top: var(--s-3); font-size: var(--fs-sm); }
 @media (prefers-reduced-motion: reduce) { .stp-row.active .stp-mark { animation: none; } }
+
+/* Mail viewer: sandboxed preview, source/headers panes, link and header tables. */
+.mail-frame-wrap { margin: 0 auto; width: 100%; background: #fff; border: 1px solid var(--line-2); border-radius: var(--r-sm); overflow: hidden; transition: max-width .15s ease; }
+.mail-frame { display: block; width: 100%; height: 440px; border: 0; background: #fff; }
+.mail-body pre.mail-text { max-height: 440px; overflow: auto; }
+.mail-body pre.mail-text.mono { font: 12px/1.5 var(--font-mono); white-space: pre-wrap; word-break: break-all; }
+.mail-table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); }
+.mail-table th { text-align: left; font-weight: 600; color: var(--text-2); padding: 4px 8px; }
+.mail-table td { padding: 4px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+.mail-table .wrap { overflow-wrap: anywhere; }
+.pill-btn { background: none; border: 0; padding: 0; cursor: pointer; }

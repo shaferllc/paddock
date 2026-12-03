@@ -254,7 +254,7 @@ export function renderMessage(m: Row, ago: (iso: string) => string): HTMLElement
     h("div", { class: "toolbar", style: "padding:6px 16px" },
       btn("Check links", () => linksDialog(id, links.length), { small: true, kind: "ghost", icon: "link", title: "Visits this message's links" }),
       spamSlot,
-      btn("Forward…", () => forwardDialog(id, String(m.subject ?? "")), { small: true, kind: "ghost", icon: "send" })),
+      btn("Forward…", () => forwardDialog(id, String(m.subject ?? "")), { small: true, kind: "ghost", icon: "mail" })),
     h("div", { class: "mail-body" },
       strip, pane,
       links.length ? h("div", { style: "display:grid;gap:6px" }, label("Links"),
