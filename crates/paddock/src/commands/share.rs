@@ -349,6 +349,20 @@ pub fn expires(home: Option<&str>, site: &str, duration: &str) -> Result<()> {
     )?)
 }
 
+/// `paddock share qr <site>` — the public URL as a terminal QR code.
+pub fn qr(home: Option<&str>, site: &str) -> Result<()> {
+    let shares = list(home)?;
+    let Some(s) = shares.iter().find(|s| s.site == site) else {
+        anyhow::bail!("`{site}` isn't shared — `paddock share on {site}` first")
+    };
+    let Some(url) = &s.url else {
+        anyhow::bail!("`{site}` has no public URL yet — see `paddock share`")
+    };
+    let code = paddock_core::device::qr_text(url).context("couldn't render a QR code")?;
+    println!("{code}\n{url}");
+    Ok(())
+}
+
 /// `paddock share logs <site>` — the tunnel agent's own output.
 pub fn logs(home: Option<&str>, site: &str, lines: usize, follow: bool) -> Result<()> {
     let shares = list(home)?;

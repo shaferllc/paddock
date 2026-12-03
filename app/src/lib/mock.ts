@@ -2,7 +2,7 @@
  * Shapes mirror real `dpl ... --json` output. Load with `npm run dev` (any browser);
  * `?daemon=down` starts with the daemon down, `?theme=light|dark` picks a theme. */
 import { DplError, type Row } from "./api";
-import { opsJson, opsRun, seedSites, decorateSites, serviceJson, serviceRun, OPS_NEED_DAEMON } from "./mock-ops";
+import { opsJson, opsRun, seedSites, decorateSites, serviceJson, serviceRun, shareJson, shareRun, OPS_NEED_DAEMON } from "./mock-ops";
 
 const params = new URLSearchParams(location.search);
 const fresh = params.get("setup") === "fresh";   // first run: nothing set up yet
@@ -85,10 +85,6 @@ const mails: Row[] = [
 let proxies: Row[] = [
   { name: "api", host: "api.test", target: "http://localhost:4000", secure: true, command: null },
   { name: "storybook", host: "storybook.test", target: "http://localhost:6006", secure: false, command: "npm run storybook -- --port {port}" },
-];
-let shares: Row[] = [
-  { site: "beacon", label: "beacon-tom", running: true, url: "https://beacon-tom.tunnels.usejetty.online", detail: null, pgid: 4411, log: "" },
-  { site: "harbor", label: "harbor-demo", running: false, url: null, detail: "exited (exit status: 1) 5 times, giving up. Check `jetty doctor`, then `dpl share restart`.", pgid: null, log: "" },
 ];
 const adapters = [
   ["laravel-go", "Laravel Go", "laravel dev"], ["laravel-rust", "Laravel Rust", "laravel dev"], ["goravel", "Goravel", "air || go run ."], ["ruskit", "Ruskit", "cargo kit dev"], ["renox", "Renox", "rnx serve"],
@@ -259,7 +255,7 @@ export async function mockJson(args: string[]): Promise<any> {
     case "fpm": return { pools: ["8.5", "8.4", "8.3"].map((php, i) => ({ php, running: true, pid: 94700 + i, port: 61460 + i, mode: i === 0 ? "debug" : "off", sites: [6, 5, 2][i], preload: null, profile: false, log: "", slowlog: "", detail: null, stats: { accepted_conn: 215966 / (i + 1) | 0, active: [4, 1, 0][i], idle: [1, 2, 3][i], total: [5, 3, 3][i], listen_queue: i === 0 ? 2 : 0, max_listen_queue: 4, max_children_reached: i === 0 ? 3 : 0, slow_requests: [114, 7, 0][i], uptime: 2009135 } })) };
     case "octane": return { servers: [{ site: "beacon", server: "frankenphp", port: 8123, watching: true, running: true, reloads: 38, detail: null }] };
     case "dev": return { servers: sites.filter((s) => s.dev).map((s) => ({ site: s.name, script: s.dev, agent: s.node_agent, running: s.dev_running, port: s.dev_port, pgid: s.dev_running ? 5000 : null, detail: null, log: "" })) };
-    case "share": return { shares };
+    case "share": return shareJson(args);
     case "worktree": return [{ branch: "main", locked: false, main: true, path: "/Users/tom/Projects/beacon", site: "beacon", url: "http://beacon.test" }, { branch: "feature/invoices", locked: false, main: false, path: "/Users/tom/Projects/beacon-invoices", site: "beacon-invoices", url: "http://feature-invoices.beacon.test" }, { branch: "fix/ci", locked: true, main: false, path: "/Users/tom/orca/beacon-ci", site: null, url: null }];
     case "valet": return { installed: true, tld: "test", parked: ["/Users/tom/Sites"], linked: [{ name: "legacy-crm", path: "/Users/tom/Projects/legacy-crm", exists: true }, { name: "gone", path: "/Users/tom/Projects/gone", exists: false }] };
     default: { const r = await opsJson(args); if (r !== undefined) return r; throw new DplError(`Not available in preview: paddock ${args.join(" ")}`); }
@@ -317,7 +313,7 @@ export async function mockRun(args: string[]): Promise<string> {
     case "profile": { const x = s(c); if (x && (b === "on" || b === "off")) x.profile = b === "on"; return "ok"; }
     case "preload": { const x = s(c); if (x && (b === "on" || b === "off")) x.preload = b === "on" ? "dpl-preload.php" : null; return "ok"; }
     case "dev": { const x = s(c); if (x) { x.dev_running = b !== "off"; x.dev_port = b === "off" ? null : 5173; } return "ok"; }
-    case "share": { if (b === "off") { const x = shares.find((q) => q.site === c); if (x) { x.running = false; x.url = null; } } if (b === "on") shares.push({ site: c, label: args[3], running: true, url: `https://${args[3]}.tunnels.usejetty.online`, detail: null }); return "ok"; }
+    case "share": return shareRun(args);
     case "logs": return Array.from({ length: Number(args[args.indexOf("-n") + 1]) || 50 }, (_, i) => logLine(i)).join("\n");
     case "mcp": { const cl = mcpClients.find((x) => x.client === args[args.indexOf("--client") + 1]); if (cl) cl.installed = b === "install"; else mcpClients.forEach((x) => (x.installed = b === "install")); return "ok"; }
     case "mail": if (b === "clear") mails.length = 0; return "ok";

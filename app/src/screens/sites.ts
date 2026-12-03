@@ -8,6 +8,7 @@ import { APP_NAME } from "../lib/brand";
 import type { Screen } from "../lib/types";
 import { section } from "../lib/ui";
 import { serverTab, debugTab, backupsTab, healthBlock, envBlock } from "./sitetabs";
+import { sharingScreen } from "./sharing";
 
 let cache: Row[] = [];
 export const sitesCache = () => cache;
@@ -308,21 +309,6 @@ async function proxiesScreen(): Promise<Node> {
       : card(empty("route", "No hostnames yet", "Add one above, for example send storybook.test to port 6006.")));
 }
 
-/* ========================== Sharing ========================== */
-async function sharingScreen(): Promise<Node> {
-  const [shares, ss] = await Promise.all([json("share").then((r) => toArray(r.shares)), json("sites").then(toArray)]);
-  const site = select({ aria: "Site to share", options: ss.map((s) => s.name) }), label = input({ aria: "Link name", placeholder: "my-demo", onenter: () => start() });
-  const start = () => { if (!label.value.trim()) { toast("Pick a name for the link first.", "bad"); label.focus(); return; } return act(() => run(["share", "on", site.value, label.value.trim()]), "Sharing started"); };
-  return h("div", {},
-    heroHead("share", "Sharing", "Give a site a public link so a teammate, a client or a webhook can reach it from outside your Mac.", btn("Share a site", start, { kind: "primary", icon: "share", big: true, disabled: !ss.length })),
-    ss.length ? card(h("div", { class: "card pad", style: "border:0;box-shadow:none" }, h("div", { class: "form-row" }, field("Which site", site), field("Link name", label, "Becomes name.tunnels.usejetty.online")))) : null,
-    shares.length ? [sectionTitle("Shared right now"), listCard(...shares.map((s) => listRow({ icon: "share", tone: s.running ? "ok" : "bad", title: s.site, badge: s.running ? pill("live", "ok", true) : pill("stopped", "bad", true),
-      desc: s.url ?? s.detail ?? `Reserved name: ${s.label}`,
-      trailing: [s.url ? btn(null, () => copy(s.url, "Link copied"), { icon: "copy", aria: "Copy link", kind: "ghost" }) : null,
-        s.running ? btn("Stop", () => act(() => run(["share", "off", s.site]), "Sharing stopped"), { small: true }) : btn("Start again", () => act(() => run(["share", "restart", s.site]), "Sharing restarted"), { small: true, icon: "refresh" })] })))]
-      : card(empty("share", "Nothing is shared", ss.length ? "Choose a site, name the link and press Share a site." : "Add a site first, then you can share it here.")));
-}
-
 /* ========================== Import ========================== */
 async function importScreen(): Promise<Node> {
   const valet = await json(["valet", "list"]).catch(() => null);
@@ -344,5 +330,5 @@ export const siteScreens: Screen[] = [
   { id: "sites", title: "Sites", home: "sites", tab: "Sites", icon: "globe", keywords: "projects link park add folder", render: sitesScreen },
   { id: "proxies", title: "Hostnames", home: "sites", tab: "Hostnames", icon: "route", keywords: "proxy reverse port docker vite", render: proxiesScreen },
   { id: "import", title: "Import", home: "sites", tab: "Import", icon: "download", keywords: "valet migrate", render: importScreen },
-  { id: "sharing", title: "Sharing", home: "sharing", icon: "share", keywords: "jetty tunnel public url", render: sharingScreen },
+  { id: "sharing", title: "Sharing", home: "sharing", icon: "share", keywords: "jetty cloudflare cloudflared tunnel public url expose", render: sharingScreen },
 ];

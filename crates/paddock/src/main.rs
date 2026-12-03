@@ -313,6 +313,7 @@ fn run() -> Result<()> {
                 Some(ShareCmd::Expires { site, duration }) => {
                     commands::share::expires(home, &site, &duration)
                 }
+                Some(ShareCmd::Qr { site }) => commands::share::qr(home, &site),
                 Some(ShareCmd::Quick { site }) => commands::local::share(home, site),
                 Some(ShareCmd::Logs {
                     site,

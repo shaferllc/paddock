@@ -993,6 +993,8 @@ pub enum ShareCmd {
     },
     /// Set (`2h`) or clear (`off`) a shared site's auto-off timer.
     Expires { site: String, duration: String },
+    /// Print a QR code for a shared site's public URL.
+    Qr { site: String },
     /// One-off public URL via a Cloudflare quick tunnel run in the foreground
     /// until Ctrl-C (not supervised). `share on --provider cloudflare` is the
     /// supervised version.

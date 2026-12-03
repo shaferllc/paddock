@@ -14,77 +14,91 @@ paddock serves your .test sites locally (via the paddockd daemon) and talks to y
 Usage: paddock [OPTIONS] <COMMAND>
 
 Commands:
-  ping        Check the daemon is alive
-  status      Show daemon status
-  version     Print daemon and CLI versions
-  sites       List the local `.test` sites the daemon is serving
-  park        Park a directory: each subdirectory becomes a `<name>.test` site
-  unpark      Stop parking a directory
-  up          Apply this project's committed `paddock.toml` (or write one with --save)
-  link        Link a single project as a `.test` site
-  unlink      Remove a linked site
-  relink      Point a linked site at a different directory, keeping its settings
-  secure      Serve a linked site over HTTPS (trust lands in Phase 4)
-  unsecure    Stop serving a linked site over HTTPS
-  open        Open a local site in the browser
-  proxy       Proxy a `.test` host to another local service (Docker, Vite, a port…)
-  unproxy     Remove a reverse proxy
-  proxies     List reverse proxies
-  adapters    List site types (Rust, Go, Python, Ruby, Bun, and your own)
-  adapter     Choose a linked site's site type, or clear it
-  rust        The Rust toolchain and Rust framework helpers (Laravel Rust, Ruskit, Renox)
-  go          The Go toolchain helpers (Laravel Go, Goravel)
-  goravel     Goravel helpers
-  laravel     The official Laravel Go/Rust CLI: install it, create apps, run their console
-  php         List installed PHP versions, or manage them (install/uninstall/repair)
-  use         Pin a PHP version for a site (or set the default with no site)
-  logs        Show a local site's request log
-  tinker      Open a Laravel Tinker REPL for a site, on its pinned PHP version
-  start       Start the paddockd daemon
-  stop        Stop the paddockd daemon
-  reload      Reload config + reconcile backends without restarting the daemon
-  restart     Reload the config from disk and restart backends
-  repair      Hard-reset all backends (stop + reap php-fpm/Octane, rebuild) — the fix when the machine gets into a churned/wedged state
-  paths       Show config, socket, and data paths
-  doctor      Check the local environment and report problems (`--json` for a report)
-  parity      Diff a local site against the dply site it deploys to: PHP, extensions, env key names, branch, and document root. Never reads env values
-  setup       One-time privileged setup: trust the CA, route .test, claim :80/:443
-  runtime     Set a linked site's runtime (fpm or an already-installed Octane server)
-  share       Give a site a permanent public URL through a Jetty tunnel
-  mcp         Run an MCP server for AI assistants, or wire it into their configs
-  worktree    Serve each git worktree of a site on its own `<branch>.<site>.test`
-  fpm         php-fpm pools: how loaded they are, and reloading or restarting them
-  octane      Laravel Octane sites: install one, see what's running, reload the workers holding your application in memory, and control the file watching that reloads them for you. `paddock octane` with no subcommand lists them
-  profile     SPX flame-graph profiler per site. `paddock profile` with no subcommand shows each site's status; `on`/`off` toggle it; `open` launches the flame graphs
-  preload     Opcache preload per site — compile a site's (typically vendor) code into shared memory once at php-fpm start, so the first request is warm. `paddock preload` shows status; `generate` scaffolds a script; `on`/`off` toggle it
-  node        Per-project Node version, via fnm/nvm. `paddock node` shows each site's pinned version; `use` writes its `.nvmrc`; `install` installs a version; `deps` and `run` fan a package-manager command out across every site
-  tags        Free-form tags on linked sites, for grouping a large fleet by whatever detection can't see — client, status, ownership. `paddock tags` lists them
-  dev         Supervised Node dev servers per site (`npm run dev` and friends). The daemon runs the script, restarts it if it dies, and reports where it's listening — so it outlives the terminal you started it from. `paddock dev` with no subcommand lists them
-  xdebug      Control Xdebug per site: step debugging, profiling, tracing
-  resolution  Choose how .test resolves: `hosts` (Private-Relay-safe) or `resolver`
-  takeover    Take over ports 80/443 from Valet/Apache so paddock serves .test (sudo)
-  untakeover  Reverse `takeover`: restore Valet and give back ports 80/443 (sudo)
-  unsetup     Undo `paddock setup`
-  migrate     Move a pre-rename (`dpl`) install onto Paddock: ~/.dpl -> ~/.paddock. Reports old services; `paddock setup` replaces them
-  trust       Trust the local HTTPS CA in the system keychain (needs sudo)
-  untrust     Remove the local CA from the system keychain (needs sudo)
-  services    List database/cache services and instances (`--json` adds the Laravel `.env` variables for each), or `create-db <service> <name>`
-  wire        Point a site's .env at the running services and the mail catcher
-  changelog   Print the changelog (embedded, works offline)
-  update      Check for a newer release, or choose the update channel. Never downloads or installs anything
-  service     Manage services and multi-version instances
-  db          Manage databases on a running service/instance
-  mail        Inspect captured local mail
-  daemon      Manage the background daemon service (autostart on login)
-  valet       Import sites from an existing Laravel Valet install
-  import      Import sites from another local dev tool (dry run unless --apply)
-  tld         Manage the TLDs your sites answer on (default: test)
-  login       Log in to dply via the device-authorization flow
-  logout      Forget the stored token for the active host
-  whoami      Show the active host and cached profile
-  dply        dply platform commands (full parity with the dply CLI)
-  keel        Keel Cloud commands (sites, deploys, secrets, domains)
-  help        Print this message or the help of the given subcommand(s)
+  ping          Check the daemon is alive
+  status        Show daemon status
+  version       Print daemon and CLI versions
+  sites         List the local `.test` sites the daemon is serving
+  park          Park a directory: each subdirectory becomes a `<name>.test` site
+  unpark        Stop parking a directory
+  up            Apply this project's committed `paddock.toml` (or write one with --save)
+  link          Link a single project as a `.test` site
+  unlink        Remove a linked site
+  relink        Point a linked site at a different directory, keeping its settings
+  secure        Serve a linked site over HTTPS (trust lands in Phase 4)
+  unsecure      Stop serving a linked site over HTTPS
+  new           Create a new project and serve it: one command from nothing to a working https://name.test
+  open          Open a local site in the browser
+  proxy         Proxy a `.test` host to another local service (Docker, Vite, a port…)
+  unproxy       Remove a reverse proxy
+  proxies       List reverse proxies
+  adapters      List site types (Rust, Go, Python, Ruby, Bun, and your own)
+  adapter       Choose a linked site's site type, or clear it
+  rust          The Rust toolchain and Rust framework helpers (Laravel Rust, Ruskit, Renox)
+  go            The Go toolchain helpers (Laravel Go, Goravel)
+  goravel       Goravel helpers
+  laravel       The official Laravel Go/Rust CLI: install it, create apps, run their console
+  php           List installed PHP versions, or manage them (install/uninstall/repair)
+  use           Pin a PHP version for a site (or set the default with no site)
+  logs          Show a local site's request log
+  tinker        Open a Laravel Tinker REPL for a site, on its pinned PHP version
+  start         Start the paddockd daemon
+  stop          Stop the paddockd daemon
+  reload        Reload config + reconcile backends without restarting the daemon
+  restart       Reload the config from disk and restart backends
+  repair        Hard-reset all backends (stop + reap php-fpm/Octane, rebuild) — the fix when the machine gets into a churned/wedged state
+  paths         Show config, socket, and data paths
+  doctor        Check the local environment and report problems (`--json` for a report)
+  env           Named per-site environment profiles (fast, debug, profile, or your own): one command sets Xdebug, the profiler, preload and PHP together
+  history       What the daemon has been doing: starts, crashes, backend and php-fpm restarts, service up/down, slow reconciles — plus an uptime summary
+  health        Compare each site's environment with what its project declares: PHP and extensions, Node, Go, Rust, database service, .env, vendor
+  parity        Diff a local site against the dply site it deploys to: PHP, extensions, env key names, branch, and document root. Never reads env values
+  setup         One-time privileged setup: trust the CA, route .test, claim :80/:443
+  runtime       Set a linked site's runtime (fpm or an already-installed Octane server)
+  share         Give a site a permanent public URL through a Jetty tunnel
+  mcp           Run an MCP server for AI assistants, or wire it into their configs
+  snapshot      Per-site backups: database + .env snapshots you can list, restore and prune
+  template      Starter templates saved from a site (for `paddock new --template`)
+  export        Write a portable, secret-free `paddock-setup.toml` of this machine's setup
+  import-setup  Recreate a setup from `paddock export` (dry run unless --apply)
+  worktree      Serve each git worktree of a site on its own `<branch>.<site>.test`
+  fpm           php-fpm pools: how loaded they are, and reloading or restarting them
+  octane        Laravel Octane sites: install one, see what's running, reload the workers holding your application in memory, and control the file watching that reloads them for you. `paddock octane` with no subcommand lists them
+  queue         Laravel queue workers and Horizon, supervised per site with the site's own PHP: `on`/`off`, `restart`, `status`, and the failed-jobs table (`failed`/`retry`/`flush`). `paddock queue` alone shows every site
+  schedule      The Laravel scheduler per site: the daemon runs `schedule:run` every minute, on the minute. `on`/`off`/`status`/`run-now`
+  profile       SPX flame-graph profiler per site. `paddock profile` with no subcommand shows each site's status; `on`/`off` toggle it; `open` launches the flame graphs
+  preload       Opcache preload per site — compile a site's (typically vendor) code into shared memory once at php-fpm start, so the first request is warm. `paddock preload` shows status; `generate` scaffolds a script; `on`/`off` toggle it
+  node          Per-project Node version, via fnm/nvm. `paddock node` shows each site's pinned version; `use` writes its `.nvmrc`; `install` installs a version; `deps` and `run` fan a package-manager command out across every site
+  tags          Free-form tags on linked sites, for grouping a large fleet by whatever detection can't see — client, status, ownership. `paddock tags` lists them
+  dev           Supervised Node dev servers per site (`npm run dev` and friends). The daemon runs the script, restarts it if it dies, and reports where it's listening — so it outlives the terminal you started it from. `paddock dev` with no subcommand lists them
+  reverb        Laravel Reverb (websockets) per site. The daemon supervises `reverb:start` on the site's PHP, routes `/app` and `/apps` to it, and writes the REVERB_* settings to `.env`. With no subcommand: status
+  device        Test on a phone: LAN URL, QR code, and the CA certificate. Off by default. `paddock device [site]` shows status; `on [site]` starts the LAN helper (auto-off after 15 minutes); `off` stops it; `url <site>` prints a site's LAN URL
+  requests      Capture, inspect and replay a site's proxied requests (off until enabled per site; secrets redacted unless `--raw`)
+  xdebug        Control Xdebug per site: step debugging, profiling, tracing
+  resolution    Choose how .test resolves: `hosts` (Private-Relay-safe) or `resolver`
+  takeover      Take over ports 80/443 from Valet/Apache so paddock serves .test (sudo)
+  untakeover    Reverse `takeover`: restore Valet and give back ports 80/443 (sudo)
+  unsetup       Undo `paddock setup`
+  migrate       Move a pre-rename (`dpl`) install onto Paddock: ~/.dpl -> ~/.paddock. Reports old services; `paddock setup` replaces them
+  trust         Trust the local HTTPS CA in the system keychain (needs sudo)
+  untrust       Remove the local CA from the system keychain (needs sudo)
+  services      List database/cache services and instances (`--json` adds the Laravel `.env` variables for each), or `create-db <service> <name>`
+  wire          Point a site's .env at the running services and the mail catcher
+  changelog     Print the changelog (embedded, works offline)
+  update        Check for a newer release, or choose the update channel. Never downloads or installs anything
+  service       Manage services and multi-version instances
+  db            Manage databases on a running service/instance
+  mail          Inspect captured local mail
+  daemon        Manage the background daemon service (autostart on login)
+  workflow      Durable Workflow sites: status, queue worker plan, .env plan, Waterline, and the standalone server. `paddock workflow` alone shows status
+  valet         Import sites from an existing Laravel Valet install
+  import        Import sites from another local dev tool (dry run unless --apply)
+  tld           Manage the TLDs your sites answer on (default: test)
+  login         Log in to dply via the device-authorization flow
+  logout        Forget the stored token for the active host
+  whoami        Show the active host and cached profile
+  dply          dply platform commands (full parity with the dply CLI)
+  keel          Keel Cloud commands (sites, deploys, secrets, domains)
+  help          Print this message or the help of the given subcommand(s)
 
 Options:
       --host <HOST>
@@ -297,6 +311,62 @@ Options:
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help
+```
+
+### `paddock new`
+
+```text
+Creates the project (Laravel, Laravel Go/Rust, WordPress, PHP, static or Node), makes its database on a running service and writes .env, links the site, pins PHP, turns on HTTPS, runs migrations and the first build, then opens it. Stops at the first step that fails, tells you what already happened, and leaves the folder in place. Never overwrites a folder that has files in it.
+
+Usage: paddock new [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Project name: lowercase letters, numbers and hyphens (it becomes <name>.test)
+
+Options:
+      --host <HOST>
+          Target a specific dply host for this invocation (else the stored default)
+
+      --stack <STACK>
+          laravel | laravel-go | laravel-rust | wordpress | php | static | node
+
+          [default: laravel]
+
+      --json
+          Emit raw JSON instead of tables (dply commands)
+
+      --starter <STARTER>
+          Starter kit: react | vue | livewire | none (Laravel; react and vue also for node)
+
+          [default: none]
+
+      --config-dir <CONFIG_DIR>
+          Override $HOME for config/socket resolution (testing / sandboxes)
+
+      --php <PHP>
+          PHP version to pin for the site, e.g. 8.4
+
+      --db <DB>
+          postgres | mysql | mariadb | sqlite | none. Default: the one running database service, else sqlite
+
+      --dir <DIR>
+          Folder to create the project in (default: the first parked folder, else ~/Sites)
+
+      --no-secure
+          Don't turn on HTTPS
+
+      --no-open
+          Don't open the browser at the end
+
+      --dry-run
+          Show the plan, defaults and missing tools without creating anything
+
+      --from <FROM>
+          Resume after a failure at this step id (see the plan), skipping what already ran
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ### `paddock open`
@@ -1025,6 +1095,92 @@ Options:
   -h, --help                     Print help
 ```
 
+### `paddock env`
+
+```text
+Named per-site environment profiles (fast, debug, profile, or your own): one command sets Xdebug, the profiler, preload and PHP together
+
+Usage: paddock env [OPTIONS] [COMMAND]
+
+Commands:
+  list  List profiles and which one each site is on (the default)
+  use   Apply a profile to a linked site
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock env list`
+
+```text
+List profiles and which one each site is on (the default)
+
+Usage: paddock env list [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock env use`
+
+```text
+Apply a profile to a linked site
+
+Usage: paddock env use [OPTIONS] <PROFILE> [SITE]
+
+Arguments:
+  <PROFILE>  Profile name (see `paddock env list`)
+  [SITE]     Linked site name (default: the current directory's name)
+
+Options:
+      --dry-run                  Show the verbs that would run, without running them
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock history`
+
+```text
+What the daemon has been doing: starts, crashes, backend and php-fpm restarts, service up/down, slow reconciles — plus an uptime summary
+
+Usage: paddock history [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --since <SINCE>            How far back to list, e.g. 90m, 24h, 7d (default 24h)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --site <SITE>              Only events for this site
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock health`
+
+```text
+Compare each site's environment with what its project declares: PHP and extensions, Node, Go, Rust, database service, .env, vendor
+
+Usage: paddock health [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]  Only this site (default: every site)
+
+Options:
+      --fix                      Run the safe auto-fixable remedies (switch PHP, install an extension, start a declared service); print the rest
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
 ### `paddock parity`
 
 ```text
@@ -1085,13 +1241,18 @@ Give a site a permanent public URL through a Jetty tunnel
 Usage: paddock share [OPTIONS] [COMMAND]
 
 Commands:
-  status   Show every shared site and its public URL (the default)
-  on       Share a site at `<label>.tunnels.usejetty.online`
-  off      Stop sharing a site. The label stays reserved, so turning it back on later gets the same URL
-  restart  Reconnect a site's tunnel, clearing any give-up state
-  quick    One-off public URL via a Cloudflare quick tunnel: no account, no reserved name, runs in the foreground until Ctrl-C. The opposite trade-off to a Jetty tunnel — nothing to set up, and a URL that is gone afterwards
-  logs     Show the tunnel agent's log for a site
-  help     Print this message or the help of the given subcommand(s)
+  status     Show every shared site: provider, state, public URL (the default)
+  on         Share a site
+  off        Stop sharing a site. A Jetty label stays reserved, so turning it back on later gets the same URL. Basic auth and expiry are cleared
+  restart    Reconnect a site's tunnel, clearing any give-up state. A Cloudflare quick tunnel gets a NEW URL
+  providers  Which providers are installed and ready
+  token      Store or forget a provider's credential. The token is read from stdin only, never from an argument
+  auth       Change a shared site's basic-auth gate without restarting it
+  expires    Set (`2h`) or clear (`off`) a shared site's auto-off timer
+  qr         Print a QR code for a shared site's public URL
+  quick      One-off public URL via a Cloudflare quick tunnel run in the foreground until Ctrl-C (not supervised). `share on --provider cloudflare` is the supervised version
+  logs       Show the tunnel agent's log for a site
+  help       Print this message or the help of the given subcommand(s)
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
@@ -1103,7 +1264,7 @@ Options:
 #### `paddock share status`
 
 ```text
-Show every shared site and its public URL (the default)
+Show every shared site: provider, state, public URL (the default)
 
 Usage: paddock share status [OPTIONS]
 
@@ -1117,25 +1278,64 @@ Options:
 #### `paddock share on`
 
 ```text
-Share a site at `<label>.tunnels.usejetty.online`
+Share a site.
 
-Usage: paddock share on [OPTIONS] <SITE> <LABEL>
+Jetty (default): `paddock share on <site> <label>` publishes at `<label>.tunnels.usejetty.online`; the label is a subdomain your crew has reserved (`jetty domains`), which is what keeps the URL permanent.
+
+Cloudflare quick tunnel: `paddock share on <site> --provider cloudflare`. No account; the URL is random and CHANGES whenever the tunnel restarts.
+
+Cloudflare named tunnel: `paddock share on <site> --provider cloudflare --hostname demo.example.com --token-stdin < token`. The hostname is the one you mapped to the tunnel in Cloudflare; the token is stored in the OS keychain, never in config or logs.
+
+Usage: paddock share on [OPTIONS] <SITE> [LABEL]
 
 Arguments:
-  <SITE>   Linked site name
-  <LABEL>  Reserved subdomain label. See `jetty domains`
+  <SITE>
+          Linked site name
+
+  [LABEL]
+          Jetty reserved label (same as `--label`)
 
 Options:
-      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
-      --json                     Emit raw JSON instead of tables (dply commands)
-      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
-  -h, --help                     Print help
+      --host <HOST>
+          Target a specific dply host for this invocation (else the stored default)
+
+      --provider <PROVIDER>
+          Tunnel provider (default: jetty)
+
+          [possible values: jetty, cloudflare]
+
+      --json
+          Emit raw JSON instead of tables (dply commands)
+
+      --label <LABEL>
+          Jetty reserved subdomain label. See `jetty domains`
+
+      --config-dir <CONFIG_DIR>
+          Override $HOME for config/socket resolution (testing / sandboxes)
+
+      --hostname <HOSTNAME>
+          Cloudflare named tunnel: the public hostname you mapped in Cloudflare
+
+      --token-stdin
+          Read the Cloudflare connector token from stdin and store it
+
+      --auth <USER>
+          Require HTTP basic auth, with this username
+
+      --password-stdin
+          Read the basic-auth password from stdin (default: generate one and show it once)
+
+      --expires <DURATION>
+          Stop sharing automatically after this long: 30m, 2h, 1d
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 #### `paddock share off`
 
 ```text
-Stop sharing a site. The label stays reserved, so turning it back on later gets the same URL
+Stop sharing a site. A Jetty label stays reserved, so turning it back on later gets the same URL. Basic auth and expiry are cleared
 
 Usage: paddock share off [OPTIONS] <SITE>
 
@@ -1152,9 +1352,131 @@ Options:
 #### `paddock share restart`
 
 ```text
-Reconnect a site's tunnel, clearing any give-up state
+Reconnect a site's tunnel, clearing any give-up state. A Cloudflare quick tunnel gets a NEW URL
 
 Usage: paddock share restart [OPTIONS] <SITE>
+
+Arguments:
+  <SITE>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock share providers`
+
+```text
+Which providers are installed and ready
+
+Usage: paddock share providers [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock share token`
+
+```text
+Store or forget a provider's credential. The token is read from stdin only, never from an argument
+
+Usage: paddock share token [OPTIONS] <COMMAND>
+
+Commands:
+  set    Store the token (reads stdin)
+  clear  Forget the stored token
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock share token set`
+
+```text
+Store the token (reads stdin)
+
+Usage: paddock share token set [OPTIONS] <PROVIDER>
+
+Arguments:
+  <PROVIDER>  [possible values: cloudflare]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock share token clear`
+
+```text
+Forget the stored token
+
+Usage: paddock share token clear [OPTIONS] <PROVIDER>
+
+Arguments:
+  <PROVIDER>  [possible values: cloudflare]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock share auth`
+
+```text
+Change a shared site's basic-auth gate without restarting it
+
+Usage: paddock share auth [OPTIONS] <SITE>
+
+Arguments:
+  <SITE>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --user <USER>              Username (default: paddock)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --password-stdin           Read the password from stdin (default: generate one)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --off                      Remove the gate
+  -h, --help                     Print help
+```
+
+#### `paddock share expires`
+
+```text
+Set (`2h`) or clear (`off`) a shared site's auto-off timer
+
+Usage: paddock share expires [OPTIONS] <SITE> <DURATION>
+
+Arguments:
+  <SITE>
+  <DURATION>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock share qr`
+
+```text
+Print a QR code for a shared site's public URL
+
+Usage: paddock share qr [OPTIONS] <SITE>
 
 Arguments:
   <SITE>
@@ -1169,7 +1491,7 @@ Options:
 #### `paddock share quick`
 
 ```text
-One-off public URL via a Cloudflare quick tunnel: no account, no reserved name, runs in the foreground until Ctrl-C. The opposite trade-off to a Jetty tunnel — nothing to set up, and a URL that is gone afterwards
+One-off public URL via a Cloudflare quick tunnel run in the foreground until Ctrl-C (not supervised). `share on --provider cloudflare` is the supervised version
 
 Usage: paddock share quick [OPTIONS] [SITE]
 
@@ -1321,6 +1643,260 @@ Options:
 
   -h, --help
           Print help (see a summary with '-h')
+```
+
+### `paddock snapshot`
+
+```text
+Per-site backups: database + .env snapshots you can list, restore and prune
+
+Usage: paddock snapshot [OPTIONS] <COMMAND>
+
+Commands:
+  create    Snapshot a site's database and .env (site defaults to the current directory's)
+  list      List snapshots (all sites, or one)
+  restore   Restore a snapshot (default: the latest). Takes a `pre-restore` snapshot first
+  delete    Delete one snapshot
+  prune     Keep the newest N snapshots and stay under a total size cap
+  auto      Snapshot automatically before destructive worktree operations
+  schedule  Daily scheduled snapshots by the daemon (off by default). daily | off
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock snapshot create`
+
+```text
+Snapshot a site's database and .env (site defaults to the current directory's)
+
+Usage: paddock snapshot create [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --label <LABEL>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --storage                  Also record a listing (names and sizes only) of storage/app
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock snapshot list`
+
+```text
+List snapshots (all sites, or one)
+
+Usage: paddock snapshot list [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock snapshot restore`
+
+```text
+Restore a snapshot (default: the latest). Takes a `pre-restore` snapshot first
+
+Usage: paddock snapshot restore [OPTIONS] <SITE> [ID]
+
+Arguments:
+  <SITE>
+  [ID]    Snapshot id, an unambiguous prefix, or `latest`
+
+Options:
+      --db-only                  Restore only the database
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --env-only                 Restore only the .env
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --force                    Go ahead even if the pre-restore snapshot can't be taken
+  -h, --help                     Print help
+```
+
+#### `paddock snapshot delete`
+
+```text
+Delete one snapshot
+
+Usage: paddock snapshot delete [OPTIONS] <SITE> <ID>
+
+Arguments:
+  <SITE>
+  <ID>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock snapshot prune`
+
+```text
+Keep the newest N snapshots and stay under a total size cap
+
+Usage: paddock snapshot prune [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --keep <KEEP>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --max-mb <MAX_MB>          Total size cap per site, MB (0 = no cap)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock snapshot auto`
+
+```text
+Snapshot automatically before destructive worktree operations
+
+Usage: paddock snapshot auto [OPTIONS] <MODE> [SITE]
+
+Arguments:
+  <MODE>  on | off
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock snapshot schedule`
+
+```text
+Daily scheduled snapshots by the daemon (off by default). daily | off
+
+Usage: paddock snapshot schedule [OPTIONS] <MODE>
+
+Arguments:
+  <MODE>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock template`
+
+```text
+Starter templates saved from a site (for `paddock new --template`)
+
+Usage: paddock template [OPTIONS] <COMMAND>
+
+Commands:
+  save    Save a site as a template (no vendor, node_modules, .git, logs, real .env)
+  list
+  delete
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock template save`
+
+```text
+Save a site as a template (no vendor, node_modules, .git, logs, real .env)
+
+Usage: paddock template save [OPTIONS] <SITE> <NAME>
+
+Arguments:
+  <SITE>
+  <NAME>
+
+Options:
+      --force                    Replace an existing template of that name
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock template list`
+
+```text
+Usage: paddock template list [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock template delete`
+
+```text
+Usage: paddock template delete [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock export`
+
+```text
+Write a portable, secret-free `paddock-setup.toml` of this machine's setup
+
+Usage: paddock export [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --out <OUT>                Write to this file (default: stdout). A `.json` name writes JSON
+      --include-commands         Include proxy/adapter start commands (best-effort secret redaction). Default: commands are omitted
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock import-setup`
+
+```text
+Recreate a setup from `paddock export` (dry run unless --apply)
+
+Usage: paddock import-setup [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+
+Options:
+      --apply                    Actually apply the plan (default: only print it)
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --dry-run                  Print the plan and change nothing (the default; accepted for clarity)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
 ```
 
 ### `paddock worktree`
@@ -1644,6 +2220,262 @@ Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
       --lines <LINES>            How many trailing lines to show [default: 200]
   -f, --follow                   Keep printing as the server writes (Ctrl-C to stop)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock queue`
+
+```text
+Laravel queue workers and Horizon, supervised per site with the site's own PHP: `on`/`off`, `restart`, `status`, and the failed-jobs table (`failed`/`retry`/`flush`). `paddock queue` alone shows every site
+
+Usage: paddock queue [OPTIONS] [COMMAND]
+
+Commands:
+  on       Run a supervised worker for a site (Horizon when laravel/horizon is installed). Tune it in `paddock.toml` under `[queue]`
+  off      Stop the worker (it finishes its current job first)
+  restart  Restart after the current job; clears a "gave up" state
+  status   Worker state for one site, or every site (the default)
+  failed   List failed jobs
+  retry    Retry failed jobs: every one, or specific `--id`s / a `--queue`
+  flush    Delete failed jobs (all, or `--queue`, or older than `--hours`)
+  logs     Print the worker's log
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock queue on`
+
+```text
+Run a supervised worker for a site (Horizon when laravel/horizon is installed). Tune it in `paddock.toml` under `[queue]`
+
+Usage: paddock queue on [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock queue off`
+
+```text
+Stop the worker (it finishes its current job first)
+
+Usage: paddock queue off [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock queue restart`
+
+```text
+Restart after the current job; clears a "gave up" state
+
+Usage: paddock queue restart [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock queue status`
+
+```text
+Worker state for one site, or every site (the default)
+
+Usage: paddock queue status [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock queue failed`
+
+```text
+List failed jobs
+
+Usage: paddock queue failed [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock queue retry`
+
+```text
+Retry failed jobs: every one, or specific `--id`s / a `--queue`
+
+Usage: paddock queue retry [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --id <IDS>                 A failed job id (repeatable)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --queue <QUEUE>            Only this queue
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock queue flush`
+
+```text
+Delete failed jobs (all, or `--queue`, or older than `--hours`)
+
+Usage: paddock queue flush [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --queue <QUEUE>
+      --hours <HOURS>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock queue logs`
+
+```text
+Print the worker's log
+
+Usage: paddock queue logs [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --lines <LINES>            [default: 50]
+      --follow
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock schedule`
+
+```text
+The Laravel scheduler per site: the daemon runs `schedule:run` every minute, on the minute. `on`/`off`/`status`/`run-now`
+
+Usage: paddock schedule [OPTIONS] [COMMAND]
+
+Commands:
+  on       Run `schedule:run` every minute for a site
+  off      Stop running it
+  status   Last run (time, exit code, duration, output) plus `schedule:list`; or every site when none is named
+  run-now  Run `schedule:run` now and show what it printed
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock schedule on`
+
+```text
+Run `schedule:run` every minute for a site
+
+Usage: paddock schedule on [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock schedule off`
+
+```text
+Stop running it
+
+Usage: paddock schedule off [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock schedule status`
+
+```text
+Last run (time, exit code, duration, output) plus `schedule:list`; or every site when none is named
+
+Usage: paddock schedule status [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock schedule run-now`
+
+```text
+Run `schedule:run` now and show what it printed
+
+Usage: paddock schedule run-now [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help
@@ -2269,6 +3101,353 @@ Options:
   -h, --help                     Print help
 ```
 
+### `paddock reverb`
+
+```text
+Laravel Reverb (websockets) per site. The daemon supervises `reverb:start` on the site's PHP, routes `/app` and `/apps` to it, and writes the REVERB_* settings to `.env`. With no subcommand: status
+
+Usage: paddock reverb [OPTIONS] [COMMAND]
+
+Commands:
+  status   Show Reverb state per site (the default)
+  on       Turn Reverb on: write `.env` settings, route /app and /apps, supervise it
+  off      Turn Reverb off and stop it (`.env` is left alone)
+  restart  Restart the Reverb server, clearing any give-up state
+  logs     Print the Reverb server's log
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock reverb status`
+
+```text
+Show Reverb state per site (the default)
+
+Usage: paddock reverb status [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]  Linked site name
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock reverb on`
+
+```text
+Turn Reverb on: write `.env` settings, route /app and /apps, supervise it
+
+Usage: paddock reverb on [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]  Linked site name
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock reverb off`
+
+```text
+Turn Reverb off and stop it (`.env` is left alone)
+
+Usage: paddock reverb off [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]  Linked site name
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock reverb restart`
+
+```text
+Restart the Reverb server, clearing any give-up state
+
+Usage: paddock reverb restart [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]  Linked site name
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock reverb logs`
+
+```text
+Print the Reverb server's log
+
+Usage: paddock reverb logs [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]  Linked site name
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --lines <LINES>            How many trailing lines to show [default: 200]
+  -f, --follow                   Keep printing as it is written (Ctrl-C to stop)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock device`
+
+```text
+Test on a phone: LAN URL, QR code, and the CA certificate. Off by default. `paddock device [site]` shows status; `on [site]` starts the LAN helper (auto-off after 15 minutes); `off` stops it; `url <site>` prints a site's LAN URL
+
+Usage: paddock device [OPTIONS] [SITE]
+       paddock device <COMMAND>
+
+Commands:
+  status  Show helper status and instructions (the default)
+  on      Start the LAN helper on the Mac's LAN address (serves the public CA cert only). With a site, also opens a LAN proxy URL for that whole site
+  off     Stop the helper and every LAN listener now
+  url     Print the phone-reachable URL of a site (needs `device on <site>`)
+  help    Print this message or the help of the given subcommand(s)
+
+Arguments:
+  [SITE]  Site to show (default: the current directory's)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock device status`
+
+```text
+Show helper status and instructions (the default)
+
+Usage: paddock device status [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]  Site (default: current directory)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock device on`
+
+```text
+Start the LAN helper on the Mac's LAN address (serves the public CA cert only). With a site, also opens a LAN proxy URL for that whole site
+
+Usage: paddock device on [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]  Site to expose through its own LAN port (opt-in, whole site)
+
+Options:
+      --allow-insecure           Expose a site even though it is HTTPS-only / has an https APP_URL (the LAN leg is cleartext http)
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock device off`
+
+```text
+Stop the helper and every LAN listener now
+
+Usage: paddock device off [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock device url`
+
+```text
+Print the phone-reachable URL of a site (needs `device on <site>`)
+
+Usage: paddock device url [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]  Site (default: current directory)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock requests`
+
+```text
+Capture, inspect and replay a site's proxied requests (off until enabled per site; secrets redacted unless `--raw`)
+
+Usage: paddock requests [OPTIONS] <COMMAND>
+
+Commands:
+  on      Start capturing a site's requests (in memory; a daemon restart turns it off)
+  off     Stop capturing and discard the buffer
+  status  Which sites are capturing
+  list    List captured requests, newest first
+  show    Show one captured request (default: the newest)
+  replay  Send a captured request through the daemon again (adds `X-Paddock-Replay: 1`) and compare status and timing with the original
+  clear   Discard a site's captured requests, keeping capture on
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock requests on`
+
+```text
+Start capturing a site's requests (in memory; a daemon restart turns it off)
+
+Usage: paddock requests on [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --persist                  Also append redacted entries to ~/.paddock/requests/<site>.ndjson
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock requests off`
+
+```text
+Stop capturing and discard the buffer
+
+Usage: paddock requests off [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock requests status`
+
+```text
+Which sites are capturing
+
+Usage: paddock requests status [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock requests list`
+
+```text
+List captured requests, newest first
+
+Usage: paddock requests list [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+  -n, --limit <LIMIT>            [default: 20]
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --raw                      Show secrets unredacted
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock requests show`
+
+```text
+Show one captured request (default: the newest)
+
+Usage: paddock requests show [OPTIONS] [SITE] [ID]
+
+Arguments:
+  [SITE]
+  [ID]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --raw                      Show secrets unredacted
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock requests replay`
+
+```text
+Send a captured request through the daemon again (adds `X-Paddock-Replay: 1`) and compare status and timing with the original
+
+Usage: paddock requests replay [OPTIONS] [SITE] [ID]
+
+Arguments:
+  [SITE]
+  [ID]    Request id (default: the newest non-replay request)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --raw                      Show secrets unredacted
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock requests clear`
+
+```text
+Discard a site's captured requests, keeping capture on
+
+Usage: paddock requests clear [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
 ### `paddock xdebug`
 
 ```text
@@ -2652,11 +3831,12 @@ Options:
 ```text
 Manage services and multi-version instances
 
-Usage: paddock service [OPTIONS] <ACTION> [NAME]
+Usage: paddock service [OPTIONS] <ACTION> [NAME] [ARG]
 
 Arguments:
-  <ACTION>  list | versions | install | create | start | stop | restart | delete | info
+  <ACTION>  list | versions | install | create | start | stop | restart | delete | info, or the per-instance tools: connection | open | autostart | port | clone | import | purge | dump | load | backup | backups | restore
   [NAME]    Instance name; engine (versions); or engine[@version] (install)
+  [ARG]     Second argument: on|off (autostart), a port, a new name (clone/import), a label (backup) or a backup id (restore)
 
 Options:
       --engine <ENGINE>          Engine for create/versions (see `paddock service versions`): postgres, mysql, mariadb, mongodb, valkey, redis, meilisearch, typesense, rustfs, opensearch, memcached
@@ -2665,6 +3845,9 @@ Options:
       --version <VERSION>        Version for create (default: newest installed). See `service versions`
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
       --port <PORT>              Port for create (default: first free above the engine default)
+      --db <DB>                  Database for dump/load, or the one `open`/`connection` should point at
+      --file <FILE>              Dump file for dump (out) / load (in: .sql, .sql.gz or a Postgres custom-format .dump)
+      --with <WITH_APP>          App for `open`: tableplus | sequel-ace | dbeaver | postico (default: the first installed that fits)
   -h, --help                     Print help
 ```
 
@@ -2868,6 +4051,116 @@ Arguments:
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
       --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock workflow`
+
+```text
+Durable Workflow sites: status, queue worker plan, .env plan, Waterline, and the standalone server. `paddock workflow` alone shows status
+
+Usage: paddock workflow [OPTIONS] [COMMAND]
+
+Commands:
+  status      Detection and health: package, queue, worker, tables, Waterline
+  up          Show (or run) the queue worker command the docs call for
+  env         Plan .env changes for durable queues (diff only unless --write)
+  open        Open Waterline (/waterline), or print how to install it
+  server-url  The standalone server (Docker-only): start steps and a `.test` proxy
+  help        Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock workflow status`
+
+```text
+Detection and health: package, queue, worker, tables, Waterline
+
+Usage: paddock workflow status [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]  Site name (default: current directory's site)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --no-probe                 Skip `php artisan migrate:status` (it boots the app)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock workflow up`
+
+```text
+Show (or run) the queue worker command the docs call for
+
+Usage: paddock workflow up [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --run                      Run the worker in the foreground
+      --apply-env                Also write the suggested QUEUE_CONNECTION change to .env
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock workflow env`
+
+```text
+Plan .env changes for durable queues (diff only unless --write)
+
+Usage: paddock workflow env [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --write
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock workflow open`
+
+```text
+Open Waterline (/waterline), or print how to install it
+
+Usage: paddock workflow open [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock workflow server-url`
+
+```text
+The standalone server (Docker-only): start steps and a `.test` proxy
+
+Usage: paddock workflow server-url [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --name <NAME>              `.test` host to proxy to the server [default: workflow-server]
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --port <PORT>              [default: 8080]
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help
 ```
