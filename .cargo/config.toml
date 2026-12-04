@@ -1,0 +1,3 @@
+[env]
+# The CLI command enum is big enough that clap-derive overflows the 2 MB default test-thread stack.
+RUST_MIN_STACK = "16777216"
