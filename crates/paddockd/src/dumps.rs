@@ -178,6 +178,8 @@ fn is_viewer_path(path: &str, method: &Method) -> bool {
     crate::tinker::handles(path)
         || crate::webhooks::handles(path)
         || crate::redis::handles(path)
+        || crate::exceptions::handles(path)
+        || crate::logs::handles(path)
         || (method == Method::GET
             && matches!(
                 path,
@@ -239,6 +241,12 @@ async fn handle(
     if crate::redis::handles(&path) {
         return Ok(crate::redis::handle(req).await);
     }
+    if crate::exceptions::handles(&path) {
+        return Ok(crate::exceptions::handle(req).await);
+    }
+    if crate::logs::handles(&path) {
+        return Ok(crate::logs::handle(req).await);
+    }
 
     // Pause/resume carry a token in the path.
     if method == Method::GET {
@@ -267,16 +275,6 @@ async fn handle(
                 crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", include_str!("queries.html"))
             } else {
                 text(StatusCode::FORBIDDEN, "forbidden")
-            }
-        }
-        (&Method::GET, "/exceptions") | (&Method::GET, "/exceptions.json") => {
-            let host = req.headers().get("host").and_then(|v| v.to_str().ok());
-            if !crate::tinker::same_origin(host, None, port()) {
-                text(StatusCode::FORBIDDEN, "forbidden")
-            } else if path == "/exceptions" {
-                crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", crate::exceptions::PAGE)
-            } else {
-                crate::tinker::reply(StatusCode::OK, "application/json", &crate::exceptions::json())
             }
         }
         (&Method::GET, "/mocks") | (&Method::GET, "/mocks.json") => {

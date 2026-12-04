@@ -11,7 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+<<<<<<< HEAD
 - Query inspector: filter by text, site, route or slow-only; per-request waterfall; duplicate-query grouping (daemon-stamped `shape`); copy as SQL with bindings inlined, copy for AI, JSON export, pause/clear and keyboard shortcuts. No EXPLAIN (the daemon holds no site DB credentials).
+=======
+- Richer Exceptions page (stack frames with vendor frames collapsed, open-in-editor links limited to the site's own files, resolve/ignore saved in `~/.paddock/state`, 24h sparkline, site/level/search filters, "Copy for AI") and a read-only Live logs page at `http://127.0.0.1:9912/logs` tailing Laravel and php-fpm logs.
+>>>>>>> worktree-agent-a596054b24458244d
 - Debug tools in the desktop app: Debug > Tools, the tray's "Debug tools" menu and the command palette open the daemon's Query inspector, Exceptions, Performance, Webhooks, API mocks, Redis and Web Tinker pages in their own native windows (the access token is read in Rust and passed in the URL fragment), with live counts on the cards.
 - Webhook inbox: `paddock webhooks url|list|open|share` captures Stripe/GitHub/... webhooks on `127.0.0.1:9913/h/<name>`, shows them at `http://127.0.0.1:9912/webhooks` and replays them to a local site; `share` tunnels only the capture port. See `docs/webhooks.md`.
 - Cache browser for the local Redis/Valkey instances: `paddock redis instances|keys|get|stats|del|open` and a page at `http://127.0.0.1:9912/redis` (keys by SCAN, types, TTLs, hit rate, memory). Only the daemon's own running instances are reachable; values are capped at 64 KB and collections at 200 elements; deleting needs `--yes` / the access token.

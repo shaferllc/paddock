@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live logs</title>
+<style>
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --bad:#d33; --warn:#b7791f; --ac:#4f46e5; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --bad:#ff6b6b; --warn:#e0b050; --ac:#8b85ff; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
+  header { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd); position:sticky; top:0; background:var(--bg) }
+  h1 { font-size:15px; margin:0 8px 0 0 }
+  input,select,button { font:inherit; padding:4px 9px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
+  button { cursor:pointer } small,.mut { color:var(--mut) } header small { margin-left:auto }
+  #log { padding:6px 16px 40px; font:12px/1.5 ui-monospace,Menlo,monospace }
+  .l { padding:1px 0; white-space:pre-wrap; word-break:break-all; border-bottom:1px solid color-mix(in srgb,var(--bd) 40%,transparent) }
+  .ts { color:var(--mut) } .lv { font-weight:600; margin:0 8px }
+  .ERROR,.CRITICAL,.ALERT,.EMERGENCY { color:var(--bad) } .WARNING,.WARN { color:var(--warn) } .DEBUG { color:var(--mut) }
+  #note { padding:8px 16px }
+</style>
+<header><h1>Live logs</h1>
+  <select id="src" aria-label="Log source"></select>
+  <select id="lvl" aria-label="Level"><option value="">All levels</option><option value="1">Warning and up</option><option value="2">Error and up</option></select>
+  <input id="q" placeholder="Search" aria-label="Search">
+  <button id="pause">Pause</button><button id="clear">Clear</button>
+  <small id="stat"></small></header>
+<div id="note" class="mut"></div>
+<div id="log"></div>
+<script>
+const MAX = 2000, buf = [];
+let offset = null, paused = false, loading = false;
+const $ = id => document.getElementById(id);
+const RANK = { DEBUG: 0, INFO: 0, NOTICE: 0, WARNING: 1, WARN: 1, ERROR: 2, CRITICAL: 2, ALERT: 2, EMERGENCY: 2 };
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+
+function render() {
+  const min = Number($('lvl').value || 0), q = $('q').value.toLowerCase(), log = $('log');
+  const stick = innerHeight + scrollY >= document.body.scrollHeight - 40;
+  const vis = buf.filter(l => (RANK[l.level] ?? 0) >= min && (!q || (l.level + l.text).toLowerCase().includes(q)));
+  log.replaceChildren(...vis.map(l => { const d = el('div', 'l'); d.append(el('span', 'ts', l.ts), el('span', 'lv ' + l.level, l.level), document.createTextNode(l.text)); return d; }));
+  $('stat').textContent = vis.length + ' / ' + buf.length + ' lines' + (paused ? ' · paused' : '');
+  if (stick) scrollTo(0, document.body.scrollHeight);
+}
+async function poll() {
+  if (paused || loading || !$('src').value) return;
+  loading = true;
+  try {
+    const r = await fetch('/logs/tail.json?source=' + encodeURIComponent($('src').value) + (offset === null ? '' : '&after=' + offset));
+    if (!r.ok) throw 0;
+    const j = await r.json();
+    if (j.reset) buf.length = 0;
+    offset = j.next; buf.push(...j.lines);
+    if (buf.length > MAX) buf.splice(0, buf.length - MAX);
+    if (j.lines.length || j.reset) render();
+  } catch {} finally { loading = false; }
+}
+async function init() {
+  try {
+    const j = await (await fetch('/logs/sources.json')).json();
+    $('src').replaceChildren(...j.sources.map(s => new Option(s.label, s.id)));
+    $('note').textContent = (j.sources.length ? '' : 'No log files found yet. ') + j.notes.join(' ');
+  } catch {}
+  poll(); setInterval(poll, 1500);
+}
+$('src').onchange = () => { buf.length = 0; offset = null; render(); poll(); };
+$('lvl').oninput = $('q').oninput = render;
+$('clear').onclick = () => { buf.length = 0; render(); };
+$('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'Resume' : 'Pause'; render(); poll(); };
+init();
+</script>

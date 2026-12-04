@@ -36,6 +36,7 @@ mod fpm;
 mod interim;
 mod jetty;
 mod launchd;
+mod logs;
 mod mail;
 mod mocks;
 mod notify;
