@@ -227,9 +227,22 @@ impl Adapter {
 }
 
 fn expand(s: &str, site: &str, project: &Path, port: u16) -> String {
-    s.replace("{port}", &port.to_string())
+    let mut out = s
+        .replace("{port}", &port.to_string())
         .replace("{site}", site)
-        .replace("{path}", &project.to_string_lossy())
+        .replace("{path}", &project.to_string_lossy());
+    // `{pm}`, `{pm_run}` and `{pm_sep}` follow the project's package manager
+    // (npm, pnpm, yarn or bun), so one Node preset serves all four.
+    if out.contains("{pm") {
+        let agent = crate::node::detect_agent(project).agent;
+        // npm needs `--` before flags meant for the script; the others do not.
+        let sep = if agent == crate::node::Agent::Npm { "--" } else { "" };
+        out = out
+            .replace("{pm_run}", &format!("{} run", agent.as_str()))
+            .replace("{pm_sep}", sep)
+            .replace("{pm}", agent.as_str());
+    }
+    out
 }
 
 /// The built-in presets, as adapter config. A new language is a table here;
@@ -366,19 +379,89 @@ any = [
   { file = "pyproject.toml", text = "fastapi" },
 ]
 
+# Rails runs Puma (Rails' own default server) on the allocated port, behind
+# the proxy as <site>.test. `.test` is on Rails' development allow-list, so
+# `config.hosts` needs no change. A stale server.pid from a killed run would
+# make Rails refuse to boot, so it is cleared first. The database comes from
+# DATABASE_URL (`db_env = "rails"`), only when the Gemfile uses pg or mysql2.
 [rails]
 label = "Ruby on Rails"
-command = "bundle exec rails server -p {port}"
-install = "brew install ruby"
+priority = 60
+command = 'rm -f tmp/pids/server.pid; if [ -x bin/rails ]; then exec bin/rails server -b 127.0.0.1 -p {port}; else exec bundle exec rails server -b 127.0.0.1 -p {port}; fi'
+idle_timeout = 3600
+ready = "tcp"
+db = "postgres"
+db_env = "rails"
+install = "paddock runtime install ruby 3.3"
 [rails.detect]
 files = ["Gemfile", "config/application.rb"]
+any = [{ file = "Gemfile", text = "rails" }]
+[rails.env]
+RAILS_ENV = "development"
+RAILS_LOG_TO_STDOUT = "1"
 
 [rack]
 label = "Rack"
-command = "bundle exec rackup -p {port}"
-install = "brew install ruby"
+command = "bundle exec rackup --host 127.0.0.1 -p {port}"
+install = "paddock runtime install ruby 3.3"
 [rack.detect]
 files = ["Gemfile", "config.ru"]
+
+# Node dev servers. `{pm_run}` is `npm run`, `pnpm run`, `yarn run` or `bun run`,
+# whichever the project uses, and `{pm_sep}` is npm's `--`. Each one gets its own
+# port and a `<site>.test` host. Vite refuses hosts it does not know, so the
+# site name is added to its allow-list.
+[nextjs]
+label = "Next.js"
+priority = 50
+command = "{pm_run} dev {pm_sep} --port {port} --hostname 127.0.0.1"
+idle_timeout = 3600
+install = "paddock runtime install node lts"
+[nextjs.detect]
+files = ["package.json"]
+any = [{ file = "package.json", text = '"next"' }]
+
+[nuxt]
+label = "Nuxt"
+priority = 50
+command = "{pm_run} dev {pm_sep} --port {port} --host 127.0.0.1"
+idle_timeout = 3600
+install = "paddock runtime install node lts"
+[nuxt.detect]
+files = ["package.json"]
+any = [{ file = "package.json", text = '"nuxt"' }]
+[nuxt.env]
+__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = "{site}.test"
+
+[vite]
+label = "Vite"
+priority = 40
+command = "{pm_run} dev {pm_sep} --host 127.0.0.1 --port {port} --strictPort"
+idle_timeout = 3600
+install = "paddock runtime install node lts"
+[vite.detect]
+files = ["package.json"]
+any = [{ file = "package.json", text = '"vite"' }]
+[vite.env]
+__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = "{site}.test"
+
+# A plain Node server (Express, Fastify, Koa...) that reads PORT.
+[node-server]
+label = "Node server"
+priority = 30
+command = 'if grep -q "\"dev\"[[:space:]]*:" package.json; then exec {pm_run} dev; else exec {pm_run} start; fi'
+idle_timeout = 3600
+install = "paddock runtime install node lts"
+[node-server.detect]
+files = ["package.json"]
+any = [
+  { file = "package.json", text = '"express"' },
+  { file = "package.json", text = '"fastify"' },
+  { file = "package.json", text = '"koa"' },
+  { file = "package.json", text = '"hono"' },
+]
+[node-server.env]
+HOST = "127.0.0.1"
 
 [bun]
 label = "Bun"
@@ -661,6 +744,42 @@ pub fn min_toolchain(adapter: &str) -> Option<(&'static str, (u32, u32))> {
     }
 }
 
+/// A Rails command to run in the project directory, through the project's
+/// binstub when it has one, else Bundler (`bundle exec rails`). The caller puts
+/// the project's managed Ruby on `PATH`.
+pub fn rails_step(project: &Path, args: &[String]) -> Step {
+    let binstub = project.join("bin").join("rails");
+    let (program, mut a) = if binstub.is_file() {
+        ("bin/rails".to_string(), vec![])
+    } else {
+        ("bundle".to_string(), vec!["exec".to_string(), "rails".to_string()])
+    };
+    a.extend(args.iter().cloned());
+    Step {
+        label: format!("{program} {}", a.join(" ")),
+        program,
+        args: a,
+    }
+}
+
+/// `rails db <task>` helpers: the friendly names `paddock rails db` accepts and
+/// the rake task each runs.
+pub fn rails_db_task(name: &str) -> Option<&'static str> {
+    match name {
+        "create" => Some("db:create"),
+        "migrate" => Some("db:migrate"),
+        "rollback" => Some("db:rollback"),
+        "seed" => Some("db:seed"),
+        "setup" => Some("db:setup"),
+        "reset" => Some("db:reset"),
+        "drop" => Some("db:drop"),
+        "prepare" => Some("db:prepare"),
+        "status" => Some("db:migrate:status"),
+        "schema" => Some("db:schema:load"),
+        _ => None,
+    }
+}
+
 /// The framework's own console, as a command to run in the project directory:
 /// `laravel <args>` through the official CLI when installed (the docs: run
 /// console commands "through `laravel`"), else the documented fallback
@@ -726,10 +845,37 @@ pub fn wants_db_env(style: &str, project: &Path) -> bool {
             None => true,
             Some(v) => v.is_empty() || v == INSTALLER_DATABASE_URL,
         },
+        // Rails reads DATABASE_URL from the process environment, not `.env`,
+        // and only wires up when the Gemfile has a server database gem (a
+        // SQLite app must be left on SQLite).
+        "rails" => {
+            rails_engine(project).is_some()
+                && dotenv_get(project, "DATABASE_URL").is_none_or(|v| v.is_empty())
+        }
         "dotenv" => dotenv_get(project, "DB_HOST")
             .map(|v| v.is_empty())
             .unwrap_or(true),
         _ => false,
+    }
+}
+
+/// Which local engine a Rails project's Gemfile asks for: `pg` is Postgres,
+/// `mysql2`/`trilogy` is MySQL. `None` for SQLite or anything else.
+pub fn rails_engine(project: &Path) -> Option<&'static str> {
+    let text = std::fs::read_to_string(project.join("Gemfile")).ok()?;
+    let has = |gem: &str| {
+        text.lines().any(|l| {
+            let l = l.trim();
+            !l.starts_with('#')
+                && (l.contains(&format!("gem \"{gem}\"")) || l.contains(&format!("gem '{gem}'")))
+        })
+    };
+    if has("pg") {
+        Some("postgres")
+    } else if has("mysql2") || has("trilogy") {
+        Some("mysql")
+    } else {
+        None
     }
 }
 
@@ -759,6 +905,14 @@ pub fn db_env_vars(
             put("DB_DATABASE", database.into());
             put("DB_USERNAME", user.into());
             put("DB_PASSWORD", String::new());
+        }
+        // Rails' own scheme names (`postgresql://`, `mysql2://`).
+        "rails" => {
+            let scheme = if scheme == "mysql" { "mysql2" } else { "postgresql" };
+            put(
+                "DATABASE_URL",
+                format!("{scheme}://{user}@127.0.0.1:{port}/{database}"),
+            );
         }
         "url" | "url+conn" => {
             put(
@@ -918,6 +1072,10 @@ mod tests {
             "rails",
             "rack",
             "bun",
+            "nextjs",
+            "nuxt",
+            "vite",
+            "node-server",
         ] {
             assert!(b.contains_key(name), "missing preset {name}");
         }
@@ -1002,7 +1160,8 @@ mod tests {
             None
         );
         assert_eq!(
-            detected(&[("Gemfile", ""), ("config/application.rb", "")]).as_deref(),
+            detected(&[("Gemfile", "gem 'rails', '~> 8.0'"), ("config/application.rb", "")])
+                .as_deref(),
             Some("rails")
         );
         assert_eq!(
@@ -1015,6 +1174,81 @@ mod tests {
         );
         assert_eq!(detected(&[("bun.lock", "")]).as_deref(), Some("bun"));
         assert_eq!(detected(&[("package.json", "{}")]), None);
+    }
+
+    #[test]
+    fn detects_node_frameworks_and_renders_the_package_manager() {
+        let pkg = |deps: &str| format!(r#"{{"scripts":{{"dev":"x"}},"dependencies":{{{deps}}}}}"#);
+        assert_eq!(
+            detected(&[("package.json", &pkg(r#""next":"15""#))]).as_deref(),
+            Some("nextjs")
+        );
+        assert_eq!(
+            detected(&[("package.json", &pkg(r#""nuxt":"3""#))]).as_deref(),
+            Some("nuxt")
+        );
+        assert_eq!(
+            detected(&[("package.json", &pkg(r#""vite":"6""#))]).as_deref(),
+            Some("vite")
+        );
+        assert_eq!(
+            detected(&[("package.json", &pkg(r#""express":"4""#))]).as_deref(),
+            Some("node-server")
+        );
+        // A bare package.json is not a site type.
+        assert_eq!(detected(&[("package.json", "{}")]), None);
+
+        let b = builtin();
+        let dir = project(&[("package.json", &pkg(r#""vite":"6""#)), ("pnpm-lock.yaml", "")]);
+        assert_eq!(
+            b["vite"].render_command("web", &dir, 4123),
+            "pnpm run dev  --host 127.0.0.1 --port 4123 --strictPort"
+        );
+        assert_eq!(
+            b["vite"].render_env("web", &dir, 4123)["__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS"],
+            "web.test"
+        );
+        let npm = project(&[("package.json", "{}")]);
+        assert!(b["nextjs"]
+            .render_command("web", &npm, 4000)
+            .starts_with("npm run dev -- --port 4000"));
+        let bun = project(&[("package.json", "{}"), ("bun.lock", "")]);
+        assert!(b["node-server"].render_command("api", &bun, 1).contains("bun run start"));
+    }
+
+    #[test]
+    fn rails_wires_a_database_only_for_server_database_gems() {
+        let pg = project(&[("Gemfile", "gem \"rails\"\ngem \"pg\", \"~> 1.1\"\n")]);
+        assert_eq!(rails_engine(&pg), Some("postgres"));
+        assert!(wants_db_env("rails", &pg));
+        let my = project(&[("Gemfile", "gem 'mysql2'\n")]);
+        assert_eq!(rails_engine(&my), Some("mysql"));
+        let lite = project(&[("Gemfile", "gem 'rails'\ngem 'sqlite3'\n# gem 'pg'\n")]);
+        assert_eq!(rails_engine(&lite), None);
+        assert!(!wants_db_env("rails", &lite));
+        // A DATABASE_URL the project chose is left alone.
+        let own = project(&[
+            ("Gemfile", "gem 'pg'"),
+            (".env", "DATABASE_URL=postgres://me@db/app\n"),
+        ]);
+        assert!(!wants_db_env("rails", &own));
+        let v = db_env_vars("rails", "postgres", 5432, "blog");
+        assert_eq!(v["DATABASE_URL"], "postgresql://postgres@127.0.0.1:5432/blog");
+        let v = db_env_vars("rails", "mysql", 3306, "blog");
+        assert_eq!(v["DATABASE_URL"], "mysql2://root@127.0.0.1:3306/blog");
+    }
+
+    #[test]
+    fn rails_steps_prefer_the_binstub() {
+        let with = project(&[("bin/rails", "#!/usr/bin/env ruby\n")]);
+        let s = rails_step(&with, &["db:migrate".into()]);
+        assert_eq!((s.program.as_str(), s.args.as_slice()), ("bin/rails", &["db:migrate".to_string()][..]));
+        let without = project(&[("Gemfile", "")]);
+        let s = rails_step(&without, &["console".into()]);
+        assert_eq!(s.program, "bundle");
+        assert_eq!(s.args, ["exec", "rails", "console"]);
+        assert_eq!(rails_db_task("migrate"), Some("db:migrate"));
+        assert_eq!(rails_db_task("rm -rf"), None);
     }
 
     #[test]

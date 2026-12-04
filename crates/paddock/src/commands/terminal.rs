@@ -13,7 +13,7 @@ use anyhow::{bail, Context, Result};
 use paddock_core::config::LocalConfig;
 use paddock_core::shellinit::{self, Change, Shell};
 use paddock_core::shims::{self, Family, Plan, Source};
-use paddock_core::{node, paths, php, probe, tools};
+use paddock_core::{node, paths, php, probe, runtimes, tools};
 
 /// Nested shim launches beyond this are a loop, not a build script.
 const MAX_DEPTH: u32 = 64;
@@ -42,6 +42,8 @@ fn make_plan(home: Option<&str>, tool: &str, user_args: &[String]) -> Result<Pla
     };
     let installed = php::detect;
     let find = |name: &str| tools::which(name);
+    let managed = |lang| runtimes::installed(home, lang);
+    let defaults = |lang| runtimes::default_of(home, lang);
     let env = shims::Env {
         config: &config,
         installed: &installed,
@@ -49,6 +51,8 @@ fn make_plan(home: Option<&str>, tool: &str, user_args: &[String]) -> Result<Pla
         find: &find,
         node_manager: manager,
         nvm_script,
+        managed: &managed,
+        defaults: &defaults,
         user_args,
     };
     Ok(shims::plan(tool, &cwd, &env)?)
@@ -85,6 +89,7 @@ pub fn exec_shim(tool: &str, args: Vec<OsString>) -> ! {
     if !plan.args_embedded {
         cmd.args(&args);
     }
+    cmd.envs(plan.env.iter().map(|(k, v)| (k, v)));
     cmd.env("PADDOCK_SHIM_DEPTH", (depth + 1).to_string());
 
     #[cfg(unix)]
@@ -303,6 +308,12 @@ pub fn which(home: Option<&str>, tool: &str, json: bool) -> Result<()> {
                 Some(Family::Php) if tool == "php" => php::version_of(bin),
                 Some(Family::Node) if tool == "node" => probe::output(bin, &["--version"])
                     .map(|v| v.trim().trim_start_matches('v').to_string()),
+                Some(Family::Go) if tool == "go" => probe::output(bin, &["version"])
+                    .and_then(|v| v.split_whitespace().nth(2).map(|s| s.trim_start_matches("go").to_string())),
+                Some(Family::Rust) if tool != "rustup" => probe::output(bin, &["--version"])
+                    .and_then(|v| v.split_whitespace().nth(1).map(str::to_string)),
+                Some(Family::Ruby) if tool == "ruby" => probe::output(bin, &["--version"])
+                    .and_then(|v| v.split_whitespace().nth(1).map(str::to_string)),
                 _ => None,
             };
         }
@@ -337,6 +348,7 @@ pub fn which(home: Option<&str>, tool: &str, json: bool) -> Result<()> {
             Source::Default => "default",
             Source::Path => "PATH",
             Source::NodePin => "node pin",
+            Source::RuntimePin => "runtime pin",
         }
     );
     for w in &plan.warnings {

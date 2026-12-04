@@ -2607,7 +2607,17 @@ impl Registry {
                     path.display()
                 )
             })?;
+        // Runtime pins (`go`, `rust`, `ruby`, `node`) live only in the file, so a
+        // re-capture keeps what is already there.
+        let existing = paddock_core::spec::locate(&path)
+            .and_then(|(f, _)| std::fs::read_to_string(f).ok())
+            .and_then(|t| paddock_core::spec::SiteSpec::from_toml(&t).ok())
+            .unwrap_or_default();
         Ok(paddock_core::spec::SiteSpec {
+            go: existing.go,
+            rust: existing.rust,
+            ruby: existing.ruby,
+            node: existing.node,
             // Only carry the name when it isn't just the folder name.
             name: (sites::name_for(&path).as_deref() != Some(name.as_str())).then(|| name.clone()),
             php: link.php.clone(),

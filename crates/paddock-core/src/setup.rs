@@ -363,6 +363,10 @@ pub fn build(config: &LocalConfig, services: &ServicesConfig, env: &ExportEnv) -
             queue: None,
             schedule: None,
             deploy: None,
+            go: None,
+            rust: None,
+            ruby: None,
+            node: None,
         };
         if let Some(pin) = crate::node::read_pin(&link.path) {
             node.push(NodePin {

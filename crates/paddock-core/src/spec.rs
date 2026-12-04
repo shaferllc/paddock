@@ -56,6 +56,19 @@ pub struct SiteSpec {
     /// it off needs the key. Ignored without an Octane `runtime`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watch: Option<bool>,
+    /// Go version pin for managed runtimes (`paddock runtime`), e.g. `"1.23"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub go: Option<String>,
+    /// Rust toolchain pin, e.g. `"1.82.0"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rust: Option<String>,
+    /// Ruby version pin, e.g. `"3.3"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ruby: Option<String>,
+    /// Node version pin, e.g. `"22"`. `.nvmrc` stays the portable way; this is
+    /// for projects that keep everything in `paddock.toml`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
     /// Xdebug mode for the site, e.g. `"debug"`. Absent = off/default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xdebug: Option<String>,
@@ -125,6 +138,10 @@ mod tests {
             db_port: None,
             services: vec!["postgres".into(), "redis".into()],
             dev: Some("dev".into()),
+            go: Some("1.23".into()),
+            rust: Some("1.82.0".into()),
+            ruby: Some("3.3".into()),
+            node: Some("22".into()),
             queue: Some(crate::workers::QueueSpec {
                 tries: Some(5),
                 ..Default::default()

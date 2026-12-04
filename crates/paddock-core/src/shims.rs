@@ -16,9 +16,16 @@
 //! 5. whatever `php` the system `PATH` finds (never a shim: [`crate::tools`]
 //!    skips this directory).
 //!
-//! Node tools follow the project's `.nvmrc`/`.node-version`/`engines.node`
-//! through the user's own fnm/nvm; with no manager or no pin they run as
-//! `PATH` finds them.
+//! Node tools follow the project's `.nvmrc`/`.node-version`/`engines.node`.
+//! A version Paddock installed itself (`paddock runtime install node 22`) wins;
+//! otherwise the user's own fnm/nvm switches; with no manager or no pin they
+//! run as `PATH` finds them.
+//!
+//! Go, Rust and Ruby tools (`go gofmt`, `cargo rustc rustup`, `ruby gem bundle
+//! rails`) follow [`crate::runtimes`]: the project's pin (`paddock.toml`,
+//! `go.mod`, `rust-toolchain.toml`, `.ruby-version`...), else Paddock's default
+//! for the language, else `PATH`. The chosen install's `bin` leads `PATH` for
+//! the command, so `cargo` finds its `rustc` and a Rails binstub finds `ruby`.
 
 use std::path::{Path, PathBuf};
 
@@ -28,17 +35,42 @@ use crate::config::LocalConfig;
 use crate::constraint::{Dialect, Version};
 use crate::error::{CoreError, Result};
 use crate::php::PhpVersion;
+use crate::runtimes::{self, Installed, Lang};
 
 /// Tools whose binary is chosen by PHP version.
 pub const PHP_TOOLS: &[&str] = &["php", "php-config", "phpize", "composer", "laravel"];
 /// Tools whose binary is chosen by Node version.
 pub const NODE_TOOLS: &[&str] = &["node", "npm", "npx", "pnpm", "yarn"];
 
+/// Tools whose binary is chosen by Go version.
+pub const GO_TOOLS: &[&str] = &["go", "gofmt"];
+/// Tools whose binary is chosen by Rust toolchain. `rustup` is never managed
+/// by Paddock; it resolves to the one on `PATH`.
+pub const RUST_TOOLS: &[&str] = &["cargo", "rustc", "rustup"];
+/// Tools whose binary is chosen by Ruby version.
+pub const RUBY_TOOLS: &[&str] = &["ruby", "gem", "bundle", "rails"];
+
 /// Which version axis a tool follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Family {
     Php,
     Node,
+    Go,
+    Rust,
+    Ruby,
+}
+
+impl Family {
+    /// The managed-runtime language, for the families Paddock installs itself.
+    pub fn lang(self) -> Option<Lang> {
+        match self {
+            Family::Php => None,
+            Family::Node => Some(Lang::Node),
+            Family::Go => Some(Lang::Go),
+            Family::Rust => Some(Lang::Rust),
+            Family::Ruby => Some(Lang::Ruby),
+        }
+    }
 }
 
 /// The family of a shimmed tool, `None` if `tool` is not one we shim.
@@ -47,6 +79,12 @@ pub fn family(tool: &str) -> Option<Family> {
         Some(Family::Php)
     } else if NODE_TOOLS.contains(&tool) {
         Some(Family::Node)
+    } else if GO_TOOLS.contains(&tool) {
+        Some(Family::Go)
+    } else if RUST_TOOLS.contains(&tool) {
+        Some(Family::Rust)
+    } else if RUBY_TOOLS.contains(&tool) {
+        Some(Family::Ruby)
     } else {
         None
     }
@@ -54,7 +92,13 @@ pub fn family(tool: &str) -> Option<Family> {
 
 /// Every shimmed tool name.
 pub fn all_tools() -> impl Iterator<Item = &'static str> {
-    PHP_TOOLS.iter().chain(NODE_TOOLS.iter()).copied()
+    PHP_TOOLS
+        .iter()
+        .chain(NODE_TOOLS.iter())
+        .chain(GO_TOOLS.iter())
+        .chain(RUST_TOOLS.iter())
+        .chain(RUBY_TOOLS.iter())
+        .copied()
 }
 
 /// `~/.paddock/bin`: where the shims live.
@@ -78,6 +122,9 @@ pub enum Source {
     Path,
     /// A Node pin file (`.nvmrc`, `.node-version`, `package.json`).
     NodePin,
+    /// A Go/Rust/Ruby/Node pin that names a Paddock-managed install
+    /// (`paddock.toml`, `go.mod`, `rust-toolchain.toml`, `.ruby-version`...).
+    RuntimePin,
 }
 
 /// What a shim will run for a directory, and why.
@@ -97,6 +144,10 @@ pub struct Plan {
     /// The user's arguments are already inside `prefix` (nvm); do not append.
     #[serde(skip)]
     pub args_embedded: bool,
+    /// Environment to set for the command (`PATH` led by a managed install's
+    /// `bin`, `GOTOOLCHAIN=local` for Go).
+    #[serde(skip)]
+    pub env: Vec<(String, String)>,
     /// Registered site containing the directory, if any.
     pub site: Option<String>,
     /// The project directory the answer came from.
@@ -120,6 +171,10 @@ pub struct Env<'a> {
     /// Node manager and pin handling; `None` manager = run as PATH finds it.
     pub node_manager: Option<crate::node::Manager>,
     pub nvm_script: Option<PathBuf>,
+    /// Paddock-managed installs of a language (`~/.paddock/runtimes`).
+    pub managed: &'a dyn Fn(Lang) -> Vec<Installed>,
+    /// Paddock's default version of a language.
+    pub defaults: &'a dyn Fn(Lang) -> Option<String>,
     /// The user's own arguments. Only nvm needs them (its command runs
     /// inside a shell line, so they must be quoted into it); everything else
     /// appends them at exec time.
@@ -370,6 +425,9 @@ pub fn plan(tool: &str, cwd: &Path, env: &Env) -> Result<Plan> {
     match family(tool) {
         Some(Family::Php) => plan_php(tool, cwd, env),
         Some(Family::Node) => plan_node(tool, cwd, env),
+        Some(Family::Go) => plan_managed(Lang::Go, tool, cwd, env),
+        Some(Family::Rust) => plan_managed(Lang::Rust, tool, cwd, env),
+        Some(Family::Ruby) => plan_managed(Lang::Ruby, tool, cwd, env),
         None => Err(CoreError::Message(format!(
             "`{tool}` is not a tool Paddock shims (try: {})",
             all_tools().collect::<Vec<_>>().join(", ")
@@ -425,6 +483,7 @@ fn plan_php(tool: &str, cwd: &Path, env: &Env) -> Result<Plan> {
         program,
         prefix,
         args_embedded: false,
+        env: vec![],
         site: choice.site.map(|s| s.name),
         project: choice.project,
         reason: choice.reason,
@@ -442,8 +501,24 @@ fn plan_node(tool: &str, cwd: &Path, env: &Env) -> Result<Plan> {
         .find_map(|d| crate::node::read_pin(d).map(|p| (d.to_path_buf(), p)));
     let (project, pin) = match found {
         Some((d, p)) => (Some(d), Some(p)),
-        None => (top, None),
+        None => (top.clone(), None),
     };
+    // A Node Paddock installed itself wins when it satisfies the pin (or there
+    // is no pin and a default is set). A pin it cannot satisfy goes to the
+    // user's manager, if they have one.
+    let all = (env.managed)(Lang::Node);
+    if !all.is_empty() {
+        let r = runtimes::resolve(
+            Lang::Node,
+            &canon,
+            top.as_deref(),
+            &all,
+            (env.defaults)(Lang::Node).as_deref(),
+        );
+        if r.install.is_some() && (r.warnings.is_empty() || env.node_manager.is_none()) {
+            return managed_plan(Lang::Node, tool, env, r, site);
+        }
+    }
     let embed = env.node_manager == Some(crate::node::Manager::Nvm);
     // Pass the version by value unless the pin file is right here.
     let explicit = project.as_deref() != Some(canon.as_path());
@@ -498,10 +573,117 @@ fn plan_node(tool: &str, cwd: &Path, env: &Env) -> Result<Plan> {
         program,
         prefix,
         args_embedded: wrapped && embed,
+        env: vec![],
         site: site.map(|s| s.name),
         project,
         reason,
         warnings: vec![],
+    })
+}
+
+/// Go, Rust and Ruby tools: the pinned or default managed install, else `PATH`.
+fn plan_managed(lang: Lang, tool: &str, cwd: &Path, env: &Env) -> Result<Plan> {
+    let site = find_site(env.config, cwd);
+    let canon = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    let top = site
+        .as_ref()
+        .map(|s| s.path.canonicalize().unwrap_or_else(|_| s.path.clone()));
+    // rustup manages toolchains itself; Paddock never stands in for it.
+    let all = if tool == "rustup" {
+        vec![]
+    } else {
+        (env.managed)(lang)
+    };
+    let r = runtimes::resolve(
+        lang,
+        &canon,
+        top.as_deref(),
+        &all,
+        (env.defaults)(lang).as_deref(),
+    );
+    managed_plan(lang, tool, env, r, site)
+}
+
+fn managed_plan(
+    lang: Lang,
+    tool: &str,
+    env: &Env,
+    r: runtimes::Resolved,
+    site: Option<crate::sites::ResolvedSite>,
+) -> Result<Plan> {
+    let site_name = site.map(|s| s.name);
+    let missing = |what: &str| {
+        CoreError::Message(format!(
+            "paddock: {what} not found. Install one with `paddock runtime install {} <version>` or fix PATH.",
+            lang.as_str()
+        ))
+    };
+    let path_now = std::env::var_os("PATH");
+    let Some(inst) = r.install else {
+        let real = (env.find)(tool).ok_or_else(|| missing(tool))?;
+        return Ok(Plan {
+            tool: tool.into(),
+            source: Source::Path,
+            version: None,
+            binary: Some(real.clone()),
+            program: real,
+            prefix: vec![],
+            args_embedded: false,
+            env: vec![],
+            site: site_name,
+            project: r.project,
+            reason: format!(
+                "nothing pins {} here and no default is set; using the {tool} on PATH",
+                lang.label()
+            ),
+            warnings: r.warnings,
+        });
+    };
+    let source = match r.why {
+        Some(runtimes::Why::Pin(_)) => Source::RuntimePin,
+        _ => Source::Default,
+    };
+    let reason = match &r.why {
+        Some(runtimes::Why::Pin(p)) => {
+            format!("{} says {} {}", p.file, lang.label(), p.version)
+        }
+        _ => format!(
+            "no pin here; Paddock's default {} is {}",
+            lang.label(),
+            inst.version
+        ),
+    };
+    let own = inst.tool(tool);
+    let program = if own.is_file() {
+        own
+    } else if tool == "rails" {
+        // A Rails project's own binstub, run with the chosen Ruby first on PATH.
+        let stub = r.project.as_ref().map(|p| p.join("bin").join("rails"));
+        match stub.filter(|p| p.is_file()) {
+            Some(p) => p,
+            None => {
+                return Err(CoreError::Message(format!(
+                    "paddock: rails is not installed for Ruby {}. Run `gem install rails` (it installs into that Ruby), or use the project's bin/rails.",
+                    inst.version
+                )))
+            }
+        }
+    } else {
+        (env.find)(tool).ok_or_else(|| missing(tool))?
+    };
+    Ok(Plan {
+        tool: tool.into(),
+        source,
+        version: Some(inst.version.clone()),
+        binary: Some(program.clone()),
+        program,
+        prefix: vec![],
+        args_embedded: false,
+        env: runtimes::env_for(&inst, path_now.as_deref()),
+        site: site_name,
+        project: r.project,
+        reason,
+        warnings: r.warnings,
     })
 }
 
@@ -643,6 +825,8 @@ mod tests {
             find: &find,
             node_manager: None,
             nvm_script: None,
+            managed: &|_| vec![],
+            defaults: &|_| None,
             user_args: &[],
         };
         plan(tool, cwd, &env).unwrap()
@@ -762,6 +946,8 @@ mod tests {
             find: &find,
             node_manager: None,
             nvm_script: None,
+            managed: &|_| vec![],
+            defaults: &|_| None,
             user_args: &[],
         };
         plan("php", &d, &env).unwrap();
@@ -844,6 +1030,8 @@ mod tests {
             find: &find,
             node_manager: Some(crate::node::Manager::Fnm),
             nvm_script: None,
+            managed: &|_| vec![],
+            defaults: &|_| None,
             user_args: &[],
         };
         let p = plan("npm", &d, &env).unwrap();
@@ -869,6 +1057,8 @@ mod tests {
             find: &find,
             node_manager: None,
             nvm_script: None,
+            managed: &|_| vec![],
+            defaults: &|_| None,
             user_args: &[],
         };
         let p = plan("composer", &d, &env).unwrap();
@@ -895,6 +1085,8 @@ mod tests {
             find: &find,
             node_manager: None,
             nvm_script: None,
+            managed: &|_| vec![],
+            defaults: &|_| None,
             user_args: &[],
         };
         let p = plan("php", &d, &env).unwrap();
@@ -915,9 +1107,150 @@ mod tests {
             find: &find,
             node_manager: None,
             nvm_script: None,
+            managed: &|_| vec![],
+            defaults: &|_| None,
             user_args: &[],
         };
-        assert!(plan("ruby", Path::new("/"), &env).is_err());
+        assert!(plan("python", Path::new("/"), &env).is_err());
+    }
+
+    fn managed_install(root: &Path, lang: Lang, version: &str, tools: &[&str]) -> Installed {
+        let dir = root.join(lang.as_str()).join(version);
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for t in tools {
+            std::fs::write(bin.join(t), "#!/bin/sh\n").unwrap();
+        }
+        Installed {
+            lang,
+            version: version.into(),
+            dir,
+            bin_dir: bin,
+        }
+    }
+
+    fn run_managed(
+        config: &LocalConfig,
+        cwd: &Path,
+        tool: &str,
+        managed: Vec<Installed>,
+        default: Option<&str>,
+    ) -> Result<Plan> {
+        let inst = Vec::new;
+        let find = |name: &str| Some(PathBuf::from(format!("/usr/bin/{name}")));
+        let m = move |l: Lang| {
+            managed
+                .iter()
+                .filter(|i| i.lang == l)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let d = |_: Lang| default.map(str::to_string);
+        let env = Env {
+            config,
+            installed: &inst,
+            keg: &|_| None,
+            find: &find,
+            node_manager: None,
+            nvm_script: None,
+            managed: &m,
+            defaults: &d,
+            user_args: &[],
+        };
+        plan(tool, cwd, &env)
+    }
+
+    #[test]
+    fn go_rust_ruby_follow_pins_then_defaults_then_path() {
+        let d = scratch("managed");
+        let root = d.join("rt");
+        let go = vec![
+            managed_install(&root, Lang::Go, "1.23.4", &["go", "gofmt"]),
+            managed_install(&root, Lang::Go, "1.21.9", &["go", "gofmt"]),
+        ];
+        let site = d.join("api");
+        std::fs::create_dir_all(&site).unwrap();
+        let c = linked(&site, "api", None);
+
+        // go.mod `toolchain` pin -> that exact install, with its bin first on PATH.
+        std::fs::write(site.join("go.mod"), "module a\ngo 1.21\ntoolchain go1.21.9\n").unwrap();
+        let p = run_managed(&c, &site, "gofmt", go.clone(), Some("1.23.4")).unwrap();
+        assert_eq!(p.source, Source::RuntimePin);
+        assert_eq!(p.version.as_deref(), Some("1.21.9"));
+        assert_eq!(p.program, root.join("go/1.21.9/bin/gofmt"));
+        assert!(p.env.iter().any(|(k, v)| k == "PATH" && v.starts_with(&root.join("go/1.21.9/bin").to_string_lossy().to_string())));
+        assert!(p.env.contains(&("GOTOOLCHAIN".into(), "local".into())));
+
+        // No pin: the default. No default: PATH.
+        std::fs::remove_file(site.join("go.mod")).unwrap();
+        let p = run_managed(&c, &site, "go", go.clone(), Some("1.23.4")).unwrap();
+        assert_eq!((p.source, p.version.as_deref()), (Source::Default, Some("1.23.4")));
+        let p = run_managed(&c, &site, "go", go.clone(), None).unwrap();
+        assert_eq!(p.source, Source::Path);
+        assert_eq!(p.program, PathBuf::from("/usr/bin/go"));
+
+        // Pin that is not installed warns and uses the default.
+        std::fs::write(site.join("go.mod"), "module a\ngo 1.19\ntoolchain go1.19.2\n").unwrap();
+        let p = run_managed(&c, &site, "go", go, Some("1.23.4")).unwrap();
+        assert_eq!(p.version.as_deref(), Some("1.23.4"));
+        assert_eq!(p.warnings.len(), 1);
+
+        // Rust: rust-toolchain.toml; `rustup` is never ours.
+        let rust = vec![managed_install(&root, Lang::Rust, "1.82.0", &["cargo", "rustc"])];
+        std::fs::write(
+            site.join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"1.82.0\"\n",
+        )
+        .unwrap();
+        let p = run_managed(&c, &site, "cargo", rust.clone(), None).unwrap();
+        assert_eq!(p.program, root.join("rust/1.82.0/bin/cargo"));
+        let p = run_managed(&c, &site, "rustup", rust, None).unwrap();
+        assert_eq!(p.source, Source::Path);
+        assert_eq!(p.program, PathBuf::from("/usr/bin/rustup"));
+
+        // Ruby: .ruby-version; `rails` needs the gem or the project's binstub.
+        let ruby = vec![managed_install(&root, Lang::Ruby, "3.3.0", &["ruby", "bundle"])];
+        std::fs::write(site.join(".ruby-version"), "3.3\n").unwrap();
+        let p = run_managed(&c, &site, "bundle", ruby.clone(), None).unwrap();
+        assert_eq!(p.version.as_deref(), Some("3.3.0"));
+        let err = run_managed(&c, &site, "rails", ruby.clone(), None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("rails is not installed"), "{err}");
+        std::fs::create_dir_all(site.join("bin")).unwrap();
+        std::fs::write(site.join("bin/rails"), "#!/usr/bin/env ruby\n").unwrap();
+        let p = run_managed(&c, &site, "rails", ruby, None).unwrap();
+        assert_eq!(p.program, site.join("bin/rails"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn managed_node_beats_the_manager_only_when_it_satisfies_the_pin() {
+        let d = scratch("mnode");
+        let root = d.join("rt");
+        let node = vec![managed_install(&root, Lang::Node, "22.11.0", &["node", "npm"])];
+        std::fs::write(d.join(".nvmrc"), "22\n").unwrap();
+        let c = LocalConfig::default();
+        let p = run_managed(&c, &d, "npm", node.clone(), None).unwrap();
+        assert_eq!(p.source, Source::RuntimePin);
+        assert_eq!(p.program, root.join("node/22.11.0/bin/npm"));
+        // `.nvmrc` asks for 18, which is not installed: fall back to PATH node.
+        std::fs::write(d.join(".nvmrc"), "18\n").unwrap();
+        let p = run_managed(&c, &d, "node", node.clone(), None).unwrap();
+        assert_eq!(p.source, Source::Path);
+        // With no pin at all, the managed default runs.
+        std::fs::remove_file(d.join(".nvmrc")).unwrap();
+        let p = run_managed(&c, &d, "node", node, Some("22")).unwrap();
+        assert_eq!(p.source, Source::Default);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn every_new_tool_has_a_family() {
+        for t in ["go", "gofmt", "cargo", "rustc", "rustup", "ruby", "gem", "bundle", "rails"] {
+            assert!(family(t).is_some(), "{t}");
+        }
+        assert_eq!(family("cargo").and_then(Family::lang), Some(Lang::Rust));
     }
 
     #[test]
