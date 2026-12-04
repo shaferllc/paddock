@@ -36,6 +36,7 @@ pub mod events;
 pub mod health;
 pub mod ipc;
 pub mod migrate;
+pub mod mock;
 pub mod models;
 pub mod newproject;
 pub mod node;

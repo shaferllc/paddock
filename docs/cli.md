@@ -48,6 +48,7 @@ Commands:
   repair        Hard-reset all backends (stop + reap php-fpm/Octane, rebuild) — the fix when the machine gets into a churned/wedged state
   paths         Show config, socket, and data paths
   doctor        Check the local environment and report problems (`--json` for a report)
+  mock          Serve canned third-party APIs locally at `<name>.mock.test` (Stripe, etc.)
   audit         Security check of one project: committed .env, debug mode in production, blank APP_KEY, secrets in the web root (`--json` for a report)
   redis         Cache browser for the local Redis/Valkey instances: keys, TTLs, hit rate
   env           Named per-site environment profiles (fast, debug, profile, or your own): one command sets Xdebug, the profiler, preload and PHP together
@@ -1697,6 +1698,117 @@ Options:
 Check the local environment and report problems (`--json` for a report)
 
 Usage: paddock doctor [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock mock`
+
+```text
+Serve canned third-party APIs locally at `<name>.mock.test` (Stripe, etc.)
+
+Usage: paddock mock [OPTIONS] <COMMAND>
+
+Commands:
+  list    List mocks and their routes
+  add     Add a route to a mock (creating the mock if needed)
+  import  Create a mock from an OpenAPI 3 JSON file: one route per path and method
+  rm      Delete a mock
+  log     Show the recent requests a mock served (needs the daemon)
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock mock list`
+
+```text
+List mocks and their routes
+
+Usage: paddock mock list [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock mock add`
+
+```text
+Add a route to a mock (creating the mock if needed)
+
+Usage: paddock mock add [OPTIONS] <NAME> <METHOD> <PATH>
+
+Arguments:
+  <NAME>
+  <METHOD>  GET, POST, … or `*` for any
+  <PATH>    `/v1/charges/:id`, or a trailing `*` for the rest
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --status <STATUS>          [default: 200]
+      --body <BODY>              Response body (inline text or JSON, 1 MB max)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --header <HEADERS>         Response header `Name: value` (repeatable)
+      --delay-ms <DELAY_MS>      Latency for the whole mock, in ms (capped at 10000)
+  -h, --help                     Print help
+```
+
+#### `paddock mock import`
+
+```text
+Create a mock from an OpenAPI 3 JSON file: one route per path and method
+
+Usage: paddock mock import [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --name <NAME>              Mock name (default: the file name)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock mock rm`
+
+```text
+Delete a mock
+
+Usage: paddock mock rm [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock mock log`
+
+```text
+Show the recent requests a mock served (needs the daemon)
+
+Usage: paddock mock log [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)

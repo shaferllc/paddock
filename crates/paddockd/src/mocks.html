@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mocks</title>
+<style>
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --bad:#d33; --ok:#1a8f4c; --ac:#4f46e5; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --bad:#ff6b6b; --ok:#4cc38a; --ac:#8b85ff; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
+  header { display:flex; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd); position:sticky; top:0; background:var(--bg) }
+  h1 { font-size:15px; margin:0 } h2 { font-size:13px; margin:0; padding:12px 16px 4px }
+  .mut { color:var(--mut) } .row { display:flex; gap:12px; padding:3px 16px; font:12px ui-monospace,Menlo,monospace }
+  .m { min-width:4em; color:var(--ac) } .s { min-width:2.5em } .s.ok { color:var(--ok) } .s.bad { color:var(--bad) } .p { flex:1; word-break:break-all }
+  #empty { padding:24px 16px }
+</style>
+<header><h1>Mocks</h1><span class="mut">served at &lt;name&gt;.mock.test</span></header>
+<div id="list"></div><div id="empty" class="mut" hidden>No mocks. Add one: paddock mock add stripe GET /v1/charges --body '{}'</div>
+<script>
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+function render(rows) {
+  const list = document.getElementById('list'), out = [];
+  for (const m of rows) {
+    out.push(el('h2', '', m.name + '.mock  ·  ' + m.routes + ' route(s)  ·  port ' + m.port));
+    if (!m.log.length) out.push(el('div', 'row mut', 'no requests yet'));
+    for (const r of m.log) {
+      const row = el('div', 'row');
+      row.append(el('span', 'mut', new Date(r.at).toLocaleTimeString()), el('span', 'm', r.method),
+        el('span', 's ' + (r.matched === null ? 'bad' : 'ok'), String(r.status)), el('span', 'p', r.path), el('span', 'mut', r.ms + ' ms'));
+      out.push(row);
+    }
+  }
+  list.replaceChildren(...out);
+  document.getElementById('empty').hidden = rows.length > 0;
+}
+async function load() { try { render(await (await fetch('/mocks.json')).json()); } catch {} }
+load(); setInterval(load, 2000);
+</script>

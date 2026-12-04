@@ -166,6 +166,9 @@ pub struct Registry {
     reverb: crate::devserver::DevServers,
     /// Supervised Jetty tunnels, one per shared site (see `paddock share`).
     tunnels: crate::jetty::Tunnels,
+    /// Running HTTP mocks as `<name>.mock` -> `http://127.0.0.1:<port>`, routed
+    /// exactly like a reverse proxy but never persisted (ports change per run).
+    mocks: BTreeMap<String, String>,
     /// The port the proxy is listening on, which tunnels forward to. Set once
     /// at startup; defaults to 80 for the case where nothing has said otherwise.
     http_port: u16,
@@ -230,6 +233,7 @@ impl Registry {
             devservers: crate::devserver::DevServers::new(),
             reverb: crate::devserver::DevServers::with_flavor("reverb", "paddock reverb restart"),
             tunnels: crate::jetty::Tunnels::new(),
+            mocks: BTreeMap::new(),
             http_port: 80,
             routes: BTreeMap::new(),
             tlds,
@@ -268,8 +272,11 @@ impl Registry {
                 if !prefix.is_empty() {
                     // A worktree site is named `<slug>.<site>`, so an exact
                     // match on the whole prefix wins over the left-most label.
-                    let known =
-                        |n: &str| self.routes.contains_key(n) || self.config.links.contains_key(n);
+                    let known = |n: &str| {
+                        self.routes.contains_key(n)
+                            || self.config.links.contains_key(n)
+                            || self.mocks.contains_key(n)
+                    };
                     // `a.blog.test` -> `blog`, when `blog` has wildcards on
                     // (and `a.blog` isn't itself a worktree site).
                     if !known(prefix) {
@@ -599,7 +606,7 @@ impl Registry {
 
     /// The reverse-proxy target for a site name, if one is configured.
     pub fn proxy_target(&self, site_name: &str) -> Option<String> {
-        self.config.proxies.get(site_name).cloned()
+        self.config.proxies.get(site_name).or_else(|| self.mocks.get(site_name)).cloned()
     }
 
     /// Give the proxy the route for a host's site, if it's currently servable.
@@ -818,6 +825,7 @@ impl Registry {
     pub fn reconcile(&mut self) -> usize {
         let _timer = crate::events::time_reconcile();
         self.tlds = self.config.tlds();
+        self.sync_mocks();
         let resolved = sites::resolve(&self.config);
 
         // Detect PHP ONCE per reconcile — `php::detect()` spawns a process per
@@ -1174,7 +1182,8 @@ impl Registry {
         let names = sites
             .iter()
             .map(|s| s.name.clone())
-            .chain(self.config.proxies.keys().cloned());
+            .chain(self.config.proxies.keys().cloned())
+            .chain(self.mocks.keys().cloned());
         let hosts =
             paddock_core::domains::hosts_file_entries(names, &self.tlds, &self.config.aliases);
 
@@ -1770,6 +1779,20 @@ impl Registry {
                 Ok(format!("Default PHP set to {version}."))
             }
         }
+    }
+
+    /// Start/stop the mock servers to match `<config dir>/mocks`.
+    fn sync_mocks(&mut self) {
+        let dir = self.config_path.parent().map(|d| d.join("mocks"));
+        self.mocks = dir.map(|d| crate::mocks::sync(&d)).unwrap_or_default();
+    }
+
+    /// `paddock mock` changed files on disk: pick them up (no php-fpm restart).
+    pub fn reload_mocks(&mut self) -> Result<String> {
+        self.reconcile();
+        let tld = self.config.primary_tld();
+        let hosts: Vec<String> = self.mocks.keys().map(|n| format!("{n}.{tld}")).collect();
+        Ok(format!("Serving {} mock(s){}{}", hosts.len(), if hosts.is_empty() { "." } else { ": " }, hosts.join(", ")))
     }
 
     pub fn reload(&mut self) -> Result<String> {

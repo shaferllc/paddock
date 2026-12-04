@@ -175,7 +175,14 @@ fn is_viewer_path(path: &str, method: &Method) -> bool {
         || (method == Method::GET
             && matches!(
                 path,
-                "/queries" | "/exceptions" | "/exceptions.json" | "/performance" | "/performance.json" | "/dumps/stream"
+                "/queries"
+                    | "/exceptions"
+                    | "/exceptions.json"
+                    | "/performance"
+                    | "/performance.json"
+                    | "/mocks"
+                    | "/mocks.json"
+                    | "/dumps/stream"
             ))
 }
 
@@ -256,6 +263,16 @@ async fn handle(
                 crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", crate::exceptions::PAGE)
             } else {
                 crate::tinker::reply(StatusCode::OK, "application/json", &crate::exceptions::json())
+            }
+        }
+        (&Method::GET, "/mocks") | (&Method::GET, "/mocks.json") => {
+            let host = req.headers().get("host").and_then(|v| v.to_str().ok());
+            if !crate::tinker::same_origin(host, None, port()) {
+                text(StatusCode::FORBIDDEN, "forbidden")
+            } else if path == "/mocks" {
+                crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", crate::mocks::PAGE)
+            } else {
+                crate::tinker::reply(StatusCode::OK, "application/json", &crate::mocks::json())
             }
         }
         (&Method::GET, "/performance") | (&Method::GET, "/performance.json") => {
@@ -487,7 +504,7 @@ mod viewer_guard_tests {
     #[test]
     fn viewer_pages_work_in_a_browser_but_nothing_else_does() {
         let (get, post, h) = (Method::GET, Method::POST, "127.0.0.1:9912");
-        for p in ["/queries", "/exceptions.json", "/performance.json", "/dumps/stream", "/tinker/sites", "/webhooks.json", "/redis/keys.json"] {
+        for p in ["/queries", "/exceptions.json", "/performance.json", "/dumps/stream", "/tinker/sites", "/webhooks.json", "/redis/keys.json", "/mocks", "/mocks.json"] {
             assert_eq!(gate(p, &get, h, false, Some("same-origin")), None, "{p}");
         }
         assert_eq!(gate("/tinker/run", &post, h, true, Some("same-origin")), None);

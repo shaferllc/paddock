@@ -37,6 +37,7 @@ mod interim;
 mod jetty;
 mod launchd;
 mod mail;
+mod mocks;
 mod notify;
 mod perf;
 mod proc;
@@ -261,6 +262,7 @@ fn main() -> anyhow::Result<()> {
         });
 
         tinker::init();
+        mocks::init();
 
         // Webhook capture: its own port, the only one that may be tunnelled.
         webhooks::set_http_port(http_port);

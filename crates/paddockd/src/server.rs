@@ -419,6 +419,7 @@ async fn dispatch(
             mutate(state, |r| r.use_php(&version, site.as_deref())).await
         }
         Request::Reload => mutate(state, |r| r.reload()).await,
+        Request::ReloadMocks => mutate(state, |r| r.reload_mocks()).await,
         Request::ShareStatus => {
             let shares = state.registry.lock().await.share_statuses();
             Response::Shares { shares }
