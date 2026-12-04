@@ -49,6 +49,7 @@ mod queue;
 mod queues;
 mod redis;
 mod registry;
+mod frontend;
 mod requests;
 mod schedule;
 mod server;

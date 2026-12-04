@@ -1,0 +1,117 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Frontend</title>
+<style>
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; --bad:#d33; --ok:#1a8f4c; --warn:#b7791f; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; --bad:#ff6b6b; --ok:#4cd98a; --warn:#e0b050; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
+  header { display:flex; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd) }
+  h1 { font-size:15px; margin:0 8px 0 0 } header small { margin-left:auto }
+  button { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg); cursor:pointer }
+  button:disabled { opacity:.5; cursor:default }
+  .mut { color:var(--mut) } .bad { color:var(--bad) } .ok { color:var(--ok) } .warn { color:var(--warn) } .hmr { color:var(--ac) }
+  main { padding:12px 16px; display:grid; gap:14px }
+  section { border:1px solid var(--bd); border-radius:8px; padding:10px 14px }
+  .bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap }
+  h2 { font-size:14px; margin:0 } h3 { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--mut); margin:14px 0 6px }
+  pre { margin:0; padding:8px; max-height:260px; overflow:auto; font:12px/1.5 ui-monospace,Menlo,monospace; background:color-mix(in srgb,var(--fg) 6%,transparent); border-radius:6px; white-space:pre-wrap; word-break:break-all }
+  table { border-collapse:collapse; width:100% } td,th { padding:2px 10px 2px 0; text-align:left; font:12px ui-monospace,Menlo,monospace; word-break:break-all }
+  td.n,th.n { text-align:right; white-space:nowrap }
+  .err { padding:3px 0; border-bottom:1px solid var(--bd) } .err b { font:600 12px ui-monospace,Menlo,monospace }
+</style>
+<header><h1>Frontend</h1><span class="mut">Dev servers and production bundles</span><small id="stat" class="mut"></small></header>
+<main id="main"><div class="mut">Loading…</div></main>
+<script>
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const TOKEN = location.hash.slice(1);
+const H = { 'x-paddock-tinker': TOKEN, 'content-type': 'application/json' };
+const kb = n => n >= 1048576 ? (n / 1048576).toFixed(2) + ' MB' : n >= 1024 ? (n / 1024).toFixed(1) + ' KB' : n + ' B';
+const sgn = n => n == null ? '' : n === 0 ? '±0' : (n > 0 ? '+' : '−') + kb(Math.abs(n));
+const dur = s => s == null ? '' : s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm ' + (s % 60) + 's' : Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm';
+const bundles = {}, open = new Set();
+
+function post(path, body) { return fetch(path, { method: 'POST', headers: H, body: JSON.stringify(body) }).then(r => r.json()); }
+
+function bundleView(b) {
+  const box = el('div');
+  if (b.error) { box.append(el('div', 'bad', b.error)); return box; }
+  if (!b.count) { box.append(el('div', 'mut', 'No build output found (looked in public/build, dist, build, .next/static, .output/public, out). Run your production build first.')); return box; }
+  const d = b.total_delta;
+  box.append(el('div', '', b.count + ' files in ' + b.dirs.join(', ') + ' · ' + kb(b.total_raw) + ' raw · ≈' + kb(b.total_gzip) + ' gzip'
+    + (b.has_baseline ? ' · ' + sgn(d) + ' vs last saved scan' : ' · no saved scan to compare with') + (b.truncated ? ' · truncated at 5000 files' : '')));
+  const t = el('table'), head = el('tr');
+  for (const [h, c] of [['File', ''], ['Raw', 'n'], ['≈Gzip', 'n'], ['Change', 'n']]) head.append(Object.assign(el('th', c, h)));
+  t.append(head);
+  for (const f of b.files) {
+    const tr = el('tr'), ch = f.new ? 'new' : sgn(f.delta);
+    tr.append(el('td', '', f.path), el('td', 'n', kb(f.raw)), el('td', 'n', kb(f.gzip)), el('td', 'n ' + (f.new || f.delta > 0 ? 'warn' : f.delta < 0 ? 'ok' : 'mut'), b.has_baseline ? ch : ''));
+    t.append(tr);
+  }
+  box.append(t);
+  if (b.removed.length) box.append(el('div', 'mut', 'Removed since last scan: ' + b.removed.map(r => r.path).join(', ')));
+  return box;
+}
+
+function card(s) {
+  const c = el('section'), dev = s.dev, bar = el('div', 'bar');
+  bar.append(el('h2', '', s.name));
+  if (dev) {
+    bar.append(el('span', dev.running ? 'ok' : 'bad', dev.running ? 'running' : 'stopped'));
+    const bits = [dev.script && 'script ' + dev.script, dev.port && 'port ' + dev.port, dev.uptime_secs != null && 'up ' + dur(dev.uptime_secs), dev.restarts + ' restarts'].filter(Boolean);
+    bar.append(el('span', 'mut', bits.join(' · ')));
+    const rs = el('button', '', 'Restart'); rs.disabled = !TOKEN; rs.title = TOKEN ? '' : 'Open this page from the Paddock app (needs the access token)';
+    rs.onclick = async () => { rs.disabled = true; const j = await post('/frontend/restart', { site: s.name }).catch(() => ({ error: 'failed' })); rs.textContent = j.ok ? 'Restart queued' : j.error; setTimeout(load, 4000); };
+    bar.append(rs);
+  } else bar.append(el('span', 'mut', 'no dev server supervised (turn one on with paddock dev on ' + s.name + ')'));
+  const sc = el('button', '', open.has(s.name) ? 'Refresh bundle report' : 'Scan bundle');
+  sc.onclick = async () => { open.add(s.name); sc.disabled = true; bundles[s.name] = await (await fetch('/frontend/bundle.json?site=' + encodeURIComponent(s.name))).json().catch(() => ({ error: 'scan failed' })); render(); };
+  bar.append(sc);
+  c.append(bar);
+  if (dev && dev.detail) c.append(el('div', 'warn', dev.detail));
+  if (dev && dev.errors.length) {
+    c.append(el('h3', '', 'Build errors (most recent first)'));
+    for (const e of dev.errors) {
+      const d = el('div', 'err');
+      d.append(el('b', 'bad', e.file ? e.file + (e.line ? ':' + e.line + (e.col ? ':' + e.col : '') : '') : 'error'), el('span', '', '  ' + e.message));
+      c.append(d);
+    }
+  }
+  if (dev) {
+    c.append(el('h3', '', 'Recent output'));
+    const pre = el('pre');
+    for (const l of dev.output) pre.append(el('div', l.k, l.t || ' '));
+    if (!dev.output.length) pre.append(el('span', 'mut', 'No output yet.'));
+    c.append(pre);
+    queueMicrotask(() => { pre.scrollTop = pre.scrollHeight; });
+  }
+  if (open.has(s.name)) {
+    c.append(el('h3', '', 'Production bundle'));
+    const b = bundles[s.name];
+    if (!b) c.append(el('div', 'mut', 'Scanning…'));
+    else {
+      c.append(bundleView(b));
+      const sv = el('button', '', 'Save as baseline'); sv.disabled = !TOKEN || !b.count; sv.title = TOKEN ? 'Later scans diff against this one' : 'Needs the access token';
+      sv.onclick = async () => { sv.disabled = true; const j = await post('/frontend/baseline', { site: s.name }); sv.textContent = j.saved ? 'Saved' : 'Could not save'; };
+      c.append(sv);
+    }
+  }
+  return c;
+}
+
+let last = [];
+function render() {
+  const m = document.getElementById('main');
+  // Keep an in-progress click alive: rebuild only when nothing is mid-flight.
+  m.replaceChildren(...(last.length ? last.map(card) : [el('div', 'mut', 'No sites yet.')]));
+}
+async function load() {
+  try {
+    last = (await (await fetch('/frontend.json')).json()).sites;
+    document.getElementById('stat').textContent = 'updated ' + new Date().toLocaleTimeString();
+    render();
+  } catch {}
+}
+load();
+setInterval(() => { if (!document.hidden) load(); }, 4000);
+</script>
