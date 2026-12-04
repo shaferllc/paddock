@@ -1,5 +1,7 @@
 # Paddock debug tools: guided walkthrough
 
+> The same walkthrough now runs inside the app: **Debug > Walkthrough** (demo-data buttons, automatic checks, ratings, Copy report).
+
 Goal: try every tool once, say what's good, bad or missing. About 45 minutes.
 
 **Setup (2 min)**

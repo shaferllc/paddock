@@ -1,0 +1,211 @@
+/**
+ * The guided walkthrough, as data. To add a tool, append one object to STEPS (and, if it needs a new
+ * demo action or automatic check, add the id in app/src-tauri/src/walkthrough.rs). Nothing else changes.
+ *
+ * - `actions[].id` is one of the Rust allow-list in `walkthrough.rs` (`ACTIONS`); `arg` is only used by `hit_demo_site`.
+ * - `checks[]` are ids understood by `walkthrough_check` (`CHECKS` in Rust, `mockCheck` in mock-walkthrough.ts).
+ * - `openTool` is an id `open_tool` accepts (the `TOOLS` list in main.rs).
+ */
+export type SectionId = "A" | "B" | "C" | "D" | "E";
+
+export const SECTIONS: { id: SectionId; title: string }[] = [
+  { id: "A", title: "See what your app is doing" },
+  { id: "B", title: "Fake and inspect the outside world" },
+  { id: "C", title: "Data, workers, files" },
+  { id: "D", title: "Speed and load" },
+  { id: "E", title: "Run code" },
+];
+
+export interface StepAction {
+  /** Allow-listed action id (see `ACTIONS` in walkthrough.rs). */
+  id: string;
+  label: string;
+  /** Only for `hit_demo_site`: the demo site name, e.g. "demo-queries". */
+  arg?: string;
+}
+
+export interface Step {
+  id: string;
+  section: SectionId;
+  /** Short tool name shown in the rail and the report. */
+  tool: string;
+  title: string;
+  /** One sentence: why a developer would want this tool. */
+  why: string;
+  /** What the person does, in order. */
+  do: string[];
+  /** What they should see if it works. */
+  expect: string[];
+  actions: StepAction[];
+  checks: string[];
+  /** Tool id for `open_tool`. Omit for steps with no window of their own. */
+  openTool?: string;
+}
+
+const hit = (name: string, label = `Visit ${name}`): StepAction => ({ id: "hit_demo_site", label, arg: name });
+
+export const STEPS: Step[] = [
+  /* ---- A. See what your app is doing ---- */
+  {
+    id: "queries", section: "A", tool: "Query inspector", title: "Find the N+1 in a request", openTool: "queries",
+    why: "Every SQL query your sites run, with timings, so duplicated and slow queries stand out.",
+    do: ["Press \"Send sample queries\" (or visit demo-queries a few times).", "Open the Query inspector and pick the newest request.", "Look at the Duplicates tab, then press y on a query."],
+    expect: ["A request row with its query count.", "The same \"select * from users where id = ?\" flagged as an N+1 with a repeat count of 12.", "A slow query (about 740 ms) near the top.", "y copies the SQL with its bindings filled in."],
+    actions: [{ id: "ingest_sample", label: "Send sample queries" }, hit("demo-queries")], checks: ["queries"],
+  },
+  {
+    id: "dumps", section: "A", tool: "Dumps", title: "Colored dumps, timers and pause", openTool: "dumps-view",
+    why: "Ray-style debugging: label, color and pause a running request without touching a log file.",
+    do: ["Press \"Send sample dumps\".", "Open Dumps and search for \"order\".", "Visit demo-dumps with ?pause=1 in a browser and press Continue in the Dumps window."],
+    expect: ["A green dump labelled \"order\", a red \"before save\" and a blue one on the \"checkout\" screen.", "A timer named \"import\" of about 250 ms.", "The paused request hangs until you press Continue, then finishes."],
+    actions: [{ id: "ingest_sample", label: "Send sample dumps" }, hit("demo-dumps")], checks: ["dumps"],
+  },
+  {
+    id: "exceptions", section: "A", tool: "Exceptions", title: "Grouped exceptions with stack traces", openTool: "exceptions",
+    why: "Errors from your logs grouped by class and place, so one bug is one row.",
+    do: ["Press \"Visit demo-exceptions\" (that page throws on purpose).", "Open Exceptions and open the newest group.", "Try Resolve, then Copy for AI."],
+    expect: ["A group with a count and a stack trace; vendor frames collapsed.", "Open in editor jumps to the app frame.", "Resolved groups move out of the open list."],
+    actions: [hit("demo-exceptions")], checks: ["exceptions"],
+  },
+  {
+    id: "logs", section: "A", tool: "Live logs", title: "Tail Laravel and php-fpm logs", openTool: "logs",
+    why: "Watch log lines arrive live, filter by level, and search, without a terminal.",
+    do: ["Open Live logs and choose demo-exceptions.", "Press \"Visit demo-exceptions\" again.", "Filter to Error, type a word into search, then scroll up."],
+    expect: ["A new log line appears within a second or two.", "The level filter and search narrow the list.", "Follow pauses when you scroll up and resumes at the bottom."],
+    actions: [hit("demo-exceptions")], checks: [],
+  },
+  {
+    id: "requests", section: "A", tool: "Requests", title: "Inspect and replay HTTP requests", openTool: "requests",
+    why: "See what your site actually served: headers, timing, a copy-as-curl, and a replay.",
+    do: ["Open Requests, pick demo-queries and press Capture site.", "Press \"Visit demo-queries\" a couple of times.", "Open a row, press Reveal on a masked header, then Copy as curl and Replay."],
+    expect: ["Rows with method, status and time.", "Authorization and cookies are masked until Reveal.", "Replay shows a fresh response."],
+    actions: [hit("demo-queries")], checks: ["requests"],
+  },
+  {
+    id: "timeline", section: "A", tool: "Request timeline", title: "One request, end to end", openTool: "timeline",
+    why: "Queries, dumps, jobs, mail and timers of one request on a single waterfall.",
+    do: ["Press \"Seed a timeline request\".", "Open the Timeline and choose the timeline-demo request.", "Press Copy for AI and read what it contains."],
+    expect: ["13 queries (11 duplicates), 1 dump, 1 job and 1 timer on one waterfall.", "The token in the URL is masked.", "Copy for AI contains no query bindings."],
+    actions: [{ id: "seed_timeline", label: "Seed a timeline request" }], checks: ["timeline"],
+  },
+  {
+    id: "performance", section: "A", tool: "Performance", title: "Slowest routes and queries", openTool: "performance",
+    why: "A ranked list of what is slow right now, with percentiles.",
+    do: ["Press \"Send sample queries\" and \"Visit demo-performance\".", "Open Performance.", "Sort by p95."],
+    expect: ["Slowest queries ranked with count, average and p95.", "The 740 ms orders query is near the top."],
+    actions: [{ id: "ingest_sample", label: "Send sample queries" }, hit("demo-performance")], checks: ["performance"],
+  },
+  {
+    id: "pulse", section: "A", tool: "Pulse", title: "Performance over time", openTool: "pulse",
+    why: "Routes ranked over hours and days, with error rates and trends.",
+    do: ["Press \"Seed Pulse history\".", "Open Pulse and switch between 1h, 24h and 7d."],
+    expect: ["GET /reports is the heaviest route.", "An error rate near 4% from the 404s and 500s.", "A sparkline per site."],
+    actions: [{ id: "seed_pulse", label: "Seed Pulse history" }], checks: ["pulse"],
+  },
+  {
+    id: "traces", section: "A", tool: "Traces", title: "OpenTelemetry traces and Sentry errors", openTool: "traces",
+    why: "Point an OTLP or Sentry SDK at a local port and see traces and errors without a cloud account.",
+    do: ["Press \"Send a sample trace\".", "Open Traces and open the POST /checkout trace.", "Open the Sentry error."],
+    expect: ["A web, api, payments waterfall with the payments span in red.", "The Sentry error shows its stack with app frames marked, tags and breadcrumbs.", "The DSN shown is on 127.0.0.1."],
+    actions: [{ id: "seed_traces", label: "Send a sample trace" }], checks: ["traces"],
+  },
+
+  /* ---- B. Fake and inspect the outside world ---- */
+  {
+    id: "webhooks", section: "B", tool: "Webhooks", title: "Capture, verify and replay webhooks", openTool: "webhooks",
+    why: "Receive Stripe, GitHub and other callbacks locally, then replay them to your site.",
+    do: ["Press \"Capture sample webhooks\".", "Press \"Send a Stripe test event\" (signed delivery to demo-webhooks).", "Open Webhooks, open a capture and paste a signing secret to verify; pick two and Compare; press Replay."],
+    expect: ["Captures listed newest first; JSON pretty-printed.", "A signature badge after you paste the secret.", "Compare highlights the differing fields; Replay shows your site's response."],
+    actions: [{ id: "webhook_sample", label: "Capture sample webhooks" }, { id: "webhook_trigger", label: "Send a Stripe test event" }], checks: ["webhooks"],
+  },
+  {
+    id: "mocks", section: "B", tool: "API mocks", title: "Canned third-party APIs", openTool: "mocks",
+    why: "A fake Stripe (or anything with an OpenAPI file) that answers instantly and records what called it.",
+    do: ["Press \"Call the Stripe mock\".", "Open API mocks and select stripe.", "Add a latency or failure rate with the command the page shows, and call again."],
+    expect: ["A canned charge response.", "The request counter goes up and the last request is shown.", "Injected faults are counted separately."],
+    actions: [{ id: "mock_sample", label: "Call the Stripe mock" }], checks: ["mocks"],
+  },
+  {
+    id: "mail", section: "B", tool: "Mail", title: "Catch outgoing email", openTool: "mail",
+    why: "Anything your sites send lands here instead of the internet, with checks for broken links and missing text parts.",
+    do: ["Press \"Visit demo-mail\" (it sends a message).", "Open Mail and open \"Demo welcome\".", "Look at the Links and Checks tabs."],
+    expect: ["The message arrives with an HTML preview and remote images blocked.", "Links flags the broken link.", "Checks flags the missing text part."],
+    actions: [hit("demo-mail")], checks: ["mail"],
+  },
+
+  /* ---- C. Data, workers, files ---- */
+  {
+    id: "database", section: "C", tool: "Database", title: "Browse tables and run read-only SQL", openTool: "database",
+    why: "Look at local MySQL, MariaDB and Postgres without a separate client.",
+    do: ["Press \"Create demo database\" (needs a running SQL service).", "Open Database, pick the service, then paddock_demo.", "Run `select user_id, sum(total) from orders group by user_id` in the SQL tab, then try `drop table users`."],
+    expect: ["Tables with row counts; sortable, paged rows.", "Password cells are masked.", "The SELECT runs; the DROP is refused."],
+    actions: [{ id: "seed_database", label: "Create demo database" }], checks: ["database"],
+  },
+  {
+    id: "redis", section: "C", tool: "Redis", title: "Browse keys and TTLs", openTool: "redis",
+    why: "See what is in your local Redis or Valkey: keys, types, TTLs and memory.",
+    do: ["Press \"Visit demo-redis\" (it writes some keys).", "Open Redis and expand the key tree.", "Open a key; try deleting one."],
+    expect: ["A key tree; values rendered by type; TTL badges.", "Delete asks for confirmation and works only from this app."],
+    actions: [hit("demo-redis")], checks: ["redis"],
+  },
+  {
+    id: "queues", section: "C", tool: "Queues", title: "Jobs, failures and retries", openTool: "queues",
+    why: "Laravel, Sidekiq and BullMQ jobs per site, with failed-job detail and retry.",
+    do: ["Open Queues and pick a site that has a queue.", "Open a failed job; try Retry on one."],
+    expect: ["Counts per queue.", "Failed job detail with its exception.", "\"No backend detected\" is correct for sites with no queue."],
+    actions: [], checks: [],
+  },
+  {
+    id: "snapshots", section: "C", tool: "Snapshots", title: "Snapshot and restore", openTool: "snapshots",
+    why: "Save a site's database and uncommitted files before something risky, then put them back.",
+    do: ["Press \"Snapshot demo-branchdb\".", "Open Snapshots and find it.", "Press Restore and read the confirmation."],
+    expect: ["The snapshot is listed with size and branch.", "Restore asks for an inline confirm and says it takes a safety snapshot first."],
+    actions: [{ id: "snapshot_create", label: "Snapshot demo-branchdb" }], checks: ["snapshots"],
+  },
+  {
+    id: "flags", section: "C", tool: "Feature flags", title: "Flip a flag with no restart", openTool: "flags",
+    why: "Per-site, per-branch toggles that reach PHP as PADDOCK_FLAG_* env vars, never touching .env.",
+    do: ["Press \"Turn NEW_CHECKOUT on\", then reload https://demo-flags.test/.", "Press \"Turn NEW_CHECKOUT off\" and reload again.", "Open Feature flags and toggle it there."],
+    expect: ["The page prints NEW_CHECKOUT = 'true' on the very next request after turning it on.", "It reads false after turning it off."],
+    actions: [{ id: "flags_on", label: "Turn NEW_CHECKOUT on" }, { id: "flags_off", label: "Turn NEW_CHECKOUT off" }], checks: ["flags"],
+  },
+
+  /* ---- D. Speed and load ---- */
+  {
+    id: "lighthouse", section: "D", tool: "Page speed", title: "Audit a page", openTool: "lighthouse",
+    why: "A light page-speed audit with findings, history and run-vs-run diffs.",
+    do: ["Press \"Audit demo-static\" twice.", "Open Page speed and read the findings.", "Compare the two runs."],
+    expect: ["A score with findings (no title or description, blocking script, image without alt, missing security headers).", "The second run shows a diff."],
+    actions: [{ id: "seed_lighthouse", label: "Audit demo-static" }], checks: ["lighthouse"],
+  },
+  {
+    id: "loadtest", section: "D", tool: "Load test", title: "Hit a site hard, briefly", openTool: "loadtest",
+    why: "Up to 64 connections against a local site, with latency percentiles and run-vs-run comparison.",
+    do: ["Open Load test, choose demo-performance, 10 s and 8 connections, and start.", "Run it again and use \"vs\" to compare."],
+    expect: ["A live latency graph, p50, p95 and p99, and a status histogram.", "The comparison shows the change between runs."],
+    actions: [], checks: ["loadtest"],
+  },
+  {
+    id: "frontend", section: "D", tool: "Frontend", title: "Dev server and bundle size", openTool: "frontend",
+    why: "See each site's Vite dev server state, parsed build errors, and which assets are biggest.",
+    do: ["Open Frontend.", "On a built site press Scan bundle."],
+    expect: ["Per-site dev-server state.", "The biggest assets listed, with a baseline diff on a second scan."],
+    actions: [], checks: ["frontend"],
+  },
+
+  /* ---- E. Run code ---- */
+  {
+    id: "tinker", section: "E", tool: "Web Tinker", title: "A PHP REPL in the browser", openTool: "tinker",
+    why: "Run code in the context of a site without opening a terminal.",
+    do: ["Open Web Tinker and choose demo-tinker.", "Run `echo 6*7;` with Cmd+Enter."],
+    expect: ["42 appears.", "The run shows up in history."],
+    actions: [], checks: ["tinker"],
+  },
+  {
+    id: "audit", section: "E", tool: "Audit (CLI)", title: "Security and config audit", 
+    why: "Finds env files that aren't git-ignored, loose permissions, debug on in production and exposed files.",
+    do: ["In a terminal run `paddock audit demo-audit`."],
+    expect: ["Findings for .env not git-ignored, loose .env permissions, a missing APP_KEY, debug in production and exposed files."],
+    actions: [], checks: ["audit"],
+  },
+];
