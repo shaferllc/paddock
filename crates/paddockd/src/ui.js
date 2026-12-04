@@ -25,3 +25,5 @@ function sitePicker({ label = 'Sites', multi = true, onChange }) {
   q.oninput = draw; document.addEventListener('click', e => { if (!root.contains(e.target)) pop.hidden = true; });
   return { el: root, set(list) { names = [...list].sort(); draw(); }, selected: () => new Set(sel), clear() { sel.clear(); text(); } };
 }
+// Deep links from other tools (the request timeline): `?q=text` pre-fills the page's search box.
+addEventListener('load', () => { const q = new URLSearchParams(location.search).get('q'), i = $('q'); if (q && i && i.tagName === 'INPUT') { i.value = q; i.dispatchEvent(new Event('input')); } });

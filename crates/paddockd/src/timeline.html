@@ -1,0 +1,188 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Request timeline</title>
+<!--paddock-ui-->
+<style>
+  .st{font:600 11px var(--font-mono);min-width:2.6em;justify-content:center;font-variant-numeric:tabular-nums}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:5px}.dot.off{background:var(--text-3)}.dot.err{background:var(--bad)}
+  .row .d{min-width:4.6em;text-align:right;color:var(--text-3);font-size:var(--fs-xs);font-variant-numeric:tabular-nums}.row .t{min-width:4.8em;text-align:right}
+  .row .site{color:var(--text-3);font-size:var(--fs-xs)}
+  .bdg{display:flex;gap:4px}
+  .url{font:13px var(--font-mono);word-break:break-all;margin:8px 0 10px}
+  .acts{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+  .lanes{margin:6px 0 10px}
+  .wf{border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);overflow:hidden}
+  .ev,.axis{display:grid;grid-template-columns:4.8em 5.4em minmax(110px,1fr) minmax(140px,36%);gap:10px;align-items:center;padding:5px 10px;border-bottom:1px solid var(--line)}
+  .wf>:last-child{border-bottom:0}
+  a.ev{color:inherit;text-decoration:none}a.ev:hover,a.ev:focus-visible{background:var(--hover)}
+  .axis{color:var(--text-3);font-size:var(--fs-xs);background:var(--surface-2)}.axis .scale{display:flex;justify-content:space-between}
+  .ev .off{color:var(--text-3);font:11.5px var(--font-mono);text-align:right}
+  .ev .ttl{min-width:0}.ev .ttl b{display:block;font:500 12.5px var(--font-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ev .ttl small{display:block;color:var(--text-3);font-size:var(--fs-xs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .trk{position:relative;height:10px;border-radius:3px;background:var(--surface-3)}
+  .bar{position:absolute;top:0;bottom:0;min-width:3px;border-radius:3px;background:var(--info)}
+  .k-request .bar{background:var(--accent)}.k-exception .bar{background:var(--bad)}.k-mail .bar{background:var(--warn)}.k-job .bar{background:var(--ok)}.k-dump .bar{background:var(--accent)}.k-timer .bar{background:var(--text-2)}
+  .k-query.dup .bar{background:var(--warn)}
+  a.btn{text-decoration:none}
+  .pill{justify-content:center;width:100%}
+  .hint{display:flex;gap:12px;align-items:center}
+  @media(max-width:760px){.hide-s{display:none}.split{grid-template-columns:1fr;grid-template-rows:minmax(160px,42%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}.hint{display:none}input[type=search]{min-width:120px;flex:1}.ev,.axis{grid-template-columns:4em 4.6em 1fr}.ev .trk,.axis .scale{display:none}}
+</style>
+<div class="topbar">
+  <span class="tool-ico">&#8779;</span><h1>Request timeline</h1>
+  <span class="dimmer hide-s">Queries, exceptions, mail, jobs, dumps and timers of one request, stitched from what Paddock already holds.</span>
+  <span class="grow"></span>
+  <button class="btn" id="pause" title="Pause live updates (p)">Pause</button>
+</div>
+<div class="toolbar">
+  <div id="fslot"></div>
+  <label class="switch"><input type="checkbox" id="ffind"> Only with findings</label>
+  <input id="q" type="search" placeholder="Search path, site, status" aria-label="Search">
+</div>
+<div class="split">
+  <div class="pane list" id="list"></div>
+  <div class="pane pad" id="det"></div>
+</div>
+<div class="statusbar">
+  <span id="live"></span><span id="stat"></span><span class="grow"></span>
+  <span class="hint"><span><kbd>j</kbd> <kbd>k</kbd> move</span><span><kbd>/</kbd> search</span><span><kbd>c</kbd> copy for AI</span><span><kbd>p</kbd> pause</span></span>
+</div>
+<script>
+const KINDS = [['query', 'Queries', 'info'], ['exception', 'Exceptions', 'bad'], ['mail', 'Mail', 'warn'], ['job', 'Jobs', 'ok'], ['dump', 'Dumps', 'acc'], ['timer', 'Timers', '']];
+let rows = [], sel = new URLSearchParams(location.search).get('key') || '', det = null, detSig = '', paused = false, down = false, loaded = false, fSites = new Set(), laneOff = new Set(), seq = 0;
+const when = ms => new Date(ms).toLocaleTimeString();
+const tone = s => s >= 500 ? 'bad' : s >= 400 ? 'warn' : s >= 300 ? 'info' : 'ok';
+const fPick = sitePicker({ label: 'All sites', multi: true, onChange: s => { fSites = s; renderList(); } });
+$('fslot').append(fPick.el);
+
+function codeBox(text) {
+  const w = el('div', 'stack'), p = el('pre', 'code', text), b = el('button', 'btn sm', 'Copy', { type: 'button' });
+  b.onclick = () => copy(text); w.append(p, b); return w;
+}
+function placeholder(title, text) { const d = el('div', 'empty'); d.append(el('b', null, title)); if (text) d.append(el('p', null, text)); return d; }
+function emptyState() {
+  const d = el('div', 'empty');
+  d.append(el('b', null, 'No requests to stitch yet'), el('p', null, 'The timeline joins the proxy request capture with the dumps feed. Switch capture on for a site, then make a request:'),
+    codeBox('paddock requests on <site>'), el('p', null, 'Sites with the dumps package also appear without capture. For sample data run:'), codeBox('scripts/seed-timeline.sh'));
+  return d;
+}
+
+function findings(r) { return r.counts.dup > 0 || r.counts.exception > 0 || r.status >= 500; }
+function visible() {
+  const q = $('q').value.toLowerCase(), f = $('ffind').checked;
+  return rows.filter(r => (!fSites.size || fSites.has(r.site)) && (!f || findings(r)) && (!q || (r.site + ' ' + r.method + ' ' + r.path + ' ' + r.status).toLowerCase().includes(q)));
+}
+
+function badges(c) {
+  const b = el('span', 'bdg');
+  if (c.query) b.append(el('span', 'badge info', c.query + ' q', { title: c.query + ' queries' }));
+  if (c.dup) b.append(el('span', 'badge warn', c.dup + ' dup', { title: c.dup + ' repeated queries (N+1 smell)' }));
+  if (c.exception) b.append(el('span', 'badge bad', c.exception + ' exc', { title: c.exception + ' exceptions' }));
+  if (c.mail) b.append(el('span', 'badge warn', c.mail + ' mail'));
+  if (c.job) b.append(el('span', 'badge ok', c.job + ' job'));
+  return b;
+}
+
+function renderList() {
+  const vis = visible();
+  $('list').replaceChildren(...(!loaded ? [el('div', 'empty', 'Loading…')] : vis.length ? vis.slice(0, 150).map(r => {
+    const d = el('div', 'row' + (r.key === sel ? ' sel' : ''), null, { tabindex: '0' });
+    d.append(el('span', 'm', r.method), el('span', 'badge st ' + tone(r.status), String(r.status || '–')), el('span', 'p', r.path, { title: r.site + ' ' + r.path }),
+      badges(r.counts), el('span', 'd', r.dur_ms + ' ms'), el('span', 't', when(r.start_ms + r.dur_ms)));
+    d.title = r.site; d.onclick = () => pick(r.key); d.onkeydown = e => { if (e.key === 'Enter') pick(r.key); }; d._k = r.key; return d;
+  }) : [rows.length ? el('div', 'empty', 'No requests match these filters.') : emptyState()]));
+  $('stat').textContent = vis.length + ' shown · ' + rows.length + ' stitched · matched by request id, else by time window';
+  $('live').replaceChildren(el('span', 'dot' + (down ? ' err' : paused ? ' off' : '')), document.createTextNode(down ? 'daemon unreachable' : paused ? 'paused' : 'live'));
+}
+
+function pick(key) {
+  sel = key; det = null; detSig = '';
+  try { history.replaceState(null, '', '?key=' + encodeURIComponent(key) + location.hash); } catch {}
+  renderList(); loadDet();
+}
+
+async function loadDet() {
+  const key = sel, my = ++seq;
+  if (!key) { renderDet(); return; }
+  try {
+    const res = await api('/timeline.json?key=' + encodeURIComponent(key));
+    if (my !== seq) return;
+    if (!res.ok) { det = null; $('det').replaceChildren(placeholder('That request has aged out', 'Only the newest requests are kept in memory.')); return; }
+    det = await res.json();
+  } catch { if (my === seq) $('det').replaceChildren(placeholder('Could not load this request')); return; }
+  renderDet();
+}
+
+const link = (page, q) => page + (q ? '?q=' + encodeURIComponent(q) : '') + location.hash;
+function evRow(kind, off, dur, title, sub, href, dup, span) {
+  const a = el('a', 'ev k-' + kind + (dup ? ' dup' : ''), null, { href }), t = el('span', 'ttl'), trk = el('span', 'trk'), bar = el('span', 'bar');
+  const o = Math.max(0, off), left = Math.min(99.4, o / span * 100), w = Math.min(100 - left, Math.max(0.6, Math.min(dur, span - o) / span * 100));
+  bar.style.left = left + '%'; bar.style.width = w + '%'; trk.append(bar);
+  t.append(el('b', null, title, { title })); if (sub) t.append(el('small', null, sub, { title: sub }));
+  const k = KINDS.find(x => x[0] === kind), pill = el('span', 'badge pill ' + (kind === 'request' ? 'acc' : k ? k[2] : ''), kind[0].toUpperCase() + kind.slice(1));
+  if (dup) pill.className = 'badge pill warn';
+  a.append(el('span', 'off', '+' + fmtMs(o).replace('<1 ms', '0 ms')), pill, t, trk);
+  a.title = 'Open in the owning tool filtered to this item';
+  return a;
+}
+
+function renderDet() {
+  const d = $('det');
+  if (!det) { d.replaceChildren(placeholder('Select a request', 'Its queries, exceptions, mail, jobs, dumps and timers show up on one waterfall. Use j / k to move.')); return; }
+  const r = det, span = r.span_ms;
+  const head = el('div', 'acts'); head.append(el('span', 'badge acc', r.method), el('span', 'badge ' + tone(r.status), String(r.status || '–')), el('span', 'dim', r.dur_ms + ' ms'),
+    el('span', 'dimmer', when(r.start_ms) + ' · ' + r.site), badges(r.counts));
+  const cp = el('button', 'btn primary', 'Copy for AI', { type: 'button', title: 'The whole request as Markdown (c). Bindings, headers and bodies are left out.' });
+  cp.onclick = () => copy(r.ai, 'Copied for AI');
+  const open = el('a', 'btn', 'Open in Requests', { href: link(r.request_page, r.request_q) });
+  const acts = el('div', 'acts'); acts.append(cp, open);
+  const lanes = el('div', 'seg lanes', null, { role: 'group', 'aria-label': 'Lanes' });
+  for (const [k, label] of KINDS) {
+    const n = r.counts[k]; if (!n) continue;
+    const b = el('button', null, label + ' ' + n, { type: 'button', 'aria-pressed': String(!laneOff.has(k)) });
+    b.onclick = () => { laneOff.has(k) ? laneOff.delete(k) : laneOff.add(k); renderDet(); }; lanes.append(b);
+  }
+  const wf = el('div', 'wf'), axis = el('div', 'axis'), scale = el('span', 'scale');
+  scale.append(el('span', null, '0'), el('span', null, fmtMs(span)));
+  axis.append(el('span'), el('span'), el('span', null, 'Chronological, click a row to open it in its tool'), scale);
+  wf.append(axis, evRow('request', 0, r.dur_ms, r.method + ' ' + r.path, r.site + (r.request_id ? ' · request ' + r.request_id : ' · from the proxy capture'), link(r.request_page, r.request_q), false, span));
+  const shown = r.items.filter(i => !laneOff.has(i.kind));
+  for (const i of shown) wf.append(evRow(i.kind, i.off_ms, i.dur_ms, i.title, i.sub || (i.dur_ms ? fmtMs(i.dur_ms) : ''), link(i.page, i.q), i.dup, span));
+  const kept = r.items.length, total = Object.entries(r.counts).filter(([k]) => k !== 'dup').reduce((a, [, n]) => a + n, 0);
+  d.replaceChildren(head, el('div', 'url', r.path), acts, ...(lanes.children.length ? [lanes] : [el('div', 'dimmer', 'Nothing else was recorded during this request. Is the dumps package installed on this site?')]), wf,
+    ...(kept < total ? [el('p', 'dimmer', 'Showing ' + kept + ' of ' + total + ' items (the rest are counted but not kept).')] : []));
+}
+
+async function poll() {
+  if (paused) return;
+  try {
+    const res = await api('/timeline.json');
+    if (!res.ok) throw 0;
+    rows = (await res.json()).requests; down = false; loaded = true;
+    fPick.set([...new Set(rows.map(r => r.site))]);
+    renderList();
+    const r = rows.find(x => x.key === sel), sig = r ? JSON.stringify([r.counts, r.dur_ms, r.status]) : '';
+    if (sel && (r && sig !== detSig || !det && r)) { detSig = sig; loadDet(); }
+  } catch { down = true; loaded = true; renderList(); }
+}
+
+function move(n) {
+  const vis = visible(); if (!vis.length) return;
+  const i = vis.findIndex(r => r.key === sel), r = vis[Math.min(vis.length - 1, Math.max(0, i + n))];
+  pick(r.key); const e = [...$('list').children].find(x => x._k === r.key); if (e) e.scrollIntoView({ block: 'nearest' });
+}
+function setPaused(p) { paused = p; $('pause').textContent = p ? 'Resume' : 'Pause'; renderList(); if (!p) poll(); }
+$('pause').onclick = () => setPaused(!paused);
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { if (e.key === 'Escape') e.target.blur(); return; }
+  if (e.key === 'j') move(1); else if (e.key === 'k') move(-1); else if (e.key === '/') { e.preventDefault(); $('q').focus(); }
+  else if (e.key === 'c' && det) copy(det.ai, 'Copied for AI'); else if (e.key === 'p') setPaused(!paused);
+});
+$('q').oninput = $('ffind').oninput = renderList;
+renderList(); renderDet();
+if (sel) loadDet();
+poll();
+setInterval(() => { if (!document.hidden) poll(); }, 2000);
+</script>

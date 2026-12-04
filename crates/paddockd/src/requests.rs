@@ -480,6 +480,26 @@ fn list_json(after: u64, site: Option<&str>) -> serde_json::Value {
         "body_cap_bytes": reqlog::BODY_CAP, "rows": rows.into_iter().map(|r| r.1).collect::<Vec<_>>()})
 }
 
+/// Read-only feed for the request timeline: the newest captured requests across sites
+/// (targets redacted like the list view).
+pub(crate) fn timeline_rows(limit: usize) -> Vec<crate::timeline::CapRow> {
+    let st = state().lock().unwrap();
+    let mut rows: Vec<_> = st
+        .cap
+        .enabled_sites()
+        .iter()
+        .flat_map(|s| {
+            st.cap.list(s, limit).into_iter().filter(|c| !c.replay).map(move |c| crate::timeline::CapRow {
+                site: s.clone(), id: c.id, end_ms: c.at_ms, dur_ms: c.duration_ms, method: c.method.clone(),
+                target: reqlog::redact_target(&c.target), status: c.status,
+            })
+        })
+        .collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r.end_ms));
+    rows.truncate(limit);
+    rows
+}
+
 pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dumps::DumpsBody> {
     use hyper::{Method, StatusCode};
     let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
