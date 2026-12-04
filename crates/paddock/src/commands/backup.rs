@@ -105,6 +105,7 @@ fn manifest_json(m: &snapshot::Manifest) -> serde_json::Value {
     serde_json::json!({
         "id": m.id, "site": m.site, "label": m.label, "created": m.created,
         "size": m.total_size(), "compression": m.compression,
+        "branch": m.branch, "head": m.head,
         "entries": m.entries.iter().map(|e| serde_json::json!({
             "kind": e.kind, "file": e.file, "size": e.size, "raw_size": e.raw_size,
             "sha256": e.sha256, "engine": e.engine, "db": e.db,
@@ -123,6 +124,8 @@ pub fn snapshot(home: Option<&str>, cmd: SnapshotCmd, json: bool) -> Result<()> 
             site,
             label,
             storage,
+            files,
+            max_mb,
         } => {
             let t = target(home, site.as_deref())?;
             let m = snapshot::create(
@@ -136,6 +139,8 @@ pub fn snapshot(home: Option<&str>, cmd: SnapshotCmd, json: bool) -> Result<()> 
                     label: label.as_deref(),
                     include_storage: storage,
                     include_env: true,
+                    include_files: files,
+                    max_bytes: max_mb.unwrap_or(Settings::load(&root).max_dump_mb) * 1024 * 1024,
                     now_unix: snapshot::now_unix(),
                 },
                 &ops,
@@ -194,10 +199,26 @@ pub fn snapshot(home: Option<&str>, cmd: SnapshotCmd, json: bool) -> Result<()> 
             db_only,
             env_only,
             force,
+            files,
+            yes,
         } => {
             let t = target(home, Some(&site))?;
             let id = snapshot::resolve_id(&root, &t.name, id.as_deref().unwrap_or("latest"))
                 .map_err(|e| anyhow!(e))?;
+            confirm(
+                &format!(
+                    "Restore snapshot {id} into `{}`? This replaces its current {}. A `pre-restore` snapshot is taken first.",
+                    t.name,
+                    match (db_only, env_only, files) {
+                        (_, true, _) => ".env",
+                        (true, _, true) => "database and uncommitted files",
+                        (true, _, _) => "database",
+                        (_, _, true) => "database, .env and uncommitted files",
+                        _ => "database and .env",
+                    }
+                ),
+                yes,
+            )?;
             let r = snapshot::restore(
                 &root,
                 &snapshot::Site {
@@ -209,6 +230,7 @@ pub fn snapshot(home: Option<&str>, cmd: SnapshotCmd, json: bool) -> Result<()> 
                 &snapshot::RestoreOpts {
                     restore_db: !env_only,
                     restore_env: !db_only,
+                    restore_files: files,
                     force,
                     now_unix: snapshot::now_unix(),
                 },
@@ -226,6 +248,19 @@ pub fn snapshot(home: Option<&str>, cmd: SnapshotCmd, json: bool) -> Result<()> 
             }
             for m in &r.messages {
                 println!("  {m}");
+            }
+            Ok(())
+        }
+        SnapshotCmd::Clone { site, id, name } => {
+            let t = target(home, Some(&site))?;
+            let id = snapshot::resolve_id(&root, &t.name, id.as_deref().unwrap_or("latest"))
+                .map_err(|e| anyhow!(e))?;
+            let msgs = clone_snapshot(home, &root, &t, &id, &name, &ops)?;
+            if json {
+                return print_json(serde_json::json!({ "cloned": name, "messages": msgs }));
+            }
+            for m in msgs {
+                println!("{m}");
             }
             Ok(())
         }
@@ -305,6 +340,164 @@ pub fn snapshot(home: Option<&str>, cmd: SnapshotCmd, json: bool) -> Result<()> 
     }
 }
 
+/// Ask y/N on a terminal; without one, `--yes` is required (never proceeds silently).
+fn confirm(question: &str, yes: bool) -> Result<()> {
+    use std::io::{BufRead, IsTerminal, Write};
+    if yes {
+        return Ok(());
+    }
+    if !std::io::stdin().is_terminal() {
+        bail!("{question} - pass --yes to confirm");
+    }
+    print!("{question} [y/N] ");
+    std::io::stdout().flush()?;
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line)?;
+    if !matches!(line.trim().to_lowercase().as_str(), "y" | "yes") {
+        bail!("cancelled, nothing was changed");
+    }
+    Ok(())
+}
+
+/// `snapshot clone`: a new checkout at the snapshot's commit, linked as `name`,
+/// then files, database (under a new name) and `.env` from the snapshot.
+fn clone_snapshot(
+    home: Option<&str>,
+    root: &std::path::Path,
+    t: &Target,
+    id: &str,
+    name: &str,
+    ops: &CliOps,
+) -> Result<Vec<String>> {
+    use paddock_core::worktree::{self, EnvEdit};
+    let name = name.to_lowercase();
+    if !paddock_core::paths::safe_component(&name)
+        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        bail!("site name `{name}` must be letters, digits and dashes");
+    }
+    let m = snapshot::load(root, &t.name, id).map_err(|e| anyhow!(e))?;
+    let head = m.head.clone().context(
+        "this snapshot has no commit recorded (the site wasn't a repository), so it can't be cloned into a new checkout",
+    )?;
+    let (sites, http_port, tld) = super::worktree::fetch_sites(home)?;
+    if sites.iter().any(|s| s.name == name) {
+        bail!("a site named `{name}` already exists");
+    }
+    let parent = sites.iter().find(|s| s.name == t.name);
+    let db_entry = m
+        .entries
+        .iter()
+        .find(|e| e.kind == snapshot::EntryKind::Database && e.engine.as_deref() != Some("sqlite"));
+    let new_db = match db_entry {
+        Some(e) => {
+            let n = format!(
+                "{}_{}",
+                e.db.as_deref().unwrap_or("db"),
+                name.replace('-', "_")
+            );
+            if n.len() > 63 || !n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                bail!("database name `{n}` is unusable; pick a shorter --as name");
+            }
+            // restore-swap would replace a database that already exists: refuse.
+            let req = Request::Db {
+                action: "list".into(),
+                engine: e.engine.clone().unwrap_or_default(),
+                name: Some(n.clone()),
+                port: e.port,
+                file: None,
+            };
+            match daemon::call(req, home)? {
+                Response::Lines { lines } if lines.iter().any(|l| l.trim() == n) => {
+                    bail!("database `{n}` already exists; pick another --as name")
+                }
+                Response::Lines { .. } => {}
+                Response::Error { message } => bail!("{message}"),
+                other => bail!("unexpected daemon response: {other:?}"),
+            }
+            Some(n)
+        }
+        None => None,
+    };
+    let dest = paddock_core::paths::paddock_dir(home)?
+        .join("clones")
+        .join(&name);
+    if dest.exists() {
+        bail!("{} already exists", dest.display());
+    }
+    std::fs::create_dir_all(dest.parent().unwrap())?;
+    let dest_s = dest.to_string_lossy().into_owned();
+    super::worktree::git(&t.path, &["worktree", "add", "--detach", &dest_s, &head])?;
+    let secure = parent.is_some_and(|p| p.secure);
+    let host = format!("{name}.{tld}");
+    let mut edits = vec![EnvEdit {
+        key: "APP_URL",
+        value: worktree::app_url(&host, secure, http_port),
+        append: true,
+    }];
+    if let Some(n) = &new_db {
+        edits.push(EnvEdit {
+            key: "DB_DATABASE",
+            value: n.clone(),
+            append: false,
+        });
+    }
+    let done = snapshot::clone_into(
+        root,
+        &t.name,
+        id,
+        &snapshot::CloneOpts {
+            dest_project: &dest,
+            new_db: new_db.as_deref(),
+            env_edits: &edits,
+        },
+        ops,
+    );
+    let mut msgs = match done {
+        Ok(m) => m,
+        Err(e) => {
+            // Leave no half-made checkout behind (a copied database, if any, is kept).
+            let _ = super::worktree::git(&t.path, &["worktree", "remove", "--force", &dest_s]);
+            bail!("clone failed: {e}");
+        }
+    };
+    daemon::call(
+        Request::Link {
+            name: Some(name.clone()),
+            path: dest_s,
+        },
+        home,
+    )?;
+    if let Some(v) = parent.and_then(|p| p.php.clone()) {
+        daemon::call(
+            Request::UsePhp {
+                version: v,
+                site: Some(name.clone()),
+            },
+            home,
+        )?;
+    }
+    if secure {
+        daemon::call(
+            Request::Secure {
+                name: name.clone(),
+                secure: true,
+            },
+            home,
+        )?;
+    }
+    msgs.push(format!(
+        "Cloned `{}` ({id}) as `{name}` at {}",
+        t.name,
+        dest.display()
+    ));
+    msgs.push(format!(
+        "Serving {}",
+        worktree::app_url(&host, secure, http_port)
+    ));
+    Ok(msgs)
+}
+
 /// Hook for `paddock worktree remove --drop-db`: when auto-snapshot is on,
 /// dump the worktree's database into the parent site's snapshots first. An error
 /// means "do not drop".
@@ -336,6 +529,8 @@ pub fn auto_snapshot_before_drop(
             label: Some(&format!("pre-drop-{database}")),
             include_storage: false,
             include_env: false,
+            include_files: false,
+            max_bytes: 0,
             now_unix: snapshot::now_unix(),
         },
         &ops,

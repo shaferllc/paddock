@@ -1562,22 +1562,27 @@ fn db_backup_in(
         None => bail!("backup not supported for this service"),
     };
     let bin = client_in(engine, bin_dir, tool)?;
+    // Stream straight to the file: a dump can be far bigger than memory.
+    let out_file = std::fs::File::create(&out_path)
+        .with_context(|| format!("writing {}", out_path.display()))?;
     let dump = std::process::Command::new(&bin)
         .args(&args)
+        .stdout(out_file)
+        .stderr(std::process::Stdio::piped())
         .output()
         .with_context(|| format!("running {tool}"))?;
     if !dump.status.success() {
+        let _ = std::fs::remove_file(&out_path);
         bail!(
             "{tool} failed: {}",
             String::from_utf8_lossy(&dump.stderr).trim()
         );
     }
-    std::fs::write(&out_path, &dump.stdout)
-        .with_context(|| format!("writing {}", out_path.display()))?;
+    let size = std::fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
     Ok(format!(
         "Backed up `{db}` to {} ({} KB).",
         out_path.display(),
-        dump.stdout.len() / 1024
+        size / 1024
     ))
 }
 
@@ -1594,7 +1599,7 @@ fn db_restore_in(
     bin_dir: Option<&Path>,
 ) -> Result<String> {
     valid_db_name(db)?;
-    let sql = std::fs::read(file).with_context(|| format!("reading {file}"))?;
+    let sql = std::fs::File::open(file).with_context(|| format!("reading {file}"))?;
     // Ensure the target database exists.
     let _ = db_create(engine, port, db);
 
@@ -1626,20 +1631,13 @@ fn db_restore_in(
         None => bail!("restore not supported for this service"),
     };
     let bin = client_in(engine, bin_dir, tool)?;
-    let mut child = std::process::Command::new(&bin)
+    let child = std::process::Command::new(&bin)
         .args(&args)
-        .stdin(std::process::Stdio::piped())
+        .stdin(sql)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .with_context(|| format!("running {tool}"))?;
-    use std::io::Write;
-    child
-        .stdin
-        .take()
-        .context("no stdin")?
-        .write_all(&sql)
-        .context("piping dump")?;
     let out = child.wait_with_output()?;
     if !out.status.success() {
         bail!(
@@ -1743,6 +1741,16 @@ pub(crate) fn dump_database(engine: &str, port: Option<u16>, db: &str, file: &st
         bail!("nothing is listening on {engine} port {port}");
     }
     db_backup(e, port, db, Some(file)).map(|_| ())
+}
+
+/// Load a dump into `db` (swap-style on Postgres, in place on MySQL) without the IPC hop.
+pub(crate) fn restore_database(engine: &str, port: Option<u16>, db: &str, file: &str) -> Result<String> {
+    let e = engine_by_name(engine).with_context(|| format!("unknown db engine {engine}"))?;
+    let port = port.unwrap_or(e.default_port);
+    if !port_open(port) {
+        bail!("nothing is listening on {engine} port {port}");
+    }
+    db_restore_swap(e, port, db, file)
 }
 
 /// The default port of an engine named in a `paddock.toml` `services` list.
