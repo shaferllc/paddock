@@ -8,6 +8,7 @@ import type { Screen } from "../lib/types";
 const TOOLS: { id: string; title: string; ico: string; desc: string; count?: keyof ToolCounts; unit?: string; keywords: string }[] = [
   { id: "queries", title: "Query inspector", ico: "db", desc: "Every SQL query your sites run, with timings and N+1 findings.", keywords: "sql slow n+1 database eloquent" },
   { id: "exceptions", title: "Exceptions", ico: "alert", desc: "Errors grouped by class and location, with stack traces.", count: "exceptions", unit: "groups", keywords: "errors stack trace laravel log" },
+  { id: "logs", title: "Live logs", ico: "terminal", desc: "Tail Laravel and php-fpm logs with level filter and search.", keywords: "log tail laravel fpm" },
   { id: "performance", title: "Performance", ico: "gauge", desc: "Slowest routes and how each one trends.", keywords: "slow routes latency speed" },
   { id: "webhooks", title: "Webhooks", ico: "bolt", desc: "Capture Stripe, GitHub and others, then replay them to a site.", count: "webhooks", unit: "captured", keywords: "stripe github replay inbox" },
   { id: "mocks", title: "API mocks", ico: "box", desc: "Canned third-party APIs and the requests they served.", count: "mocks", unit: "mocks", keywords: "stripe fake stub openapi" },
@@ -44,10 +45,5 @@ async function devtoolsScreen(): Promise<Node> {
 registerCommands((): Cmd[] => TOOLS.map((t) => ({ id: `tool-${t.id}`, label: `Open ${t.title}`, group: "Debug tools", icon: t.ico, keywords: `${t.keywords} debug tool window`, run: () => open(t.id) })));
 
 export const devtoolsScreens: Screen[] = [
-  { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions performance webhooks mocks requests http queues jobs redis tinker inspector", render: devtoolsScreen },
-  { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions performance webhooks mocks requests http mail email redis tinker inspector", render: devtoolsScreen },
-  { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions performance webhooks mocks requests http frontend vite redis tinker inspector", render: devtoolsScreen },
-  { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions performance webhooks mocks requests http loadtest redis tinker inspector", render: devtoolsScreen },
-  { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions performance webhooks mocks requests http flags redis tinker inspector", render: devtoolsScreen },
-  { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions performance webhooks mocks requests http snapshots backup redis tinker inspector", render: devtoolsScreen },
+  { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions logs performance webhooks mocks requests http queues jobs mail email dumps frontend vite loadtest flags snapshots backup redis tinker inspector", render: devtoolsScreen },
 ];

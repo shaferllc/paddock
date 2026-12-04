@@ -385,6 +385,7 @@ fn notify(title: &str, body: &str) {
 const TOOLS: &[(&str, &str, &str, bool)] = &[
     ("queries", "Query inspector", "/queries", false),
     ("exceptions", "Exceptions", "/exceptions", false),
+    ("logs", "Live logs", "/logs", false),
     ("performance", "Performance", "/performance", false),
     ("webhooks", "Webhooks", "/webhooks", true),
     ("mocks", "API mocks", "/mocks", false),
