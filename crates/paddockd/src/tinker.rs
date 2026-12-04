@@ -160,14 +160,20 @@ pub(crate) async fn run(site: &str, code: &str) -> Value {
 /// (ui.css + ui.js) inline, since the CSP forbids external loads.
 const UI_MARK: &str = "<!--paddock-ui-->";
 
+/// Expands the UI marker in an HTML page; bodies without it pass through.
+pub(crate) fn expand_ui(body: &str) -> std::borrow::Cow<'_, str> {
+    if body.contains(UI_MARK) {
+        body.replace(UI_MARK, &format!("<style>{}</style><script>{}</script>", include_str!("ui.css"), include_str!("ui.js"))).into()
+    } else {
+        body.into()
+    }
+}
+
 pub(crate) fn reply(status: StatusCode, ctype: &str, body: &str) -> Response<DumpsBody> {
     let expanded;
-    let body = if ctype.starts_with("text/html") && body.contains(UI_MARK) {
-        expanded = body.replace(
-            UI_MARK,
-            &format!("<style>{}</style><script>{}</script>", include_str!("ui.css"), include_str!("ui.js")),
-        );
-        expanded.as_str()
+    let body = if ctype.starts_with("text/html") {
+        expanded = expand_ui(body);
+        &*expanded
     } else {
         body
     };

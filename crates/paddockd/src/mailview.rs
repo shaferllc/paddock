@@ -440,7 +440,7 @@ pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<DumpsBody> 
                     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'".into(),
                 ),
             ],
-            PAGE.as_bytes().to_vec(),
+            crate::tinker::expand_ui(PAGE).into_owned().into_bytes(),
         ),
         (&Method::GET, "/mail.json") => {
             let (id, s, mb) = (q("id"), q("q").unwrap_or_default(), q("mailbox").unwrap_or_default());

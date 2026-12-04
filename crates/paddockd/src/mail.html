@@ -2,127 +2,148 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Mail</title>
+<!--paddock-ui-->
 <style>
-  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; --bad:#d33; --ok:#1a8f4c; --warn:#b7791f; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; --bad:#ff6b6b; --ok:#4cd98a; --warn:#e0b050; } }
-  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
-  header { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:10px 16px; border-bottom:1px solid var(--bd) }
-  h1 { font-size:15px; margin:0 8px 0 0 } header small { margin-left:auto }
-  select,input,button { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
-  button { cursor:pointer } button:disabled { opacity:.5; cursor:default }
-  label { display:inline-flex; gap:4px; align-items:center }
-  .mut { color:var(--mut) } main { display:grid; grid-template-columns:minmax(300px,38%) 1fr; height:calc(100vh - 53px) }
-  #list,#det { overflow:auto } #list { border-right:1px solid var(--bd) }
-  .row { padding:7px 14px; border-bottom:1px solid var(--bd); cursor:pointer }
-  .row.sel { background:color-mix(in srgb,var(--ac) 14%,transparent) }
-  .row b,.row span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-  #det { padding:12px 16px; display:flex; flex-direction:column; gap:8px } #det h2 { margin:0; font-size:15px }
-  .tabs { display:flex; gap:4px; flex-wrap:wrap; align-items:center } .tabs button.on { background:var(--ac); color:#fff; border-color:var(--ac) }
-  pre { margin:0; padding:10px; overflow:auto; font:12px/1.5 ui-monospace,Menlo,monospace; background:color-mix(in srgb,var(--fg) 6%,transparent); border-radius:6px; white-space:pre-wrap; word-break:break-all }
-  table { border-collapse:collapse; width:100% } td { padding:2px 8px 2px 0; vertical-align:top; word-break:break-all; font:12px ui-monospace,Menlo,monospace } td:first-child { color:var(--mut); white-space:nowrap }
-  iframe { width:100%; flex:1; min-height:420px; border:1px solid var(--bd); border-radius:6px; background:#fff }
-  .pad { padding:24px 16px } .bad { color:var(--bad) } .ok { color:var(--ok) } .warn { color:var(--warn) }
+  .row{flex-direction:column;align-items:stretch;gap:2px}
+  .row .l1,.row .l2{display:flex;gap:8px;align-items:baseline;min-width:0}
+  .row .sub{flex:1;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .row .l2{color:var(--text-3);font-size:var(--fs-xs)}.row .l2 .who{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #det{display:flex;flex-direction:column;gap:10px;padding:14px 18px}
+  #det h2{font-size:var(--fs-lg);font-weight:600;overflow-wrap:anywhere}
+  .tabs{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  iframe{width:100%;flex:1;min-height:420px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:#fff}
+  .li{padding:5px 0;border-bottom:1px solid var(--line);word-break:break-all;font:12px var(--font-mono)}
+  .att{display:flex;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:5px}.dot.err{background:var(--bad)}
+  @media(max-width:760px){.split{grid-template-columns:1fr;grid-template-rows:minmax(160px,38%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}.hint{display:none}input[type=search]{min-width:120px;flex:1}}
 </style>
-<header>
-  <h1>Mail</h1>
+<div class="topbar">
+  <span class="tool-ico">&#9993;</span><h1>Mail</h1>
+  <span class="grow"></span>
+  <button class="btn danger" id="clr">Clear</button>
+</div>
+<div class="toolbar">
   <input id="q" type="search" placeholder="Search subject, people, body" aria-label="Search">
   <select id="mb" aria-label="Mailbox"><option value="">All mailboxes</option></select>
-  <button id="clr">Clear</button>
-  <small id="stat" class="mut"></small>
-</header>
-<main><div id="list"></div><div id="det"><div class="mut">Select a message. Point your app at 127.0.0.1:1025 and set MAIL_USERNAME to the site name.</div></div></main>
+</div>
+<div class="split">
+  <div class="pane list" id="list"></div>
+  <div class="pane" id="det"></div>
+</div>
+<div class="statusbar">
+  <span id="live"></span><span id="stat"></span><span class="grow"></span>
+  <span class="hint"><span><kbd>/</kbd> search</span><span><kbd>j</kbd>/<kbd>k</kbd> next / previous</span></span>
+</div>
 <script>
-const $ = id => document.getElementById(id);
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-const TOKEN = location.hash.slice(1);
-const H = { 'x-paddock-tinker': TOKEN, 'content-type': 'application/json' };
-let rows = [], sel = null, tab = 'html', remote = false, detail = null, linkRes = null;
-const kb = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
-const post = (p, b) => fetch(p, { method: 'POST', headers: H, body: JSON.stringify(b) }).then(r => r.ok ? r.json() : Promise.reject(new Error('needs the access token (open from the Paddock app)')));
+let rows = [], sel = null, tab = 'html', remote = false, detail = null, linkRes = null, down = false;
+const kb = fmtBytes;
+const post = (p, b) => api(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.ok ? r.json() : Promise.reject(new Error('needs the access token (open from the Paddock app)')));
+const emptyDet = () => { const d = el('div', 'empty'); d.append(el('b', null, 'Select a message'), el('p', null, 'Paddock captures every email your sites send. Point the app at 127.0.0.1:1025 and set MAIL_USERNAME to the site name, for example:'), el('pre', 'code', 'MAIL_HOST=127.0.0.1\nMAIL_PORT=1025\nMAIL_USERNAME=mysite')); return d; };
 
 async function load() {
-  const u = '/mail.json?q=' + encodeURIComponent($('q').value) + '&mailbox=' + encodeURIComponent($('mb').value);
-  const d = await (await fetch(u)).json();
-  rows = d.rows;
-  const cur = $('mb').value;
-  $('mb').replaceChildren(new Option('All mailboxes', ''), ...Object.entries(d.mailboxes).map(([k, n]) => new Option(k + ' (' + n + ')', k)));
-  $('mb').value = cur;
-  $('stat').textContent = rows.length + ' shown / ' + d.total + ' stored' + (d.total >= 1000 ? ' (oldest are dropped past 1000)' : '') + ($('q').value ? ' - search covers the newest ' + d.scan_cap : '');
+  try {
+    const u = '/mail.json?q=' + encodeURIComponent($('q').value) + '&mailbox=' + encodeURIComponent($('mb').value);
+    const r = await fetch(u); if (!r.ok) throw 0;
+    const d = await r.json(); down = false; rows = d.rows;
+    const cur = $('mb').value;
+    $('mb').replaceChildren(new Option('All mailboxes', ''), ...Object.entries(d.mailboxes).map(([k, n]) => new Option(k + ' (' + n + ')', k)));
+    $('mb').value = cur;
+    $('stat').textContent = rows.length + ' shown / ' + d.total + ' stored' + (d.total >= 1000 ? ' (oldest are dropped past 1000)' : '') + ($('q').value ? ' - search covers the newest ' + d.scan_cap : '');
+  } catch { down = true; $('stat').textContent = ''; }
+  $('live').replaceChildren(el('span', 'dot' + (down ? ' err' : '')), document.createTextNode(down ? 'unreachable' : 'live'));
   const l = $('list'); l.replaceChildren();
-  if (!rows.length) l.append(el('div', 'pad mut', 'No messages.'));
+  if (down) { const e = el('div', 'empty'); e.append(el('b', null, 'Cannot reach the daemon'), el('p', null, 'Retrying every few seconds.')); l.append(e); return; }
+  if (!rows.length) {
+    const filtered = $('q').value || $('mb').value, e = el('div', 'empty');
+    e.append(el('b', null, filtered ? 'No messages match' : 'No messages yet'), el('p', null, filtered ? 'Clear the search or pick All mailboxes.' : 'Send a test mail from a site to see it here, for example:'));
+    if (!filtered) e.append(el('pre', 'code', "php artisan tinker --execute=\"Mail::raw('hi', fn($m) => $m->to('a@b.test'));\""));
+    l.append(e);
+  }
   for (const r of rows) {
     const x = el('div', 'row' + (r.id === sel ? ' sel' : ''));
-    x.append(el('b', '', r.subject || '(no subject)'), el('span', 'mut', r.from + ' to ' + r.to), el('span', 'mut', [r.mailbox, r.date || '', kb(r.size)].join(' - ')));
-    x.onclick = () => { sel = r.id; linkRes = null; tab = 'html'; load(); show(); };
+    const l1 = el('div', 'l1'), l2 = el('div', 'l2');
+    l1.append(el('span', 'sub', r.subject || '(no subject)', { title: r.subject || '' }), el('span', 't', r.date || ''));
+    l2.append(el('span', 'who', r.from + ' to ' + r.to, { title: r.from + ' to ' + r.to }), el('span', 'badge', r.mailbox), el('span', 't', kb(r.size)));
+    x.append(l1, l2);
+    x.onclick = () => choose(r.id);
     l.append(x);
   }
 }
 
+function choose(id) { sel = id; linkRes = null; tab = 'html'; load(); show(); }
+
 async function show() {
   if (!sel) return;
-  detail = await (await fetch('/mail.json?id=' + encodeURIComponent(sel))).json();
+  try { detail = await (await fetch('/mail.json?id=' + encodeURIComponent(sel))).json(); } catch { detail = { error: 'Could not load this message.' }; }
   render();
 }
 
 function render() {
   const d = detail, p = $('det'); p.replaceChildren();
+  if (!sel && !d) { p.append(emptyDet()); return; }
   if (!d || d.error) { p.append(el('div', 'bad', d ? d.error : 'gone')); return; }
-  p.append(el('h2', '', d.subject || '(no subject)'), el('div', 'mut', 'From ' + d.from + '  To ' + d.to + (d.cc ? '  Cc ' + d.cc : '') + '  ' + (d.date || '') + '  ' + kb(d.size)));
-  const bar = el('div', 'tabs');
+  p.append(el('h2', '', d.subject || '(no subject)'), el('div', 'dim', 'From ' + d.from + '  To ' + d.to + (d.cc ? '  Cc ' + d.cc : '') + '  ' + (d.date || '') + '  ' + kb(d.size)));
+  const bar = el('div', 'tabs'), seg = el('div', 'seg');
   const names = [['html', 'HTML', d.has_html], ['text', 'Text', d.text !== null], ['headers', 'Headers', 1], ['raw', 'Source', 1],
     ['att', 'Attachments (' + d.attachments.length + ')', 1], ['links', 'Links (' + d.links.length + ')', 1], ['checks', 'Checks' + (d.checks.length ? ' (' + d.checks.length + ')' : ''), 1]];
   if (!names.find(n => n[0] === tab && n[2])) tab = names.find(n => n[2])[0];
-  for (const [id, label, on] of names) if (on) { const b = el('button', tab === id ? 'on' : '', label); b.onclick = () => { tab = id; render(); }; bar.append(b); }
-  const del = el('button', '', 'Delete'); del.disabled = !TOKEN; del.style.marginLeft = 'auto';
-  del.onclick = async () => { await post('/mail/delete', { id: d.id }); sel = null; detail = null; $('det').replaceChildren(el('div', 'mut', 'Deleted.')); load(); };
-  bar.append(del); p.append(bar);
+  for (const [id, label, on] of names) if (on) { const b = el('button', '', label, { type: 'button', 'aria-pressed': String(tab === id) }); b.onclick = () => { tab = id; render(); }; seg.append(b); }
+  const del = el('button', 'btn danger', 'Delete'); del.disabled = !authed(); del.style.marginLeft = 'auto';
+  del.onclick = async () => { await post('/mail/delete', { id: d.id }); sel = null; detail = null; render(); load(); };
+  bar.append(seg, del); p.append(bar);
   if (tab === 'html') {
-    const t = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = remote; c.onchange = () => { remote = c.checked; render(); };
+    const t = el('label', 'switch'), c = el('input'); c.type = 'checkbox'; c.checked = remote; c.onchange = () => { remote = c.checked; render(); };
     t.append(c, 'Load remote images and styles (' + d.remote_resources + ' remote resources; off blocks tracking pixels)'); p.append(t);
     const f = el('iframe'); f.setAttribute('sandbox', ''); f.referrerPolicy = 'no-referrer'; f.title = 'Message HTML';
     f.src = '/mail/html?id=' + encodeURIComponent(d.id) + (remote ? '&remote=1' : ''); p.append(f);
   } else if (tab === 'text') {
-    p.append(el('pre', '', d.text + (d.text_truncated ? '\n[truncated]' : '')));
+    p.append(el('pre', 'code', d.text + (d.text_truncated ? '\n[truncated]' : '')));
   } else if (tab === 'headers') {
-    const t = el('table'); for (const [k, v] of d.headers) { const r = el('tr'); r.append(el('td', '', k), el('td', '', v)); t.append(r); } p.append(t);
+    const dl = el('dl', 'kv'); for (const [k, v] of d.headers) dl.append(el('dt', '', k), el('dd', '', v)); p.append(dl);
   } else if (tab === 'raw') {
-    p.append(el('pre', '', d.raw + (d.raw_truncated ? '\n[truncated at 512 KB]' : '')));
+    p.append(el('pre', 'code', d.raw + (d.raw_truncated ? '\n[truncated at 512 KB]' : '')));
   } else if (tab === 'att') {
-    if (!d.attachments.length) p.append(el('div', 'mut', 'No attachments.'));
+    if (!d.attachments.length) p.append(el('div', 'dim', 'No attachments.'));
     for (const a of d.attachments) {
-      const r = el('div', 'bar'), b = el('button', '', 'Download'); b.disabled = !TOKEN; b.style.marginRight = '8px';
+      const r = el('div', 'att'), b = el('button', 'btn sm', 'Download'); b.disabled = !authed();
       b.onclick = async () => {
-        const res = await fetch('/mail/attachment?id=' + encodeURIComponent(d.id) + '&n=' + a.index, { headers: { 'x-paddock-tinker': TOKEN } });
-        if (!res.ok) { alert('Download needs the access token (open from the Paddock app).'); return; }
+        const res = await api('/mail/attachment?id=' + encodeURIComponent(d.id) + '&n=' + a.index);
+        if (!res.ok) { toast('Download needs the access token (open from the Paddock app).'); return; }
         const u = URL.createObjectURL(await res.blob()), l = el('a'); l.href = u; l.download = a.name; l.click(); setTimeout(() => URL.revokeObjectURL(u), 1000);
       };
-      r.append(b, el('span', '', a.name + '  ' + a.mime + '  ' + kb(a.size) + (a.inline ? '  (inline)' : ''))); p.append(r);
+      r.append(b, el('span', 'grow', a.name, { title: a.name }), el('span', 'badge', a.mime), el('span', 't', kb(a.size) + (a.inline ? ' (inline)' : ''))); p.append(r);
     }
   } else if (tab === 'links') {
-    const b = el('button', '', 'Check local links'); b.disabled = !TOKEN; b.title = 'HEAD requests to your own sites only';
-    b.onclick = async () => { b.disabled = true; try { linkRes = (await post('/mail/links', { id: d.id })).links; } catch (e) { alert(e.message); } render(); };
+    const b = el('button', 'btn', 'Check local links'); b.disabled = !authed(); b.title = 'HEAD requests to your own sites only'; b.style.alignSelf = 'flex-start';
+    b.onclick = async () => { b.disabled = true; try { linkRes = (await post('/mail/links', { id: d.id })).links; } catch (e) { toast(e.message); } render(); };
     p.append(b);
-    if (!d.links.length) p.append(el('div', 'mut', 'No links.'));
+    if (!d.links.length) p.append(el('div', 'dim', 'No links.'));
     const res = u => (linkRes || []).find(r => r.url === u);
     for (const u of d.links) {
-      const r = res(u), row = el('div', r && r.broken ? 'bad' : '', u);
+      const r = res(u), row = el('div', 'li' + (r && r.broken ? ' bad' : ''), u);
       if (r) row.textContent = u + '  ' + (!r.local ? '(external, not checked)' : r.broken ? 'BROKEN ' + (r.status || r.error) : 'ok ' + r.status);
       p.append(row);
     }
-    if (d.links_total > d.links.length) p.append(el('div', 'mut', d.links_total - d.links.length + ' more not shown'));
+    if (d.links_total > d.links.length) p.append(el('div', 'dim', d.links_total - d.links.length + ' more not shown'));
   } else {
     if (!d.checks.length) p.append(el('div', 'ok', 'No problems found.'));
     for (const c of d.checks) p.append(el('div', 'warn', c));
   }
 }
 
+const go = n => { const i = rows.findIndex(r => r.id === sel), r = rows[Math.min(rows.length - 1, Math.max(0, i + n))]; if (r) choose(r.id); };
 $('q').oninput = (() => { let t; return () => { clearTimeout(t); t = setTimeout(load, 250); }; })();
 $('mb').onchange = load;
-$('clr').disabled = !TOKEN; $('clr').title = TOKEN ? '' : 'Open this page from the Paddock app (needs the access token)';
+$('clr').disabled = !authed(); $('clr').title = authed() ? '' : 'Open this page from the Paddock app (needs the access token)';
 $('clr').onclick = async () => {
   const mb = $('mb').value;
   if (!confirm(mb ? 'Delete every message in ' + mb + '?' : 'Delete ALL captured messages?')) return;
-  await post('/mail/clear', { mailbox: mb }); sel = null; $('det').replaceChildren(); load();
+  await post('/mail/clear', { mailbox: mb }); sel = null; detail = null; render(); load();
 };
-load(); setInterval(load, 5000);
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { if (e.key === 'Escape') e.target.blur(); return; }
+  if (e.key === '/') { e.preventDefault(); $('q').focus(); } else if (e.key === 'j') go(1); else if (e.key === 'k') go(-1);
+});
+render(); load(); setInterval(load, 5000);
 </script>
