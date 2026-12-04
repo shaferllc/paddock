@@ -187,6 +187,10 @@ async fn handle(
         return Ok(crate::tinker::handle(req).await);
     }
 
+    if crate::redis::handles(&path) {
+        return Ok(crate::redis::handle(req).await);
+    }
+
     // Pause/resume carry a token in the path.
     if method == Method::GET {
         if let Some(token) = path.strip_prefix("/dumps/pause/") {

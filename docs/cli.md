@@ -49,6 +49,7 @@ Commands:
   paths         Show config, socket, and data paths
   doctor        Check the local environment and report problems (`--json` for a report)
   audit         Security check of one project: committed .env, debug mode in production, blank APP_KEY, secrets in the web root (`--json` for a report)
+  redis         Cache browser for the local Redis/Valkey instances: keys, TTLs, hit rate
   env           Named per-site environment profiles (fast, debug, profile, or your own): one command sets Xdebug, the profiler, preload and PHP together
   history       What the daemon has been doing: starts, crashes, backend and php-fpm restarts, service up/down, slow reconciles — plus an uptime summary
   health        Compare each site's environment with what its project declares: PHP and extensions, Node, Go, Rust, database service, .env, vendor
@@ -1710,6 +1711,130 @@ Usage: paddock audit [OPTIONS] [SITE]
 
 Arguments:
   [SITE]  Site name or project directory (default: the current directory)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock redis`
+
+```text
+Cache browser for the local Redis/Valkey instances: keys, TTLs, hit rate
+
+Usage: paddock redis [OPTIONS] <COMMAND>
+
+Commands:
+  instances  List the running Redis/Valkey instances
+  keys       List keys (SCAN, never KEYS)
+  get        Show a key: type, TTL, size and the value (cut at 64 KB / 200 elements)
+  stats      Hit rate, memory, clients and key counts
+  del        Delete a key
+  open       Open the cache browser in your web browser (needs the daemon running)
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock redis instances`
+
+```text
+List the running Redis/Valkey instances
+
+Usage: paddock redis instances [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock redis keys`
+
+```text
+List keys (SCAN, never KEYS)
+
+Usage: paddock redis keys [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --port <PORT>              Instance port (must be a running Paddock instance)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --site <SITE>              Site whose .env picks the instance (default: the current directory)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --match <MATCH>            Glob pattern, e.g. `user:*`
+      --limit <LIMIT>            Stop after this many keys [default: 100]
+  -h, --help                     Print help
+```
+
+#### `paddock redis get`
+
+```text
+Show a key: type, TTL, size and the value (cut at 64 KB / 200 elements)
+
+Usage: paddock redis get [OPTIONS] <KEY>
+
+Arguments:
+  <KEY>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --port <PORT>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --site <SITE>
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock redis stats`
+
+```text
+Hit rate, memory, clients and key counts
+
+Usage: paddock redis stats [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --port <PORT>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --site <SITE>
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock redis del`
+
+```text
+Delete a key
+
+Usage: paddock redis del [OPTIONS] <KEY>
+
+Arguments:
+  <KEY>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --port <PORT>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --site <SITE>
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --yes                      Confirm the deletion
+  -h, --help                     Print help
+```
+
+#### `paddock redis open`
+
+```text
+Open the cache browser in your web browser (needs the daemon running)
+
+Usage: paddock redis open [OPTIONS]
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
