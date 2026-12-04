@@ -176,7 +176,7 @@ const pollHolds = async () => { try { held = new Set(await (await fetch('/dumps-
         buf += dec.decode(value, { stream: true });
         const lines = buf.split('\n'); buf = lines.pop();
         // ponytail: pausing only freezes the display; rows keep buffering so Resume catches up
-        for (const l of lines) { try { const p = JSON.parse(l); if (p.type !== 'alert') { if (p.pause) setTimeout(pollHolds, 150); rows.push(p); if (rows.length > MAX) rows.shift(); } } catch {} }
+        for (const l of lines) { try { const p = JSON.parse(l); if (!['alert', 'query', 'request'].includes(p.type)) { if (p.pause) setTimeout(pollHolds, 150); rows.push(p); if (rows.length > MAX) rows.shift(); } } catch {} }
         if (!paused) later();
       }
     } catch {}
