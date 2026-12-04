@@ -1,0 +1,333 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>API client</title>
+<!--paddock-ui-->
+<style>
+  .urlbar{display:flex;gap:6px;align-items:center}.urlbar input[type=text]{flex:1;min-width:0;font-family:var(--font-mono);font-size:12.5px}
+  .kvrow{display:flex;gap:6px;margin-bottom:6px;align-items:center}.kvrow input{flex:1;min-width:0}.kvrow input.k{flex:0 0 34%}
+  .tabs{display:flex;gap:10px;align-items:center;margin:12px 0 8px}
+  .resp{margin-top:16px;border-top:1px solid var(--line);padding-top:14px}
+  .rhead{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+  .st{font:600 12px var(--font-mono)}
+  pre.code{max-height:46vh;overflow:auto}
+  .row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .row .x{border:0;background:transparent;color:var(--text-3);padding:0 4px}.row .x:hover{color:var(--bad)}
+  .hrow{display:flex;gap:8px;align-items:center;padding:5px 16px;border-bottom:1px solid var(--line);font-size:var(--fs-xs)}.hrow .u{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono)}
+  .head2{display:flex;gap:6px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line)}.head2 select,.head2 input{flex:1;min-width:0}
+  .vars td{padding:4px 8px}.vars input{width:100%}
+  .tag{padding:8px 16px 4px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3)}
+  .opm{font:600 10.5px var(--font-mono);min-width:3.8em;color:var(--accent)}.opm.DELETE{color:var(--bad)}.opm.GET{color:var(--info)}
+  .dep{text-decoration:line-through;opacity:.6}
+  details.sch{margin:6px 0}details.sch summary{cursor:pointer;color:var(--text-2)}
+  .mockbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  @media(max-width:760px){.split{grid-template-columns:1fr;grid-template-rows:minmax(160px,38%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}}
+</style>
+<div class="topbar">
+  <span class="tool-ico">{ }</span><h1>API client</h1>
+  <div class="seg" id="views" role="group" aria-label="View"></div>
+  <span class="grow"></span>
+  <label class="dim" for="env">Environment</label><select id="env" aria-label="Environment"></select>
+  <button class="btn" id="varsbtn" aria-expanded="false">Variables</button>
+</div>
+<div id="client" class="body">
+  <div class="split" style="grid-template-columns:minmax(260px,30%) 1fr">
+    <div class="pane">
+      <div class="head2"><select id="coll" aria-label="Collection"></select></div>
+      <div class="head2"><input id="newcoll" type="text" placeholder="new collection" aria-label="New collection name"><button class="btn" id="addcoll">Add</button></div>
+      <div id="reqs" class="list"></div>
+      <div class="sec" style="padding:0 16px;margin-top:16px">History (this session, secrets masked)</div>
+      <div id="hist"></div>
+    </div>
+    <div class="pane pad" id="work">
+      <div id="varsbox" class="card stack" hidden></div>
+      <div class="urlbar">
+        <select id="method" aria-label="Method"></select>
+        <input id="url" type="text" placeholder="{{base}}/api/users" aria-label="URL" autocomplete="off" spellcheck="false">
+        <button class="btn primary" id="send">Send</button>
+      </div>
+      <div class="urlbar" style="margin-top:8px">
+        <input id="rname" type="text" placeholder="request name (to save)" aria-label="Request name" style="font-family:var(--font-sans)">
+        <button class="btn" id="save">Save</button>
+        <button class="btn" id="curlbtn" title="Copy as curl (secrets stay as {{name}})">Copy curl</button>
+      </div>
+      <div class="tabs"><div class="seg" id="rtabs" role="group" aria-label="Request part"></div><span class="dimmer" id="rtabhint"></span></div>
+      <div id="rpart"></div>
+      <div class="resp" id="resp"></div>
+    </div>
+  </div>
+</div>
+<div id="oas" class="body" hidden style="flex-direction:column">
+  <div class="toolbar">
+    <div id="sitepick"></div>
+    <input id="specpath" type="text" placeholder="spec path (auto: /openapi.json, /swagger.json ...)" size="40" aria-label="Spec path">
+    <button class="btn primary" id="discover">Find spec</button>
+    <input id="q" type="search" placeholder="Filter operations" aria-label="Filter operations">
+    <span class="grow"></span><span class="dimmer" id="oasstat"></span>
+  </div>
+  <div class="split" style="grid-template-columns:minmax(300px,36%) 1fr">
+    <div class="pane" id="oplist"></div>
+    <div class="pane pad stack" id="opdet"></div>
+  </div>
+</div>
+<div class="statusbar"><span id="stat"></span><span class="grow"></span><span><kbd>Ctrl</kbd>+<kbd>Enter</kbd> send</span></div>
+<script>
+const jpost = b => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+const tone = s => s >= 500 ? 'bad' : s >= 400 ? 'warn' : s >= 300 ? 'info' : 'ok';
+const slug = s => s.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 48);
+const ro = !authed();
+const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+const S = { sites: [], colls: [], coll: null, env: null, name: '', draft: blank(), resp: null, hist: [], part: 'query', rtab: 'body', view: 'client', spec: null, specSite: '', specPath: '', edit: null };
+function blank() { return { method: 'GET', url: '{{base}}/', headers: [], query: [], body: { kind: 'none', text: '', fields: [] }, examples: [] }; }
+const cur = () => S.colls.find(c => c.name === S.coll);
+async function call(path, body) {
+  const r = await api(path, jpost(body));
+  if (r.status === 403) { toast('Open this page from the Paddock app (needs the access token)'); return { ok: false, error: 'needs the access token' }; }
+  try { return await r.json(); } catch { return { ok: false, error: 'bad reply' }; }
+}
+
+// ---- data ----
+async function load(keep) {
+  const d = await (await fetch('/api.json')).json();
+  S.sites = d.sites || []; S.colls = d.collections || []; S.hist = d.history || [];
+  if (!cur()) S.coll = S.colls.length ? S.colls[0].name : null;
+  const envs = cur() ? Object.keys(cur().envs) : [];
+  if (!envs.includes(S.env)) S.env = envs.includes('local') ? 'local' : envs[0] || null;
+  drawAll();
+}
+function drawAll() { drawColl(); drawEnv(); drawReqs(); drawHist(); drawBuilder(); drawResp(); drawVars(); $('stat').textContent = S.colls.length + ' collection' + (S.colls.length === 1 ? '' : 's') + ' | ' + S.sites.length + ' local site' + (S.sites.length === 1 ? '' : 's'); }
+
+// ---- left pane ----
+function drawColl() {
+  const s = $('coll'); s.replaceChildren(...S.colls.map(c => { const o = el('option', null, c.name, { value: c.name }); o.selected = c.name === S.coll; return o; }));
+  if (!S.colls.length) s.append(el('option', null, '(no collections yet)', { value: '' }));
+}
+function drawEnv() {
+  const s = $('env'), c = cur(); s.replaceChildren(...(c ? Object.keys(c.envs) : []).map(n => { const o = el('option', null, n, { value: n }); o.selected = n === S.env; return o; }));
+  if (!s.children.length) s.append(el('option', null, '(none)', { value: '' }));
+}
+function drawReqs() {
+  const L = $('reqs'), c = cur(); L.replaceChildren();
+  if (!c) { const d = el('div', 'empty'); d.append(el('b', null, 'No collections'), el('p', null, 'Add one above, or run scripts/seed-api.sh for a sample.')); L.append(d); return; }
+  if (!c.requests.length) L.append(el('p', 'dimmer pad', 'Nothing saved yet. Build a request and press Save.'));
+  for (const r of c.requests) {
+    const row = el('div', 'row' + (r.name === S.name ? ' sel' : '')), x = el('button', 'x', '×', { title: 'Delete', 'aria-label': 'Delete ' + r.name });
+    x.disabled = ro; x.onclick = async e => { e.stopPropagation(); const d = await call('/api/delete', { collection: c.name, request: r.name }); if (d.ok) { if (S.name === r.name) S.name = ''; load(); } else toast(d.error); };
+    row.append(el('span', 'm', r.method), el('span', 'nm', r.name, { title: r.url }), x);
+    row.onclick = async () => { const d = await (await fetch('/api.json?c=' + encodeURIComponent(c.name) + '&r=' + encodeURIComponent(r.name))).json(); S.draft = { ...blank(), ...d }; S.name = r.name; S.resp = null; drawAll(); };
+    L.append(row);
+  }
+}
+function drawHist() {
+  $('hist').replaceChildren(...S.hist.map(h => {
+    const r = el('div', 'hrow'); r.append(el('span', 'opm ' + h.method, h.method), el('span', 'u', h.url, { title: h.url }), el('span', 'badge ' + (h.status ? tone(h.status) : 'bad'), h.status || 'fail'), el('span', 'dimmer', h.status ? fmtMs(h.ms) : '')); return r;
+  }));
+  if (!S.hist.length) $('hist').replaceChildren(el('p', 'dimmer pad', 'Nothing sent yet.'));
+}
+
+// ---- variables ----
+function drawVars() {
+  const box = $('varsbox'); box.replaceChildren();
+  if (box.hidden) return;
+  const c = cur(); if (!c) { box.append(el('p', 'dim', 'Add a collection first.')); return; }
+  S.edit = S.edit || JSON.parse(JSON.stringify(c.envs));
+  const e = S.edit[S.env]; box.append(el('div', 'sec', 'Variables in "' + (S.env || '-') + '"  (use as {{name}})'));
+  if (!e) { box.append(el('p', 'dim', 'No environment yet. Name one below (for example local, staging).')); }
+  else {
+    const t = el('table', 'tbl vars'), tb = el('tbody');
+    for (const [name, v] of Object.entries(e)) {
+      const tr = el('tr'), val = el('input', null, null, { type: v.secret ? 'password' : 'text', 'aria-label': name + ' value', autocomplete: 'off' });
+      val.value = v.value === null ? '' : v.value; if (v.value === null) val.placeholder = v.set ? 'set (hidden); type to replace' : 'empty';
+      val.oninput = () => { v.value = val.value; if (!val.value && v.secret && v.set) v.value = null; };
+      const sec = el('input', null, null, { type: 'checkbox', 'aria-label': name + ' is secret' }); sec.checked = v.secret;
+      sec.onchange = () => { v.secret = sec.checked; if (!sec.checked && v.value === null) v.value = ''; val.type = v.secret ? 'password' : 'text'; };
+      const rm = el('button', 'btn sm ghost', 'Remove'); rm.onclick = () => { delete e[name]; drawVars(); };
+      const lab = el('td', 'mono', name), a = el('td'), b = el('td'), d = el('td'), sw = el('label', 'switch'); a.append(val); sw.append(sec, document.createTextNode('secret')); b.append(sw); d.append(rm);
+      tr.append(lab, a, b, d); tb.append(tr);
+    }
+    t.append(tb); box.append(t);
+  }
+  const add = el('div', 'kvrow'), nn = el('input', null, null, { type: 'text', placeholder: 'new variable (e.g. token)', 'aria-label': 'New variable name' }), ab = el('button', 'btn', 'Add variable');
+  ab.onclick = () => { if (!S.env) return toast('Add an environment first'); if (!/^[A-Za-z0-9_.-]{1,40}$/.test(nn.value)) return toast('Letters, digits, _ . -'); S.edit[S.env][nn.value] = { value: '', secret: /token|secret|key|pass/i.test(nn.value), set: false }; drawVars(); };
+  add.append(nn, ab); box.append(add);
+  const ae = el('div', 'kvrow'), en = el('input', null, null, { type: 'text', placeholder: 'new environment (e.g. staging)', 'aria-label': 'New environment name' }), eb = el('button', 'btn', 'Add environment');
+  eb.onclick = () => { const n = slug(en.value); if (!n) return; S.edit[n] = S.edit[n] || {}; S.env = n; drawEnv(); drawVars(); };
+  ae.append(en, eb); box.append(ae);
+  const sv = el('button', 'btn primary', 'Save variables'); sv.disabled = ro; sv.title = ro ? 'Needs the access token' : '';
+  sv.onclick = async () => { const d = await call('/api/env', { collection: S.coll, envs: S.edit }); if (d.ok) { toast('Saved'); S.edit = null; await load(); } else toast(d.error); };
+  box.append(sv, el('p', 'dimmer', 'Secret values are never shown again and never appear in history or copied curl.'));
+}
+$('varsbtn').onclick = () => { const b = $('varsbox'); b.hidden = !b.hidden; $('varsbtn').setAttribute('aria-expanded', String(!b.hidden)); S.edit = null; drawVars(); };
+$('env').onchange = () => { S.env = $('env').value; S.edit = null; drawVars(); };
+$('coll').onchange = () => { S.coll = $('coll').value; S.env = null; S.name = ''; S.edit = null; load(); };
+$('addcoll').disabled = ro;
+$('addcoll').onclick = async () => {
+  const n = slug($('newcoll').value); if (!n) return toast('Give the collection a name');
+  const host = (S.sites[0] || {}).host || 'my-site.test';
+  const d = await call('/api/env', { collection: n, envs: { local: { base: { value: 'https://' + host, secret: false } } } });
+  if (d.ok) { $('newcoll').value = ''; S.coll = n; S.env = 'local'; await load(); } else toast(d.error);
+};
+
+// ---- builder ----
+function kv(rows, kPh, vPh) {
+  const w = el('div');
+  const draw = () => {
+    w.replaceChildren();
+    rows.forEach((r, i) => {
+      const row = el('div', 'kvrow'), k = el('input', 'k', null, { type: 'text', placeholder: kPh, 'aria-label': kPh }), v = el('input', null, null, { type: 'text', placeholder: vPh, 'aria-label': vPh }), x = el('button', 'btn sm ghost', '×', { 'aria-label': 'Remove row' });
+      k.value = r[0]; v.value = r[1]; k.oninput = () => { r[0] = k.value; }; v.oninput = () => { r[1] = v.value; }; x.onclick = () => { rows.splice(i, 1); draw(); };
+      row.append(k, v, x); w.append(row);
+    });
+    const add = el('button', 'btn sm', '+ Add'); add.onclick = () => { rows.push(['', '']); draw(); }; w.append(add);
+  };
+  draw(); return w;
+}
+function drawBuilder() {
+  const d = S.draft;
+  $('method').replaceChildren(...METHODS.map(m => { const o = el('option', null, m); o.selected = m === d.method; return o; }));
+  $('url').value = d.url; $('rname').value = S.name;
+  $('send').disabled = ro; $('save').disabled = ro; $('send').title = ro ? 'Open this page from the Paddock app (needs the access token)' : '';
+  $('rtabs').replaceChildren(...[['query', 'Query ' + (d.query.length || '')], ['headers', 'Headers ' + (d.headers.length || '')], ['body', 'Body' + (d.body.kind !== 'none' ? ' (' + d.body.kind + ')' : '')]].map(([id, label]) => {
+    const b = el('button', null, label.trim(), { type: 'button', 'aria-pressed': String(S.part === id) }); b.onclick = () => { S.part = id; drawBuilder(); }; return b; }));
+  const p = $('rpart'); p.replaceChildren();
+  if (S.part === 'query') p.append(kv(d.query, 'name', 'value'));
+  else if (S.part === 'headers') p.append(kv(d.headers, 'Header', 'value'));
+  else {
+    const kinds = el('div', 'seg'); kinds.setAttribute('role', 'group');
+    for (const k of ['none', 'json', 'form', 'raw']) { const b = el('button', null, k, { type: 'button', 'aria-pressed': String(d.body.kind === k) }); b.onclick = () => { d.body.kind = k; drawBuilder(); }; kinds.append(b); }
+    p.append(kinds);
+    if (d.body.kind === 'json' || d.body.kind === 'raw') {
+      const t = el('textarea', 'mono', null, { rows: 10, 'aria-label': 'Body', spellcheck: 'false' }); t.style.cssText = 'width:100%;margin-top:8px'; t.value = d.body.text; t.oninput = () => { d.body.text = t.value; };
+      p.append(t);
+    } else if (d.body.kind === 'form') { const f = kv(d.body.fields, 'field', 'value'); f.style.marginTop = '8px'; p.append(f); }
+  }
+}
+$('method').onchange = () => { S.draft.method = $('method').value; };
+$('url').oninput = () => { S.draft.url = $('url').value; };
+$('rname').oninput = () => { S.name = $('rname').value; };
+
+async function doSend() {
+  if (ro) return;
+  $('send').disabled = true; $('send').textContent = 'Sending…';
+  const d = await call('/api/send', { collection: S.coll || '', env: S.env || '', request: S.draft });
+  $('send').disabled = false; $('send').textContent = 'Send';
+  S.resp = d; drawResp();
+  const h = await (await fetch('/api.json')).json(); S.hist = h.history || []; drawHist();
+}
+$('send').onclick = doSend;
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && S.view === 'client') doSend(); });
+$('save').onclick = async () => {
+  const n = slug(S.name); if (!S.coll) return toast('Add a collection first'); if (!n) return toast('Give the request a name');
+  const d = await call('/api/save', { collection: S.coll, name: n, request: { ...S.draft, examples: [] } });
+  if (d.ok) { S.name = n; toast('Saved ' + S.coll + '/' + n); await load(); } else toast(d.error);
+};
+$('curlbtn').onclick = async () => { if (S.resp && S.resp.curl) return copy(S.resp.curl, 'Copied curl (secrets masked)'); toast('Send the request first'); };
+
+// ---- response ----
+function prettyHtml(s) {
+  let depth = 0; const out = [];
+  for (const t of s.replace(/>\s*</g, '>\n<').split('\n')) {
+    const closing = /^<\//.test(t), selfc = /^<(meta|link|br|hr|img|input|!doctype)/i.test(t) || /\/>$/.test(t) || /<\/[^>]+>$/.test(t) && !closing;
+    if (closing) depth = Math.max(0, depth - 1);
+    out.push('  '.repeat(depth) + t);
+    if (!closing && !selfc && /^<[a-z]/i.test(t)) depth++;
+  }
+  return out.join('\n');
+}
+function pretty(r) {
+  const ct = ((r.headers.find(h => h[0].toLowerCase() === 'content-type') || [])[1] || '').toLowerCase();
+  if (r.binary) return '(binary body, ' + fmtBytes(r.size) + ')';
+  if (ct.includes('json') || /^\s*[\[{]/.test(r.body)) { try { return JSON.stringify(JSON.parse(r.body), null, 2); } catch {} }
+  if (ct.includes('html')) return prettyHtml(r.body);
+  return r.body;
+}
+function drawResp() {
+  const w = $('resp'), r = S.resp; w.replaceChildren();
+  if (!r) { w.append(el('p', 'dimmer', ro ? 'Open this page from the Paddock app to send requests.' : 'Send a request to see the response here.')); return; }
+  if (!r.ok) { const d = el('div', 'card'); d.append(el('b', 'bad', 'Not sent'), el('p', 'dim', r.error)); w.append(d); return; }
+  const head = el('div', 'rhead');
+  const ex = el('button', 'btn sm', 'Save as example'); ex.disabled = ro || !S.name || !S.coll; ex.title = S.name ? '' : 'Save the request first';
+  ex.onclick = async () => { const d = await call('/api/example', { collection: S.coll, request: slug(S.name), status: r.status, headers: r.headers, body: r.body }); toast(d.ok ? 'Saved example (' + d.examples + ')' : d.error); };
+  const cb = el('button', 'btn sm', 'Copy body'); cb.onclick = () => copy(r.body);
+  head.append(el('span', 'badge st ' + tone(r.status), r.status), el('span', 'dim', fmtMs(r.ms)), el('span', 'dim', fmtBytes(r.size) + (r.truncated ? ' (truncated at 1 MB)' : '')), el('span', 'dimmer mono', r.url), el('span', 'grow'), cb, ex);
+  const seg = el('div', 'seg');
+  for (const [id, l] of [['body', 'Body'], ['headers', 'Headers (' + r.headers.length + ')']]) { const b = el('button', null, l, { type: 'button', 'aria-pressed': String(S.rtab === id) }); b.onclick = () => { S.rtab = id; drawResp(); }; seg.append(b); }
+  w.append(head, seg);
+  if (S.rtab === 'headers') { const t = el('table', 'tbl'), tb = el('tbody'); for (const [k, v] of r.headers) { const tr = el('tr'); tr.append(el('td', 'mono dim', k), el('td', 'mono', v)); tb.append(tr); } t.append(tb); w.append(t); }
+  else { const p = el('pre', 'code', pretty(r) || '(empty body)'); p.style.marginTop = '8px'; w.append(p); }
+}
+
+// ---- view switch ----
+function drawViews() {
+  $('views').replaceChildren(...[['client', 'Client'], ['oas', 'OpenAPI']].map(([id, l]) => { const b = el('button', null, l, { type: 'button', 'aria-pressed': String(S.view === id) }); b.onclick = () => { S.view = id; drawViews(); }; return b; }));
+  $('client').hidden = S.view !== 'client'; $('oas').hidden = S.view !== 'oas';
+  $('oas').style.display = S.view === 'oas' ? 'flex' : '';
+}
+
+// ---- OpenAPI ----
+const pick = sitePicker({ label: 'Pick a site', multi: false, onChange: s => { S.specSite = [...s][0] || ''; } });
+$('sitepick').append(pick.el);
+$('discover').disabled = ro;
+$('discover').onclick = async () => {
+  if (!S.specSite) return toast('Pick a site first');
+  $('oasstat').textContent = 'Looking…';
+  const d = await call('/api/discover', { site: S.specSite, path: $('specpath').value.trim() || undefined });
+  if (!d.ok) { S.spec = null; $('oasstat').textContent = ''; drawOps(); const b = $('opdet'); b.replaceChildren(); const c = el('div', 'card'); c.append(el('b', 'bad', d.error)); if (d.tried) c.append(el('pre', 'code', d.tried.join('\n'))); b.append(c); return; }
+  S.spec = d.spec; S.specPath = d.source; $('oasstat').textContent = d.spec.op_count + ' operations from ' + d.source; S.op = null; drawOps(); drawOp();
+};
+$('q').addEventListener('input', () => drawOps());
+function drawOps() {
+  const L = $('oplist'); L.replaceChildren();
+  if (!S.spec) { const d = el('div', 'empty'); d.append(el('b', null, 'No spec loaded'), el('p', null, 'Pick a site that serves an OpenAPI or Swagger JSON file and press Find spec. Needs the access token, because Paddock makes the request.')); L.append(d); return; }
+  const q = $('q').value.toLowerCase();
+  for (const t of S.spec.tags) {
+    const ops = t.ops.filter(o => !q || (o.method + ' ' + o.path + ' ' + o.summary + ' ' + o.operation_id).toLowerCase().includes(q)); if (!ops.length) continue;
+    L.append(el('div', 'tag', t.name + ' (' + ops.length + ')'));
+    const g = el('div', 'list');
+    for (const o of ops) { const r = el('div', 'row' + (o === S.op ? ' sel' : '')); r.append(el('span', 'opm ' + o.method, o.method), el('span', 'nm' + (o.deprecated ? ' dep' : ''), o.path, { title: o.summary })); r.onclick = () => { S.op = o; drawOps(); drawOp(); }; g.append(r); }
+    L.append(g);
+  }
+}
+const j = v => JSON.stringify(v, null, 2);
+function schemaBox(label, v, open) { const d = el('details', 'sch'); d.open = !!open; d.append(el('summary', null, label), el('pre', 'code', j(v))); return d; }
+function drawOp() {
+  const b = $('opdet'); b.replaceChildren();
+  if (!S.spec) return;
+  const sp = S.spec, o = S.op;
+  const mk = el('div', 'card stack'), row = el('div', 'mockbar');
+  const nm = el('input', null, null, { type: 'text', size: 16, 'aria-label': 'Mock name', value: slug(S.specSite) }), ov = el('input', null, null, { type: 'checkbox', 'aria-label': 'Overwrite an existing mock' });
+  const go = el('button', 'btn', 'Create mock'); go.disabled = ro; go.title = 'Writes ~/.paddock/mocks/<name>.toml with one route per operation';
+  go.onclick = async () => { const d = await call('/api/mock', { site: S.specSite, path: S.specPath, name: nm.value, overwrite: ov.checked }); if (d.ok) { toast('Mock ' + d.name + ' created with ' + d.routes + ' routes'); res.textContent = 'Served at ' + d.host + ' (see the Mocks page)'; } else { toast(d.error); res.textContent = d.error; } };
+  const res = el('span', 'dim');
+  const ovl = el('label', 'switch'); ovl.append(ov, document.createTextNode('overwrite'));
+  row.append(el('b', null, sp.title || 'API'), el('span', 'badge', 'v' + (sp.api_version || '?')), el('span', 'badge info', sp.version), el('span', 'grow'), nm, ovl, go);
+  mk.append(row, res); if (sp.truncated) mk.append(el('p', 'warn', 'Large spec: only the first operations are shown.')); b.append(mk);
+  if (!o) { b.append(el('p', 'dim', 'Pick an operation on the left.')); return; }
+  const h = el('div', 'rhead'), tryb = el('button', 'btn primary', 'Try it');
+  tryb.onclick = () => tryIt(o);
+  h.append(el('span', 'opm ' + o.method, o.method), el('b', 'mono', o.path), el('span', 'grow'), tryb); b.append(h);
+  if (o.summary) b.append(el('p', null, o.summary)); if (o.description) b.append(el('p', 'dim', o.description));
+  if (o.params.length) {
+    b.append(el('div', 'sec', 'Parameters')); const t = el('table', 'tbl'), tb = el('tbody');
+    for (const p of o.params) { const tr = el('tr'); tr.append(el('td', 'mono', p.name + (p.required ? ' *' : '')), el('td', 'dim', p.in), el('td', 'mono dim', (p.schema.type || '') + (p.schema.format ? ':' + p.schema.format : '')), el('td', 'dim', p.description)); tb.append(tr); }
+    t.append(tb); b.append(t);
+  }
+  if (o.body) { b.append(el('div', 'sec', 'Request body (' + o.body.content_type + (o.body.required ? ', required' : '') + ')'), el('pre', 'code', j(o.body.example)), schemaBox('Schema', o.body.schema)); }
+  b.append(el('div', 'sec', 'Responses'));
+  for (const r of o.responses) { const c = el('div', 'card'); c.append(el('div', 'rhead', null)); c.firstChild.append(el('span', 'badge ' + tone(+r.status || 200), r.status), el('span', 'dim', r.description)); if (r.example !== null) c.append(el('pre', 'code', j(r.example))); if (r.schema && r.schema !== null) c.append(schemaBox('Schema', r.schema)); b.append(c); }
+}
+function tryIt(o) {
+  const host = (S.sites.find(s => s.name === S.specSite) || {}).host || S.specSite + '.test';
+  let path = o.path.replace(/\{([^}]+)\}/g, (_, n) => { const p = o.params.find(q => q.name === n); return encodeURIComponent(p && p.example !== null && p.example !== undefined ? String(p.example) : '1'); });
+  const d = blank(); d.method = o.method; d.url = 'https://' + host + (S.spec.base_path || '') + path;
+  d.query = o.params.filter(p => p.in === 'query' && (p.required || p.example !== null && p.example !== undefined && typeof p.example !== 'object')).map(p => [p.name, p.example === null || p.example === undefined ? '' : String(p.example)]);
+  d.headers = o.params.filter(p => p.in === 'header').map(p => [p.name, p.example === null || p.example === undefined ? '' : String(p.example)]);
+  if (o.body && o.method !== 'GET' && o.method !== 'HEAD') { d.body = { kind: /json/.test(o.body.content_type) ? 'json' : 'raw', text: /json/.test(o.body.content_type) ? j(o.body.example) : String(o.body.example), fields: [] }; }
+  S.draft = d; S.name = slug(o.operation_id || (o.method + o.path)); S.resp = null; S.view = 'client'; S.part = o.body ? 'body' : 'query';
+  drawViews(); drawAll(); toast('Pre-filled from the spec; adjust and Send');
+}
+
+// ---- boot ----
+fetch('/api.json').then(r => r.json()).then(d => { pick.set((d.sites || []).map(s => s.name)); });
+drawViews(); load(); drawOps();
+</script>

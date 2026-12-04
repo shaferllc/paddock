@@ -408,7 +408,7 @@ pub fn push_capped(buf: &mut Vec<u8>, chunk: &[u8], cap: usize) -> bool {
 
 /// Headers that must not be forwarded on replay: connection-level ones, ones
 /// we recompute, and our own secret.
-fn replay_headers(h: &[(String, String)]) -> Vec<(String, String)> {
+pub(crate) fn replay_headers(h: &[(String, String)]) -> Vec<(String, String)> {
     const DROP: [&str; 11] = [
         "host", "content-length", "connection", "transfer-encoding", "keep-alive", "upgrade",
         "te", "trailer", "expect", "accept-encoding", "x-paddock-tinker",
@@ -423,7 +423,7 @@ fn replay_headers(h: &[(String, String)]) -> Vec<(String, String)> {
 }
 
 /// A replay path override: absolute path (+query) on the local site, nothing else.
-fn valid_replay_path(p: &str) -> bool {
+pub(crate) fn valid_replay_path(p: &str) -> bool {
     p.starts_with('/')
         && !p.starts_with("//")
         && p.len() <= MAX_PATH + MAX_QUERY

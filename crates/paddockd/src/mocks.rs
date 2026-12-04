@@ -455,6 +455,21 @@ pub(crate) fn save_route(dir: &Path, name: &str, route: paddock_core::mock::Rout
     Ok(m.routes.len())
 }
 
+/// Write a whole mock file (from an OpenAPI import). An existing mock is only replaced with `overwrite`.
+pub fn create(dir: &Path, mock: &Mock, overwrite: bool) -> Result<(), String> {
+    let _g = SAVE.lock().unwrap();
+    mock.validate()?;
+    let file = dir.join(format!("{}.toml", mock.name));
+    if file.exists() && !overwrite {
+        return Err(format!("a mock named `{}` already exists; choose another name or overwrite it", mock.name));
+    }
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let tmp = dir.join(format!(".{}.toml.tmp", mock.name));
+    std::fs::write(&tmp, mock.to_toml()?).and_then(|_| std::fs::rename(&tmp, &file)).map_err(|e| e.to_string())?;
+    RELOAD.notify_one();
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -570,6 +585,18 @@ mod tests {
         std::fs::remove_file(dir.join("flaky.toml")).unwrap();
         let d = dir.clone();
         tokio::task::spawn_blocking(move || sync(&d)).await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn create_refuses_to_clobber_unless_told() {
+        let dir = std::env::temp_dir().join(format!("pdk-create-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let m = Mock { name: "spec".into(), routes: vec![paddock_core::mock::Route::default()], ..Default::default() };
+        create(&dir, &m, false).unwrap();
+        assert!(create(&dir, &m, false).unwrap_err().contains("already exists"));
+        create(&dir, &m, true).unwrap();
+        assert_eq!(Mock::parse("spec", &std::fs::read_to_string(dir.join("spec.toml")).unwrap()).unwrap().routes.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

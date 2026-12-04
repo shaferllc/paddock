@@ -18,6 +18,7 @@
     clippy::map_entry
 )]
 mod access;
+mod apiclient;
 mod appserver;
 mod branchdb;
 mod ca;
@@ -46,6 +47,7 @@ mod mailview;
 mod mocks;
 mod outbound;
 mod notify;
+mod openapi;
 mod perf;
 mod proc;
 mod proxy;
