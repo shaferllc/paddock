@@ -1,0 +1,46 @@
+/* Debug > Walkthrough: progress rail, step card, check summary. Tokens come from style.css. */
+.wt { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: var(--s-5); align-items: start; }
+.wt-rail { position: sticky; top: 0; display: grid; gap: var(--s-4); max-height: calc(100vh - var(--topbar-h) - 40px); overflow-y: auto; padding-right: 2px; }
+.wt-rail h3 { font: 600 var(--fs-2xs)/1 var(--font-sans); text-transform: uppercase; letter-spacing: .08em; color: var(--text-3); padding: 0 var(--s-2); margin-bottom: 4px; display: flex; justify-content: space-between; }
+.wt-step { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px var(--s-2); border: 0; border-radius: var(--r-sm); background: none; color: var(--text-2); font-size: var(--fs-sm); text-align: left; }
+.wt-step:hover { background: var(--surface-hover); color: var(--text); }
+.wt-step[aria-current="step"] { background: var(--surface-3); color: var(--text); font-weight: 600; box-shadow: inset 2px 0 0 var(--accent); }
+.wt-step .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wt-mark { width: 16px; height: 16px; border-radius: 50%; flex: none; display: grid; place-items: center; border: 1.5px solid var(--line-2); color: var(--text-inverse); }
+.wt-mark svg { width: 10px; height: 10px; }
+.wt-mark.pass { background: var(--ok); border-color: var(--ok); } .wt-mark.fail { background: var(--bad); border-color: var(--bad); }
+.wt-mark.skip { border-style: dashed; color: var(--text-3); }
+.wt-ver { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex: none; }
+.wt-ver.no { background: var(--bad); }
+.wt-progress { display: grid; gap: 8px; padding: var(--s-4); margin-bottom: var(--s-4); }
+.wt-progress .top { display: flex; align-items: baseline; gap: var(--s-3); flex-wrap: wrap; }
+.wt-progress b { font-size: var(--fs-lg); letter-spacing: -.01em; }
+.wt-main { display: grid; gap: var(--s-3); min-width: 0; }
+.wt-card { padding: var(--s-5); display: grid; gap: var(--s-4); }
+.wt-card h2 { font-size: var(--fs-xl); letter-spacing: -.02em; line-height: 1.2; }
+.wt-card .eyebrow { display: flex; gap: 8px; align-items: center; color: var(--text-3); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: .07em; }
+.wt-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-5); }
+.wt-col h4 { font: 600 var(--fs-xs)/1 var(--font-sans); text-transform: uppercase; letter-spacing: .08em; color: var(--text-3); margin-bottom: var(--s-2); }
+.wt-col ol, .wt-col ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: var(--fs-md); }
+.wt-col li::marker { color: var(--text-3); }
+.wt-btns { display: flex; gap: var(--s-2); flex-wrap: wrap; align-items: center; }
+.wt-out { display: grid; gap: 6px; }
+.wt-note { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--line); font-size: var(--fs-sm); }
+.wt-note.ok { border-color: color-mix(in srgb, var(--ok) 40%, transparent); } .wt-note.bad { border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+.wt-note svg { flex: none; margin-top: 1px; } .wt-note.ok svg { color: var(--ok); } .wt-note.bad svg { color: var(--bad); }
+.wt-rate { display: flex; gap: var(--s-5); flex-wrap: wrap; }
+.wt-rate .grp { display: grid; gap: 4px; }
+.wt-rate .lbl { font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); }
+.wt-stars { display: inline-flex; gap: 2px; }
+.wt-stars button { width: 28px; height: 28px; border-radius: var(--r-sm); border: 1px solid var(--line-2); background: var(--bg); color: var(--text-2); font-size: var(--fs-sm); font-weight: 600; }
+.wt-stars button:hover { border-color: var(--text-3); color: var(--text); }
+.wt-stars button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-text); }
+.wt-textarea { width: 100%; min-height: 72px; resize: vertical; background: var(--bg); border: 1px solid var(--line-2); border-radius: var(--r-sm); padding: 8px 10px; color: var(--text); font: inherit; font-size: var(--fs-sm); }
+.wt-textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.wt-nav { display: flex; justify-content: space-between; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
+.wt-foot { display: flex; gap: 14px; flex-wrap: wrap; color: var(--text-3); font-size: var(--fs-xs); }
+.wt-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.wt-table th { text-align: left; font: 600 var(--fs-xs)/1 var(--font-sans); text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.wt-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.wt-table td.obs { color: var(--text-2); }
+@media (max-width: 900px) { .wt { grid-template-columns: 1fr; } .wt-rail { position: static; max-height: none; } .wt-cols { grid-template-columns: 1fr; } }

@@ -15,6 +15,8 @@ use tauri::menu::{Menu, MenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
+mod walkthrough;
+
 const DUMPS_ADDR: &str = "127.0.0.1:9912";
 
 /// A real file, not the empty placeholder dev builds drop in for externalBin.
@@ -532,7 +534,8 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             paddock_json, paddock_run, paddock_stream, paddock_cancel, pick_folder, open_path, run_fix, paddock_has, paddock_path, dumps_snapshot, open_tool, tool_counts,
-            dpl_json, dpl_run, dpl_has, dpl_path
+            dpl_json, dpl_run, dpl_has, dpl_path,
+            walkthrough::walkthrough_action, walkthrough::walkthrough_check, walkthrough::walkthrough_save, walkthrough::walkthrough_load
         ])
         .setup(|app| {
             spawn_alert_notifier();
