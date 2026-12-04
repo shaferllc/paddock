@@ -1045,6 +1045,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "mail-parser",
  "nix",
  "paddock-core",
  "percent-encoding",

@@ -182,6 +182,7 @@ fn is_viewer_path(path: &str, method: &Method) -> bool {
         || crate::exceptions::handles(path)
         || crate::logs::handles(path)
         || crate::requests::handles(path)
+        || crate::mailview::handles(path)
         || (method == Method::GET
             && matches!(
                 path,
@@ -254,6 +255,9 @@ async fn handle(
     }
     if crate::requests::handles(&path) {
         return Ok(crate::requests::handle(req).await);
+    }
+    if crate::mailview::handles(&path) {
+        return Ok(crate::mailview::handle(req).await);
     }
 
     // Pause/resume carry a token in the path.
@@ -535,7 +539,7 @@ mod viewer_guard_tests {
     #[test]
     fn viewer_pages_work_in_a_browser_but_nothing_else_does() {
         let (get, post, h) = (Method::GET, Method::POST, "127.0.0.1:9912");
-        for p in ["/queries", "/exceptions.json", "/performance.json", "/dumps/stream", "/tinker/sites", "/webhooks.json", "/redis/keys.json", "/mocks", "/mocks.json", "/requests", "/requests.json"] {
+        for p in ["/queries", "/exceptions.json", "/performance.json", "/dumps/stream", "/tinker/sites", "/webhooks.json", "/redis/keys.json", "/mocks", "/mocks.json", "/requests", "/requests.json", "/mail", "/mail.json", "/mail/html"] {
             assert_eq!(gate(p, &get, h, false, Some("same-origin")), None, "{p}");
         }
         assert_eq!(gate("/tinker/run", &post, h, true, Some("same-origin")), None);
