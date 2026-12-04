@@ -50,6 +50,5 @@ async function devtoolsScreen(): Promise<Node> {
 registerCommands((): Cmd[] => TOOLS.map((t) => ({ id: `tool-${t.id}`, label: `Open ${t.title}`, group: "Debug tools", icon: t.ico, keywords: `${t.keywords} debug tool window`, run: () => open(t.id) })));
 
 export const devtoolsScreens: Screen[] = [
-  { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions logs performance webhooks mocks requests http queues jobs mail email dumps frontend vite loadtest traces otel sentry flags snapshots backup redis tinker inspector", render: devtoolsScreen },
-  { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions logs performance webhooks mocks requests http queues jobs mail email dumps frontend vite loadtest pulse lighthouse page speed flags snapshots backup redis tinker inspector", render: devtoolsScreen },
+  { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions logs performance webhooks mocks requests http queues jobs mail email dumps frontend vite loadtest flags snapshots backup timeline traces sentry database pulse lighthouse redis tinker inspector", render: devtoolsScreen },
 ];

@@ -14,3 +14,5 @@
 - Open `/lighthouse` without the `#token`: history is visible, the buttons are disabled.
 - `curl -s -X POST -d '{"site":"demo-static"}' http://127.0.0.1:9912/lighthouse/run` is 403 (no token).
 - With the token, `{"site":"not-a-site"}` answers `{"ok":false,"error":"no site named ..."}`; `{"site":"demo-static","path":"//evil.test/"}` is rejected. Only registry sites are fetched, and only through the local proxy.
+
+**Note:** the optional full Lighthouse run does not disable certificate checks. It relies on Paddock's local CA being trusted by the system (done by `paddock setup`); if Chrome reports a certificate error, re-run setup.

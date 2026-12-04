@@ -720,7 +720,7 @@ async fn run_full(site: String, url: String, cmd: &'static Vec<String>) {
         let mut c = tokio::process::Command::new(&cmd[0]);
         c.args(&cmd[1..])
             .arg(&url)
-            .args(["--output=json", "--output-path=stdout", "--quiet", "--chrome-flags=--headless=new --ignore-certificate-errors"])
+            .args(["--output=json", "--output-path=stdout", "--quiet", "--chrome-flags=--headless=new"])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
