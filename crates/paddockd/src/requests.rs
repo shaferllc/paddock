@@ -714,7 +714,7 @@ mod tests {
         let safe = curl_of(&c.view(false));
         assert!(!safe.contains("s3") && !safe.contains("abc"), "{safe}");
         let raw = curl_of(&c.view(true));
-        assert!(raw.starts_with("curl -X POST 'https://a.test/x?token=abc&q=it'\\''s'"), "{raw}");
+        assert!(raw.starts_with("curl -X 'POST' 'https://a.test/x?token=abc&q=it'\\''s'"), "{raw}");
         assert!(raw.contains("-H 'Authorization: Bearer s3'") && !raw.contains("Host:"));
         assert!(raw.contains("--data-raw '{\"k\":\"it'\\''s\"}'"), "{raw}");
     }
