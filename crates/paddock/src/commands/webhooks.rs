@@ -49,6 +49,9 @@ pub fn run(home: Option<&str>, cmd: Option<WebhooksCmd>, json: bool) -> Result<(
             Ok(())
         }
         Some(WebhooksCmd::Open) => open(home),
+        Some(WebhooksCmd::Trigger { site, provider, event, secret, path }) => {
+            trigger(home, &site, &provider, &event, secret.as_deref().unwrap_or(""), &path, json)
+        }
         Some(WebhooksCmd::Share { name, label }) => share(name, label),
     }
 }
@@ -69,6 +72,58 @@ fn get_json(path: &str) -> Result<serde_json::Value> {
         anyhow::bail!("the daemon refused the request ({})", head.lines().next().unwrap_or(""))
     }
     Ok(serde_json::from_str(body)?)
+}
+
+/// POST a JSON body to the viewer listener with the access token.
+fn post_json(home: Option<&str>, path: &str, body: &serde_json::Value) -> Result<serde_json::Value> {
+    let file = paddock_core::paths::runtime_dir(home)?.join("tinker-token");
+    let token = std::fs::read_to_string(&file)
+        .with_context(|| format!("no access token at {} — is the daemon running?", file.display()))?;
+    let port = port_of("PADDOCK_DUMPS_PORT", DEFAULT_DUMPS);
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
+        .context("can't reach the daemon's viewer port — is paddockd running?")?;
+    s.set_read_timeout(Some(Duration::from_secs(30)))?;
+    let body = body.to_string();
+    write!(
+        s,
+        "POST {path} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nx-paddock-tinker: {}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+        token.trim(),
+        body.len()
+    )?;
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw)?;
+    let text = String::from_utf8_lossy(&raw);
+    let (head, rest) = text.split_once("\r\n\r\n").context("malformed response")?;
+    if !head.starts_with("HTTP/1.0 200") && !head.starts_with("HTTP/1.1 200") {
+        anyhow::bail!("the daemon refused the request ({}) — is it recent enough?", head.lines().next().unwrap_or(""))
+    }
+    Ok(serde_json::from_str(rest)?)
+}
+
+fn trigger(home: Option<&str>, site: &str, provider: &str, event: &str, secret: &str, path: &str, json: bool) -> Result<()> {
+    let v = post_json(
+        home,
+        "/webhooks/trigger",
+        &serde_json::json!({"site": site, "provider": provider, "event": event, "secret": secret, "path": path}),
+    )?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&v)?);
+    } else if v["ok"] == true {
+        println!(
+            "Sent {provider} {event} ({}) to {} -> HTTP {}",
+            if v["signed"] == true { "signed" } else { "unsigned: pass --secret to sign it" },
+            v["to"].as_str().unwrap_or(""),
+            v["status"]
+        );
+        let body = v["body"].as_str().unwrap_or("").trim();
+        if !body.is_empty() {
+            println!("{}", body.chars().take(500).collect::<String>());
+        }
+    } else {
+        anyhow::bail!("{}", v["error"].as_str().unwrap_or("the trigger failed"))
+    }
+    Ok(())
 }
 
 fn list(json: bool) -> Result<()> {

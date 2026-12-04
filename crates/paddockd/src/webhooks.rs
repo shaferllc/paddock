@@ -517,7 +517,7 @@ fn plain(status: StatusCode, msg: &'static str) -> Response<DumpsBody> {
 // ---- viewer + replay (served on the dumps listener) ---------------------------------
 
 pub fn handles(path: &str) -> bool {
-    matches!(path, "/webhooks" | "/webhooks.json" | "/webhooks/replay" | "/webhooks/verify")
+    matches!(path, "/webhooks" | "/webhooks.json" | "/webhooks/replay" | "/webhooks/verify" | "/webhooks/catalog.json" | "/webhooks/trigger")
 }
 
 pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
@@ -550,7 +550,10 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
             };
             crate::tinker::reply(StatusCode::OK, "application/json", &body.to_string())
         }
-        (&Method::POST, "/webhooks/replay" | "/webhooks/verify") => {
+        (&Method::GET, "/webhooks/catalog.json") => {
+            crate::tinker::reply(StatusCode::OK, "application/json", &crate::webhook_samples::list().to_string())
+        }
+        (&Method::POST, "/webhooks/replay" | "/webhooks/verify" | "/webhooks/trigger") => {
             if !crate::tinker::token_ok(hdr("x-paddock-tinker").as_deref()) {
                 return plain(StatusCode::FORBIDDEN, "forbidden");
             }
@@ -560,6 +563,9 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
                 return jreply(json!({"ok": false, "error": "bad body"}));
             };
             let v: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+            if path == "/webhooks/trigger" {
+                return jreply(trigger(&v).await);
+            }
             let Some(id) = v["id"].as_u64() else { return jreply(json!({"ok": false, "error": "missing id"})) };
             if path == "/webhooks/verify" {
                 let Some(c) = store().lock().unwrap().get(id) else {
@@ -575,6 +581,33 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
 
 fn jreply(v: Value) -> Response<DumpsBody> {
     crate::tinker::reply(StatusCode::OK, "application/json", &v.to_string())
+}
+
+/// Send a catalog sample (signed with the request's secret, if any) to a local site.
+async fn trigger(v: &Value) -> Value {
+    let fail = |m: &str| json!({"ok": false, "error": m});
+    let secret = v["secret"].as_str().unwrap_or("");
+    if secret.len() > MAX_SECRET {
+        return fail("that secret is too long");
+    }
+    let path = v["path"].as_str().filter(|p| !p.is_empty()).unwrap_or("/webhook");
+    if !valid_replay_path(path) {
+        return fail("invalid path");
+    }
+    let now = unix_now();
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() as u64);
+    let Some((headers, body)) = crate::webhook_samples::build(
+        v["provider"].as_str().unwrap_or(""),
+        v["event"].as_str().unwrap_or(""),
+        secret,
+        (now << 20) ^ nanos,
+        now,
+    ) else {
+        return fail("unknown provider or event (see /webhooks/catalog.json)");
+    };
+    let mut out = send_local(v["site"].as_str().unwrap_or(""), Method::POST, path, headers, body).await;
+    out["signed"] = json!(!secret.is_empty());
+    out
 }
 
 /// What the user changed before replaying. Everything optional.
@@ -609,14 +642,6 @@ async fn replay(id: u64, site: &str, path: Option<&str>, edit: Edit) -> Value {
     let Some(c) = store().lock().unwrap().get(id) else {
         return fail("that capture is gone".into());
     };
-    let host = {
-        let Ok(p) = paddock_core::paths::local_config(None) else { return fail("no config".into()) };
-        let Ok(cfg) = paddock_core::config::LocalConfig::load(&p) else { return fail("no config".into()) };
-        match paddock_core::sites::resolve(&cfg).into_iter().find(|s| s.name == site) {
-            Some(s) => s.host(),
-            None => return fail(format!("no site named `{site}`")),
-        }
-    };
     let target = match path {
         Some(p) if !valid_replay_path(p) => return fail("invalid path".into()),
         Some(p) => p.to_string(),
@@ -639,6 +664,31 @@ async fn replay(id: u64, site: &str, path: Option<&str>, edit: Edit) -> Value {
     if let Some(secret) = edit.resign.as_deref().filter(|s| s.len() <= MAX_SECRET) {
         resigned = resign(&mut headers, &body, secret.as_bytes(), unix_now());
     }
+    let mut out = send_local(site, method, &target, headers, body).await;
+    out["resigned"] = json!(resigned);
+    out
+}
+
+/// The site's `<name>.<tld>` host, for a site this machine knows.
+fn site_host(site: &str) -> Result<String, String> {
+    let p = paddock_core::paths::local_config(None).map_err(|_| "no config".to_string())?;
+    let cfg = paddock_core::config::LocalConfig::load(&p).map_err(|_| "no config".to_string())?;
+    paddock_core::sites::resolve(&cfg)
+        .into_iter()
+        .find(|s| s.name == site)
+        .map(|s| s.host())
+        .ok_or_else(|| format!("no site named `{site}`"))
+}
+
+/// Send one request to local site `site` through this daemon's own proxy, the
+/// only destination replay and trigger ever use.
+async fn send_local(site: &str, method: Method, target: &str, headers: Vec<(String, String)>, body: Vec<u8>) -> Value {
+    let fail = |m: String| json!({"ok": false, "error": m});
+    let host = match site_host(site) {
+        Ok(h) => h,
+        Err(e) => return fail(e),
+    };
+    let target = target.to_string();
     let mut rb = Request::builder().method(method).uri(&target).header("host", &host);
     for (k, v) in headers {
         if let (Ok(k), Ok(v)) = (
@@ -673,7 +723,7 @@ async fn replay(id: u64, site: &str, path: Option<&str>, edit: Edit) -> Value {
     match tokio::time::timeout(REPLAY_TIMEOUT, run).await {
         Err(_) => fail("timed out".into()),
         Ok(Err(e)) => fail(format!("{e}")),
-        Ok(Ok((status, body))) => json!({"ok": true, "status": status, "body": body, "to": format!("{host}{target}"), "resigned": resigned}),
+        Ok(Ok((status, body))) => json!({"ok": true, "status": status, "body": body, "to": format!("{host}{target}")}),
     }
 }
 

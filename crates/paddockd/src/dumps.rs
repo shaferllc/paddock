@@ -539,7 +539,7 @@ mod viewer_guard_tests {
             assert_eq!(gate(p, &get, h, false, Some("same-origin")), None, "{p}");
         }
         assert_eq!(gate("/tinker/run", &post, h, true, Some("same-origin")), None);
-        for p in ["/mocks/record", "/webhooks/verify", "/webhooks/replay"] {
+        for p in ["/mocks/record", "/webhooks/verify", "/webhooks/replay", "/webhooks/trigger"] {
             assert_eq!(gate(p, &post, h, true, Some("same-origin")), None, "{p}");
             assert!(gate(p, &post, h, true, Some("cross-site")).is_some(), "{p}");
         }

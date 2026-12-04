@@ -29,7 +29,8 @@
   <h1>Webhooks</h1>
   <select id="hook" aria-label="Filter by hook"><option value="">All hooks</option></select>
   <input id="q" type="search" placeholder="Search path, headers, body" size="26" aria-label="Search captures">
-  <button id="expall" title="Download every capture currently shown as JSON">Export shown</button>
+  <button id="trig" title="Send a signed sample event (Stripe, GitHub, Shopify) to a local site">Test events</button>
+  <button id="expall"title="Download every capture currently shown as JSON">Export shown</button>
   <small id="stat" class="mut"></small>
 </header>
 <main><div id="list"></div><div id="det"><div class="mut">Select a request.</div></div></main>
@@ -286,6 +287,41 @@ async function load() {
     rows.forEach(r => hooks.add(r.hook)); renderList();
   } catch {}
 }
+// ---- test events (sample payloads, signed by the daemon with the secret typed here) ----
+let catalog = null;
+async function showTrigger() {
+  sel = null; renderList();
+  const d = $('det');
+  if (!catalog) { try { catalog = await (await fetch('/webhooks/catalog.json')).json(); } catch { catalog = []; } }
+  const prov = el('select'), ev = el('select'), site = el('select'), path = el('input'), btn = el('button', '', 'Send'), res = el('span');
+  prov.setAttribute('aria-label', 'Provider'); ev.setAttribute('aria-label', 'Event'); site.setAttribute('aria-label', 'Site');
+  path.value = '/webhook'; path.setAttribute('aria-label', 'Path on the site');
+  site.append(...sites.map(s => new Option(s, s)));
+  prov.append(...[...new Set(catalog.map(c => c.provider))].map(p => new Option(p, p)));
+  const fill = () => ev.replaceChildren(...catalog.filter(c => c.provider === prov.value).map(c => new Option(c.event, c.event)));
+  prov.onchange = fill; fill();
+  const sec = el('input'); sec.type = 'password'; sec.autocomplete = 'off'; sec.size = 34; sec.value = secret;
+  sec.placeholder = 'signing secret (kept in this page only; blank = unsigned)'; sec.setAttribute('aria-label', 'Signing secret');
+  sec.oninput = () => { secret = sec.value; };
+  btn.disabled = !TOKEN || !sites.length;
+  btn.onclick = async () => {
+    btn.disabled = true; res.className = ''; res.textContent = '…';
+    try {
+      const j = await (await fetch('/webhooks/trigger', { method: 'POST', headers: H, body: JSON.stringify({ site: site.value, provider: prov.value, event: ev.value, secret, path: path.value }) })).json();
+      res.className = j.ok ? 'ok' : 'bad';
+      res.textContent = j.ok ? 'HTTP ' + j.status + ' from ' + j.to + (j.signed ? ' (signed)' : ' (unsigned)') : j.error;
+    } catch { res.className = 'bad'; res.textContent = 'failed'; }
+    btn.disabled = false;
+  };
+  const row1 = el('div', 'bar'), row2 = el('div', 'bar'), row3 = el('div', 'bar');
+  row1.append(prov, ev); row2.append(site, path); row3.append(sec, btn, res);
+  const out = [el('h2', '', 'Send a test event to a local site'), row1, row2, row3,
+    el('div', 'mut', 'Sample payloads, signed like the real provider (Stripe-Signature, X-Hub-Signature-256, X-Shopify-Hmac-Sha256). Sent through the local proxy only. The secret is never stored.')];
+  if (!TOKEN) out.push(el('div', 'mut', 'Open with `paddock webhooks open` to enable sending.'));
+  else if (!sites.length) out.push(el('div', 'mut', 'No local sites found.'));
+  d.replaceChildren(...out);
+}
+$('trig').onclick = showTrigger;
 $('hook').onchange = renderList;
 $('q').oninput = () => { clearTimeout(qTimer); qTimer = setTimeout(load, 250); };
 $('expall').onclick = async () => {
