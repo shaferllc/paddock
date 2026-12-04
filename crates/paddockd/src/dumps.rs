@@ -204,7 +204,14 @@ async fn handle(
     // hostnames, `cross-site`/`same-site` pages stay refused, and each handler
     // checks Host + Origin (and a token for anything that acts) itself.
     let viewer = is_viewer_path(&path, &method);
-    let fetch_site = header("sec-fetch-site").filter(|v| !(viewer && *v == "same-origin"));
+    // A top-level page load (a link clicked in another app, the Paddock app's
+    // webview) may be `cross-site`; the other site can't read what it navigates
+    // to, and `frame-ancestors 'none'` stops embedding, so it is safe to allow.
+    let navigation = viewer
+        && method == Method::GET
+        && header("sec-fetch-mode") == Some("navigate")
+        && header("sec-fetch-dest") == Some("document");
+    let fetch_site = header("sec-fetch-site").filter(|v| !(viewer && *v == "same-origin") && !navigation);
     if let Some(why) = guard(
         header("host"),
         header("origin").is_some() && !viewer,
@@ -491,11 +498,16 @@ mod viewer_guard_tests {
     /// Mirrors how `handle` applies the guard: viewer pages may send their own
     /// same-origin fetches; nothing else browser-shaped gets through.
     fn gate(path: &str, method: &Method, host: &str, origin: bool, site: Option<&str>) -> Option<&'static str> {
+        gate_nav(path, method, host, origin, site, false)
+    }
+
+    fn gate_nav(path: &str, method: &Method, host: &str, origin: bool, site: Option<&str>, nav: bool) -> Option<&'static str> {
         let viewer = is_viewer_path(path, method);
+        let navigation = viewer && nav && method == Method::GET;
         guard(
             Some(host),
             origin && !viewer,
-            site.filter(|v| !(viewer && *v == "same-origin")),
+            site.filter(|v| !(viewer && *v == "same-origin") && !navigation),
             method,
             false,
         )
@@ -511,6 +523,11 @@ mod viewer_guard_tests {
         // A cross-site page, or a rebound hostname, is refused even on viewer paths.
         assert!(gate("/exceptions.json", &get, h, false, Some("cross-site")).is_some());
         assert!(gate("/queries", &get, "evil.example:9912", false, Some("same-origin")).is_some());
+        // A top-level page load from another app/site is fine; a fetch is not.
+        assert_eq!(gate_nav("/exceptions", &get, h, false, Some("cross-site"), true), None);
+        assert!(gate_nav("/exceptions.json", &get, h, false, Some("cross-site"), false).is_some());
+        assert!(gate_nav("/dumps/clear", &Method::POST, h, false, Some("cross-site"), true).is_some());
+        assert!(gate_nav("/exceptions", &get, "evil.example:9912", false, Some("cross-site"), true).is_some());
         // Ingest and everything non-viewer keep refusing browser requests.
         assert!(gate("/dumps/clear", &post, h, true, Some("same-origin")).is_some());
         assert!(gate("/", &post, h, true, Some("cross-site")).is_some());
