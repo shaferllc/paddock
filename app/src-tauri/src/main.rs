@@ -401,6 +401,7 @@ const TOOLS: &[(&str, &str, &str, bool)] = &[
     ("pulse", "Pulse", "/pulse", false),
     ("lighthouse", "Page speed", "/lighthouse", true),
     ("api", "API client", "/api", true),
+    ("processes", "Processes", "/processes", true),
     ("flags", "Feature flags", "/flags", true),
     ("snapshots", "Snapshots", "/snapshots", true),
     ("database", "Database", "/database", true),
