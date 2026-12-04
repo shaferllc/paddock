@@ -578,7 +578,38 @@ pub fn sync(dir: &Path, paddock: &Path) -> Result<Vec<SyncEntry>> {
             action,
         });
     }
+    write_cli_launcher(dir, paddock)?;
     Ok(out)
+}
+
+/// Put a `paddock` launcher beside the shims, so the one PATH entry added by
+/// `shell-init` also exposes the CLI that lives inside the app bundle.
+fn write_cli_launcher(dir: &Path, paddock: &Path) -> Result<()> {
+    let path = dir.join(if cfg!(windows) {
+        "paddock.cmd"
+    } else {
+        "paddock"
+    });
+    let body = if cfg!(windows) {
+        let exe = paddock.to_string_lossy().replace('%', "%%");
+        format!("@echo off\r\n\"{exe}\" %*\r\nexit /b %ERRORLEVEL%\r\n")
+    } else {
+        format!(
+            "#!/bin/sh\nexec {} \"$@\"\n",
+            sh_quote(&paddock.to_string_lossy())
+        )
+    };
+    if std::fs::read_to_string(&path).ok().as_deref() == Some(body.as_str()) {
+        return Ok(());
+    }
+    std::fs::write(&path, &body).map_err(|e| CoreError::io(&path, e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| CoreError::io(&path, e))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

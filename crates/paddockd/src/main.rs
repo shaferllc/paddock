@@ -140,6 +140,22 @@ fn main() -> anyhow::Result<()> {
         // Past the single-instance check: this process is the daemon. Record the
         // start (and a crash, if the last run left its marker).
         events::daemon_started();
+        // Keep the terminal shims (and a `paddock` launcher) pointing at the
+        // CLI that ships beside this daemon. Best effort.
+        if let Ok(me) = std::env::current_exe() {
+            let cli = me.with_file_name(if cfg!(windows) {
+                "paddock.exe"
+            } else {
+                "paddock"
+            });
+            if cli.exists() {
+                if let Ok(dir) = paddock_core::shims::shims_dir(None) {
+                    if let Err(e) = paddock_core::shims::sync(&dir, &cli) {
+                        tracing::warn!("could not refresh terminal shims: {e}");
+                    }
+                }
+            }
+        }
         #[cfg(unix)]
         tokio::spawn(async {
             // SIGTERM (launchd stop, `kill`) is a controlled exit, not a crash.
