@@ -1,0 +1,62 @@
+# Paddock debug tools: guided walkthrough
+
+Goal: try every tool once, say what's good, bad or missing. About 45 minutes.
+
+**Setup (2 min)**
+1. Install the build, open Paddock, then `scripts/demo-setup.sh` (links every `demo-*` app and pushes sample data).
+2. Open the **Debug tools** tab in the app. Tools that act (resolve, replay, restore, record, run, write) only work from there because they need the access token. The hub at `http://127.0.0.1:9912/` is read-only in a normal browser.
+3. Automated sanity first: `scripts/smoke-tools.sh` should print `ALL OK`.
+
+For each step: **Do** it, check **Expect**, then write a note in the table at the end. Rate 1-5 for *looks*, *works*, *useful*.
+
+## A. See what your app is doing
+| Tool | Do | Expect |
+|---|---|---|
+| **Query inspector** | Visit `https://demo-queries.test/` a few times | A request row with its query count; "N+1" duplicates flagged; waterfall; `y` copies SQL with bindings; try the Duplicates tab |
+| **Dumps** | Visit `https://demo-dumps.test/`, then `/?pause=1` | Green "order", orange "inventory", a ~250 ms timer. The pause request hangs until you press **Continue** |
+| **Exceptions** | Visit `https://demo-exceptions.test/` (throws) | A grouped exception with frames; vendor frames collapsed; "Open in editor"; Resolve/Ignore; Copy for AI |
+| **Live logs** | Open Live logs, pick demo-exceptions | New log lines appear; level filter and search work; Follow stops when you scroll up |
+| **Requests** | Capture `demo-queries` (+ Capture site), reload the site | Rows with status/timing; headers masked until Reveal; Copy as curl; Replay |
+| **Timeline** | Run `scripts/seed-timeline.sh`, open Timeline | One request with queries, a dump, a job and a timer on one waterfall; Copy for AI has no bindings |
+| **Performance** | Open after the demo-performance traffic | Slowest routes and queries, percentiles |
+| **Pulse** | Run `scripts/seed-pulse.sh` | Routes ranked over time, error rate, per-site sparkline |
+| **Traces** | Run `scripts/seed-traces.sh` | A multi-service trace with a red failing span; Sentry error with stack and breadcrumbs. Point a real SDK at `paddock traces url` |
+
+## B. Fake and inspect the outside world
+| Tool | Do | Expect |
+|---|---|---|
+| **Webhooks** | `paddock webhooks url`, curl it; then **Test events** → Stripe `payment_intent.succeeded` to `demo-webhooks` | Captures listed; JSON pretty-printed; signature badge after pasting the secret; Compare two; Replay |
+| **Mocks** | `curl --resolve stripe.mock.test:80:127.0.0.1 http://stripe.mock.test/v1/charges/ch_1` | Canned response; request counter and last request; try latency/failure via the `paddock mock add ... --fail-pct` command shown |
+| **Mail** | Visit `https://demo-mail.test/` | Message arrives; HTML preview with remote images blocked; Links tab flags the broken link; Checks flags the missing text part |
+
+## C. Data, workers, files
+| Tool | Do | Expect |
+|---|---|---|
+| **Database** | `scripts/seed-database.sh`, open Database | Tables with row counts; sortable paged rows; SQL tab runs SELECT; a multi-statement or `DROP` is refused |
+| **Redis** | Open Redis (demo-redis seeds keys) | Key tree; values rendered by type; TTL badges; delete needs the token |
+| **Queues** | Open Queues, pick a Laravel/Sidekiq/Bull site | Counts per queue; failed job detail; retry/delete (token). "No backend detected" is correct for sites without one |
+| **Snapshots** | `paddock snapshot create demo-branchdb` then open Snapshots | Listed with size/branch; Restore asks for an inline confirm and takes a safety snapshot first |
+| **Feature flags** | `paddock flags on NEW_CHECKOUT demo-flags`, reload `https://demo-flags.test/` | Output flips to `'true'` on the very next request; try a `--branch` flag |
+
+## D. Speed and load
+| Tool | Do | Expect |
+|---|---|---|
+| **Page speed** | Open Lighthouse, audit `demo-static` | Score with findings (no title/description/viewport, blocking script, image without alt/size, missing security headers); run twice for a diff |
+| **Load test** | Open Load test from the app, site `demo-performance`, 10 s / 8 connections | Live latency graph, p50/p95/p99, status histogram; run again and use "vs" to compare |
+| **Frontend** | Open Frontend | Per-site dev-server state; "Scan bundle" on a built site lists biggest assets with a baseline diff |
+
+## E. Run code
+| Tool | Do | Expect |
+|---|---|---|
+| **Web Tinker** | Open from the app, site `demo-tinker`, run `echo 6*7;` with Cmd+Enter | `42`; history of runs |
+| **Audit (CLI)** | `paddock audit demo-audit` | Findings: env not git-ignored, loose `.env` perms, APP_KEY, debug in production, exposed files |
+
+## General feedback prompts
+- Which tool did you reach for first, and which did you never open?
+- Anything that looked broken, unreadable or too empty? (screenshots welcome)
+- Which pages should also be a native window or tray item?
+- What did you expect to click that wasn't there?
+
+## Feedback table (copy into a note)
+| Tool | Looks 1-5 | Works 1-5 | Useful 1-5 | Notes |
+|---|---|---|---|---|
