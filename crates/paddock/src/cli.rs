@@ -246,6 +246,12 @@ pub enum Command {
     Paths,
     /// Check the local environment and report problems (`--json` for a report).
     Doctor,
+    /// Security check of one project: committed .env, debug mode in production,
+    /// blank APP_KEY, secrets in the web root (`--json` for a report).
+    Audit {
+        /// Site name or project directory (default: the current directory).
+        site: Option<String>,
+    },
     /// Named per-site environment profiles (fast, debug, profile, or your own):
     /// one command sets Xdebug, the profiler, preload and PHP together.
     Env {

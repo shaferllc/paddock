@@ -9,6 +9,7 @@ pub mod dbman;
 pub mod deploy;
 pub mod dev;
 pub mod device;
+pub mod audit;
 pub mod doctor;
 #[cfg(feature = "dply")]
 pub mod dply;

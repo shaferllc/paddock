@@ -48,6 +48,7 @@ Commands:
   repair        Hard-reset all backends (stop + reap php-fpm/Octane, rebuild) — the fix when the machine gets into a churned/wedged state
   paths         Show config, socket, and data paths
   doctor        Check the local environment and report problems (`--json` for a report)
+  audit         Security check of one project: committed .env, debug mode in production, blank APP_KEY, secrets in the web root (`--json` for a report)
   env           Named per-site environment profiles (fast, debug, profile, or your own): one command sets Xdebug, the profiler, preload and PHP together
   history       What the daemon has been doing: starts, crashes, backend and php-fpm restarts, service up/down, slow reconciles — plus an uptime summary
   health        Compare each site's environment with what its project declares: PHP and extensions, Node, Go, Rust, database service, .env, vendor
@@ -1010,6 +1011,7 @@ Arguments:
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --web                      Open Web Tinker in the browser instead (needs the daemon running)
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help
@@ -1691,6 +1693,23 @@ Options:
 Check the local environment and report problems (`--json` for a report)
 
 Usage: paddock doctor [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock audit`
+
+```text
+Security check of one project: committed .env, debug mode in production, blank APP_KEY, secrets in the web root (`--json` for a report)
+
+Usage: paddock audit [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]  Site name or project directory (default: the current directory)
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
@@ -4552,7 +4571,7 @@ Manage databases on a running service/instance
 Usage: paddock db [OPTIONS] <ACTION> [NAME] [BRANCH] [REST]...
 
 Arguments:
-  <ACTION>   list|create|drop|backup|restore <db>, or the branch-aware family: attach|detach|switch|branches|drop-branch <site> [branch], or the read-only browser: `browse <service> <database> tables | describe <table> | rows <table> [--limit N] | query "<sql>" [--write] [--json]`
+  <ACTION>   list|create|drop|backup|restore <db>, or the branch-aware family: attach|detach|switch|branches|drop-branch|prune <site> [branch], or the read-only browser: `browse <service> <database> tables | describe <table> | rows <table> [--limit N] | query "<sql>" [--write] [--json]`
   [NAME]     Database name (create/drop/backup/restore) or site name (branch family)
   [BRANCH]   Branch for `switch` (default: the checked-out branch) / `drop-branch`
   [REST]...  `browse` only: the verb and its argument (tables | describe T | rows T | query SQL)
