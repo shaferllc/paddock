@@ -262,6 +262,11 @@ pub enum Command {
         #[command(subcommand)]
         cmd: RedisCmd,
     },
+    /// Local MinIO (S3): create and list buckets. Browse them at /storage.
+    Minio {
+        #[command(subcommand)]
+        cmd: MinioCmd,
+    },
     /// Named per-site environment profiles (fast, debug, profile, or your own):
     /// one command sets Xdebug, the profiler, preload and PHP together.
     Env {
@@ -2556,6 +2561,32 @@ pub enum WorkflowCmd {
         name: String,
         #[arg(long, default_value_t = 8080)]
         port: u16,
+    },
+}
+
+/// `paddock minio <subcommand>`.
+#[derive(Subcommand)]
+pub enum MinioCmd {
+    /// Bucket helpers.
+    Bucket {
+        #[command(subcommand)]
+        cmd: BucketCmd,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum BucketCmd {
+    /// Create a bucket (3-63 of a-z, 0-9, `.`, `-`). Nothing happens if it already exists.
+    Create {
+        name: String,
+        /// Service name (default: the only running MinIO).
+        #[arg(long)]
+        service: Option<String>,
+    },
+    /// List the buckets.
+    List {
+        #[arg(long)]
+        service: Option<String>,
     },
 }
 

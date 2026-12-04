@@ -49,6 +49,7 @@ pub mod redis;
 pub mod querydetect;
 pub mod reqlog;
 pub mod reverb;
+pub mod s3;
 pub mod runtimes;
 pub mod seams;
 pub mod setup;

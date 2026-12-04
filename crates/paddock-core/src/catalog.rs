@@ -119,6 +119,11 @@ const BREW: fn(&'static str) -> Source = |f| Source::Brew {
     tap: None,
 };
 
+/// MinIO's root credentials: fixed and loopback-only, like the other catalog
+/// engines' (`rustfsadmin`, passwordless Postgres).
+pub const MINIO_USER: &str = "minioadmin";
+pub const MINIO_PASSWORD: &str = "minioadmin";
+
 /// Every service `paddock` can install and supervise.
 pub static CATALOG: &[ServiceDef] = &[
     ServiceDef {
@@ -321,21 +326,30 @@ pub static CATALOG: &[ServiceDef] = &[
         conn: Conn::S3,
         optional: false,
     },
-    // Legacy: kept so instances created before RustFS keep working.
+    // S3-compatible store with a web console (API port, console at port + 1).
+    // MinIO ships a plain macOS binary; Homebrew's formula is the fallback.
     ServiceDef {
         name: "minio",
         aliases: &[],
-        versions: &[],
+        versions: &["latest"],
         default_port: 9000,
-        companion_offset: None,
-        sources: &[Source::Brew { formula: "minio", tap: None }],
+        companion_offset: Some(1),
+        sources: &[
+            Source::Download {
+                url: "https://dl.min.io/server/minio/release/darwin-{arch}/minio",
+                archive: Archive::Raw,
+                arm: "arm64",
+                x86: "amd64",
+            },
+            Source::Brew { formula: "minio", tap: None },
+        ],
         server_bins: &["minio"],
         keg_prefix: "minio",
         keg_exclude: &[],
         dbngin_dirs: &[],
         init: Init::None,
-        args: &["server", "{data}", "--address", "127.0.0.1:{port}"],
-        env: &[("MINIO_ROOT_USER", "minioadmin"), ("MINIO_ROOT_PASSWORD", "minioadmin")],
+        args: &["server", "{data}", "--address", "127.0.0.1:{port}", "--console-address", "127.0.0.1:{aux}"],
+        env: &[("MINIO_ROOT_USER", MINIO_USER), ("MINIO_ROOT_PASSWORD", MINIO_PASSWORD)],
         health: Health::Tcp,
         sql: None,
         conn: Conn::S3,
@@ -494,6 +508,15 @@ pub fn conflict_message(
     })
 }
 
+/// Access key and secret of an S3-compatible engine.
+pub fn s3_credentials(def: &ServiceDef) -> (&'static str, &'static str) {
+    if def.name == "minio" {
+        (MINIO_USER, MINIO_PASSWORD)
+    } else {
+        ("rustfsadmin", "rustfsadmin")
+    }
+}
+
 /// Laravel-style `.env` variables for an instance, in file order.
 /// `database` fills `DB_DATABASE`/`MONGODB_DATABASE` (default `laravel`).
 pub fn env_vars(def: &ServiceDef, port: u16, database: Option<&str>) -> BTreeMap<String, String> {
@@ -539,11 +562,7 @@ pub fn env_vars(def: &ServiceDef, port: u16, database: Option<&str>) -> BTreeMap
             ("TYPESENSE_API_KEY", "xyz".into()),
         ]),
         Conn::S3 => {
-            let (key, secret) = if def.name == "minio" {
-                ("minioadmin", "minioadmin")
-            } else {
-                ("rustfsadmin", "rustfsadmin")
-            };
+            let (key, secret) = s3_credentials(def);
             m.extend([
                 ("FILESYSTEM_DISK", "s3".into()),
                 ("AWS_ACCESS_KEY_ID", key.into()),
@@ -551,6 +570,7 @@ pub fn env_vars(def: &ServiceDef, port: u16, database: Option<&str>) -> BTreeMap
                 ("AWS_DEFAULT_REGION", "us-east-1".into()),
                 ("AWS_BUCKET", "local".into()),
                 ("AWS_ENDPOINT", format!("http://{host}:{port}")),
+                ("AWS_ENDPOINT_URL", format!("http://{host}:{port}")),
                 ("AWS_URL", format!("http://{host}:{port}/local")),
                 ("AWS_USE_PATH_STYLE_ENDPOINT", "true".into()),
             ])
@@ -635,6 +655,38 @@ mod tests {
         assert_eq!(find("rustfs").unwrap().aux_port(9000), Some(9001));
         assert!(find("opensearch").unwrap().optional && find("memcached").unwrap().optional);
         assert!(!find("rustfs").unwrap().optional);
+    }
+
+    #[test]
+    fn minio_entry_has_api_and_console_ports_and_a_download() {
+        let m = find("minio").unwrap();
+        assert_eq!((m.default_port, m.aux_port(9000)), (9000, Some(9001)));
+        assert!(matches!(m.sources[0], Source::Download { archive: Archive::Raw, .. }));
+        assert!(m.conn == Conn::S3 && m.optional);
+        let a = m.start_args("/d", 9100);
+        assert_eq!(a[..2], ["server", "/d"]);
+        assert!(a.ends_with(&["--console-address".into(), "127.0.0.1:9101".into()]));
+        let env = m.start_env("/d", 9100);
+        assert!(env.contains(&("MINIO_ROOT_USER".into(), "minioadmin".into())));
+        let Source::Download { url, arm, x86, .. } = m.sources[0] else { panic!() };
+        assert!(ServiceDef::download_url(url, "latest", arm, x86, false).ends_with("darwin-amd64/minio"));
+    }
+
+    #[test]
+    fn minio_env_is_laravel_flysystem_shaped() {
+        let e = env_vars(find("minio").unwrap(), 9100, None);
+        for (k, v) in [
+            ("AWS_ENDPOINT_URL", "http://127.0.0.1:9100"),
+            ("AWS_ACCESS_KEY_ID", "minioadmin"),
+            ("AWS_SECRET_ACCESS_KEY", "minioadmin"),
+            ("AWS_DEFAULT_REGION", "us-east-1"),
+            ("AWS_BUCKET", "local"),
+            ("AWS_USE_PATH_STYLE_ENDPOINT", "true"),
+            ("FILESYSTEM_DISK", "s3"),
+        ] {
+            assert_eq!(e[k], v, "{k}");
+        }
+        assert_eq!(env_vars(find("rustfs").unwrap(), 9000, None)["AWS_ACCESS_KEY_ID"], "rustfsadmin");
     }
 
     #[test]
