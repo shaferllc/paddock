@@ -223,7 +223,12 @@ fn ring_item(kind: &'static str, p: &Value, at: u64) -> Item {
     let site = text(p, "site");
     match kind {
         "query" => {
-            let sql = ["sql", "raw_sql"].iter().map(|k| text(p, k)).find(|s| !s.is_empty()).unwrap_or_default();
+            // `sql` is the parameterized text; `raw_sql` has bindings substituted in, so it is
+            // only used after literals are stripped (shape), never verbatim.
+            let sql = {
+                let s = text(p, "sql");
+                if s.is_empty() { paddock_core::querydetect::shape(&text(p, "raw_sql")) } else { s }
+            };
             let shape = text(p, "shape");
             Item { kind, at, dur: num(p, &["time_ms", "duration_ms"]).unwrap_or(0.0).round() as u64, q: clip(&sql, 60), title: clip(&sql, 200),
                 sub: String::new(), id, shape: if shape.is_empty() { clip(&sql, 200) } else { shape }, dup: false }
