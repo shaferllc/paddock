@@ -2,46 +2,62 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Exceptions</title>
+<!--paddock-ui-->
 <style>
-  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --bad:#d33; --ac:#4f46e5; --ok:#198754; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --bad:#ff6b6b; --ac:#8b85ff; --ok:#4cc38a; } }
-  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
-  header { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd); position:sticky; top:0; background:var(--bg); z-index:1 }
-  h1 { font-size:15px; margin:0 8px 0 0 }
-  input,select,button { font:inherit; padding:4px 9px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
-  button { cursor:pointer } button:hover { border-color:var(--ac) }
-  small,.mut { color:var(--mut) } header small { margin-left:auto }
-  details.g { border-bottom:1px solid var(--bd); padding:8px 16px } summary { cursor:pointer; display:flex; gap:12px; align-items:center }
-  details.g.resolved summary, details.g.ignored summary { opacity:.55 }
-  .n { min-width:3.5em; text-align:right; font-weight:600; color:var(--bad); font-variant-numeric:tabular-nums }
-  .cls { font:12px ui-monospace,Menlo,monospace; color:var(--ac) } .msg { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-  .lvl { font-size:11px; padding:0 6px; border:1px solid var(--bd); border-radius:9px; color:var(--mut) }
-  svg.sp { width:72px; height:18px; flex:none } svg.sp rect { fill:var(--bad) }
-  .meta { margin:8px 0 4px } .acts { display:flex; gap:6px; margin:8px 0; flex-wrap:wrap }
-  ol.fr { margin:6px 0; padding:0; list-style:none; font:12px/1.6 ui-monospace,Menlo,monospace }
-  ol.fr li { padding:0 6px; border-radius:4px; word-break:break-all } ol.fr li.vendor { color:var(--mut) }
-  ol.fr a { color:var(--ac) } .fl { font-weight:600 }
-  pre { margin:8px 0 0; padding:10px; overflow:auto; font:12px/1.5 ui-monospace,Menlo,monospace; background:color-mix(in srgb,var(--fg) 6%,transparent); border-radius:6px; white-space:pre-wrap; word-break:break-all }
-  #empty,#note { padding:12px 16px }
+  .row{align-items:flex-start;flex-wrap:nowrap}.row.gone{opacity:.55}
+  .row .main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+  .row .top{display:flex;gap:8px;align-items:center;min-width:0}
+  .cls{font:600 12px var(--font-mono);color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .msg{color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-sm)}
+  .sub{color:var(--text-3);font-size:var(--fs-xs);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .n{font:600 12px var(--font-mono);font-variant-numeric:tabular-nums;color:var(--bad);min-width:3.2em;text-align:right;padding-top:2px}
+  svg.sp{width:72px;height:18px;flex:none;margin-top:3px}svg.sp rect{fill:var(--bad)}
+  .acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  h2.big{font:600 15px var(--font-mono);color:var(--accent);word-break:break-all}
+  ol.fr{margin:0;padding:0;list-style:none;font:12px/1.6 var(--font-mono)}
+  ol.fr li{padding:1px 8px;border-radius:4px;word-break:break-all}ol.fr li:hover{background:var(--hover)}ol.fr li.vendor{color:var(--text-3)}
+  ol.fr a{color:var(--accent);text-decoration:none}ol.fr a:hover{text-decoration:underline}.fl{font-weight:600}
+  details.raw summary{cursor:pointer;color:var(--text-3);font-size:var(--fs-sm)}details.raw pre{margin-top:8px}
+  .live{display:inline-flex;align-items:center;gap:6px}.live::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--ok)}.live.down::before{background:var(--bad)}
+  .empty code{background:var(--surface-3);padding:2px 6px;border-radius:4px}
+  .note{color:var(--text-3);font-size:var(--fs-xs);padding:8px 16px;border-bottom:1px solid var(--line)}.note a{color:var(--accent)}
+  @media(max-width:800px){.split{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,1fr)}.pane+.pane{border-left:0;border-top:1px solid var(--line)}.hint{display:none}svg.sp{display:none}}
 </style>
-<header><h1>Exceptions</h1>
-  <input id="q" placeholder="Search" aria-label="Search">
-  <select id="site" aria-label="Site"><option value="">All sites</option></select>
-  <select id="lvl" aria-label="Level"><option value="">All levels</option><option>ERROR</option><option>CRITICAL</option><option>ALERT</option><option>EMERGENCY</option></select>
-  <select id="st" aria-label="Status"><option value="open">Open</option><option value="resolved">Resolved</option><option value="ignored">Ignored</option><option value="">All</option></select>
+<div class="topbar">
+  <span class="tool-ico" aria-hidden="true">!</span><h1>Exceptions</h1>
+  <span class="grow"></span>
+  <label class="dim" for="ed">Open files in</label>
   <select id="ed" aria-label="Open files in"><option value="vscode">VS Code</option><option value="phpstorm">PhpStorm</option></select>
-  <small id="stat"></small></header>
-<div id="note" class="mut">Reads each site's <code>storage/logs/laravel*.log</code>. php-fpm and nginx errors are not listed here: Paddock serves sites itself (no nginx), and php-fpm logs are per pool, not per site. Tail them on <a href="/logs">Live logs</a>.</div>
-<div id="list"></div><div id="empty" class="mut" hidden>Nothing matches.</div>
+</div>
+<div class="toolbar">
+  <input type="search" id="q" placeholder="Search class, message, file" aria-label="Search">
+  <span id="sitepick"></span><span id="sitechip"></span>
+  <span class="seg" id="lvl" role="group" aria-label="Level"></span>
+  <span class="seg" id="st" role="group" aria-label="Status"></span>
+</div>
+<div class="note">Reads each site's <code>storage/logs/laravel*.log</code>. php-fpm and nginx errors are not listed here: Paddock serves sites itself (no nginx), and php-fpm logs are per pool, not per site. Tail them on <a href="/logs">Live logs</a>.</div>
+<div class="body"><div class="split">
+  <div class="pane list" id="list"></div>
+  <div class="pane pad" id="detail"></div>
+</div></div>
+<div class="statusbar"><span id="live" class="live">Live</span><span id="stat"></span><span class="grow"></span>
+  <span class="hint"><kbd>/</kbd> search <kbd>j</kbd><kbd>k</kbd> move <kbd>r</kbd> resolve <kbd>i</kbd> ignore <kbd>a</kbd> copy for AI</span></div>
 <script>
-const TOKEN = location.hash.slice(1);
-let rows = [];
+let rows = [], raw = '', selId = null, loaded = false, down = false, lvlV = '', stV = 'open';
 const showVendor = new Set();
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-const $ = id => document.getElementById(id);
 const store = { get(k, d) { try { return localStorage.getItem(k) || d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
 $('ed').value = ['vscode', 'phpstorm'].includes(store.get('paddock.editor', 'vscode')) ? store.get('paddock.editor', 'vscode') : 'vscode';
 $('ed').onchange = () => { store.set('paddock.editor', $('ed').value); render(); };
+const picker = sitePicker({ label: 'All sites', onChange: () => render() });
+$('sitepick').append(picker.el);
+let siteKey = '';
+
+function seg(box, items, get, set) {
+  for (const [v, t] of items) { const b = el('button', null, t, { type: 'button' }); b.dataset.v = v; b.onclick = () => { set(v); render(); }; box.append(b); }
+  box.sync = () => [...box.children].forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === get())));
+}
+seg($('lvl'), [['', 'All'], ['ERROR', 'Error'], ['CRITICAL', 'Critical'], ['ALERT', 'Alert'], ['EMERGENCY', 'Emergency']], () => lvlV, v => lvlV = v);
+seg($('st'), [['open', 'Open'], ['resolved', 'Resolved'], ['ignored', 'Ignored'], ['', 'All']], () => stV, v => stV = v);
 
 function editorUrl(f) {
   return $('ed').value === 'phpstorm'
@@ -65,18 +81,24 @@ function aiPrompt(r) {
     `Full log entry:\n${r.trace}\n\nExplain the likely root cause and suggest a fix. Ask for the files you need.`;
 }
 async function mark(r, state) {
-  if (!TOKEN) return alert('Resolving needs the access token: open this page from the Paddock app (Debug > Tools).');
-  const res = await fetch('/exceptions/state', { method: 'POST', headers: { 'x-paddock-tinker': TOKEN, 'content-type': 'application/json' }, body: JSON.stringify({ id: r.id, state }) });
-  if (!res.ok) return alert(res.status === 403 ? 'Access token refused (stale?).' : 'Could not save.');
-  r.status = state === 'open' ? 'open' : state; render();
+  if (!authed()) return toast('Resolving needs the access token: open this page from the Paddock app (Debug > Tools).', 5000);
+  const res = await api('/exceptions/state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: r.id, state }) });
+  if (!res.ok) return toast(res.status === 403 ? 'Access token refused (stale?).' : 'Could not save.');
+  r.status = state; render();
 }
-function group(r, open) {
-  const d = el('details', 'g ' + r.status); d.dataset.k = r.id; d.open = open.has(r.id);
-  const s = el('summary');
-  s.append(spark(r.spark), el('span', 'n', r.count + '×'), el('span', 'lvl', r.level), el('span', 'cls', r.class), el('span', 'msg', r.message), el('small', 'mut', r.site + ' · ' + r.last));
-  const acts = el('div', 'acts'), b = (t, fn) => { const x = el('button', '', t); x.onclick = fn; acts.append(x); };
+const lvlBadge = l => el('span', 'badge ' + (l === 'ERROR' ? 'warn' : 'bad'), l);
+function item(r) {
+  const d = el('div', 'row' + (r.status !== 'open' ? ' gone' : '')), m = el('div', 'main'), top = el('div', 'top');
+  top.append(lvlBadge(r.level), el('span', 'cls', r.class, { title: r.class }));
+  if (r.status !== 'open') top.append(el('span', 'badge', r.status));
+  m.append(top, el('span', 'msg', r.message, { title: r.message }), el('span', 'sub', r.site + ' · last ' + r.last, { title: r.site + ' · last ' + r.last }));
+  d.append(spark(r.spark), el('span', 'n', r.count + '×'), m);
+  d.nid = r.id; d.rec = r; d.onclick = () => { selId = r.id; select(); }; return d;
+}
+function detail(r) {
+  const x = el('div', 'stack'), acts = el('div', 'acts'), b = (t, fn, cls) => { const y = el('button', 'btn sm' + (cls ? ' ' + cls : ''), t, { type: 'button' }); y.onclick = fn; acts.append(y); return y; };
   b('Copy for AI', async e => { try { await navigator.clipboard.writeText(aiPrompt(r)); e.target.textContent = 'Copied'; setTimeout(() => e.target.textContent = 'Copy for AI', 1500); } catch { e.target.textContent = 'Copy failed'; } });
-  if (r.status === 'open') { b('Resolve', () => mark(r, 'resolved')); b('Ignore', () => mark(r, 'ignored')); } else b('Reopen', () => mark(r, 'open'));
+  if (r.status === 'open') { b('Resolve', () => mark(r, 'resolved'), 'primary'); b('Ignore', () => mark(r, 'ignored')); } else b('Reopen', () => mark(r, 'open'));
   const fr = el('ol', 'fr'), vend = r.frames.filter(f => f.vendor).length, sv = showVendor.has(r.id);
   for (const f of r.frames) {
     if (f.vendor && !sv) continue;
@@ -84,25 +106,59 @@ function group(r, open) {
     if (f.open) { const a = el('a', 'fl', where); a.href = editorUrl(f); li.append(a); } else li.append(el('span', 'fl', where));
     li.append(' ' + f.call); fr.append(li);
   }
-  if (vend) { const t = el('button', '', sv ? 'Hide ' + vend + ' vendor frames' : 'Show ' + vend + ' vendor frames'); t.onclick = () => { sv ? showVendor.delete(r.id) : showVendor.add(r.id); render(); }; acts.append(t); }
-  const raw = el('details'); raw.append(el('summary', 'mut', 'Raw log entry'), el('pre', '', r.trace));
-  d.append(s, el('div', 'meta mut', `First seen ${r.first} · last seen ${r.last} · sparkline: last 24h`), acts, fr, raw);
-  return d;
+  if (vend) b(sv ? 'Hide ' + vend + ' vendor frames' : 'Show ' + vend + ' vendor frames', () => { sv ? showVendor.delete(r.id) : showVendor.add(r.id); select(); }, 'ghost');
+  const rawD = el('details', 'raw'); rawD.append(el('summary', null, 'Raw log entry'), el('pre', 'code', r.trace));
+  const head = el('div'); head.append(el('h2', 'big', r.class), el('p', 'dim', r.message));
+  x.append(head, el('div', 'acts'), acts,
+    el('dl', 'kv'), el('div', 'sec', 'Stack frames'), fr, rawD);
+  const dl = x.children[3], pairs = [['Level', r.level], ['Site', r.site], ['Status', r.status], ['Occurrences', String(r.count)], ['First seen', r.first], ['Last seen', r.last], ['Thrown at', r.location]];
+  for (const [k, v] of pairs) if (v) dl.append(el('dt', null, k), el('dd', null, v));
+  const bd = x.children[1]; bd.append(lvlBadge(r.level), el('span', 'badge', r.count + '×'), el('span', 'dimmer', 'sparkline: last 24h'), spark(r.spark));
+  return x;
+}
+function emptyState(title, text, code) { const e = el('div', 'empty'); e.append(el('b', null, title), el('p', null, text)); if (code) e.append(el('code', null, code)); return e; }
+let flat = [];
+function select() {
+  const n = flat.find(x => x.nid === selId) || flat[0];
+  flat.forEach(x => x.classList.toggle('sel', x === n));
+  selId = n ? n.nid : null;
+  $('detail').replaceChildren(n ? detail(n.rec) : emptyState('Nothing selected', 'Pick an exception on the left to see its stack frames and raw log entry.'));
 }
 function render() {
-  const f = $('q').value.toLowerCase(), site = $('site').value, lvl = $('lvl').value, st = $('st').value, list = $('list');
-  const open = new Set([...list.querySelectorAll('details.g[open]')].map(d => d.dataset.k));
-  const sites = [...new Set(rows.map(r => r.site))].sort(), cur = $('site').value;
-  if ([...$('site').options].slice(1).map(o => o.value).join() !== sites.join()) {
-    $('site').replaceChildren(new Option('All sites', ''), ...sites.map(s => new Option(s, s))); $('site').value = sites.includes(cur) ? cur : '';
-  }
-  const vis = rows.filter(r => (!st || r.status === st) && (!site || r.site === site) && (!lvl || r.level === lvl) &&
+  const f = $('q').value.toLowerCase(), sites = picker.selected(), list = $('list');
+  const names = [...new Set(rows.map(r => r.site))].sort();
+  if (names.join() !== siteKey) { siteKey = names.join(); picker.set(names); }
+  const chosen = picker.selected(), chip = el('span', 'chip', [...chosen].join(', ')), x = el('button', null, '×', { type: 'button', 'aria-label': 'Clear site filter' });
+  x.onclick = () => { picker.clear(); render(); }; chip.append(x);
+  $('sitechip').replaceChildren(...(chosen.size ? [chip] : []));
+  $('lvl').sync(); $('st').sync();
+  const vis = rows.filter(r => (!stV || r.status === stV) && (!sites.size || sites.has(r.site)) && (!lvlV || r.level === lvlV) &&
     (!f || (r.site + r.class + r.message + r.location + r.trace).toLowerCase().includes(f)));
-  list.replaceChildren(...vis.map(r => group(r, open)));
-  $('empty').hidden = vis.length > 0;
+  flat = vis.map(item);
+  list.replaceChildren(...(flat.length ? flat : [!loaded ? emptyState('Loading…', 'Reading the sites\' Laravel logs.')
+    : rows.length ? emptyState('Nothing matches', 'No exceptions match the current filters.')
+    : emptyState('No exceptions', 'Exceptions are read from each site\'s Laravel log and grouped by class and message, with a 24h sparkline. Trigger an error in a site and it shows up here within a few seconds.', 'storage/logs/laravel.log')]));
+  select();
   $('stat').textContent = vis.length + ' distinct · ' + vis.reduce((a, r) => a + r.count, 0) + ' total';
+  $('live').textContent = down ? 'Reconnecting…' : 'Live'; $('live').className = 'live' + (down ? ' down' : '');
 }
-async function load() { try { rows = await (await fetch('/exceptions.json')).json(); render(); } catch {} }
-['q', 'site', 'lvl', 'st'].forEach(i => $(i).oninput = render);
-load(); setInterval(load, 4000);
+async function load() {
+  try {
+    const text = await (await fetch('/exceptions.json')).text(); down = false; loaded = true;
+    if (text !== raw) { raw = text; rows = JSON.parse(text); render(); } else render_status();
+  } catch { down = true; render_status(); }
+}
+function render_status() { $('live').textContent = down ? 'Reconnecting…' : 'Live'; $('live').className = 'live' + (down ? ' down' : ''); }
+$('q').oninput = render;
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') { if (e.key === 'Escape') e.target.blur(); return; }
+  const n = flat.find(y => y.nid === selId), k = e.key;
+  if (k === '/') { e.preventDefault(); $('q').focus(); }
+  else if (k === 'j' || k === 'k') { const i = Math.max(0, Math.min(flat.length - 1, flat.indexOf(n) + (k === 'j' ? 1 : -1))); if (flat[i]) { selId = flat[i].nid; select(); flat[i].scrollIntoView({ block: 'nearest' }); } }
+  else if (n && k === 'r' && n.rec.status === 'open') mark(n.rec, 'resolved');
+  else if (n && k === 'i' && n.rec.status === 'open') mark(n.rec, 'ignored');
+  else if (n && k === 'a') copy(aiPrompt(n.rec), 'Copied for AI');
+});
+render(); load(); setInterval(load, 4000);
 </script>

@@ -2,41 +2,46 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Query Inspector</title>
+<!--paddock-ui-->
 <style>
-  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; --warn:#b45309; --bad:#d33; --bar:#6c8cf0; --sel:#eef0ff; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; --warn:#f0a43a; --bad:#ff6b6b; --bar:#6c8cf0; --sel:#22223a; } }
-  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
-  header { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd); position:sticky; top:0; background:var(--bg); z-index:2 }
-  h1 { font-size:15px; margin:0 8px 0 0 } input,button,select { font:inherit; padding:4px 9px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
-  button { cursor:pointer } button.on { border-color:var(--ac); color:var(--ac) } button.mini { padding:1px 6px; font-size:11px }
-  #stat { color:var(--mut); margin-left:auto } label { color:var(--mut) }
-  .mono { font:12px ui-monospace,Menlo,monospace; word-break:break-all; white-space:pre-wrap }
-  .row { border-bottom:1px solid var(--bd); padding:5px 16px; cursor:pointer } .row.sel { background:var(--sel); outline:1px solid var(--ac); outline-offset:-1px }
-  .row .top { display:flex; gap:12px; align-items:baseline } .n { white-space:nowrap; font-variant-numeric:tabular-nums; min-width:70px; text-align:right }
-  .slow .ms { color:var(--warn); font-weight:600 } .dup .cnt { color:var(--bad); font-weight:600 } .mut { color:var(--mut) }
-  .sql { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:12px ui-monospace,Menlo,monospace } .open .sql { white-space:pre-wrap; word-break:break-all }
-  .detail { padding:6px 0 6px 82px } .acts { margin-top:6px; display:flex; gap:6px; align-items:center }
-  .wf { position:relative; height:14px; margin:3px 0; background:color-mix(in srgb,var(--bd) 35%,transparent); border-radius:3px }
-  .wf i { position:absolute; top:2px; bottom:2px; background:var(--bar); border-radius:2px; min-width:2px } .wf i.slow { background:var(--warn) } .wf i.dup { background:var(--bad) }
-  .wfrow { display:flex; gap:8px; align-items:center } .wfrow .wf { flex:1 } .wfrow span { width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:11px ui-monospace,Menlo,monospace }
-  #empty { padding:24px 16px; color:var(--mut) } #help { color:var(--mut); padding:10px 16px; font-size:11px }
+  .row .ms{font:600 12px var(--font-mono);font-variant-numeric:tabular-nums;min-width:68px;text-align:right;color:var(--text)}
+  .row.slow .ms{color:var(--warn)}.row .sql{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:12px var(--font-mono)}
+  .row .site{color:var(--text-3);font-size:var(--fs-xs);max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .row .badge{flex:none}
+  .wfrow{display:flex;gap:10px;align-items:center;margin:2px 0}.wfrow>span{width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11px var(--font-mono);color:var(--text-2)}
+  .wf{position:relative;flex:1;height:14px;background:var(--surface-3);border-radius:3px}
+  .wf i{position:absolute;top:2px;bottom:2px;min-width:2px;background:var(--info);border-radius:2px}.wf i.slow{background:var(--warn)}.wf i.dup{background:var(--bad)}
+  .acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  .live{display:inline-flex;align-items:center;gap:6px}.live::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--text-3)}
+  .live.on::before{background:var(--ok)}.live.paused::before{background:var(--warn)}.live.down::before{background:var(--bad)}
+  .empty code{background:var(--surface-3);padding:2px 6px;border-radius:4px}
+  #detail:focus{outline:none}
+  @media(max-width:800px){.split{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,1fr)}.pane+.pane{border-left:0;border-top:1px solid var(--line)}.hint{display:none}}
 </style>
-<header>
-  <h1>Query Inspector</h1>
-  <input id="q" placeholder="Filter SQL / site / route / file  ( / )" aria-label="Filter" size="30">
-  <select id="site" aria-label="Site"><option value="">All sites</option></select>
+<div class="topbar">
+  <span class="tool-ico" aria-hidden="true">Q</span><h1>Query Inspector</h1>
+  <span class="grow"></span>
+  <button class="btn" id="pause" title="p">Pause</button>
+  <button class="btn" id="export" title="e">Export JSON</button>
+  <button class="btn danger" id="clear" title="c">Clear</button>
+</div>
+<div class="toolbar">
+  <input type="search" id="q" placeholder="Filter SQL, site, route, file" aria-label="Filter">
+  <span id="sitepick"></span>
+  <span id="sitechip"></span>
   <select id="route" aria-label="Route"><option value="">All routes</option></select>
-  <label><input type="checkbox" id="slow"> slow only (s)</label>
-  <span id="views"></span>
-  <button id="pause" title="p">Pause</button>
-  <button id="clear" title="c">Clear</button>
-  <button id="export" title="e">Export JSON</button>
-  <span id="stat"></span>
-</header>
-<div id="list"></div>
-<div id="help">/ filter · s slow · 1 requests · 2 queries · 3 duplicates · j/k move · Enter expand · y copy SQL · a copy for AI · p pause · c clear · e export · Esc leave filter. Clear empties the daemon's whole dump buffer. No EXPLAIN: the daemon holds no site DB credentials.</div>
+  <label class="switch"><input type="checkbox" id="slow"> Slow only <kbd>s</kbd></label>
+  <span class="seg" id="views" role="group" aria-label="View"></span>
+</div>
+<div class="body"><div class="split">
+  <div class="pane list" id="list"></div>
+  <div class="pane pad" id="detail" tabindex="-1"></div>
+</div></div>
+<div class="statusbar"><span id="live" class="live"></span><span id="stat"></span><span class="grow"></span>
+  <span class="hint"><kbd>/</kbd> filter <kbd>j</kbd><kbd>k</kbd> move <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> views <kbd>y</kbd> copy SQL <kbd>a</kbd> copy for AI <kbd>p</kbd> pause <kbd>c</kbd> clear <kbd>e</kbd> export</span>
+  <span class="dimmer" title="The daemon holds no site DB credentials">No EXPLAIN</span></div>
 <script>
-const $ = id => document.getElementById(id), num = v => Number(v) || 0, CAP = 3000;
+const num = v => Number(v) || 0, CAP = 3000;
 // <pure>
 function lit(b) {
   if (b === null || b === undefined) return 'NULL';
@@ -60,7 +65,9 @@ function inlineSql(sql, bindings) {
 }
 const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
 // </pure>
-let rows = [], pending = [], reqInfo = new Map(), paused = false, view = '1', sel = 0, open = new Set(), flat = [];
+let rows = [], pending = [], reqInfo = new Map(), paused = false, view = '1', selId = null, flat = [], conn = 'connecting', siteKey = '';
+const picker = sitePicker({ label: 'All sites', onChange: () => render() });
+$('sitepick').append(picker.el);
 const sqlOf = r => r.sql || r.raw_sql || '';
 const full = r => inlineSql(sqlOf(r), r.bindings);
 const shapeOf = r => r.shape || norm(sqlOf(r));
@@ -69,15 +76,7 @@ const startOf = r => num(r.received_at) - num(r.time_ms);
 const fmt = v => v >= 1000 ? (v / 1000).toFixed(2) + ' s' : v.toFixed(v < 10 ? 1 : 0) + ' ms';
 const loc = r => r.file ? String(r.file).split('/').pop() + ':' + r.line : '';
 function routeOf(id, r) { const i = reqInfo.get(id); const s = i ? [i.method, i.route || i.url].filter(Boolean).join(' ') : ''; return s || (r && (r.route || r.url)) || ''; }
-function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
-function btn(label, fn) { const b = el('button', 'mini', label); b.onclick = e => { e.stopPropagation(); fn(); }; return b; }
-function toast(m) { $('stat').textContent = m; setTimeout(render, 1500); }
-async function copy(text) {
-  try { await navigator.clipboard.writeText(text); } catch {
-    const t = el('textarea'); t.value = text; document.body.append(t); t.select(); document.execCommand('copy'); t.remove();
-  }
-  toast('copied');
-}
+const act = (label, fn) => { const b = el('button', 'btn sm', label, { type: 'button' }); b.onclick = e => { e.stopPropagation(); fn(); }; return b; };
 function aiQuery(r, dupN) {
   const route = routeOf(reqOf(r), r);
   return ['Please review this SQL query from a local dev app and suggest an index or rewrite.',
@@ -101,11 +100,11 @@ function dupGroups(qs) {
   return [...m.values()].sort((a, b) => b.ms - a.ms);
 }
 function visible() {
-  const f = $('q').value.toLowerCase(), site = $('site').value, route = $('route').value, slow = $('slow').checked;
-  return rows.filter(r => (!site || r.site === site) && (!slow || r.slow) && (!route || routeOf(reqOf(r), r) === route)
+  const f = $('q').value.toLowerCase(), sites = picker.selected(), route = $('route').value, slow = $('slow').checked;
+  return rows.filter(r => (!sites.size || sites.has(r.site)) && (!slow || r.slow) && (!route || routeOf(reqOf(r), r) === route)
     && (!f || (norm(sqlOf(r)) + ' ' + (r.site || '') + ' ' + routeOf(reqOf(r), r) + ' ' + loc(r)).toLowerCase().includes(f)));
 }
-function track(id, node) { node.onclick = () => { open.has(id) ? open.delete(id) : open.add(id); sel = flat.indexOf(node); render(); }; flat.push(node); return node; }
+function track(id, node, detail) { node.nid = id; node.detail = detail; node.onclick = () => { selId = id; select(); }; flat.push(node); return node; }
 function waterfall(g) {
   const qs = [...g.qs].sort((a, b) => startOf(a) - startOf(b)), t0 = startOf(qs[0]), counts = new Map();
   const span = Math.max(1, ...qs.map(r => startOf(r) + num(r.time_ms) - t0));
@@ -114,52 +113,86 @@ function waterfall(g) {
   for (const r of qs.slice(0, 200)) {
     const w = el('div', 'wfrow'), t = el('div', 'wf'), b = el('i', counts.get(shapeOf(r)) > 1 ? 'dup' : r.slow ? 'slow' : '');
     b.style.left = ((startOf(r) - t0) / span * 100).toFixed(2) + '%'; b.style.width = Math.max(0.4, num(r.time_ms) / span * 100).toFixed(2) + '%';
-    b.title = fmt(num(r.time_ms)) + ' — ' + norm(sqlOf(r)); t.append(b);
-    w.append(el('span', '', fmt(num(r.time_ms)) + '  ' + norm(sqlOf(r))), t); box.append(w);
+    t.title = fmt(num(r.time_ms)) + ' — ' + norm(sqlOf(r)); t.append(b);
+    w.append(el('span', null, fmt(num(r.time_ms)) + '  ' + norm(sqlOf(r)), { title: norm(sqlOf(r)) }), t); box.append(w);
   }
   return box;
 }
+function kv(pairs) { const d = el('dl', 'kv'); for (const [k, v] of pairs) if (v) d.append(el('dt', null, k), el('dd', null, v)); return d; }
 function queryRow(r, dupN) {
-  const id = 'q' + r.id, o = open.has(id), d = el('div', 'row' + (r.slow ? ' slow' : '') + (dupN > 1 ? ' dup' : '') + (o ? ' open' : '')), top = el('div', 'top');
-  top.append(el('span', 'n ms', fmt(num(r.time_ms))), el('span', 'sql', o ? full(r) : norm(sqlOf(r))), el('span', 'mut', (r.site || '') + (loc(r) ? ' · ' + loc(r) : '')));
-  d.append(top);
-  if (o) { const x = el('div', 'detail acts'); x.append(btn('Copy as SQL', () => copy(full(r))), btn('Copy for AI', () => copy(aiQuery(r, dupN))), el('span', 'mut', (r.connection || '') + (Array.isArray(r.bindings) ? ` · ${r.bindings.length} bindings` : ''))); d.append(x); }
-  d.rowQ = r; d.dupN = dupN; return track(id, d);
+  const d = el('div', 'row' + (r.slow ? ' slow' : '')), s = norm(sqlOf(r));
+  d.append(el('span', 'ms', fmt(num(r.time_ms))), el('span', 'sql', s, { title: s }));
+  if (dupN > 1) d.append(el('span', 'badge bad', dupN + '×', { title: 'Same query shape ran ' + dupN + ' times in this request' }));
+  d.append(el('span', 'site', r.site || ''));
+  d.rowQ = r; d.dupN = dupN;
+  return track('q' + r.id, d, () => {
+    const x = el('div', 'stack'), a = el('div', 'acts');
+    a.append(act('Copy as SQL', () => copy(full(r))), act('Copy for AI', () => copy(aiQuery(r, dupN))));
+    x.append(el('div', 'sec', 'SQL'), el('pre', 'code', full(r)), a, el('div', 'sec', 'Details'),
+      kv([['Time', fmt(num(r.time_ms))], ['Site', r.site], ['Route', routeOf(reqOf(r), r)], ['Called from', r.file ? r.file + ':' + r.line : ''], ['Connection', r.connection],
+        ['Bindings', Array.isArray(r.bindings) ? String(r.bindings.length) : ''], ['Repeats', dupN > 1 ? dupN + '× in this request' : '']]));
+    return x;
+  });
 }
 function renderRequests(vis) {
   const m = new Map();
   for (const r of vis) { const id = reqOf(r) || '(no request) ' + (r.site || ''), g = m.get(id) || { id, site: r.site, qs: [], ms: 0, last: 0 }; g.qs.push(r); g.ms += num(r.time_ms); g.last = Math.max(g.last, num(r.received_at)); m.set(id, g); }
   return [...m.values()].sort((a, b) => b.last - a.last).slice(0, 200).map(g => {
     g.label = routeOf(g.id, g.qs[0]) || (g.id.startsWith('(') ? g.id : 'request ' + g.id);
-    const dups = dupGroups(g.qs).filter(x => x.n > 1), id = 'g' + g.id, o = open.has(id);
-    const d = el('div', 'row' + (dups.length ? ' dup' : '') + (o ? ' open' : '')), top = el('div', 'top');
-    top.append(el('span', 'n ms', fmt(g.ms)), el('span', 'sql', g.label), el('span', 'n cnt', g.qs.length + ' queries' + (dups.length ? ` · ${dups.reduce((a, x) => a + x.n, 0)} dup` : '')), el('span', 'mut', g.site || ''));
-    d.append(top);
-    if (o) { const x = el('div', 'detail'), a = el('div', 'acts'); a.append(btn('Copy for AI', () => copy(aiGroup(g)))); x.append(waterfall(g), a); d.append(x); }
-    d.aiFn = () => copy(aiGroup(g)); return track(id, d);
+    const dups = dupGroups(g.qs).filter(x => x.n > 1), d = el('div', 'row');
+    d.append(el('span', 'ms', fmt(g.ms)), el('span', 'sql', g.label, { title: g.label }), el('span', 'badge', g.qs.length + ' queries'));
+    if (dups.length) d.append(el('span', 'badge bad', dups.reduce((a, x) => a + x.n, 0) + ' dup', { title: 'Queries that repeat within this request (possible N+1)' }));
+    d.append(el('span', 'site', g.site || ''));
+    d.aiFn = () => copy(aiGroup(g));
+    return track('g' + g.id, d, () => {
+      const x = el('div', 'stack'), a = el('div', 'acts');
+      a.append(act('Copy for AI', () => copy(aiGroup(g))));
+      x.append(el('div', 'sec', 'Request'), el('div', 'mono', g.label), a, el('div', 'sec', `Waterfall · ${g.qs.length} queries · ${fmt(g.ms)}`), waterfall(g));
+      if (dups.length) { x.append(el('div', 'sec', 'Repeated')); for (const u of dups.slice(0, 10)) x.append(el('div', 'mono dim', `${u.n}× ${fmt(u.ms)}  ${u.key}`)); }
+      return x;
+    });
   });
 }
 function renderDups(vis) {
   return dupGroups(vis).slice(0, 200).map(g => {
-    const id = 'd' + g.key, o = open.has(id), d = el('div', 'row' + (g.n > 1 ? ' dup' : '') + (o ? ' open' : '')), top = el('div', 'top'), last = g.qs[g.qs.length - 1];
-    top.append(el('span', 'n cnt', g.n + '×'), el('span', 'n ms', fmt(g.ms)), el('span', 'sql', g.key), el('span', 'mut', `max ${fmt(g.max)} · ${g.reqs.size} req · ${g.site || ''}`));
-    d.append(top);
-    if (o) {
-      const x = el('div', 'detail'), a = el('div', 'acts');
-      [...new Set(g.qs.map(loc).filter(Boolean))].slice(0, 8).forEach(l => x.append(el('div', 'mut mono', 'at ' + l)));
-      a.append(btn('Copy as SQL', () => copy(full(last))), btn('Copy for AI', () => copy(aiQuery(last, g.n)))); x.append(a); d.append(x);
-    }
-    d.rowQ = last; d.dupN = g.n; return track(id, d);
+    const d = el('div', 'row'), last = g.qs[g.qs.length - 1];
+    d.append(el('span', 'badge' + (g.n > 1 ? ' bad' : ''), g.n + '×'), el('span', 'ms', fmt(g.ms)), el('span', 'sql', g.key, { title: g.key }), el('span', 'site', `max ${fmt(g.max)} · ${g.reqs.size} req · ${g.site || ''}`));
+    d.rowQ = last; d.dupN = g.n;
+    return track('d' + g.key, d, () => {
+      const x = el('div', 'stack'), a = el('div', 'acts');
+      a.append(act('Copy as SQL', () => copy(full(last))), act('Copy for AI', () => copy(aiQuery(last, g.n))));
+      x.append(el('div', 'sec', 'Query shape'), el('pre', 'code', g.key), a, el('div', 'sec', 'Callers'));
+      const locs = [...new Set(g.qs.map(loc).filter(Boolean))].slice(0, 8);
+      if (locs.length) locs.forEach(l => x.append(el('div', 'mono dim', l))); else x.append(el('div', 'dimmer', 'No file info.'));
+      x.append(el('div', 'sec', 'Totals'), kv([['Runs', String(g.n)], ['Total', fmt(g.ms)], ['Slowest', fmt(g.max)], ['Requests', String(g.reqs.size)], ['Site', g.site]]));
+      return x;
+    });
   });
+}
+function emptyState(title, text, code) {
+  const e = el('div', 'empty'); e.append(el('b', null, title), el('p', null, text));
+  if (code) e.append(el('code', null, code));
+  return e;
+}
+function select() {
+  const n = flat.find(x => x.nid === selId) || flat[0];
+  flat.forEach(x => x.classList.toggle('sel', x === n));
+  selId = n ? n.nid : null;
+  $('detail').replaceChildren(n ? n.detail() : emptyState('Nothing selected', 'Pick a query or request on the left to see its SQL, bindings and call site.'));
+}
+function siteChip(chosen) {
+  const c = el('span', 'chip', [...chosen].join(', ')), x = el('button', null, '×', { type: 'button', 'aria-label': 'Clear site filter' });
+  x.onclick = () => { picker.clear(); render(); }; c.append(x); return c;
 }
 function render() {
   const qs = visible(), counts = new Map();
   flat = [];
   const sites = [...new Set(rows.map(r => r.site).filter(Boolean))].sort(), routes = [...new Set(rows.map(r => routeOf(reqOf(r), r)).filter(Boolean))].sort().slice(0, 200);
-  for (const [id, list] of [['site', sites], ['route', routes]]) {
-    const s = $(id), cur = s.value;
-    if (s.options.length - 1 !== list.length) { s.replaceChildren(new Option('All ' + id + 's', ''), ...list.map(v => new Option(v, v))); s.value = cur; }
-  }
+  if (sites.join() !== siteKey) { siteKey = sites.join(); picker.set(sites); }
+  const s = $('route'), cur = s.value;
+  if (s.options.length - 1 !== routes.length) { s.replaceChildren(new Option('All routes', ''), ...routes.map(v => new Option(v, v))); s.value = cur; }
+  const chosen = picker.selected();
+  $('sitechip').replaceChildren(...(chosen.size ? [siteChip(chosen)] : []));
   let nodes;
   if (view === '1') nodes = renderRequests(qs);
   else if (view === '2') {
@@ -167,30 +200,33 @@ function render() {
     qs.forEach(r => counts.set(key(r), (counts.get(key(r)) || 0) + 1));
     nodes = qs.slice(-300).reverse().map(r => queryRow(r, counts.get(key(r))));
   } else nodes = renderDups(qs);
-  $('list').replaceChildren(...(nodes.length ? nodes : [Object.assign(el('div', '', rows.length ? 'Nothing matches the filters.' : 'No queries yet.'), { id: 'empty' })]));
-  sel = Math.min(sel, Math.max(0, flat.length - 1)); flat[sel]?.classList.add('sel');
-  $('stat').textContent = `${qs.length} queries · ${fmt(qs.reduce((a, r) => a + num(r.time_ms), 0))}${paused ? ` · paused (+${pending.length})` : ''}`;
-  $('pause').classList.toggle('on', paused); $('pause').textContent = paused ? 'Resume' : 'Pause';
-  [...$('views').children].forEach(b => b.classList.toggle('on', b.dataset.v === view));
+  $('list').replaceChildren(...(nodes.length ? nodes : [rows.length ? emptyState('Nothing matches', 'No queries match the current filters.')
+    : conn === 'connecting' ? emptyState('Connecting…', 'Opening the live query stream.')
+    : emptyState('No queries yet', 'This tool shows every SQL query your sites run, grouped per request, with slow queries and repeated (N+1) queries flagged. Load a page of a site Paddock serves and its queries appear here live.', 'paddock queries')]));
+  select();
+  $('stat').textContent = `${qs.length} queries · ${fmt(qs.reduce((a, r) => a + num(r.time_ms), 0))}${paused ? ` · +${pending.length} held` : ''}`;
+  const lv = $('live'); lv.textContent = paused ? 'Paused' : conn === 'live' ? 'Live' : conn === 'down' ? 'Reconnecting…' : 'Connecting…';
+  lv.className = 'live ' + (paused ? 'paused' : conn === 'live' ? 'on' : conn === 'down' ? 'down' : '');
+  $('pause').textContent = paused ? 'Resume' : 'Pause';
+  [...$('views').children].forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === view)));
 }
-for (const [v, t] of [['1', 'Requests'], ['2', 'Queries'], ['3', 'Duplicates']]) { const b = el('button', '', t); b.dataset.v = v; b.onclick = () => { view = v; sel = 0; render(); }; $('views').append(b); }
+for (const [v, t] of [['1', 'Requests'], ['2', 'Queries'], ['3', 'Duplicates']]) { const b = el('button', null, t, { type: 'button' }); b.dataset.v = v; b.onclick = () => { view = v; selId = null; render(); }; $('views').append(b); }
 const setPause = p => { paused = p; if (!p) { rows = rows.concat(pending).slice(-CAP); pending = []; } render(); };
 function exportJson() {
   const out = visible().map(r => ({ ...r, inlined_sql: full(r), route: routeOf(reqOf(r), r) || undefined }));
   const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' })); a.download = 'paddock-queries.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-function clearAll() { fetch('/dumps/clear', { method: 'POST' }); rows = []; pending = []; reqInfo.clear(); open.clear(); render(); }
+function clearAll() { fetch('/dumps/clear', { method: 'POST' }); rows = []; pending = []; reqInfo.clear(); selId = null; render(); }
 $('pause').onclick = () => setPause(!paused); $('clear').onclick = clearAll; $('export').onclick = exportJson;
-['q', 'site', 'route', 'slow'].forEach(i => $(i).oninput = $(i).onchange = render);
+['q', 'route', 'slow'].forEach(i => $(i).oninput = $(i).onchange = render);
 document.addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.target === $('q') || e.target.tagName === 'SELECT') { if (e.key === 'Escape') e.target.blur(); return; }
-  const n = flat[sel], k = e.key;
+  if (e.target === $('q') || e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') { if (e.key === 'Escape') e.target.blur(); return; }
+  const n = flat.find(x => x.nid === selId), k = e.key;
   if (k === '/') { e.preventDefault(); $('q').focus(); }
   else if (k === 's') { $('slow').checked = !$('slow').checked; render(); }
-  else if ('123'.includes(k) && k.length === 1) { view = k; sel = 0; render(); }
-  else if (k === 'j' || k === 'k') { n?.classList.remove('sel'); sel = Math.max(0, Math.min(flat.length - 1, sel + (k === 'j' ? 1 : -1))); flat[sel]?.classList.add('sel'); flat[sel]?.scrollIntoView({ block: 'nearest' }); }
-  else if (k === 'Enter') n?.click();
+  else if ('123'.includes(k) && k.length === 1) { view = k; selId = null; render(); }
+  else if (k === 'j' || k === 'k') { const i = Math.max(0, Math.min(flat.length - 1, flat.indexOf(n) + (k === 'j' ? 1 : -1))); if (flat[i]) { selId = flat[i].nid; select(); flat[i].scrollIntoView({ block: 'nearest' }); } }
   else if (k === 'y' && n?.rowQ) copy(full(n.rowQ));
   else if (k === 'a') { if (n?.rowQ) copy(aiQuery(n.rowQ, n.dupN)); else n?.aiFn?.(); }
   else if (k === 'p') setPause(!paused);
@@ -207,7 +243,7 @@ function ingest(r) {
   for (;;) {
     try {
       const res = await fetch('/dumps/stream'), rd = res.body.getReader(), dec = new TextDecoder(); let buf = '';
-      rows = []; pending = []; // the stream backfills the ring on every (re)connect
+      rows = []; pending = []; conn = 'live'; later(); // the stream backfills the ring on every (re)connect
       for (;;) {
         const { done, value } = await rd.read(); if (done) break;
         buf += dec.decode(value, { stream: true });
@@ -216,6 +252,7 @@ function ingest(r) {
         later();
       }
     } catch {}
+    conn = 'down'; later();
     await new Promise(r => setTimeout(r, 2000));
   }
 })();
