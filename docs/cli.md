@@ -55,6 +55,7 @@ Commands:
   parity        Diff a local site against the dply site it deploys to: PHP, extensions, env key names, branch, and document root. Never reads env values
   setup         One-time privileged setup: trust the CA, route .test, claim :80/:443
   runtime       Set a linked site's runtime (fpm or an already-installed Octane server)
+  webhooks      Webhook inbox: capture Stripe/GitHub/... webhooks locally, inspect and replay them (viewer at http://127.0.0.1:9912/webhooks)
   share         Give a site a permanent public URL through a Jetty tunnel
   mcp           Run an MCP server for AI assistants, or wire it into their configs
   snapshot      Per-site backups: database + .env snapshots you can list, restore and prune
@@ -1851,6 +1852,90 @@ Arguments:
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock webhooks`
+
+```text
+Webhook inbox: capture Stripe/GitHub/... webhooks locally, inspect and replay them (viewer at http://127.0.0.1:9912/webhooks)
+
+Usage: paddock webhooks [OPTIONS] [COMMAND]
+
+Commands:
+  list   List captured webhooks, newest first (the default)
+  url    Print the local capture URL to give a webhook sender
+  open   Open the inbox in the browser (carries the access token needed to replay)
+  share  Expose ONLY the webhook capture port through a public tunnel, in the foreground. Cloudflare quick tunnel by default (random URL); `--label` uses a Jetty subdomain you have reserved. Append `/h/<name>` to the URL
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock webhooks list`
+
+```text
+List captured webhooks, newest first (the default)
+
+Usage: paddock webhooks list [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock webhooks url`
+
+```text
+Print the local capture URL to give a webhook sender
+
+Usage: paddock webhooks url [OPTIONS] [NAME]
+
+Arguments:
+  [NAME]  Hook name: letters, digits, `_`, `-` (default: inbox)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock webhooks open`
+
+```text
+Open the inbox in the browser (carries the access token needed to replay)
+
+Usage: paddock webhooks open [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock webhooks share`
+
+```text
+Expose ONLY the webhook capture port through a public tunnel, in the foreground. Cloudflare quick tunnel by default (random URL); `--label` uses a Jetty subdomain you have reserved. Append `/h/<name>` to the URL
+
+Usage: paddock webhooks share [OPTIONS] [NAME]
+
+Arguments:
+  [NAME]  Hook name to show in the instructions (default: inbox)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --label <LABEL>            Jetty label to publish at (default: a Cloudflare quick tunnel)
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help

@@ -305,6 +305,12 @@ pub enum Command {
         /// fpm | octane-swoole | octane-roadrunner | octane-frankenphp.
         runtime: String,
     },
+    /// Webhook inbox: capture Stripe/GitHub/... webhooks locally, inspect and
+    /// replay them (viewer at http://127.0.0.1:9912/webhooks).
+    Webhooks {
+        #[command(subcommand)]
+        cmd: Option<WebhooksCmd>,
+    },
     /// Give a site a permanent public URL through a Jetty tunnel.
     Share {
         #[command(subcommand)]
@@ -1229,6 +1235,29 @@ pub enum TagsCmd {
 /// Sharing is opt-in per site. Every provider has the same verbs: `on`, `off`,
 /// `restart`, `status`, `logs`. Add `--auth` to put a password in front of the
 /// site, and `--expires 2h` to have it switch itself off.
+#[derive(Subcommand)]
+pub enum WebhooksCmd {
+    /// List captured webhooks, newest first (the default).
+    List,
+    /// Print the local capture URL to give a webhook sender.
+    Url {
+        /// Hook name: letters, digits, `_`, `-` (default: inbox).
+        name: Option<String>,
+    },
+    /// Open the inbox in the browser (carries the access token needed to replay).
+    Open,
+    /// Expose ONLY the webhook capture port through a public tunnel, in the
+    /// foreground. Cloudflare quick tunnel by default (random URL); `--label`
+    /// uses a Jetty subdomain you have reserved. Append `/h/<name>` to the URL.
+    Share {
+        /// Hook name to show in the instructions (default: inbox).
+        name: Option<String>,
+        /// Jetty label to publish at (default: a Cloudflare quick tunnel).
+        #[arg(long)]
+        label: Option<String>,
+    },
+}
+
 #[derive(Subcommand)]
 pub enum ShareCmd {
     /// Show every shared site: provider, state, public URL (the default).

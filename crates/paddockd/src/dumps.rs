@@ -173,10 +173,13 @@ async fn handle(
     // fetch would let it read captured dumps or inject fake ones).
     let header = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok());
     let ingest_path = method == Method::POST && (path == "/" || path == "/dumps");
+    // A viewer page's own fetches carry Origin / Sec-Fetch-Site: same-origin;
+    // those handlers check Host + Origin themselves (`tinker::same_origin`).
+    let viewer = crate::tinker::handles(&path) || crate::webhooks::handles(&path);
     if let Some(why) = guard(
         header("host"),
-        header("origin").is_some(),
-        header("sec-fetch-site"),
+        header("origin").is_some() && !viewer,
+        header("sec-fetch-site").filter(|_| !viewer),
         &method,
         ingest_path,
     ) {
@@ -185,6 +188,10 @@ async fn handle(
 
     if crate::tinker::handles(&path) {
         return Ok(crate::tinker::handle(req).await);
+    }
+
+    if crate::webhooks::handles(&path) {
+        return Ok(crate::webhooks::handle(req).await);
     }
 
     // Pause/resume carry a token in the path.

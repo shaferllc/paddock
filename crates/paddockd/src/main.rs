@@ -50,6 +50,7 @@ mod sms;
 mod snapshots;
 mod tinker;
 mod tls;
+mod webhooks;
 #[cfg(windows)]
 mod winsys;
 
@@ -257,6 +258,14 @@ fn main() -> anyhow::Result<()> {
         });
 
         tinker::init();
+
+        // Webhook capture: its own port, the only one that may be tunnelled.
+        webhooks::set_http_port(http_port);
+        tokio::spawn(async {
+            if let Err(e) = webhooks::serve().await {
+                tracing::warn!(error = %e, "webhook capture not started");
+            }
+        });
 
         // Dumps receiver (LaraDumps-style debugger).
         let dumps_buf = dumps::Dumps::new();

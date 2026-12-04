@@ -56,7 +56,7 @@ pub fn init() {
 }
 
 /// Constant-time comparison; a missing token (init failed) never matches.
-fn token_ok(given: Option<&str>) -> bool {
+pub(crate) fn token_ok(given: Option<&str>) -> bool {
     let (Some(given), Some(want)) = (given, TOKEN.get()) else { return false };
     given.len() == want.len() && given.bytes().zip(want.bytes()).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0
 }

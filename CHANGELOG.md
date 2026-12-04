@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Webhook inbox: `paddock webhooks url|list|open|share` captures Stripe/GitHub/... webhooks on `127.0.0.1:9913/h/<name>`, shows them at `http://127.0.0.1:9912/webhooks` and replays them to a local site; `share` tunnels only the capture port. See `docs/webhooks.md`.
 - Branch-aware databases now work on MySQL/MariaDB as well as Postgres (the engine is detected from the port; switches move tables with `RENAME TABLE`, base tables only), and `paddock db prune <site>` drops parked databases whose git branch is gone.
 - Web Tinker: `paddock tinker --web` opens a browser REPL (runs through the Tinker engine, so drivers and the project trust gate apply). Guarded by a per-daemon secret token, a Host/Origin check and a CSP.
 - Exceptions inbox at `http://127.0.0.1:9912/exceptions`: errors from each site's `storage/logs/laravel*.log` grouped by fingerprint (count, first/last seen, latest stack trace). A new exception raises an alert; no app package needed.

@@ -1,0 +1,81 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Webhooks</title>
+<style>
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; --bad:#d33; --ok:#1a8f4c; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; --bad:#ff6b6b; --ok:#4cd98a; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
+  header { display:flex; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd) }
+  h1 { font-size:15px; margin:0 8px 0 0 } header small { margin-left:auto }
+  select,input,button { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
+  button { cursor:pointer } button:disabled { opacity:.5; cursor:default }
+  .mut { color:var(--mut) } main { display:grid; grid-template-columns:minmax(260px,38%) 1fr; height:calc(100vh - 51px) }
+  #list,#det { overflow:auto } #list { border-right:1px solid var(--bd) }
+  .row { display:flex; gap:8px; padding:7px 14px; border-bottom:1px solid var(--bd); cursor:pointer; align-items:baseline }
+  .row.sel { background:color-mix(in srgb,var(--ac) 14%,transparent) }
+  .m { font:600 11px ui-monospace,Menlo,monospace; color:var(--ac); min-width:3.6em } .p { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  #det { padding:12px 16px } h2 { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--mut); margin:16px 0 6px }
+  table { border-collapse:collapse; width:100% } td { padding:2px 8px 2px 0; vertical-align:top; word-break:break-all; font:12px ui-monospace,Menlo,monospace } td:first-child { color:var(--mut); white-space:nowrap }
+  pre { margin:0; padding:10px; overflow:auto; font:12px/1.5 ui-monospace,Menlo,monospace; background:color-mix(in srgb,var(--fg) 6%,transparent); border-radius:6px; white-space:pre-wrap; word-break:break-all }
+  .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap } .ok { color:var(--ok) } .bad { color:var(--bad) } .pad { padding:24px 16px }
+</style>
+<header><h1>Webhooks</h1><select id="hook" aria-label="Filter by hook"><option value="">All hooks</option></select><small id="stat" class="mut"></small></header>
+<main><div id="list"></div><div id="det"><div class="mut">Select a request.</div></div></main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const TOKEN = location.hash.slice(1);
+const H = { 'x-paddock-tinker': TOKEN, 'content-type': 'application/json' };
+let rows = [], sel = null, sites = [];
+const when = ms => new Date(ms).toLocaleTimeString();
+
+function renderList() {
+  const f = $('hook').value, vis = rows.filter(r => !f || r.hook === f);
+  const names = [...new Set(rows.map(r => r.hook))].sort();
+  const o = $('hook');
+  if (names.join() !== [...o.options].slice(1).map(x => x.value).join()) {
+    o.replaceChildren(new Option('All hooks', ''), ...names.map(n => new Option(n, n))); o.value = names.includes(f) ? f : '';
+  }
+  $('list').replaceChildren(...(vis.length ? vis.map(r => {
+    const d = el('div', 'row' + (r.id === sel ? ' sel' : ''));
+    d.append(el('span', 'm', r.method), el('span', 'p', '/h/' + r.hook + (r.path === '/' ? '' : r.path)), el('small', 'mut', when(r.received_at)));
+    d.onclick = () => { sel = r.id; renderList(); show(r.id); };
+    return d;
+  }) : [el('div', 'pad mut', 'No webhooks yet. Send one to the capture URL (paddock webhooks url).')]));
+  $('stat').textContent = vis.length + ' shown · ' + rows.length + ' kept';
+}
+
+async function show(id) {
+  const r = await fetch('/webhooks.json?id=' + id);
+  if (!r.ok) { $('det').replaceChildren(el('div', 'mut', 'That capture is gone.')); return; }
+  const c = await r.json(), d = $('det');
+  let body = c.body;
+  if (!c.binary) { try { body = JSON.stringify(JSON.parse(c.body), null, 2); } catch {} }
+  const t = el('table');
+  for (const [k, v] of c.headers) { const tr = el('tr'); tr.append(el('td', '', k), el('td', '', v)); t.append(tr); }
+  const site = el('select'); site.setAttribute('aria-label', 'Site'); site.append(...sites.map(s => new Option(s, s)));
+  const path = el('input'); path.placeholder = 'path override (optional)'; path.setAttribute('aria-label', 'Path override');
+  const btn = el('button', '', 'Replay'), res = el('span');
+  btn.disabled = !TOKEN || !sites.length;
+  if (!TOKEN) res.textContent = 'Open with `paddock webhooks open` to enable replay.';
+  btn.onclick = async () => {
+    btn.disabled = true; res.className = ''; res.textContent = '…';
+    try {
+      const j = await (await fetch('/webhooks/replay', { method: 'POST', headers: H, body: JSON.stringify({ id: c.id, site: site.value, path: path.value || undefined }) })).json();
+      res.className = j.ok ? 'ok' : 'bad'; res.textContent = j.ok ? 'HTTP ' + j.status + ' from ' + j.to : j.error;
+    } catch { res.className = 'bad'; res.textContent = 'failed'; }
+    btn.disabled = false;
+  };
+  const bar = el('div', 'bar'); bar.append(site, path, btn, res);
+  d.replaceChildren(
+    el('div', '', c.method + ' /h/' + c.hook + c.path + (c.query ? '?' + c.query : '')),
+    el('div', 'mut', new Date(c.received_at).toLocaleString() + ' · ' + c.body_len + ' bytes' + (c.truncated ? ' (truncated at 1 MB)' : '')),
+    el('h2', '', 'Replay to a local site'), bar, el('h2', '', 'Headers'), t, el('h2', '', 'Body'), el('pre', '', c.binary ? '(binary) ' + body : body));
+}
+
+async function load() { try { rows = await (await fetch('/webhooks.json')).json(); renderList(); } catch {} }
+$('hook').onchange = renderList;
+if (TOKEN) fetch('/tinker/sites', { headers: H }).then(r => r.ok ? r.json() : []).then(s => { sites = s; }).catch(() => {});
+load(); setInterval(load, 3000);
+</script>
