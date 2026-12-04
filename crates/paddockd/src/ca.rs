@@ -23,8 +23,12 @@ pub struct LocalCa {
 impl LocalCa {
     /// Load the CA from `~/.paddock/certs`, generating it on first run.
     pub fn load_or_create() -> Result<Self> {
-        let dir = paddock_core::paths::certs_dir(None)?;
-        std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        Self::in_dir(&paddock_core::paths::certs_dir(None)?)
+    }
+
+    /// Same, under an explicit directory (tests use a temp one).
+    pub fn in_dir(dir: &std::path::Path) -> Result<Self> {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         let key_path = dir.join("ca.key");
         let pem_path = dir.join("ca.pem");
 

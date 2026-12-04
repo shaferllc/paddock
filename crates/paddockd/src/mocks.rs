@@ -414,7 +414,7 @@ fn parse_response(raw: &[u8]) -> Result<Parsed, String> {
     }
 }
 
-fn recorded_route(
+pub(crate) fn recorded_route(
     method: &str,
     path: &str,
     status: u16,
@@ -439,7 +439,7 @@ fn recorded_route(
 static SAVE: Mutex<()> = Mutex::new(());
 
 /// Add `route` to mock `name` in `dir` (same method+path replaces). Returns the route count.
-fn save_route(dir: &Path, name: &str, route: paddock_core::mock::Route) -> Result<usize, String> {
+pub(crate) fn save_route(dir: &Path, name: &str, route: paddock_core::mock::Route) -> Result<usize, String> {
     let _g = SAVE.lock().unwrap();
     let file = dir.join(format!("{name}.toml"));
     let mut m = match std::fs::read_to_string(&file) {

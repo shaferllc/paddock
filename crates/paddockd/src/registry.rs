@@ -631,7 +631,11 @@ impl Registry {
             fpm_addr,
             secure: route.secure,
             upstream: route.upstream,
-            flags: crate::flags::params(site_name, &route.path),
+            flags: {
+                let mut f = crate::flags::params(site_name, &route.path);
+                f.extend(crate::outbound::params(site_name));
+                f
+            },
         })
     }
 

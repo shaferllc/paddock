@@ -44,6 +44,7 @@ mod logs;
 mod mail;
 mod mailview;
 mod mocks;
+mod outbound;
 mod notify;
 mod perf;
 mod proc;
@@ -264,6 +265,16 @@ fn main() -> anyhow::Result<()> {
                 }
             })
         };
+
+        // Outbound proxy (loopback only): what opted-in sites send to third parties.
+        {
+            let registry = registry.clone();
+            tokio::spawn(async move {
+                if let Err(e) = outbound::serve(registry, http_port).await {
+                    tracing::warn!(error = %e, "outbound proxy not started");
+                }
+            });
+        }
 
         // DNS responder for *.test (used once the resolver is installed).
         let dns_task = tokio::spawn(async move {

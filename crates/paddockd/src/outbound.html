@@ -1,0 +1,233 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Outbound</title>
+<!--paddock-ui-->
+<style>
+  .st{font:600 11px var(--font-mono);min-width:2.6em;justify-content:center;font-variant-numeric:tabular-nums}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:5px}.dot.off{background:var(--text-3)}.dot.err{background:var(--bad)}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  .list>.row.grp{background:var(--surface);min-height:34px;font-weight:600;position:sticky;top:0;z-index:1}
+  .list>.row.grp .p{font-family:var(--font-mono);font-size:12.5px}
+  .list>.row.call{padding-left:30px}
+  .row .d,.row .b{min-width:4.6em;text-align:right;color:var(--text-3);font-size:var(--fs-xs);font-variant-numeric:tabular-nums}.row .d.slow{color:var(--warn);font-weight:600}
+  .row .t{min-width:4.8em;text-align:right}
+  .url{font:13px var(--font-mono);word-break:break-all;margin:8px 0 10px}
+  .acts{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+  .tabs{margin:14px 0 10px}
+  .tbl td:first-child{color:var(--text-3);white-space:nowrap;font-family:var(--font-mono);font-size:12px;width:1%}.tbl td:last-child{font-family:var(--font-mono);font-size:12px;word-break:break-all}
+  .hint{display:flex;gap:12px;align-items:center}
+  .stack{display:grid;gap:6px;justify-items:start}
+  .note{color:var(--text-3);font-size:var(--fs-sm);margin:8px 0}
+  .mk{display:flex;gap:6px;align-items:center}.mk input{width:11em}
+  @media(max-width:760px){.split{grid-template-columns:1fr;grid-template-rows:minmax(160px,42%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}.hint{display:none}input[type=search]{min-width:120px;flex:1}}
+</style>
+<div class="topbar">
+  <span class="tool-ico">&#8663;</span><h1>Outbound</h1>
+  <span class="grow"></span>
+  <button class="btn" id="url" title="Copy the proxy URL for HTTP_PROXY / HTTPS_PROXY"></button>
+  <label class="switch" title="Keep small text bodies (plain http, and https hosts you inspect)"><input type="checkbox" id="bodies"> Capture text bodies</label>
+  <button class="btn" id="pause" title="Pause live updates (p)">Pause</button>
+  <button class="btn danger" id="clear" title="Discard captured calls">Clear</button>
+</div>
+<div class="toolbar">
+  <div id="capslot"></div>
+  <div id="chips" class="chips"></div>
+  <span class="dimmer">|</span>
+  <div class="seg" id="fstatus" role="group" aria-label="Status"></div>
+  <label class="switch"><input type="checkbox" id="ferr"> Failures only</label>
+  <input id="q" type="search" placeholder="Search host, path, site" aria-label="Search">
+</div>
+<div class="split">
+  <div class="pane list" id="list"></div>
+  <div class="pane pad" id="det"></div>
+</div>
+<div class="statusbar">
+  <span id="live"></span><span id="stat"></span><span class="grow"></span>
+  <span class="hint"><span><kbd>j</kbd> <kbd>k</kbd> move</span><span><kbd>/</kbd> search</span><span><kbd>c</kbd> curl</span><span><kbd>p</kbd> pause</span></span>
+</div>
+<script>
+const MAX = 600;
+let rows = [], sel = null, st = { sites: [], inspect: [], known: [] }, tab = 'headers', paused = false, down = false, loaded = false, curl = '', fStatus = '', detSeq = 0;
+const closed = new Set();
+const when = ms => new Date(ms).toLocaleTimeString();
+const tone = r => r.error || r.status >= 500 ? 'bad' : r.status >= 400 ? 'warn' : r.status >= 300 ? 'info' : 'ok';
+const jpost = body => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const ro = !authed();
+const RO = 'Open this page from the Paddock app or `paddock outbound open` (needs the access token)';
+
+const capPick = sitePicker({ label: '+ Route a site', multi: false, onChange: s => { capPick.clear(); for (const n of s) ctl({ action: 'site', site: n, on: true }); } });
+$('capslot').append(capPick.el);
+capPick.el.firstChild.disabled = ro; capPick.el.title = ro ? RO : 'Send this site’s outbound calls through the proxy';
+
+function seg(id, opts, get, set) {
+  $(id).replaceChildren(...opts.map(([v, label]) => {
+    const b = el('button', null, label, { type: 'button', 'aria-pressed': String(get() === v) });
+    b.onclick = () => { set(v); renderList(); }; return b;
+  }));
+}
+
+const label = r => r.kind === 'tunnel' ? 'tunnel' : r.method;
+const hostOf = r => r.host + (r.port === 443 || r.port === 80 ? '' : ':' + r.port);
+function visible() {
+  const q = $('q').value.toLowerCase();
+  return rows.filter(r => (!fStatus || (fStatus === 'e' ? !r.status || r.status >= 400 || r.error : String(r.status)[0] === fStatus))
+    && (!$('ferr').checked || r.error || r.status >= 400) && (!q || (r.site + ' ' + r.host + r.target + ' ' + r.status).toLowerCase().includes(q)));
+}
+
+function codeBox(text) {
+  const w = el('div', 'stack'), p = el('pre', 'code', text), b = el('button', 'btn sm', 'Copy', { type: 'button' });
+  b.onclick = () => copy(text); w.append(p, b); return w;
+}
+
+function emptyState() {
+  const d = el('div', 'empty');
+  if (!st.sites.length) d.append(el('b', null, 'No site is routed through the proxy'), el('p', null, 'Pick a site above, or from a terminal. Its PHP requests then get HTTP_PROXY / HTTPS_PROXY (and PADDOCK_OUTBOUND_PROXY) in their environment:'), codeBox('paddock outbound on <site>'));
+  else d.append(el('b', null, 'Waiting for outbound calls'), el('p', null, 'Routing ' + st.sites.join(', ') + '. Make the app call a third party. For anything you run yourself:'), codeBox('curl -x ' + st.url + ' http://example.com/'));
+  return d;
+}
+
+function renderChips() {
+  capPick.set(st.known.filter(n => !st.sites.includes(n)));
+  $('chips').replaceChildren(...st.sites.map(n => {
+    const c = el('span', 'chip', n), x = el('button', null, '×', { type: 'button', title: 'Stop routing ' + n, 'aria-label': 'Stop routing ' + n });
+    x.disabled = ro; x.onclick = () => ctl({ action: 'site', site: n, on: false }); c.append(x); return c;
+  }));
+  $('url').textContent = st.url || ''; $('url').onclick = () => copy(st.url, 'Copied the proxy URL');
+  $('bodies').checked = !!st.bodies; $('clear').disabled = ro || !rows.length;
+}
+
+function renderList() {
+  const vis = visible(), groups = new Map();
+  for (const r of vis) { const k = hostOf(r); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+  seg('fstatus', [['', 'Any'], ['2', '2xx'], ['3', '3xx'], ['4', '4xx'], ['5', '5xx']], () => fStatus, v => fStatus = v);
+  const out = [];
+  for (const [h, rs] of [...groups].sort((a, b) => b[1][0].id - a[1][0].id)) {
+    const g = el('div', 'row grp'), bad = rs.filter(r => r.error || r.status >= 400).length, bytes = rs.reduce((n, r) => n + r.bytes_in + r.bytes_out, 0);
+    const insp = st.inspect.includes(rs[0].host);
+    g.append(el('span', 'm', closed.has(h) ? '▸' : '▾'), el('span', 'p', h), el('span', 'badge dim', rs.length + ' call' + (rs.length === 1 ? '' : 's')));
+    if (bad) g.append(el('span', 'badge bad', bad + ' failed'));
+    g.append(el('span', 'b', fmtBytes(bytes)));
+    if (rs[0].port === 443 || rs.some(r => r.kind !== 'http')) {
+      const b = el('button', 'btn sm', insp ? 'Inspecting' : 'Inspect', { type: 'button', 'aria-pressed': String(insp), title: ro ? RO : insp ? 'Stop decrypting this host' : 'Decrypt this host’s https with a Paddock CA certificate (the app must trust the CA)' });
+      b.disabled = ro; b.onclick = e => { e.stopPropagation(); ctl({ action: 'inspect', host: rs[0].host, on: !insp }); }; g.append(b);
+    }
+    g.onclick = () => { closed.has(h) ? closed.delete(h) : closed.add(h); renderList(); };
+    out.push(g);
+    if (closed.has(h)) continue;
+    for (const r of rs.slice(0, 200)) {
+      const d = el('div', 'row call' + (r.id === sel?.id ? ' sel' : ''));
+      d.append(el('span', 'm', label(r)), el('span', 'badge st ' + tone(r), r.error && !r.status ? 'ERR' : r.open ? '…' : String(r.status)),
+        el('span', 'p', (r.site ? r.site + ' · ' : '') + (r.kind === 'tunnel' ? (r.error || (r.open ? 'open tunnel' : 'encrypted tunnel')) : r.target), { title: r.target }),
+        el('span', 'd' + (r.dur_ms >= 1000 ? ' slow' : ''), r.open ? 'open' : r.dur_ms + ' ms'), el('span', 't', when(r.at_ms)));
+      d.onclick = () => pick(r); d._r = r; out.push(d);
+    }
+  }
+  $('list').replaceChildren(...(!loaded ? [el('div', 'empty', 'Loading…')] : out.length ? out : [rows.length ? el('div', 'empty', 'No calls match these filters.') : emptyState()]));
+  $('stat').textContent = vis.length + ' shown · ' + rows.length + ' kept (up to ' + (st.ring || 0) + ')' + (ro ? ' · read-only' : '');
+  $('live').replaceChildren(el('span', 'dot' + (down ? ' err' : paused ? ' off' : '')), document.createTextNode(down ? 'daemon unreachable' : paused ? 'paused' : 'live'));
+}
+
+function pick(r) { sel = r; renderList(); show(); }
+
+async function ctl(body) {
+  try { const j = await (await api('/outbound/ctl', jpost(body))).json(); if (j.ok === false) toast(j.error || 'Failed'); } catch { toast('Request failed'); }
+  poll(true);
+}
+
+async function poll(full) {
+  if (paused && !full) return;
+  try {
+    const res = await api('/outbound.json?after=' + (full || !rows.length ? 0 : Math.max(...rows.map(r => r.id))));
+    if (!res.ok) throw 0;
+    const d = await res.json();
+    down = false; loaded = true; st = d;
+    if (full || !rows.length) rows = d.recs.slice().reverse();
+    else { const m = new Map(rows.map(r => [r.id, r])); for (const r of d.recs) m.set(r.id, r); rows = [...m.values()].sort((a, b) => b.id - a.id); }
+    rows = rows.slice(0, MAX);
+    if (sel) { const f = rows.find(r => r.id === sel.id); if (f && (f.open !== sel.open || f.status !== sel.status)) { sel = f; show(); } }
+    renderChips(); renderList();
+  } catch { down = true; loaded = true; renderList(); }
+}
+
+function table(pairs) {
+  if (!pairs.length) return el('div', 'dimmer', 'None.');
+  const t = el('table', 'tbl');
+  for (const [k, v] of pairs) { const tr = el('tr'); tr.append(el('td', null, k), el('td', null, v)); t.append(tr); }
+  return t;
+}
+
+function placeholder(title, text) { const d = el('div', 'empty'); d.append(el('b', null, title)); if (text) d.append(el('p', null, text)); return d; }
+
+function trustHelp() {
+  const w = el('div'), p = el('p', 'note', 'Inspecting needs the app to trust the Paddock CA (' + (st.ca || 'ca.pem') + '). If it doesn’t, the handshake fails and the call shows as a failed tunnel. Per runtime:');
+  w.append(p, codeBox('PHP:     curl.cainfo = "' + (st.ca || 'ca.pem') + '"  (php.ini)  or  CURLOPT_CAINFO\nNode:    NODE_EXTRA_CA_CERTS=' + (st.ca || 'ca.pem') + '\nPython:  SSL_CERT_FILE=' + (st.ca || 'ca.pem') + '  /  REQUESTS_CA_BUNDLE=...\ncurl:    curl --cacert ' + (st.ca || 'ca.pem') + ' ...'));
+  return w;
+}
+
+async function show() {
+  const d = $('det'), r = sel, seq = ++detSeq;
+  if (!r) { d.replaceChildren(placeholder('Select a call', 'Headers, bodies, copy as curl and mock this show up here. Use j / k to move.')); return; }
+  d.replaceChildren(placeholder('Loading…'));
+  let c;
+  try {
+    const res = await api('/outbound.json?id=' + r.id);
+    if (seq !== detSeq) return;
+    if (!res.ok) { d.replaceChildren(placeholder('That call is gone')); curl = ''; return; }
+    const j = await res.json(); c = j.rec; curl = j.curl;
+  } catch { if (seq === detSeq) d.replaceChildren(placeholder('Could not load this call')); return; }
+  if (seq !== detSeq) return;
+  const mk = (t, fn) => { const b = el('button', 'btn', t, { type: 'button' }); b.onclick = fn; return b; };
+  const out = el('span', 'dim');
+  const head = el('div', 'acts'); head.append(el('span', 'badge acc', label(c)), el('span', 'badge ' + tone(c), c.error && !c.status ? 'ERR' : String(c.status)), el('span', 'dim', c.dur_ms + ' ms · ' + fmtBytes(c.bytes_out) + ' out · ' + fmtBytes(c.bytes_in) + ' in'), el('span', 'dimmer', when(c.at_ms) + (c.site ? ' · ' + c.site : '')));
+  const url = el('div', 'url', c.kind === 'tunnel' ? 'CONNECT ' + c.host + ':' + c.port : c.url);
+  if (c.error) { const e = el('p', 'note bad', c.error); d.replaceChildren(head, url, e); if (c.kind === 'tunnel' && c.error.includes('trust')) d.append(trustHelp()); return; }
+  if (c.kind === 'tunnel') {
+    d.replaceChildren(head, url, el('p', 'note', 'An encrypted tunnel: Paddock sees the host, port, bytes and timing, not the request. To see inside, inspect ' + c.host + ' (the Inspect button on its group), then repeat the call.'), trustHelp());
+    return;
+  }
+  const name = el('input', null, null, { placeholder: 'mock name', value: (c.host.split('.').slice(-2, -1)[0] || c.host).replace(/[^a-z0-9-]/g, '-'), 'aria-label': 'Mock name' });
+  const mock = mk('Mock this', async () => {
+    out.className = 'dim'; out.textContent = 'Saving…';
+    try {
+      const j = await (await api('/outbound/mock', jpost({ id: c.id, name: name.value }))).json();
+      out.className = j.ok ? 'ok' : 'bad';
+      out.textContent = j.ok ? 'Saved to mock "' + j.name + '" (' + j.routes + ' routes) — serves ' + j.method + ' ' + j.path : j.error;
+    } catch { out.className = 'bad'; out.textContent = 'Failed'; }
+  });
+  mock.disabled = name.disabled = ro; mock.title = ro ? RO : 'Add this response as a route to a `paddock mock`';
+  const mk2 = el('div', 'mk'); mk2.append(name, mock);
+  const acts = el('div', 'acts'); acts.append(mk('Copy as curl', copyCurl), mk2, out);
+  const t = el('div', 'seg tabs', null, { role: 'tablist' });
+  for (const [k, lab] of [['headers', 'Headers'], ['body', 'Bodies']]) { const b = el('button', null, lab, { type: 'button', 'aria-pressed': String(tab === k) }); b.onclick = () => { tab = k; show(); }; t.append(b); }
+  const hint = c.kind === 'http' || c.inspected ? (st.bodies ? 'No body.' : 'Not captured. Switch on “Capture text bodies”, then repeat the call.') : 'Not captured.';
+  d.replaceChildren(head, url, acts, t,
+    ...(tab === 'headers' ? [el('div', 'sec', 'Request headers (' + c.req_headers.length + ')'), table(c.req_headers), el('div', 'sec', 'Response headers (' + c.res_headers.length + ')'), table(c.res_headers)]
+      : [el('div', 'sec', 'Request body'), c.req_body ? codeBox(c.req_body) : el('div', 'dimmer', hint), el('div', 'sec', 'Response body'), c.res_body ? codeBox(c.res_body) : el('div', 'dimmer', hint)]));
+}
+
+function copyCurl() { if (curl) copy(curl, 'Copied (secrets masked)'); }
+
+function move(n) {
+  const vis = visible().filter(r => !closed.has(hostOf(r)));
+  if (!vis.length) return;
+  const i = vis.findIndex(r => r.id === sel?.id), r = vis[Math.min(vis.length - 1, Math.max(0, i + n))];
+  pick(r); const e = [...$('list').children].find(x => x._r === r); if (e) e.scrollIntoView({ block: 'nearest' });
+}
+
+function setPaused(p) { paused = p; $('pause').textContent = p ? 'Resume' : 'Pause'; renderList(); if (!p) poll(false); }
+$('pause').onclick = () => setPaused(!paused);
+$('clear').onclick = () => ctl({ action: 'clear' }).then(() => { rows = []; sel = null; show(); });
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { if (e.key === 'Escape') e.target.blur(); return; }
+  if (e.key === 'j') move(1); else if (e.key === 'k') move(-1); else if (e.key === '/') { e.preventDefault(); $('q').focus(); }
+  else if (e.key === 'c' && sel) copyCurl(); else if (e.key === 'p') setPaused(!paused); else if (e.key === 'Escape') { sel = null; renderList(); show(); }
+});
+$('q').oninput = $('ferr').oninput = renderList;
+$('bodies').disabled = ro;
+$('bodies').onchange = () => ctl({ action: 'bodies', on: $('bodies').checked });
+renderList(); show();
+poll(true);
+setInterval(() => { if (!document.hidden) poll(false); }, 1500);
+</script>
