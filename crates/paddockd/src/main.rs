@@ -49,6 +49,7 @@ mod proc;
 mod proxy;
 mod queue;
 mod queues;
+mod dbbrowse;
 mod redis;
 mod registry;
 mod frontend;

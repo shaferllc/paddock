@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Database browser: `http://127.0.0.1:9912/database` (and a Debug tools card) browses the local Postgres/MySQL/MariaDB services: databases, tables with row estimates, columns, indexes, paginated and sortable rows (200 per page max, long cells cut, secret-looking columns masked without the token) and a read-only SQL runner (access token, one SELECT/SHOW/DESCRIBE/EXPLAIN/WITH statement checked by a tokenizer, read-only role and session, 10 s limit, 500 rows, copy as CSV/JSON). No ORM-studio launchers.
 - Debug tool pages Webhooks, Frontend and Load test move to the shared viewer design, and the tools hub becomes a searchable launchpad with status hints.
 - Mail inbox at `http://127.0.0.1:9912/mail`: search and mailbox filter, sandboxed HTML preview (no scripts, remote images blocked unless toggled), text, headers, source, attachment download and delete/clear (token), a local-only link check and basic HTML checks (missing alt, no plain-text part).
 - Frontend page at `http://127.0.0.1:9912/frontend`: per-site dev-server status (port, uptime, restarts), recent output with HMR/compile lines highlighted and Vite/esbuild/webpack/tsc errors parsed to file:line, token-gated restart, and a read-only production bundle report (largest assets first, estimated gzip, diff against a baseline saved in `~/.paddock/state`).

@@ -20,6 +20,7 @@ const TOOLS: { id: string; title: string; ico: string; desc: string; count?: key
   { id: "loadtest", title: "Load test", ico: "gauge", desc: "Hit a local site with up to 64 connections: latency graph, percentiles, errors, run-vs-run.", keywords: "benchmark load stress ab wrk rps latency p95" },
   { id: "flags", title: "Feature flags", ico: "layers", desc: "Per-site, per-branch toggles injected as PADDOCK_FLAG_* env vars. Never touches .env.", keywords: "feature flags toggle env branch" },
   { id: "snapshots", title: "Snapshots", ico: "db", desc: "Database and uncommitted-file snapshots per site: list, restore, delete.", keywords: "backup restore clone database dump" },
+  { id: "database", title: "Database", ico: "db", desc: "Browse tables, rows and indexes of local MySQL, MariaDB and Postgres; run read-only SQL.", keywords: "sql mysql postgres mariadb tables query tableplus adminer" },
   { id: "redis", title: "Redis", ico: "layers", desc: "Browse keys, TTLs and memory on your local Redis and Valkey.", count: "redis", unit: "instances", keywords: "cache valkey keys" },
   { id: "tinker", title: "Web Tinker", ico: "php", desc: "A browser REPL that runs through the Tinker engine.", keywords: "repl php artisan" },
 ];
