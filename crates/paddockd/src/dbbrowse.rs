@@ -338,7 +338,12 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
         return err(StatusCode::BAD_REQUEST, "unknown or stopped SQL service");
     };
     let fail = |e: anyhow::Error| err(StatusCode::BAD_GATEWAY, &format!("{e:#}"));
+    // The database name reaches `psql --dbname=` / the mysql argv: allow only plain identifiers,
+    // never a connection string (`host=...`) or something option-shaped (`-x`).
     let db = get("db");
+    if db.as_deref().is_some_and(|d| !valid_ident(d) || d.starts_with('-')) {
+        return err(StatusCode::BAD_REQUEST, "invalid database name");
+    }
     let sys_db = if inst.kind == Kind::Pg { "postgres" } else { "information_schema" };
     match (method, path) {
         (&Method::GET, "/database/dbs.json") => {
@@ -545,6 +550,9 @@ mod tests {
         assert_eq!(page_sql(Kind::Pg, "t", Some(("a\"b", false)), 10_000, 2), "SELECT * FROM \"t\" ORDER BY \"a\"\"b\" ASC LIMIT 200 OFFSET 400");
         assert_eq!(page_sql(Kind::Pg, "t", None, 0, u64::MAX), format!("SELECT * FROM \"t\" LIMIT 1 OFFSET {}", 1u64 << 40));
         assert!(valid_ident("users") && valid_ident("wp_posts$1") && valid_ident("a-b"));
+        for bad in ["host=evil.test", "postgresql://u@h/db", "a b", "x;y"] {
+            assert!(!valid_ident(bad), "{bad}");
+        }
         for bad in ["", "a b", "a;b", "a'b", "a\"b", "a`b", "a\\b", "é", &"x".repeat(65)] {
             assert!(!valid_ident(bad), "{bad:?}");
         }
