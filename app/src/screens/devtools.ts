@@ -12,6 +12,7 @@ const TOOLS: { id: string; title: string; ico: string; desc: string; count?: key
   { id: "webhooks", title: "Webhooks", ico: "bolt", desc: "Capture Stripe, GitHub and others, then replay them to a site.", count: "webhooks", unit: "captured", keywords: "stripe github replay inbox" },
   { id: "mocks", title: "API mocks", ico: "box", desc: "Canned third-party APIs and the requests they served.", count: "mocks", unit: "mocks", keywords: "stripe fake stub openapi" },
   { id: "requests", title: "Requests", ico: "layers", desc: "Every HTTP request your sites serve: headers, timing, copy as curl, replay.", keywords: "http inspector network headers curl replay proxy" },
+  { id: "dumps-view", title: "Dumps", ico: "bug", desc: "Colored, labeled dumps with search, timers, screens and a pause that holds the request.", keywords: "dump ray laradumps debug measure pause" },
   { id: "redis", title: "Redis", ico: "layers", desc: "Browse keys, TTLs and memory on your local Redis and Valkey.", count: "redis", unit: "instances", keywords: "cache valkey keys" },
   { id: "tinker", title: "Web Tinker", ico: "php", desc: "A browser REPL that runs through the Tinker engine.", keywords: "repl php artisan" },
 ];

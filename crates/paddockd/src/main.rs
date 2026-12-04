@@ -27,6 +27,7 @@ mod device;
 mod devserver;
 mod dns;
 mod dumps;
+mod dumpview;
 mod events;
 mod exceptions;
 mod fastcgi;

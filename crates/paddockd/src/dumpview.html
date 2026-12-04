@@ -1,0 +1,149 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dumps</title>
+<style>
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; --bad:#d33; --ok:#1a8f4c;
+    --red:#e5484d; --green:#30a46c; --blue:#3b82f6; --orange:#f5871f; --purple:#8e4ec6; --gray:#8b8d98 }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; --bad:#ff6b6b; --ok:#4cd98a } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
+  header { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:10px 16px; border-bottom:1px solid var(--bd); position:sticky; top:0; background:var(--bg); z-index:2 }
+  h1 { font-size:15px; margin:0 8px 0 0 } header small { margin-left:auto }
+  select,input,button { font:inherit; padding:4px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
+  button { cursor:pointer } button:disabled { opacity:.5; cursor:default } label { display:inline-flex; gap:4px; align-items:center }
+  .mut { color:var(--mut) } main { padding:8px 16px 40px }
+  .grp { font:600 12px ui-monospace,Menlo,monospace; margin:14px 0 4px; color:var(--mut); text-transform:uppercase; letter-spacing:.04em }
+  .screen { margin:14px 0 6px; padding:2px 0; border-top:2px dashed var(--bd); color:var(--mut); font:600 11px ui-monospace,Menlo,monospace; text-transform:uppercase }
+  .card { border:1px solid var(--bd); border-left:5px solid var(--gray); border-radius:6px; margin:6px 0; padding:6px 10px }
+  .card.red { border-left-color:var(--red) } .card.green { border-left-color:var(--green) } .card.blue { border-left-color:var(--blue) }
+  .card.orange { border-left-color:var(--orange) } .card.purple { border-left-color:var(--purple) } .card.gray { border-left-color:var(--gray) }
+  .meta { display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; font-size:11px; color:var(--mut) }
+  .lab { font-weight:700; color:var(--fg); font-size:13px } .tag { font:600 10px ui-monospace,Menlo,monospace; border:1px solid var(--bd); border-radius:4px; padding:0 5px }
+  .meta .sp { margin-left:auto } .meta button { padding:0 8px; font-size:11px }
+  .val { font:12px/1.5 ui-monospace,Menlo,monospace; margin-top:4px; word-break:break-all; white-space:pre-wrap }
+  .val details { margin-left:14px } .val summary { cursor:pointer; margin-left:-14px } .k { color:var(--ac) } .s { color:var(--ok) } .n { color:var(--orange) } .z { color:var(--mut) }
+  .paused { margin-top:6px; padding:6px 8px; border-radius:6px; background:color-mix(in srgb,var(--orange) 18%,transparent); display:flex; gap:8px; align-items:center }
+  .pad { padding:24px 0 }
+</style>
+<header>
+  <h1>Dumps</h1>
+  <input id="q" type="search" placeholder="Search dumps" aria-label="Search">
+  <select id="fsite" aria-label="Filter by site"><option value="">All sites</option></select>
+  <select id="fcolor" aria-label="Filter by color"><option value="">Any color</option><option>red</option><option>green</option><option>blue</option><option>orange</option><option>purple</option><option>gray</option></select>
+  <select id="group" aria-label="Group by"><option value="">No grouping</option><option value="site">Group by site</option><option value="request">Group by request</option></select>
+  <label><input type="checkbox" id="older"> Earlier screens</label>
+  <button id="clear" title="Empty the dump buffer">Clear</button>
+  <small id="stat" class="mut"></small>
+</header>
+<main><div id="list"></div></main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const TOKEN = location.hash.slice(1);
+const COLORS = ['red', 'green', 'blue', 'orange', 'purple', 'gray'];
+const MAX = 1000, SKIP = new Set(['id', 'received_at', 'type', 'site', 'label', 'color', 'screen', 'pause', 'request', 'time_ms', 'memory']);
+let rows = [], held = new Set(), pending = false, toastT;
+
+function toast(msg) { $('stat').textContent = msg; clearTimeout(toastT); toastT = setTimeout(draw, 2500); }
+const val = p => { for (const k of ['value', 'data', 'payload', 'dump', 'message']) if (p[k] !== undefined) return p[k]; const o = {}; for (const k in p) if (!SKIP.has(k)) o[k] = p[k]; return Object.keys(o).length ? o : undefined; };
+const reqOf = p => p.request == null ? '' : typeof p.request === 'object' ? JSON.stringify(p.request) : String(p.request);
+const bytes = n => (n < 0 ? '-' : '+') + (Math.abs(n) >= 1048576 ? (Math.abs(n) / 1048576).toFixed(2) + ' MB' : Math.abs(n) >= 1024 ? (Math.abs(n) / 1024).toFixed(1) + ' KB' : Math.round(Math.abs(n)) + ' B');
+const text = p => { if (p._t === undefined) { try { p._t = JSON.stringify(p).toLowerCase(); } catch { p._t = ''; } } return p._t; };
+
+// Pretty tree. Objects and arrays collapse; nothing is ever put in as HTML.
+function tree(v, key, open, depth) {
+  const lead = key === undefined ? [] : [el('span', 'k', String(key)), el('span', 'z', ': ')];
+  if (v !== null && typeof v === 'object' && depth < 12) {
+    const keys = Object.keys(v), arr = Array.isArray(v);
+    if (!keys.length) { const s = el('div'); lead.forEach(n => s.append(n)); s.append(arr ? '[]' : '{}'); return s; }
+    const d = el('details'); d.open = open; const sm = el('summary'); lead.forEach(n => sm.append(n));
+    sm.append(el('span', 'z', arr ? 'array(' + keys.length + ')' : 'object(' + keys.length + ')')); d.append(sm);
+    let n = 0; for (const k of keys) { if (n++ >= 200) { d.append(el('div', 'z', '… ' + (keys.length - 200) + ' more')); break; } d.append(tree(v[k], k, open, depth + 1)); }
+    return d;
+  }
+  const s = el('div'); lead.forEach(n => s.append(n));
+  if (typeof v === 'string') s.append(el('span', 's', JSON.stringify(v.length > 20000 ? v.slice(0, 20000) + '…' : v)));
+  else if (v === null || v === undefined) s.append(el('span', 'z', 'null'));
+  else s.append(el('span', 'n', String(v)));
+  return s;
+}
+
+async function copy(v) { try { await navigator.clipboard.writeText(JSON.stringify(v, (k, x) => k === '_t' ? undefined : x, 2)); toast('Copied JSON'); } catch { toast('Copy failed'); } }
+async function cont(id) {
+  const r = await fetch('/dumps-view/continue?id=' + id, { method: 'POST', headers: { 'x-paddock-tinker': TOKEN } });
+  if (r.ok) { held.delete(id); draw(); } else toast(r.status === 403 ? 'Open this page from the Paddock app to continue' : 'Already released');
+}
+
+function card(p) {
+  const c = el('div', 'card ' + (COLORS.includes(p.color) ? p.color : ''));
+  const m = el('div', 'meta');
+  if (p.label) m.append(el('span', 'lab', String(p.label)));
+  if (p.type && p.type !== 'dump') m.append(el('span', 'tag', String(p.type)));
+  if (p.site) m.append(el('span', 'tag', String(p.site)));
+  if (reqOf(p)) m.append(el('span', null, reqOf(p).slice(0, 80)));
+  m.append(el('span', null, new Date(p.received_at).toLocaleTimeString()));
+  const cp = el('button', 'sp', 'Copy JSON'); cp.onclick = () => copy(val(p) !== undefined && p.type !== 'measure' ? val(p) : p); m.append(cp);
+  c.append(m);
+  if (p.type === 'measure') {
+    const t = el('div', 'val');
+    if (p.action === 'stop') t.textContent = (p.name || 'measure') + ': ' + (p.elapsed_ms == null ? 'no matching start' : p.elapsed_ms.toFixed(2) + ' ms' + (p.memory_delta == null ? '' : ', memory ' + bytes(p.memory_delta)));
+    else t.textContent = (p.name || 'measure') + ': started';
+    c.append(t);
+  } else {
+    const v = val(p); if (v !== undefined) { const t = el('div', 'val'); t.append(tree(v, undefined, !!$('q').value, 0)); c.append(t); }
+  }
+  if (p.pause) {
+    const b = el('div', 'paused');
+    if (held.has(p.id)) { const btn = el('button', null, 'Continue'); btn.onclick = () => cont(p.id); btn.disabled = !TOKEN; btn.title = TOKEN ? '' : 'Open this page from the Paddock app (needs the access token)'; b.append(el('b', null, 'Paused'), el('span', null, 'the request is held (60 s max)'), btn); }
+    else b.append(el('span', 'mut', 'Released'));
+    c.append(b);
+  }
+  return c;
+}
+
+function draw() {
+  pending = false;
+  const q = $('q').value.toLowerCase(), site = $('fsite').value, color = $('fcolor').value, gb = $('group').value, older = $('older').checked;
+  let start = 0; if (!older) rows.forEach((p, i) => { if (p.screen === 'clear') start = i; });
+  const sites = new Set(rows.map(p => p.site).filter(Boolean)), fs = $('fsite'), cur = fs.value;
+  if (fs.options.length - 1 !== sites.size) { fs.replaceChildren(new Option('All sites', '')); [...sites].sort().forEach(s => fs.append(new Option(s, s))); fs.value = cur; }
+  const shown = rows.slice(start).filter(p => (!site || p.site === site) && (!color || p.color === color) && (!q || text(p).includes(q)));
+  const list = $('list'); list.replaceChildren();
+  if (!shown.length) list.append(el('div', 'pad mut', rows.length ? 'No dumps match.' : 'No dumps yet. Call dumps($x) in a site, or see docs/dumps-view.md for other languages.'));
+  let last = null;
+  const put = p => {
+    if (p.screen && p.screen !== 'clear' && typeof p.screen === 'string') list.append(el('div', 'screen', '— ' + p.screen.slice(0, 80)));
+    else if (p.screen === 'clear') list.append(el('div', 'screen', '— new screen'));
+    if (p.screen === 'clear' && val(p) === undefined && !p.label) return;
+    list.append(card(p));
+  };
+  if (gb) {
+    const g = new Map(); for (const p of shown) { const k = gb === 'site' ? (p.site || '(no site)') : (reqOf(p) || '(no request)'); (g.get(k) || g.set(k, []).get(k)).push(p); }
+    for (const [k, ps] of g) { list.append(el('div', 'grp', k.slice(0, 120) + ' (' + ps.length + ')')); ps.forEach(put); }
+  } else shown.forEach(put);
+  $('stat').textContent = shown.length + ' shown / ' + rows.length + ' buffered' + (held.size ? ' / ' + held.size + ' paused' : '');
+}
+const later = () => { if (!pending) { pending = true; requestAnimationFrame(draw); } };
+for (const id of ['q', 'fsite', 'fcolor', 'group', 'older']) $(id).addEventListener('input', later);
+$('clear').onclick = async () => { await fetch('/dumps/clear', { method: 'POST' }).catch(() => {}); rows = []; draw(); };
+
+const pollHolds = async () => { try { held = new Set(await (await fetch('/dumps-view/holds')).json()); later(); } catch {} };
+(async () => { for (;;) { await pollHolds(); await new Promise(r => setTimeout(r, held.size ? 1000 : 3000)); } })(); // ids only; cheap
+(async () => {
+  for (;;) {
+    try {
+      const res = await fetch('/dumps/stream'), rd = res.body.getReader(), dec = new TextDecoder(); let buf = '';
+      rows = []; // the stream backfills the ring on every (re)connect
+      for (;;) {
+        const { done, value } = await rd.read(); if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split('\n'); buf = lines.pop();
+        for (const l of lines) { try { const p = JSON.parse(l); if (p.type !== 'alert') { if (p.pause) setTimeout(pollHolds, 150); rows.push(p); if (rows.length > MAX) rows.shift(); } } catch {} }
+        later();
+      }
+    } catch {}
+    await new Promise(r => setTimeout(r, 2000));
+  }
+})();
+draw();
+</script>
