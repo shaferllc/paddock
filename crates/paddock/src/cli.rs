@@ -1347,6 +1347,26 @@ pub enum WebhooksCmd {
     },
     /// Open the inbox in the browser (carries the access token needed to replay).
     Open,
+    /// Send a realistic, signed sample event (Stripe, GitHub, Shopify) to a local
+    /// site, like `stripe trigger`. Events: stripe payment_intent.succeeded,
+    /// charge.refunded, checkout.session.completed, invoice.paid,
+    /// customer.subscription.updated; github push, pull_request, issues;
+    /// shopify orders/create, products/update.
+    Trigger {
+        /// Linked site name (the request goes to it through the local proxy).
+        site: String,
+        /// stripe | github | shopify.
+        provider: String,
+        /// Event name, e.g. payment_intent.succeeded.
+        event: String,
+        /// Signing secret (whsec_..., the GitHub secret, the Shopify secret). Used
+        /// for this request only and never stored. Omit to send unsigned.
+        #[arg(long)]
+        secret: Option<String>,
+        /// Path on the site to POST to.
+        #[arg(long, default_value = "/webhook")]
+        path: String,
+    },
     /// Expose ONLY the webhook capture port through a public tunnel, in the
     /// foreground. Cloudflare quick tunnel by default (random URL); `--label`
     /// uses a Jetty subdomain you have reserved. Append `/h/<name>` to the URL.
