@@ -270,6 +270,7 @@ fn run() -> Result<()> {
         },
         Command::Mock { cmd } => commands::mock::run(home.as_deref(), cmd, args.json),
         Command::Audit { site } => commands::audit::run(home.as_deref(), site, args.json),
+        Command::Minio { cmd } => commands::minio::run(home.as_deref(), cmd, args.json),
         Command::Redis { cmd } => commands::redis::run(home.as_deref(), cmd, args.json),
         Command::Doctor => commands::doctor::run(home.as_deref(), args.json),
         Command::Env { cmd } => match cmd {

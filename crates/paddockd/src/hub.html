@@ -52,6 +52,7 @@ const GROUPS = [
     ['/snapshots', '◷', 'Snapshots', 'Per-site database and uncommitted-file snapshots. Restore and delete need the access token.'],
     ['/flags', '⚑', 'Feature flags', 'Per-site, per-branch toggles injected as `PADDOCK_FLAG_*` env vars into PHP requests.'],
     ['/database', 'D', 'Database', 'Tables, rows and indexes of local MySQL/MariaDB/Postgres, plus a read-only SQL runner (needs the token).'],
+    ['/storage', 'S', 'Storage', 'Buckets and objects on local MinIO/RustFS, read-only, with prefix navigation. Download needs the token.'],
     ['/redis', 'R', 'Redis', 'Keys, TTLs and hit rate. Deleting needs `paddock redis open`.'],
   ]],
   ['Build and load', [
