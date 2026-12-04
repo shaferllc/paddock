@@ -74,9 +74,26 @@ FastCGI hit on reconcile.
 ### 10. ✅ Push-based tailing + incremental reconcile — shipped (one item open)
 Event-driven log tailing shipped in 0.3.0; incremental reconcile shipped after
 0.4.1 — single-site mutations (`paddock secure`, pins, modes, link/unlink, `paddock up`)
-reconcile just that site, measured 1.75s → 0.01s at 150 sites. Still open: a
-pooled/persistent FastCGI connection to php-fpm instead of one socket per
-request.
+reconcile just that site, measured 1.75s → 0.01s at 150 sites.
+
+Pooled FastCGI connections: **measured and dropped.** Benchmark:
+`PADDOCK_FCGI_BENCH=1 cargo test -p paddockd --release --no-default-features --bin paddockd fcgi_bench -- --ignored --nocapture`
+(scratch php-fpm 8.4, static 40 children, hello.php, loopback; median of 3x3s runs).
+A bounded idle pool (min(2, max_children/2) idle, 5s TTL, FCGI_KEEP_CONN, GET/HEAD-only
+stale retry) was built on branch `fcgi-pool-experiment`. Across 2 baseline and 4 pooled runs:
+
+| clients | metric | one socket/request | pooled |
+|---|---|---|---|
+| 1 | p50 | 436-530 us | 280-373 us |
+| 8 | rps | 5286-6394 | 2922-8374 (noise is +-30%) |
+| 8 | p50 / p95 | 726-770 / 2.5-3.7 ms | 368-512 us / 2.6-11.9 ms |
+| 32 | rps | 5339-6826 | 7509-9957 |
+
+The 8-client throughput gain is within run-to-run noise and p95 got worse; only p50
+(~0.3 ms, the loopback connect) and 32-client throughput improve. Real PHP requests
+cost milliseconds, so ~0.3 ms is under 5%, and keep-conn pins one php-fpm child per
+idle connection. Not worth the starvation risk; revisit only if a profile shows connect
+cost mattering.
 
 ---
 
