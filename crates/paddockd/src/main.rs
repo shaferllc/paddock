@@ -211,6 +211,8 @@ fn main() -> anyhow::Result<()> {
         queue::kill_orphans();
 
         // Build the site registry and start backends for the saved config.
+        // Before the first reconcile: it starts the mock servers and needs the runtime.
+        mocks::init();
         let mut registry = registry::Registry::load().context("loading registry")?;
         // Tunnels forward to the proxy, so they need the port it actually bound
         // — set before the first reconcile, which is what starts them.
@@ -262,7 +264,6 @@ fn main() -> anyhow::Result<()> {
         });
 
         tinker::init();
-        mocks::init();
 
         // Webhook capture: its own port, the only one that may be tunnelled.
         webhooks::set_http_port(http_port);
