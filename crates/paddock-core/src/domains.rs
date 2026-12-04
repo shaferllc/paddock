@@ -341,6 +341,64 @@ pub fn split_host<'a>(host: &'a str, suffixes: &[String]) -> Option<(&'a str, St
     best.map(|(p, s)| (p, s.clone()))
 }
 
+/// The names to write into the hosts file: `<name>.<suffix>` for every site
+/// and proxy, plus every non-wildcard alias host. A hosts file cannot express
+/// a wildcard, so `*.shop` entries are left out.
+pub fn hosts_file_entries(
+    names: impl IntoIterator<Item = String>,
+    suffixes: &[String],
+    aliases: &BTreeMap<String, Vec<String>>,
+) -> Vec<String> {
+    let mut hosts: Vec<String> = Vec::new();
+    for n in names {
+        for s in suffixes {
+            hosts.push(format!("{n}.{s}"));
+        }
+    }
+    for list in aliases.values() {
+        for a in list {
+            hosts.extend(
+                alias_hosts(a, suffixes)
+                    .into_iter()
+                    .filter(|h| !h.starts_with("*.")),
+            );
+        }
+    }
+    hosts.sort();
+    hosts.dedup();
+    hosts
+}
+
+/// Validate a new alias for `site`: normalise it, then refuse any name another
+/// site or alias already answers on. Returns the normalised alias.
+pub fn vet_alias(
+    site: &str,
+    raw: &str,
+    aliases: &BTreeMap<String, Vec<String>>,
+    site_names: &BTreeSet<String>,
+    suffixes: &[String],
+) -> Result<String, String> {
+    let alias = normalize_alias(raw)?;
+    let mine = alias_hosts(&alias, suffixes);
+    for n in site_names.iter().filter(|n| n.as_str() != site) {
+        for s in suffixes {
+            let canon = format!("{n}.{s}");
+            if mine.contains(&canon) || alias_matches(&alias, &canon, suffixes) {
+                return Err(format!("`{alias}` would shadow the site `{n}`."));
+            }
+        }
+    }
+    for (owner, list) in aliases.iter().filter(|(o, _)| o.as_str() != site) {
+        if list
+            .iter()
+            .any(|a| alias_hosts(a, suffixes).iter().any(|h| mine.contains(h)))
+        {
+            return Err(format!("`{alias}` is already an alias of `{owner}`."));
+        }
+    }
+    Ok(alias)
+}
+
 // -------------------------------------------------------------- migration
 
 /// One host that changes when the primary suffix changes.
@@ -547,6 +605,37 @@ mod tests {
             .iter()
             .any(|c| c.kind == "alias" && c.from == "shop.test" && c.to == "shop.lan"));
         assert_eq!(p.iter().filter(|c| c.kind == "alias").count(), 1);
+    }
+
+    #[test]
+    fn hosts_entries_cover_aliases_but_not_wildcards() {
+        let s = sfx(&["test", "home.arpa"]);
+        let mut al = BTreeMap::new();
+        al.insert(
+            "blog".to_string(),
+            vec!["shop".to_string(), "*.cdn".into(), "x.other".into()],
+        );
+        let h = hosts_file_entries(["blog".to_string()], &s, &al);
+        assert!(h.contains(&"blog.home.arpa".to_string()));
+        assert!(h.contains(&"shop.test".to_string()));
+        // A suffix-less name is relative, so it follows every suffix.
+        assert!(h.contains(&"x.other.test".to_string()));
+        assert!(h.iter().all(|x| !x.contains('*')));
+    }
+
+    #[test]
+    fn vet_alias_refuses_collisions() {
+        let s = sfx(&["test"]);
+        let sites: BTreeSet<String> = ["blog".to_string(), "api".to_string()].into();
+        let mut al = BTreeMap::new();
+        al.insert("api".to_string(), vec!["v1".to_string()]);
+        assert_eq!(vet_alias("blog", " Shop ", &al, &sites, &s).unwrap(), "shop");
+        assert_eq!(vet_alias("blog", "*.Shop.", &al, &sites, &s).unwrap(), "*.shop");
+        assert!(vet_alias("blog", "api", &al, &sites, &s).is_err());
+        assert!(vet_alias("blog", "api.test", &al, &sites, &s).is_err());
+        assert!(vet_alias("blog", "v1", &al, &sites, &s).is_err());
+        assert!(vet_alias("api", "v1", &al, &sites, &s).is_ok());
+        assert!(vet_alias("blog", "not valid!", &al, &sites, &s).is_err());
     }
 
     #[test]

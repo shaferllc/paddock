@@ -327,6 +327,16 @@ async fn dispatch(
         Request::SetTags { site, tags } => mutate(state, |r| r.set_tags(&site, &tags)).await,
         Request::RenameTag { from, to } => mutate(state, |r| r.rename_tag(&from, &to)).await,
         Request::DeleteTag { tag } => mutate(state, |r| r.delete_tag(&tag)).await,
+        Request::Domains { action, site, name } => {
+            if action == "list" {
+                let lines = state.registry.lock().await.domains_list(site.as_deref());
+                return Response::Lines { lines };
+            }
+            mutate(state, |r| {
+                r.domains_edit(&action, site.as_deref(), name.as_deref())
+            })
+            .await
+        }
         Request::SetDev { site, script } => {
             mutate(state, |r| r.set_dev(&site, script.as_deref())).await
         }

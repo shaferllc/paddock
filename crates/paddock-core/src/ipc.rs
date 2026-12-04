@@ -134,6 +134,14 @@ pub enum Request {
     RenameTag { from: String, to: String },
     /// Remove a tag from every site carrying it.
     DeleteTag { tag: String },
+    /// Extra host names per site. `action` ∈ list|add|remove|wildcard. `name`
+    /// is the extra host (add/remove) or `on`/`off` (wildcard); `list` answers
+    /// with [`Response::Lines`], optionally for one `site`.
+    Domains {
+        action: String,
+        site: Option<String>,
+        name: Option<String>,
+    },
     /// Manage reverse proxies. `action` ∈ set|remove (list is via ListSites).
     Proxy {
         action: String,
