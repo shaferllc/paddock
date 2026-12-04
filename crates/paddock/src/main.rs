@@ -508,6 +508,9 @@ fn run() -> Result<()> {
         Command::Queries { command: cli::QueriesCmd::Findings { site } } => {
             commands::queries::findings(home.as_deref(), site, args.json)
         }
+        Command::Loadtest { site, path, duration, concurrency } => {
+            commands::loadtest::run(home.as_deref(), site, path, duration, concurrency, args.json)
+        }
         Command::Requests { command } => {
             commands::requests::run(home.as_deref(), command, args.json)
         }

@@ -635,6 +635,13 @@ async fn dispatch(
             raw,
             persist,
         } => crate::requests::dispatch(state, &action, site, id, limit, raw, persist).await,
+        Request::Loadtest {
+            action,
+            site,
+            path,
+            secs,
+            conc,
+        } => crate::loadtest::dispatch(&action, site, path, secs, conc).await,
         Request::Unknown => Response::Error {
             message: "unknown operation (client is newer than daemon?)".into(),
         },

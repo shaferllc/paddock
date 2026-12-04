@@ -393,6 +393,7 @@ const TOOLS: &[(&str, &str, &str, bool)] = &[
     ("dumps-view", "Dumps", "/dumps-view", true),
     ("mail", "Mail", "/mail", true),
     ("frontend", "Frontend", "/frontend", true),
+    ("loadtest", "Load test", "/loadtest", true),
     ("redis", "Redis", "/redis", true),
     ("tinker", "Web Tinker", "/tinker", true),
 ];
