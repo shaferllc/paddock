@@ -366,12 +366,15 @@ fn spawn_alert_notifier() {
 /// Post one notification. The text travels as `argv` items, never spliced into
 /// the script, so a hostile job name or SQL string can't inject AppleScript.
 fn notify(title: &str, body: &str) {
+    // A leading `-` could be read as an osascript option; clip length too.
+    let clean = |s: &str| format!(" {}", s.chars().take(200).collect::<String>());
+    let (title, body) = (clean(title), clean(body));
     let _ = std::process::Command::new("osascript")
         .args([
             "-e", "on run argv",
             "-e", "display notification (item 2 of argv) with title (item 1 of argv)",
             "-e", "end run",
-            title, body,
+            &title, &body,
         ])
         .status();
 }

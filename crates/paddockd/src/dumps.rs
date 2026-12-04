@@ -281,6 +281,9 @@ async fn ingest(req: Request<Incoming>, dumps: Arc<Dumps>) -> Response<DumpsBody
         Err(_) => return text(StatusCode::BAD_REQUEST, "bad body"),
     };
     match serde_json::from_slice::<Value>(&body) {
+        // `alert` is reserved for the daemon's own detector (see `notify`): the app
+        // turns alerts into native notifications, so a client must not forge one.
+        Ok(payload) if payload["type"] == "alert" => text(StatusCode::BAD_REQUEST, "reserved type"),
         Ok(payload) => {
             dumps.push(payload);
             text(StatusCode::OK, "ok")
