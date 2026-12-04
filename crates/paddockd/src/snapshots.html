@@ -2,80 +2,96 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Snapshots</title>
+<!--paddock-ui-->
 <style>
-  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; --bad:#d33; --ok:#1a8f4c; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; --bad:#ff6b6b; --ok:#4cd98a; } }
-  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
-  header { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:10px 16px; border-bottom:1px solid var(--bd) }
-  h1 { font-size:15px; margin:0 8px 0 0 } header small { margin-left:auto }
-  select,input,button { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
-  button { cursor:pointer } button:disabled { opacity:.5; cursor:default }
-  label { display:inline-flex; gap:4px; align-items:center }
-  .mut { color:var(--mut) } .bad { color:var(--bad) } .ok { color:var(--ok) } .pad { padding:24px 16px }
-  table { border-collapse:collapse; width:100% } th { text-align:left; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:var(--mut) }
-  th,td { padding:6px 12px; border-bottom:1px solid var(--bd); vertical-align:top } td { font:12px ui-monospace,Menlo,monospace; word-break:break-all }
-  td.act { white-space:nowrap } td.act button { margin-right:4px }
-  #msg { padding:8px 16px; min-height:1.4em }
+  .grp h2{display:flex;align-items:center;gap:8px;padding:8px 16px;font-size:var(--fs-md);font-weight:600;background:var(--surface);border-block:1px solid var(--line)}
+  .snap{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 16px;border-bottom:1px solid var(--line)}.snap:hover{background:var(--hover)}
+  .snap .id{font:600 12px var(--font-mono)}.snap .meta{display:flex;gap:6px;align-items:center;flex-wrap:wrap;flex:1;min-width:0}
+  .snap .when{color:var(--text-3);font-size:var(--fs-xs);font-variant-numeric:tabular-nums}.acts{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .confirm{flex-basis:100%;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 12px;border:1px solid color-mix(in srgb,var(--warn) 45%,transparent);border-radius:var(--r-sm);background:var(--warn-soft)}
+  .confirm.del{border-color:color-mix(in srgb,var(--bad) 45%,transparent);background:var(--bad-soft)}
+  details.sums{flex-basis:100%;font-size:var(--fs-xs);color:var(--text-3)}details.sums div{font-family:var(--font-mono);word-break:break-all}
+  #msg{padding:8px 16px;min-height:1.4em;font-size:var(--fs-sm)}
+  .note{padding:10px 16px;color:var(--text-3);font-size:var(--fs-sm)}
 </style>
-<header>
-  <h1>Snapshots</h1>
-  <input id="site" list="sites" placeholder="Site" aria-label="Site"><datalist id="sites"></datalist>
-  <label><input type="checkbox" id="files"> Include uncommitted files</label>
-  <button id="create">Create snapshot</button>
-  <small id="stat" class="mut"></small>
-</header>
-<div id="msg" class="mut" role="status"></div>
-<div id="out"></div>
+<div class="topbar">
+  <span class="tool-ico">&#9707;</span><h1>Snapshots</h1><span class="grow"></span><span class="dimmer" id="ro"></span>
+</div>
+<div class="toolbar">
+  <input id="site" list="sites" placeholder="Site to snapshot" aria-label="Site"><datalist id="sites"></datalist>
+  <label class="switch"><input type="checkbox" id="files"> Include uncommitted files</label>
+  <button class="btn primary" id="create" type="button">Create snapshot</button>
+  <span class="grow"></span>
+  <div id="fslot"></div>
+</div>
+<div id="msg" class="dim" role="status"></div>
+<div class="pane" id="out"></div>
+<div class="statusbar"><span id="stat"></span></div>
 <script>
-const $ = id => document.getElementById(id);
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-const TOKEN = location.hash.slice(1);
-const H = { 'x-paddock-tinker': TOKEN, 'content-type': 'application/json' };
-const mb = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.ceil(n / 1024) + ' KB';
-const say = (t, c) => { $('msg').className = c || 'mut'; $('msg').textContent = t; };
+const ro = !authed();
+let data = null, fSites = new Set(), pending = null, busy = false;
+const fPick = sitePicker({ label: 'All sites', multi: true, onChange: s => { fSites = s; draw(); } });
+$('fslot').append(fPick.el);
+const say = (t, c) => { $('msg').className = c || 'dim'; $('msg').textContent = t; };
 
 async function act(body, label) {
-  say(label + '…');
+  say(label + '…'); busy = true; pending = null;
   try {
-    const j = await (await fetch('/snapshots/act', { method: 'POST', headers: H, body: JSON.stringify(body) })).json();
+    const j = await (await api('/snapshots/act', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
     if (j.ok) say(label + ' done' + (j.pre_restore ? ' (previous state saved as ' + j.pre_restore + ')' : '') + '.', 'ok'); else say(j.error, 'bad');
   } catch { say(label + ' failed', 'bad'); }
-  load();
+  busy = false; load();
+}
+
+function confirmBox(r) {
+  const del = pending.kind === 'delete', b = el('div', 'confirm' + (del ? ' del' : '')), withFiles = el('input', null, null, { type: 'checkbox' });
+  const ok = el('button', 'btn sm ' + (del ? 'danger' : 'primary'), del ? 'Delete snapshot' : 'Restore', { type: 'button' }), no = el('button', 'btn sm', 'Cancel', { type: 'button' });
+  b.append(el('span', null, del ? 'Delete ' + r.id + '? This cannot be undone.' : 'Restore ' + r.id + ' into ' + r.site + '? This replaces its current database and .env; a pre-restore snapshot is taken first.'));
+  if (!del && r.entries.some(e => e.kind === 'files')) { const l = el('label', 'switch'); l.append(withFiles, document.createTextNode('Also restore uncommitted files (overwrites same paths)')); b.append(l); }
+  ok.onclick = () => act(del ? { action: 'delete', site: r.site, id: r.id, confirm: true } : { action: 'restore', site: r.site, id: r.id, files: withFiles.checked, confirm: true }, del ? 'Delete' : 'Restore');
+  no.onclick = () => { pending = null; draw(); };
+  b.append(ok, no); return b;
 }
 
 function row(r) {
-  const tr = el('tr'), a = el('td', 'act');
-  const rs = el('button', '', 'Restore'), del = el('button', '', 'Delete');
-  rs.disabled = del.disabled = !TOKEN; rs.title = del.title = TOKEN ? '' : 'Open this page from the Paddock app (needs the access token)';
-  const hasFiles = r.entries.some(e => e.kind === 'files');
-  rs.onclick = () => {
-    const withFiles = hasFiles && confirm('This snapshot has uncommitted files. Restore them too (overwrites files with the same path)?');
-    if (confirm('Restore ' + r.id + ' into ' + r.site + '?\nThis replaces its current database and .env. A pre-restore snapshot is taken first.'))
-      act({ action: 'restore', site: r.site, id: r.id, files: withFiles, confirm: true }, 'Restore');
-  };
-  del.onclick = () => { if (confirm('Delete snapshot ' + r.id + ' of ' + r.site + '? This cannot be undone.')) act({ action: 'delete', site: r.site, id: r.id, confirm: true }, 'Delete'); };
-  a.append(rs, del);
-  const what = r.entries.map(e => e.kind + ' ' + mb(e.size) + (e.engine ? ' (' + e.engine + ')' : '')).join(', ');
-  const sums = el('details'); sums.append(el('summary', 'mut', 'checksums'), ...r.entries.map(e => el('div', 'mut', e.kind + ' ' + e.sha256)));
-  const c = el('td'); c.append(document.createTextNode(what), sums);
-  tr.append(el('td', '', r.site), el('td', '', r.id + (r.label ? ' [' + r.label + ']' : '')), el('td', '', new Date(r.created).toLocaleString()),
-    el('td', '', (r.branch || '-') + (r.head ? ' @ ' + r.head : '')), el('td', '', mb(r.size)), c, a);
-  return tr;
+  const d = el('div', 'snap'), meta = el('div', 'meta'), acts = el('div', 'acts');
+  meta.append(el('span', 'id', r.id), ...(r.label ? [el('span', 'badge acc', r.label)] : []));
+  if (r.branch) meta.append(el('span', 'badge info', r.branch + (r.head ? ' @ ' + r.head : ''), { title: 'Branch at snapshot time' }));
+  for (const e of r.entries) meta.append(el('span', 'badge' + (e.kind === 'files' ? ' warn' : ''), e.kind + ' ' + fmtBytes(e.size) + (e.engine ? ' · ' + e.engine : '')));
+  meta.append(el('span', 'when', new Date(r.created).toLocaleString() + ' · ' + ago(r.created) + ' ago'));
+  const rs = el('button', 'btn sm', 'Restore', { type: 'button' }), del = el('button', 'btn sm danger', 'Delete', { type: 'button' });
+  rs.disabled = del.disabled = ro || busy; rs.title = del.title = ro ? 'Open this page from the Paddock app (needs the access token)' : '';
+  rs.onclick = () => { pending = { site: r.site, id: r.id, kind: 'restore' }; draw(); };
+  del.onclick = () => { pending = { site: r.site, id: r.id, kind: 'delete' }; draw(); };
+  acts.append(rs, del); d.append(el('span', 'badge', fmtBytes(r.size)), meta, acts);
+  if (pending && pending.site === r.site && pending.id === r.id) d.append(confirmBox(r));
+  const sums = el('details', 'sums'); sums.append(el('summary', null, 'checksums'), ...r.entries.map(e => el('div', null, e.kind + ' ' + e.sha256))); d.append(sums);
+  return d;
+}
+
+function draw() {
+  if (!data) return;
+  const rows = data.rows.filter(r => !fSites.size || fSites.has(r.site)), by = {};
+  for (const r of rows) (by[r.site] ||= []).push(r);
+  const names = [...new Set(data.rows.map(r => r.site))].sort();
+  $('sites').replaceChildren(...names.map(s => new Option(s))); fPick.set(names);
+  $('stat').textContent = rows.length + ' shown · ' + data.total + ' snapshot(s)' + (data.total > data.rows.length ? ', showing newest ' + data.rows.length : '') + (ro ? ' · read-only' : '');
+  $('ro').textContent = ro ? 'Read-only: open from the Paddock app to change snapshots' : '';
+  if (!rows.length) {
+    const e = el('div', 'empty');
+    e.append(el('b', null, data.rows.length ? 'No snapshots match' : 'No snapshots yet'), el('p', null, 'A snapshot captures a site\'s database and .env (optionally uncommitted files) so you can roll back. Enter a site above, or from a terminal:'), el('pre', 'code', 'paddock snapshot create <site>'));
+    $('out').replaceChildren(e); return;
+  }
+  $('out').replaceChildren(...Object.keys(by).sort().map(s => { const g = el('section', 'grp'), h = el('h2', null, s); h.append(el('span', 'badge', String(by[s].length))); g.append(h, ...by[s].map(row)); return g; }),
+    el('div', 'note', 'Clone a snapshot into a new site with: paddock snapshot clone <site> [id] --as <name>'));
 }
 
 async function load() {
-  try {
-    const d = await (await fetch('/snapshots.json')).json();
-    $('sites').replaceChildren(...[...new Set(d.rows.map(r => r.site))].map(s => new Option(s)));
-    $('stat').textContent = d.total + ' snapshot(s)' + (d.total > d.rows.length ? ', showing newest ' + d.rows.length : '');
-    if (!d.rows.length) { $('out').replaceChildren(el('div', 'pad mut', 'No snapshots yet. Enter a site and create one, or run paddock snapshot create <site>.')); return; }
-    const t = el('table'), h = el('tr');
-    for (const n of ['Site', 'Snapshot', 'Taken', 'Branch', 'Size', 'Contents', '']) h.append(el('th', '', n));
-    t.append(h, ...d.rows.map(row));
-    $('out').replaceChildren(t, el('div', 'pad mut', 'Clone a snapshot into a new site with: paddock snapshot clone <site> [id] --as <name>'));
-  } catch { say('Could not load snapshots', 'bad'); }
+  try { data = await (await api('/snapshots.json')).json(); draw(); }
+  catch { say('Could not load snapshots', 'bad'); if (!data) $('out').replaceChildren(el('div', 'empty', 'Could not load snapshots')); }
 }
-$('create').disabled = !TOKEN;
+$('create').disabled = ro; $('create').title = ro ? 'Open this page from the Paddock app (needs the access token)' : '';
 $('create').onclick = () => { const s = $('site').value.trim(); if (s) act({ action: 'create', site: s, files: $('files').checked }, 'Snapshot'); else say('Enter a site name', 'bad'); };
+$('out').replaceChildren(el('div', 'empty', 'Loading…'));
 load();
 </script>
