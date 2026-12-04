@@ -511,7 +511,7 @@ fn snapshots_create_list_restore_prune_and_detect_tampering() {
 
     // Restore snapshot one: database and .env roll back; the state it replaced
     // is kept as a pre-restore snapshot.
-    let r = sb.json(&["snapshot", "restore", "snap", &id1]);
+    let r = sb.json(&["snapshot", "restore", "snap", &id1, "--yes"]);
     assert!(r["pre_restore"].is_string(), "{r}");
     assert_eq!(read(&db), "db-version-1");
     assert_eq!(read(&dir.join(".env")), env1);
@@ -520,7 +520,7 @@ fn snapshots_create_list_restore_prune_and_detect_tampering() {
 
     // --db-only leaves .env alone.
     std::fs::write(dir.join(".env"), &env2).unwrap();
-    sb.paddock_ok(&["snapshot", "restore", "snap", &id2, "--db-only"]);
+    sb.paddock_ok(&["snapshot", "restore", "snap", &id2, "--db-only", "--yes"]);
     assert_eq!(read(&db), "db-version-2");
     assert_eq!(read(&dir.join(".env")), env2);
 
@@ -543,7 +543,7 @@ fn snapshots_create_list_restore_prune_and_detect_tampering() {
     bytes.extend_from_slice(b"tampered");
     std::fs::write(&victim, bytes).unwrap();
     std::fs::write(&db, "db-live").unwrap();
-    let out = sb.paddock(&["snapshot", "restore", "snap", &newest]);
+    let out = sb.paddock(&["snapshot", "restore", "snap", &newest, "--yes"]);
     assert!(!out.status.success(), "tampered restore must fail");
     let err = String::from_utf8_lossy(&out.stderr).to_lowercase();
     assert!(err.contains("checksum") || err.contains("verif"), "{err}");
