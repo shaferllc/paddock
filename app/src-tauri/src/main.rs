@@ -388,6 +388,7 @@ const TOOLS: &[(&str, &str, &str, bool)] = &[
     ("performance", "Performance", "/performance", false),
     ("webhooks", "Webhooks", "/webhooks", true),
     ("mocks", "API mocks", "/mocks", false),
+    ("requests", "Requests", "/requests", true),
     ("redis", "Redis", "/redis", true),
     ("tinker", "Web Tinker", "/tinker", true),
 ];
