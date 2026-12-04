@@ -120,6 +120,14 @@ pub struct LocalConfig {
     /// link to hang metadata on. Tags describe the site, not how it was
     /// registered. Normalised on the way in (see [`normalize_tags`]).
     pub tags: BTreeMap<String, Vec<String>>,
+    /// Extra host names per site (`paddock alias`): `shop` (every suffix),
+    /// `shop.test`, or a wildcard `*.shop`. Keyed by site name like `tags`, since
+    /// a parked site has no link to hang them on. See [`crate::domains`].
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub aliases: BTreeMap<String, Vec<String>>,
+    /// Sites that also answer on every subdomain (`*.<site>.<suffix>`).
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub wildcards: std::collections::BTreeSet<String>,
     /// Sites with Laravel Reverb turned on (`paddock reverb on`). Keyed by site
     /// name for the same reason `tags` is.
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]

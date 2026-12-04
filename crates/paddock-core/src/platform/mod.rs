@@ -167,13 +167,13 @@ pub fn current() -> &'static dyn PlatformOps {
 
 // ---- shared validation and process helpers ----
 
-/// A TLD is a simple label — no path traversal into `/etc/resolver` or a
-/// drop-in file name.
+/// A suffix is one or more plain DNS labels (`test`, `home.arpa`) — no path
+/// traversal into `/etc/resolver` or a drop-in file name. It must already be in
+/// normal form (lowercase, no surrounding dots).
 pub fn valid_tld(tld: &str) -> PlatformResult<()> {
-    if !tld.is_empty() && tld.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        Ok(())
-    } else {
-        Err(PlatformError::Invalid(format!("invalid tld: {tld}")))
+    match crate::domains::normalize_suffix(tld) {
+        Ok(n) if n == tld => Ok(()),
+        _ => Err(PlatformError::Invalid(format!("invalid tld: {tld}"))),
     }
 }
 
@@ -264,10 +264,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tld_must_be_a_plain_label() {
+    fn tld_must_be_plain_dns_labels() {
         assert!(valid_tld("test").is_ok());
         assert!(valid_tld("my-tld1").is_ok());
-        for bad in ["", "a/b", "../x", "a.b", "a b"] {
+        assert!(valid_tld("home.arpa").is_ok());
+        for bad in ["", "a/b", "../x", "a..b", ".a", "a.", "a b", "A"] {
             assert!(valid_tld(bad).is_err(), "{bad:?}");
         }
     }
