@@ -390,6 +390,7 @@ const TOOLS: &[(&str, &str, &str, bool)] = &[
     ("mocks", "API mocks", "/mocks", false),
     ("requests", "Requests", "/requests", true),
     ("queues", "Queues", "/queues", true),
+    ("dumps-view", "Dumps", "/dumps-view", true),
     ("redis", "Redis", "/redis", true),
     ("tinker", "Web Tinker", "/tinker", true),
 ];

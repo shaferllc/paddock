@@ -101,10 +101,10 @@ impl Dumps {
     /// the oldest past the cap), and broadcast it to live viewers.
     /// A daemon-raised alert (the ingest path refuses clients' `type:"alert"`).
     pub(crate) fn push_alert(&self, alert: Value) {
-        self.push(alert);
+        let _ = self.push(alert);
     }
 
-    fn push(&self, mut payload: Value) {
+    fn push(&self, mut payload: Value) -> u64 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -113,6 +113,7 @@ impl Dumps {
         if let Value::Object(map) = &mut payload {
             map.insert("id".into(), Value::from(id));
             map.insert("received_at".into(), Value::from(now));
+            crate::dumpview::enrich(map, now);
             // The Query inspector groups duplicates by the same shape the N+1 detector uses.
             if map.get("type").and_then(Value::as_str) == Some("query") {
                 let sql = ["sql", "raw_sql"].iter().find_map(|k| map.get(*k)?.as_str()).unwrap_or("");
@@ -136,6 +137,7 @@ impl Dumps {
         for alert in alerts {
             self.push(alert);
         }
+        id
     }
 
     fn snapshot(&self) -> Vec<Value> {
@@ -183,6 +185,7 @@ fn is_viewer_path(path: &str, method: &Method) -> bool {
         || crate::logs::handles(path)
         || crate::requests::handles(path)
         || crate::queues::handles(path)
+        || crate::dumpview::handles(path)
         || (method == Method::GET
             && matches!(
                 path,
@@ -258,6 +261,9 @@ async fn handle(
     }
     if crate::queues::handles(&path) {
         return Ok(crate::queues::handle(req).await);
+    }
+    if crate::dumpview::handles(&path) {
+        return Ok(crate::dumpview::handle(req).await);
     }
 
     // Pause/resume carry a token in the path.
@@ -394,7 +400,11 @@ async fn ingest(req: Request<Incoming>, dumps: Arc<Dumps>) -> Response<DumpsBody
         // turns alerts into native notifications, so a client must not forge one.
         Ok(payload) if payload["type"] == "alert" => text(StatusCode::BAD_REQUEST, "reserved type"),
         Ok(payload) => {
-            dumps.push(payload);
+            let paused = crate::dumpview::wants_pause(&payload);
+            let id = dumps.push(payload);
+            if paused {
+                crate::dumpview::hold(id).await; // the client's request stays open until Continue (or 60 s)
+            }
             text(StatusCode::OK, "ok")
         }
         Err(e) => text(StatusCode::BAD_REQUEST, &format!("invalid json: {e}")),
@@ -539,11 +549,11 @@ mod viewer_guard_tests {
     #[test]
     fn viewer_pages_work_in_a_browser_but_nothing_else_does() {
         let (get, post, h) = (Method::GET, Method::POST, "127.0.0.1:9912");
-        for p in ["/queries", "/exceptions.json", "/performance.json", "/dumps/stream", "/tinker/sites", "/webhooks.json", "/redis/keys.json", "/mocks", "/mocks.json", "/requests", "/requests.json", "/queues", "/queues/overview.json"] {
+        for p in ["/queries", "/exceptions.json", "/performance.json", "/dumps/stream", "/tinker/sites", "/webhooks.json", "/redis/keys.json", "/mocks", "/mocks.json", "/requests", "/requests.json", "/queues", "/queues/overview.json", "/dumps-view", "/dumps-view/holds"] {
             assert_eq!(gate(p, &get, h, false, Some("same-origin")), None, "{p}");
         }
         assert_eq!(gate("/tinker/run", &post, h, true, Some("same-origin")), None);
-        for p in ["/mocks/record", "/webhooks/verify", "/webhooks/replay"] {
+        for p in ["/dumps-view/continue", "/mocks/record", "/webhooks/verify", "/webhooks/replay"] {
             assert_eq!(gate(p, &post, h, true, Some("same-origin")), None, "{p}");
             assert!(gate(p, &post, h, true, Some("cross-site")).is_some(), "{p}");
         }
