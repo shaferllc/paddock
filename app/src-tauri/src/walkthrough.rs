@@ -146,6 +146,8 @@ pub enum Action {
     FlagsOn,
     FlagsOff,
     SnapshotCreate,
+    RequestsCapture,
+    LoadtestRun,
 }
 
 pub const ACTIONS: &[(&str, Action)] = &[
@@ -163,6 +165,8 @@ pub const ACTIONS: &[(&str, Action)] = &[
     ("flags_on", Action::FlagsOn),
     ("flags_off", Action::FlagsOff),
     ("snapshot_create", Action::SnapshotCreate),
+    ("requests_capture", Action::RequestsCapture),
+    ("loadtest_run", Action::LoadtestRun),
 ];
 
 impl Action {
@@ -396,8 +400,27 @@ fn flags(on: bool) -> Out {
 }
 
 fn snapshot_create() -> Out {
-    run_raw(&["snapshot".into(), "create".into(), "demo-branchdb".into()])?;
+    let args: Vec<String> = ["snapshot", "create", "demo-branchdb"].map(String::from).to_vec();
+    if let Err(e) = run_raw(&args) {
+        // demo-branchdb points at MySQL database paddock_demo; make it if it's missing, then retry once.
+        if !e.contains("Unknown database") { return Err(e); }
+        run_raw(&["db", "create", "paddock_demo", "--engine", "mysql", "--port", "3306"].map(String::from))
+            .map_err(|e| format!("demo-branchdb needs a MySQL database named paddock_demo and creating it failed: {}", e.lines().next().unwrap_or("")))?;
+        run_raw(&args)?;
+    }
     Ok("Created a snapshot of demo-branchdb.".into())
+}
+
+fn requests_capture() -> Out {
+    run_raw(&["requests", "on", "demo-queries"].map(String::from))?;
+    for _ in 0..3 { fetch_site("demo-queries")?; }
+    Ok("Capture is on for demo-queries and 3 requests were sent. Open Requests.".into())
+}
+
+fn loadtest_run() -> Out {
+    let out = run_raw(&["loadtest", "demo-performance", "/", "--duration", "5", "--concurrency", "4"].map(String::from))?;
+    let t = String::from_utf8_lossy(&out);
+    Ok(format!("Load test finished. {}", t.lines().find(|l| l.contains("rps") || l.contains("requests")).unwrap_or("").trim()))
 }
 
 pub fn run_action(a: Action, arg: Option<&str>) -> Value {
@@ -416,6 +439,8 @@ pub fn run_action(a: Action, arg: Option<&str>) -> Value {
         Action::FlagsOn => flags(true),
         Action::FlagsOff => flags(false),
         Action::SnapshotCreate => snapshot_create(),
+        Action::RequestsCapture => requests_capture(),
+        Action::LoadtestRun => loadtest_run(),
     };
     match r {
         Ok(message) => json!({"ok": true, "message": message}),
@@ -512,6 +537,7 @@ pub fn eval_flags_page(code: u16, body: &str) -> Chk {
 pub const CHECKS: &[&str] = &[
     "queries", "dumps", "exceptions", "requests", "timeline", "performance", "pulse", "traces", "webhooks", "mocks", "mail",
     "database", "redis", "snapshots", "flags", "lighthouse", "loadtest", "frontend", "tinker", "audit",
+    "logs", "cron", "processes", "outbound", "api",
 ];
 
 fn run_check(id: &str) -> Result<Chk, String> {
@@ -535,6 +561,11 @@ fn run_check(id: &str) -> Result<Chk, String> {
         "loadtest" => eval_nonempty(&daemon_get("/loadtest.json")?, Some("runs"), "at least one finished run", "runs"),
         "frontend" => eval_nonempty(&daemon_get("/frontend.json")?, Some("sites"), "the feed lists your sites", "sites"),
         "tinker" => eval_nonempty(&daemon_get("/tinker/sites")?, None, "Web Tinker lists your sites", "sites"),
+        "logs" => eval_nonempty(&daemon_get("/logs/sources.json")?, Some("sources"), "log sources for your sites", "sources"),
+        "cron" => eval_nonempty(&daemon_get("/cron.json")?, Some("jobs"), "at least one scheduled job", "jobs"),
+        "processes" => eval_nonempty(&daemon_get("/processes.json")?, Some("procs"), "a process list", "processes"),
+        "outbound" => eval_nonempty(&daemon_get("/outbound.json")?, Some("known"), "the outbound feed lists your sites", "sites"),
+        "api" => eval_nonempty(&daemon_get("/api.json")?, Some("sites"), "the API client lists your sites", "sites"),
         "audit" => {
             let out = String::from_utf8_lossy(&run_audit()?).trim().to_string();
             chk(!out.is_empty(), "`paddock audit demo-audit` prints findings", format!("{} lines of output; first: {}", out.lines().count(), out.lines().next().unwrap_or("(none)")))

@@ -17,6 +17,8 @@ const MESSAGES: Record<string, string> = {
   flags_on: "NEW_CHECKOUT is now on for demo-flags. Reload https://demo-flags.test/.",
   flags_off: "NEW_CHECKOUT is now off for demo-flags. Reload https://demo-flags.test/.",
   snapshot_create: "Created a snapshot of demo-branchdb.",
+  requests_capture: "Capture is on for demo-queries and 3 requests were sent. Open Requests.",
+  loadtest_run: "Load test finished. 4,332 rps",
 };
 
 export async function mockAction(id: string, arg?: string): Promise<ActionResult> {
@@ -50,6 +52,11 @@ const CHECKS: Record<string, CheckResult> = {
   loadtest: { pass: false, expected: "at least one finished run", observed: "0 runs" },
   frontend: ok("the feed lists your sites", "5 sites"),
   tinker: ok("Web Tinker lists your sites", "5 sites"),
+  logs: ok("log sources for your sites", "12 sources"),
+  cron: ok("at least one scheduled job", "3 jobs"),
+  processes: ok("a process list", "40 processes"),
+  outbound: ok("the outbound feed lists your sites", "5 sites"),
+  api: ok("the API client lists your sites", "5 sites"),
   audit: ok("`paddock audit demo-audit` prints findings", "5 lines of output; first: .env is not git-ignored"),
 };
 

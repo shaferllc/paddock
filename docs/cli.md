@@ -51,6 +51,7 @@ Commands:
   mock          Serve canned third-party APIs locally at `<name>.mock.test` (Stripe, etc.)
   audit         Security check of one project: committed .env, debug mode in production, blank APP_KEY, secrets in the web root (`--json` for a report)
   redis         Cache browser for the local Redis/Valkey instances: keys, TTLs, hit rate
+  minio         Local MinIO (S3): create and list buckets. Browse them at /storage
   env           Named per-site environment profiles (fast, debug, profile, or your own): one command sets Xdebug, the profiler, preload and PHP together
   history       What the daemon has been doing: starts, crashes, backend and php-fpm restarts, service up/down, slow reconciles — plus an uptime summary
   health        Compare each site's environment with what its project declares: PHP and extensions, Node, Go, Rust, database service, .env, vendor
@@ -84,6 +85,7 @@ Commands:
   flags         Local feature flags per site and git branch, injected into the site's PHP requests as `PADDOCK_FLAG_<NAME>` (stored in ~/.paddock, never in the project's .env)
   requests      Capture, inspect and replay a site's proxied requests (off until enabled per site; secrets redacted unless `--raw`)
   loadtest      Load-test a local site through the proxy (capped at 60 s and 64 connections)
+  outbound      See what your local apps send to third parties (Stripe, Mailgun, ...)
   queries       Query diagnostics from the daemon's recent query events
   xdebug        Control Xdebug per site: step debugging, profiling, tracing
   resolution    Choose how .test resolves: `hosts` (Private-Relay-safe) or `resolver`
@@ -1981,6 +1983,76 @@ Options:
   -h, --help                     Print help
 ```
 
+### `paddock minio`
+
+```text
+Local MinIO (S3): create and list buckets. Browse them at /storage
+
+Usage: paddock minio [OPTIONS] <COMMAND>
+
+Commands:
+  bucket  Bucket helpers
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock minio bucket`
+
+```text
+Bucket helpers
+
+Usage: paddock minio bucket [OPTIONS] <COMMAND>
+
+Commands:
+  create  Create a bucket (3-63 of a-z, 0-9, `.`, `-`). Nothing happens if it already exists
+  list    List the buckets
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock minio bucket create`
+
+```text
+Create a bucket (3-63 of a-z, 0-9, `.`, `-`). Nothing happens if it already exists
+
+Usage: paddock minio bucket create [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --service <SERVICE>        Service name (default: the only running MinIO)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock minio bucket list`
+
+```text
+List the buckets
+
+Usage: paddock minio bucket list [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --service <SERVICE>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
 ### `paddock env`
 
 ```text
@@ -2581,6 +2653,7 @@ Options:
       --json                       Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>    Override $HOME for config/socket resolution (testing / sandboxes)
       --allow-tinker               Also expose the Tinker tools (they execute PHP in your sites; off unless you ask)
+      --allow-actions              Also expose the tools that change local state (send test webhooks, add mocks, set flags, run load tests/audits, create snapshots, triage exceptions). Off unless you ask
       --tinker-conn <TINKER_CONN>  A saved Tinker connection id the assistant may name (repeatable; needs --allow-tinker)
   -h, --help                       Print help
 ```
@@ -2620,6 +2693,9 @@ Options:
 
       --with-tinker
           Also register the Tinker tools (asks for confirmation; they execute PHP in your sites)
+
+      --with-actions
+          Also register the acting tools (asks for confirmation; they change local state)
 
   -h, --help
           Print help (see a summary with '-h')
@@ -4827,6 +4903,104 @@ Options:
       --json                       Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>    Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                       Print help
+```
+
+### `paddock outbound`
+
+```text
+See what your local apps send to third parties (Stripe, Mailgun, ...)
+
+Usage: paddock outbound [OPTIONS] <COMMAND>
+
+Commands:
+  url     Print the proxy URL (HTTP_PROXY / HTTPS_PROXY for anything you run yourself)
+  on      Route a site's outbound calls through the proxy (in memory; a daemon restart turns it off)
+  off     Stop routing a site through the proxy
+  status  Which sites are on and which hosts are inspected
+  open    Open the Outbound page (needs the access token to change anything)
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock outbound url`
+
+```text
+Print the proxy URL (HTTP_PROXY / HTTPS_PROXY for anything you run yourself)
+
+Usage: paddock outbound url [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock outbound on`
+
+```text
+Route a site's outbound calls through the proxy (in memory; a daemon restart turns it off)
+
+Usage: paddock outbound on [OPTIONS] <SITE>
+
+Arguments:
+  <SITE>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock outbound off`
+
+```text
+Stop routing a site through the proxy
+
+Usage: paddock outbound off [OPTIONS] <SITE>
+
+Arguments:
+  <SITE>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock outbound status`
+
+```text
+Which sites are on and which hosts are inspected
+
+Usage: paddock outbound status [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock outbound open`
+
+```text
+Open the Outbound page (needs the access token to change anything)
+
+Usage: paddock outbound open [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
 ```
 
 ### `paddock queries`

@@ -72,14 +72,14 @@ export const STEPS: Step[] = [
     why: "Watch log lines arrive live, filter by level, and search, without a terminal.",
     do: ["Open Live logs and choose demo-exceptions.", "Press \"Visit demo-exceptions\" again.", "Filter to Error, type a word into search, then scroll up."],
     expect: ["A new log line appears within a second or two.", "The level filter and search narrow the list.", "Follow pauses when you scroll up and resumes at the bottom."],
-    actions: [hit("demo-exceptions")], checks: [],
+    actions: [hit("demo-exceptions")], checks: ["logs"],
   },
   {
     id: "requests", section: "A", tool: "Requests", title: "Inspect and replay HTTP requests", openTool: "requests",
     why: "See what your site actually served: headers, timing, a copy-as-curl, and a replay.",
     do: ["Open Requests, pick demo-queries and press Capture site.", "Press \"Visit demo-queries\" a couple of times.", "Open a row, press Reveal on a masked header, then Copy as curl and Replay."],
     expect: ["Rows with method, status and time.", "Authorization and cookies are masked until Reveal.", "Replay shows a fresh response."],
-    actions: [hit("demo-queries")], checks: ["requests"],
+    actions: [{ id: "requests_capture", label: "Capture demo-queries and visit it" }, hit("demo-queries")], checks: ["requests"],
   },
   {
     id: "timeline", section: "A", tool: "Request timeline", title: "One request, end to end", openTool: "timeline",
@@ -183,7 +183,7 @@ export const STEPS: Step[] = [
     why: "Up to 64 connections against a local site, with latency percentiles and run-vs-run comparison.",
     do: ["Open Load test, choose demo-performance, 10 s and 8 connections, and start.", "Run it again and use \"vs\" to compare."],
     expect: ["A live latency graph, p50, p95 and p99, and a status histogram.", "The comparison shows the change between runs."],
-    actions: [], checks: ["loadtest"],
+    actions: [{ id: "loadtest_run", label: "Run a 5 s load test" }], checks: ["loadtest"],
   },
   {
     id: "frontend", section: "D", tool: "Frontend", title: "Dev server and bundle size", openTool: "frontend",
@@ -214,21 +214,21 @@ export const STEPS: Step[] = [
     why: "Hoppscotch/Bruno-style requests against your local sites, with variables, plus a Swagger-style browser for a site's openapi.json.",
     do: ["Link demo-api (paddock link ~/Projects/Apps/paddock-demos/demo-api) and open the API client from the app.", "Run the sample collection's request against demo-api.", "Switch the environment variable and send again; then use Discover on demo-api and press Try it on an operation.", "Press Create mock on the spec."],
     expect: ["A response with status, time, size and pretty JSON.", "Secret variables show as {{name}} and are never in history or copied curl.", "Discover lists the 6 operations by tag.", "A foreign host in the URL is refused."],
-    actions: [], checks: [],
+    actions: [], checks: ["api"],
   },
   {
     id: "outbound", section: "B", tool: "Outbound", title: "See what your app sends to third parties", openTool: "outbound",
     why: "Proxyman-style view of the HTTP calls your local apps make to Stripe, Mailgun and friends.",
     do: ["Run scripts/seed-outbound.sh or link demo-outbound and turn it on: paddock outbound on demo-outbound.", "Open Outbound and visit demo-outbound.test.", "Pick a host and try Copy as curl and Mock this."],
     expect: ["Calls grouped by host with status and timing; headers masked.", "HTTPS shows as a tunnel (host, bytes, duration) unless you toggle Inspect for that host.", "A request to a private address is refused."],
-    actions: [], checks: [],
+    actions: [], checks: ["outbound"],
   },
   {
     id: "cron", section: "C", tool: "Cron monitor", title: "Did my scheduled job run?", openTool: "cron",
     why: "Healthchecks-style history of scheduled jobs: last run, duration, failures, and missed runs.",
     do: ["Link demo-cron and turn its scheduler on (see its README), or run scripts/seed-cron.sh.", "Open Cron monitor; watch a few minutes of runs.", "Press Run now on a job; then curl http://127.0.0.1:9912/cron/ping/demo-ping/fail."],
     expect: ["Each job with last/next run, duration and a failure streak.", "Run history with a masked output tail.", "The ping job turns red after /fail.", "Run now is refused without the token (use the app window)."],
-    actions: [], checks: [],
+    actions: [], checks: ["cron"],
   },
   {
     id: "storage", section: "C", tool: "Storage (MinIO)", title: "Browse a local S3 bucket", openTool: "storage",
@@ -242,6 +242,6 @@ export const STEPS: Step[] = [
     why: "What every supervised process costs, a /metrics scraper, and ready-to-run profiler commands.",
     do: ["Link demo-profile (README has the adapter step) and hit its /heavy and /leak endpoints.", "Open Processes: look at top consumers and the sparklines.", "Scrape demo-profile's /metrics; capture a profile with sample (macOS) and open the flame graph."],
     expect: ["CPU% and RSS per process with 15 minutes of history.", "Counter rates from /metrics.", "A stored profile with a download link; sudo-only tools show instructions, not buttons."],
-    actions: [], checks: [],
+    actions: [], checks: ["processes"],
   },
 ];

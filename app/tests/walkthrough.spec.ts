@@ -75,10 +75,10 @@ test.describe("debug walkthrough", () => {
   test("Run all checks shows a summary table, and Reset clears everything", async ({ page }) => {
     await openApp(page, "walkthrough");
     await page.getByRole("button", { name: "Run all checks" }).click();
-    await expect(page.getByTestId("wt-summary-line")).toContainText("18 of 20 checks passed");
+    await expect(page.getByTestId("wt-summary-line")).toContainText("23 of 25 checks passed");
     await expect(page.getByTestId("wt-sum-queries")).toContainText("verified");
     await expect(page.getByTestId("wt-sum-loadtest")).toContainText("failed");
-    await expect(page.getByTestId("wt-sum-logs")).toContainText("manual");
+    await expect(page.getByTestId("wt-sum-queues")).toContainText("manual");
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("wt-step-queries").locator(".wt-ver")).toBeVisible();
 
