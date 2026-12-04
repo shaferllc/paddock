@@ -114,6 +114,10 @@ struct DumpEntry: Decodable, Identifiable, Hashable {
     var slow: Bool?
     var count: Int?
 
+    // Alert fields (daemon-detected: failed job, N+1, slow route).
+    var title: String?
+    var body: String?
+
     // Log fields.
     var level: String?
     var message: String?
@@ -168,7 +172,7 @@ struct DumpEntry: Decodable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey {
         case id, type, site, screen, label, color, file, line, context, received_at, values
         case sql, bindings, connection, slow, count
-        case level, message, data
+        case level, message, data, title, body
         case subject, from, to, cc, bcc, html, text
         case name, queue, status, method, url, route
         case operation, key, store, request
@@ -193,6 +197,7 @@ struct DumpEntry: Decodable, Identifiable, Hashable {
         switch kind {
         case "query": return rawSql ?? sql ?? "query"
         case "n1": return sql ?? "N+1"
+        case "alert": return [title, body].compactMap { $0 }.joined(separator: " — ")
         case "log": return message ?? "log"
         case "mail": return subject ?? "(no subject)"
         case "job": return name ?? "job"
@@ -238,6 +243,7 @@ struct DumpEntry: Decodable, Identifiable, Hashable {
         switch kind {
         case "query": return "Query"
         case "n1": return "N+1"
+        case "alert": return "Alert"
         case "log": return "Log"
         case "mail": return "Mail"
         case "job": return "Job"

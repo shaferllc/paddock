@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Branch-aware databases now work on MySQL/MariaDB as well as Postgres (the engine is detected from the port; switches move tables with `RENAME TABLE`, base tables only), and `paddock db prune <site>` drops parked databases whose git branch is gone.
+- Web Tinker: `paddock tinker --web` opens a browser REPL (runs through the Tinker engine, so drivers and the project trust gate apply). Guarded by a per-daemon secret token, a Host/Origin check and a CSP.
+- Query inspector at `http://127.0.0.1:9912/queries`: live query timings, slow and N+1 flags, a repeated-query rollup and a per-request filter.
+- Notifications: the daemon flags failed jobs, N+1 queries and routes much slower than their own baseline; the app posts them as macOS notifications.
+- The dumps receiver refuses ingest requests that carry an `Origin` header, so a web page can't plant payloads.
 - `paddock wire <site> [mail|s3|redis|cache|search|database|all]`: preview (default) or apply (`--apply`) the `.env` keys that point a site at the running local services and the mail catcher, with secrets masked and a `.env.paddock.bak` backup.
 - `paddock changelog [--json] [--since VERSION]` and `paddock update [check|channel stable|beta]`. Update checks only read the GitHub Releases API; nothing is downloaded or run.
 - `[[services.custom]]` in `~/.paddock/config.toml`: declare your own service (name, versions, port, start command, health check, env keys). Validated and listed by `paddock services custom`; supervision by the daemon is not wired up yet.

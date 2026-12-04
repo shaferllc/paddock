@@ -17,7 +17,7 @@ use paddock_core::ipc::Response;
 
 use crate::server::DaemonState;
 use crate::services::{
-    pg_branch_drop, pg_branch_list, pg_branch_switch, pg_db_size, pg_ensure_db, port_open,
+    bdb_branch_drop, bdb_branch_list, bdb_branch_prune, bdb_branch_switch, bdb_db_size, bdb_ensure_db, port_open,
 };
 
 /// Serializes every branch-db mutation (manual and automatic).
@@ -43,6 +43,7 @@ pub async fn dispatch(
         "switch" => switch(state, site, branch, port).await,
         "branches" => return branches(state, site, port).await,
         "drop-branch" => drop_branch(state, site, branch, port).await,
+        "prune" => prune(state, site, port).await,
         other => Err(anyhow::anyhow!("unknown branch-db action: {other}")),
     };
     match result {
@@ -78,10 +79,10 @@ async fn attach(
     let port = port.filter(|p| *p != 5432);
     let effective = port.unwrap_or(5432);
     if !port_open(effective) {
-        bail!("nothing is listening on Postgres port {effective} — start it (or DBngin) first.");
+        bail!("nothing is listening on database port {effective} — start it (or DBngin) first.");
     }
     let db2 = db.clone();
-    let created = tokio::task::spawn_blocking(move || pg_ensure_db(effective, &db2)).await??;
+    let created = tokio::task::spawn_blocking(move || bdb_ensure_db(effective, &db2)).await??;
     state.registry.lock().await.set_branch_db(
         site,
         Some(db.clone()),
@@ -140,11 +141,11 @@ pub async fn switch(
     }
     let port = port_override.or(st.port).unwrap_or(5432);
     if !port_open(port) {
-        bail!("nothing is listening on Postgres port {port} — start it (or DBngin) first.");
+        bail!("nothing is listening on database port {port} — start it (or DBngin) first.");
     }
     let (db2, from2, to2) = (db.clone(), from.clone(), to.clone());
     let msg =
-        tokio::task::spawn_blocking(move || pg_branch_switch(port, &db2, &from2, &to2)).await??;
+        tokio::task::spawn_blocking(move || bdb_branch_switch(port, &db2, &from2, &to2)).await??;
     state
         .registry
         .lock()
@@ -166,11 +167,11 @@ async fn branches(state: &DaemonState, site: &str, port_override: Option<u16>) -
     let live = st.db_branch.unwrap_or_else(|| "?".into());
     let port = port_override.or(st.port).unwrap_or(5432);
     let (db2, db3) = (db.clone(), db.clone());
-    let live_size = tokio::task::spawn_blocking(move || pg_db_size(port, &db2))
+    let live_size = tokio::task::spawn_blocking(move || bdb_db_size(port, &db2))
         .await
         .map(|r| r.unwrap_or_else(|_| "?".into()))
         .unwrap_or_else(|_| "?".into());
-    let parked = match tokio::task::spawn_blocking(move || pg_branch_list(port, &db3)).await {
+    let parked = match tokio::task::spawn_blocking(move || bdb_branch_list(port, &db3)).await {
         Ok(Ok(lines)) => lines,
         Ok(Err(e)) => return err(format!("{e:#}")),
         Err(e) => return err(format!("{e:#}")),
@@ -197,7 +198,38 @@ async fn drop_branch(
         bail!("`{target}` is the live branch in `{db}` — switch away before dropping it.");
     }
     let port = port_override.or(st.port).unwrap_or(5432);
-    tokio::task::spawn_blocking(move || pg_branch_drop(port, &db, &target)).await?
+    tokio::task::spawn_blocking(move || bdb_branch_drop(port, &db, &target)).await?
+}
+
+/// Drop parked databases whose git branch has been deleted.
+async fn prune(state: &DaemonState, site: &str, port_override: Option<u16>) -> Result<String> {
+    let st = state.registry.lock().await.branch_db_state(site)?;
+    let Some(db) = st.database else {
+        bail!("{site} has no branch database attached.");
+    };
+    let out = std::process::Command::new("git")
+        .args(["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"])
+        .current_dir(&st.path)
+        .output()
+        .context("running git")?;
+    if !out.status.success() {
+        bail!("couldn't list git branches in {}", st.path.display());
+    }
+    let keep: std::collections::HashSet<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|b| paddock_core::branchdb::branch_db_name(&db, b))
+        .collect();
+    if keep.is_empty() {
+        bail!("no git branches found in {} — refusing to prune everything.", st.path.display());
+    }
+    let port = port_override.or(st.port).unwrap_or(5432);
+    let _op = OPS.lock().await;
+    let dropped = tokio::task::spawn_blocking(move || bdb_branch_prune(port, &db, &keep)).await??;
+    Ok(if dropped.is_empty() {
+        "Nothing to prune — every parked database has a branch.".into()
+    } else {
+        format!("Pruned {} parked database(s): {}", dropped.len(), dropped.join(", "))
+    })
 }
 
 /// Watch every attached site's `.git/HEAD` and switch the database when the

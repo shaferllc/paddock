@@ -225,6 +225,9 @@ pub enum Command {
     Tinker {
         /// Site name (default: the current directory).
         site: Option<String>,
+        /// Open Web Tinker in the browser instead (needs the daemon running).
+        #[arg(long)]
+        web: bool,
         #[command(subcommand)]
         cmd: Option<TinkerCmd>,
     },
@@ -552,7 +555,7 @@ pub enum Command {
     /// Manage databases on a running service/instance.
     Db {
         /// list|create|drop|backup|restore <db>, or the branch-aware family:
-        /// attach|detach|switch|branches|drop-branch <site> [branch], or the
+        /// attach|detach|switch|branches|drop-branch|prune <site> [branch], or the
         /// read-only browser: `browse <service> <database> tables | describe
         /// <table> | rows <table> [--limit N] | query "<sql>" [--write] [--json]`.
         action: String,

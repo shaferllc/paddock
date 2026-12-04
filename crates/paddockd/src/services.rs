@@ -1918,6 +1918,241 @@ pub fn pg_branch_drop(port: u16, base: &str, branch: &str) -> Result<String> {
     Ok(format!("Dropped parked database for `{branch}`."))
 }
 
+/// Drop every parked `<base>@…` database whose name isn't in `keep` (the
+/// parked names of branches that still exist). Returns the dropped names.
+pub fn pg_branch_prune(port: u16, base: &str, keep: &std::collections::HashSet<String>) -> Result<Vec<String>> {
+    let base = pg_ident(base)?;
+    let pattern = base.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+    let out = pg_admin(port, &format!(
+        "SELECT datname FROM pg_database WHERE datname LIKE '{pattern}@%' ESCAPE '\\' ORDER BY datname"
+    ))?;
+    let mut dropped = Vec::new();
+    for db in out.lines().map(str::trim).filter(|d| !d.is_empty() && !keep.contains(*d)) {
+        let db = pg_ident(db)?;
+        pg_terminate(port, db)?;
+        pg_admin(port, &format!("DROP DATABASE \"{db}\""))?;
+        dropped.push(db.to_string());
+    }
+    Ok(dropped)
+}
+
+// ---- branch-aware databases (MySQL / MariaDB) ----
+//
+// MySQL has no database rename, but `RENAME TABLE` moves tables between
+// databases as a metadata-only operation, so a switch is: move the live tables
+// into the parked database, move the target's tables in. Only a branch's first
+// visit pays a dump/restore copy.
+// ponytail: base tables only — views, triggers and routines stay behind in the
+// live database; extend the move if a project's branches diverge on those.
+
+/// Which engine answers on `port`. MySQL/MariaDB speak first (a handshake whose
+/// 5th byte is protocol version 10); Postgres waits for the client. No stored
+/// engine, so existing `branch_db` config keeps working unchanged.
+fn is_mysql(port: u16) -> bool {
+    use std::io::Read;
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(300)) else {
+        return false;
+    };
+    s.set_read_timeout(Some(std::time::Duration::from_millis(300))).ok();
+    let mut buf = [0u8; 5];
+    match s.read_exact(&mut buf) {
+        Ok(()) if buf[4] == 10 => true,
+        _ => false,
+    }
+}
+
+fn mysql_def() -> Result<Engine> {
+    catalog::find("mysql").context("mysql missing from catalog")
+}
+
+fn my_ident(name: &str) -> Result<&str> {
+    if paddock_core::branchdb::safe_identifier(name) && !name.contains('`') {
+        Ok(name)
+    } else {
+        bail!("unusable database identifier: {name}")
+    }
+}
+
+fn my_admin(port: u16, sql: &str) -> Result<String> {
+    let mysql = client(mysql_def()?, "mysql")?;
+    let out = std::process::Command::new(&mysql)
+        .args(["-h", "127.0.0.1", "-P", &port.to_string(), "-uroot", "-N", "-B", "-e", sql])
+        .output()
+        .with_context(|| format!("running {}", mysql.display()))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    } else {
+        bail!("mysql failed: {}", String::from_utf8_lossy(&out.stderr).trim())
+    }
+}
+
+fn my_db_exists(port: u16, name: &str) -> Result<bool> {
+    Ok(!my_admin(port, &format!(
+        "SELECT 1 FROM information_schema.schemata WHERE schema_name = '{name}'"
+    ))?.is_empty())
+}
+
+/// Move every base table from one database to another in a single statement
+/// (foreign keys across the move stay valid when renamed together).
+fn my_move_tables(port: u16, from: &str, to: &str) -> Result<()> {
+    let tables = my_admin(port, &format!(
+        "SELECT table_name FROM information_schema.tables \
+         WHERE table_schema = '{from}' AND table_type = 'BASE TABLE'"
+    ))?;
+    let pairs: Vec<String> = tables
+        .lines()
+        .filter(|t| !t.is_empty() && !t.contains('`'))
+        .map(|t| format!("`{from}`.`{t}` TO `{to}`.`{t}`"))
+        .collect();
+    if pairs.is_empty() {
+        return Ok(());
+    }
+    my_admin(port, &format!("SET foreign_key_checks = 0; RENAME TABLE {}", pairs.join(", "))).map(|_| ())
+}
+
+/// Copy a whole database with mysqldump | mysql (first visit to a branch).
+fn my_copy_db(port: u16, from: &str, to: &str) -> Result<()> {
+    my_admin(port, &format!("CREATE DATABASE `{to}`"))?;
+    let p = port.to_string();
+    let mut dump = std::process::Command::new(client(mysql_def()?, "mysqldump")?)
+        .args(["-h", "127.0.0.1", "-P", &p, "-uroot", from])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .context("running mysqldump")?;
+    let load = std::process::Command::new(client(mysql_def()?, "mysql")?)
+        .args(["-h", "127.0.0.1", "-P", &p, "-uroot", to])
+        .stdin(dump.stdout.take().context("no dump stdout")?)
+        .output()
+        .context("running mysql")?;
+    let dumped = dump.wait_with_output()?;
+    if !dumped.status.success() {
+        bail!("mysqldump failed: {}", String::from_utf8_lossy(&dumped.stderr).trim());
+    }
+    if !load.status.success() {
+        bail!("loading the copy failed: {}", String::from_utf8_lossy(&load.stderr).trim());
+    }
+    Ok(())
+}
+
+fn my_branch_switch(port: u16, base: &str, from: &str, to: &str) -> Result<String> {
+    let base = my_ident(base)?;
+    let park_from = paddock_core::branchdb::branch_db_name(base, from);
+    let park_to = paddock_core::branchdb::branch_db_name(base, to);
+    let (park_from, park_to) = (my_ident(&park_from)?, my_ident(&park_to)?);
+    if !my_db_exists(port, base)? {
+        bail!("database `{base}` does not exist — create it (or run migrations) first");
+    }
+    // Copy first: nothing destructive happens if the clone fails.
+    let created = !my_db_exists(port, park_to)?;
+    if created {
+        my_copy_db(port, base, park_to)?;
+    }
+    my_admin(port, &format!("DROP DATABASE IF EXISTS `{park_from}`; CREATE DATABASE `{park_from}`"))?;
+    my_move_tables(port, base, park_from)?;
+    my_move_tables(port, park_to, base)?;
+    my_admin(port, &format!("DROP DATABASE IF EXISTS `{park_to}`"))?;
+    Ok(if created {
+        format!("`{base}` now tracks `{to}` (new branch — cloned from `{from}`).")
+    } else {
+        format!("`{base}` now tracks `{to}` (swapped, `{from}` parked).")
+    })
+}
+
+/// Parked `<base>@…` databases as `(database, bytes)`.
+fn my_parked(port: u16, base: &str) -> Result<Vec<(String, u64)>> {
+    let base = my_ident(base)?;
+    let out = my_admin(port, "SELECT s.schema_name, COALESCE(SUM(t.data_length + t.index_length), 0) \
+        FROM information_schema.schemata s LEFT JOIN information_schema.tables t \
+        ON t.table_schema = s.schema_name GROUP BY s.schema_name ORDER BY s.schema_name")?;
+    let prefix = format!("{base}@");
+    Ok(out
+        .lines()
+        .filter_map(|l| {
+            let (db, bytes) = l.split_once('\t')?;
+            db.starts_with(&prefix).then(|| (db.to_string(), bytes.parse().unwrap_or(0)))
+        })
+        .collect())
+}
+
+fn pretty_bytes(b: u64) -> String {
+    match b {
+        0..=1023 => format!("{b} bytes"),
+        1024..=1048575 => format!("{} kB", b / 1024),
+        1048576..=1073741823 => format!("{} MB", b / 1048576),
+        _ => format!("{} GB", b / 1073741824),
+    }
+}
+
+// ---- engine-neutral entry points used by branchdb.rs ----
+
+pub fn bdb_ensure_db(port: u16, base: &str) -> Result<bool> {
+    if !is_mysql(port) {
+        return pg_ensure_db(port, base);
+    }
+    let base = my_ident(base)?;
+    if my_db_exists(port, base)? {
+        return Ok(false);
+    }
+    my_admin(port, &format!("CREATE DATABASE `{base}`"))?;
+    Ok(true)
+}
+
+pub fn bdb_branch_switch(port: u16, base: &str, from: &str, to: &str) -> Result<String> {
+    if is_mysql(port) {
+        my_branch_switch(port, base, from, to)
+    } else {
+        pg_branch_switch(port, base, from, to)
+    }
+}
+
+pub fn bdb_branch_list(port: u16, base: &str) -> Result<Vec<String>> {
+    if !is_mysql(port) {
+        return pg_branch_list(port, base);
+    }
+    Ok(my_parked(port, base)?
+        .into_iter()
+        .filter_map(|(db, bytes)| Some(format!("{}\t{}", paddock_core::branchdb::branch_of_db(base, &db)?, pretty_bytes(bytes))))
+        .collect())
+}
+
+pub fn bdb_branch_drop(port: u16, base: &str, branch: &str) -> Result<String> {
+    if !is_mysql(port) {
+        return pg_branch_drop(port, base, branch);
+    }
+    let park = paddock_core::branchdb::branch_db_name(my_ident(base)?, branch);
+    let park = my_ident(&park)?;
+    if !my_db_exists(port, park)? {
+        return Ok(format!("no parked database for branch `{branch}`."));
+    }
+    my_admin(port, &format!("DROP DATABASE `{park}`"))?;
+    Ok(format!("Dropped parked database for `{branch}`."))
+}
+
+pub fn bdb_branch_prune(port: u16, base: &str, keep: &std::collections::HashSet<String>) -> Result<Vec<String>> {
+    if !is_mysql(port) {
+        return pg_branch_prune(port, base, keep);
+    }
+    let mut dropped = Vec::new();
+    for (db, _) in my_parked(port, base)?.into_iter().filter(|(d, _)| !keep.contains(d)) {
+        my_admin(port, &format!("DROP DATABASE `{}`", my_ident(&db)?))?;
+        dropped.push(db);
+    }
+    Ok(dropped)
+}
+
+pub fn bdb_db_size(port: u16, name: &str) -> Result<String> {
+    if !is_mysql(port) {
+        return pg_db_size(port, name);
+    }
+    let name = my_ident(name)?;
+    let bytes = my_admin(port, &format!(
+        "SELECT COALESCE(SUM(data_length + index_length), 0) FROM information_schema.tables WHERE table_schema = '{name}'"
+    ))?;
+    Ok(pretty_bytes(bytes.parse().unwrap_or(0)))
+}
+
 /// The size of one database, human-formatted (for `branches` output).
 pub fn pg_db_size(port: u16, name: &str) -> Result<String> {
     let name = pg_ident(name)?;
@@ -2209,5 +2444,50 @@ mod instance_tests {
         let msg = format!("{:#}", s.backup("pg", None).unwrap_err());
         assert!(msg.contains("not running"), "{msg}");
         let _ = std::fs::remove_file(path);
+    }
+}
+
+#[cfg(test)]
+mod branch_db_tests {
+    use super::*;
+
+    #[test]
+    fn pretty_bytes_scales() {
+        assert_eq!(pretty_bytes(10), "10 bytes");
+        assert_eq!(pretty_bytes(2048), "2 kB");
+        assert_eq!(pretty_bytes(5 * 1048576), "5 MB");
+    }
+
+    #[test]
+    fn mysql_identifiers_reject_backticks() {
+        assert!(my_ident("app@feature/x").is_ok());
+        assert!(my_ident("a`; DROP").is_err());
+    }
+
+    /// Needs a scratch MySQL/MariaDB: `PADDOCK_TEST_MYSQL_PORT=33999 cargo test -p dpld -- --ignored mysql_branch`.
+    #[test]
+    #[ignore]
+    fn mysql_branch_round_trip() {
+        let port: u16 = std::env::var("PADDOCK_TEST_MYSQL_PORT").unwrap().parse().unwrap();
+        let q = |sql: &str| my_admin(port, sql).unwrap();
+        q("DROP DATABASE IF EXISTS bt; DROP DATABASE IF EXISTS `bt@feat`; DROP DATABASE IF EXISTS `bt@main`");
+        assert!(bdb_ensure_db(port, "bt").unwrap());
+        q("CREATE TABLE bt.t (id INT); INSERT INTO bt.t VALUES (1)");
+        // New branch: cloned from main, then diverges.
+        bdb_branch_switch(port, "bt", "main", "feat").unwrap();
+        assert_eq!(q("SELECT COUNT(*) FROM bt.t"), "1");
+        q("INSERT INTO bt.t VALUES (2)");
+        // Back to main: its parked data returns, feat is parked.
+        bdb_branch_switch(port, "bt", "feat", "main").unwrap();
+        assert_eq!(q("SELECT COUNT(*) FROM bt.t"), "1");
+        let list = bdb_branch_list(port, "bt").unwrap();
+        assert_eq!(list.len(), 1);
+        assert!(list[0].starts_with("feat\t"));
+        bdb_branch_switch(port, "bt", "main", "feat").unwrap();
+        assert_eq!(q("SELECT COUNT(*) FROM bt.t"), "2");
+        // main is parked now; prune with only feat kept drops it.
+        let keep = [paddock_core::branchdb::branch_db_name("bt", "feat")].into_iter().collect();
+        assert_eq!(bdb_branch_prune(port, "bt", &keep).unwrap(), ["bt@main"]);
+        q("DROP DATABASE bt");
     }
 }

@@ -769,6 +769,19 @@ pub fn php_fix(version: &str) -> Result<()> {
     Ok(())
 }
 
+/// Open Web Tinker in the browser with the daemon's access token in the URL
+/// fragment (never sent to the server).
+pub fn tinker_web(home: Option<&str>) -> Result<()> {
+    let file = paddock_core::paths::runtime_dir(home)?.join("tinker-token");
+    let token = std::fs::read_to_string(&file)
+        .with_context(|| format!("no Web Tinker token at {} — is the daemon running?", file.display()))?;
+    let port = std::env::var("PADDOCK_DUMPS_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(9912u16);
+    let url = format!("http://127.0.0.1:{port}/tinker#{}", token.trim());
+    std::process::Command::new("open").arg(&url).status().context("opening the browser")?;
+    println!("Opened Web Tinker.");
+    Ok(())
+}
+
 /// Open a Laravel Tinker REPL for a site, on the site's pinned PHP.
 ///
 /// Interactive by design: it inherits this process's stdio and `exec`s into
@@ -1452,10 +1465,10 @@ pub fn db(
     file: Option<String>,
     database: Option<String>,
 ) -> Result<()> {
-    const BRANCH_ACTIONS: [&str; 5] = ["attach", "detach", "switch", "branches", "drop-branch"];
+    const BRANCH_ACTIONS: [&str; 6] = ["attach", "detach", "switch", "branches", "drop-branch", "prune"];
     let request = if BRANCH_ACTIONS.contains(&action.as_str()) {
         let site = name.context(
-            "usage: paddock db <attach|detach|switch|branches|drop-branch> <site> [branch]",
+            "usage: paddock db <attach|detach|switch|branches|drop-branch|prune> <site> [branch]",
         )?;
         Request::BranchDb {
             action: action.clone(),

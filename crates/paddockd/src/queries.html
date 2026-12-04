@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Query Inspector</title>
+<style>
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; --warn:#b45309; --bad:#d33; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; --warn:#f0a43a; --bad:#ff6b6b; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
+  header { display:flex; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd); position:sticky; top:0; background:var(--bg) }
+  h1 { font-size:15px; margin:0 8px 0 0 } input,button { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
+  button { cursor:pointer } small { color:var(--mut); margin-left:auto }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--mut); margin:16px 16px 6px }
+  table { width:100%; border-collapse:collapse } th,td { text-align:left; padding:4px 16px; border-bottom:1px solid var(--bd); vertical-align:top }
+  td.sql { font:12px ui-monospace,Menlo,monospace; word-break:break-all } td.n { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums }
+  .slow td.n.ms { color:var(--warn); font-weight:600 } .n1 td { background:color-mix(in srgb,var(--bad) 12%,transparent) }
+  a { color:var(--ac); cursor:pointer; text-decoration:underline }
+</style>
+<header>
+  <h1>Query Inspector</h1>
+  <input id="q" placeholder="Filter SQL / site" aria-label="Filter">
+  <span id="req"></span>
+  <button id="clear">Clear</button>
+  <small id="stat"></small>
+</header>
+<h2>Repeated queries <span style="text-transform:none">(same SQL, run ≥ 3×)</span></h2>
+<table id="rep"></table>
+<h2>Queries</h2>
+<table id="all"></table>
+<script>
+const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])), num = v => Number(v) || 0;
+let rows = [], onlyReq = null;
+const norm = r => (r.sql || '').replace(/\s+/g, ' ').trim();
+function render() {
+  const f = $('q').value.toLowerCase();
+  const vis = rows.filter(r => (!onlyReq || r.request === onlyReq) && (!f || (norm(r) + ' ' + (r.site || '')).toLowerCase().includes(f)));
+  const q = vis.filter(r => r.type === 'query');
+  const groups = new Map();
+  for (const r of q) { const g = groups.get(norm(r)) || { n: 0, ms: 0, site: r.site }; g.n++; g.ms += num(r.time_ms); groups.set(norm(r), g); }
+  const rep = [...groups].filter(([, g]) => g.n >= 3).sort((a, b) => b[1].n - a[1].n).slice(0, 30);
+  $('rep').innerHTML = rep.map(([s, g]) => `<tr><td class="n">${g.n}×</td><td class="n ms">${g.ms.toFixed(1)} ms</td><td class="sql">${esc(s)}</td><td>${esc(g.site)}</td></tr>`).join('') || '<tr><td>None yet.</td></tr>';
+  $('all').innerHTML = vis.filter(r => r.type === 'query' || r.type === 'n1').slice(-300).reverse().map(r => {
+    const loc = r.file ? esc(r.file.split('/').pop()) + ':' + esc(r.line) : '';
+    return `<tr class="${r.type === 'n1' ? 'n1' : r.slow ? 'slow' : ''}"><td class="n ms">${r.type === 'n1' ? 'N+1 ×' + num(r.count) : num(r.time_ms).toFixed(1) + ' ms'}</td><td class="sql">${esc(r.raw_sql || r.sql)}</td><td>${esc(r.site)}<br><small>${loc}</small></td><td>${r.request ? `<a data-r="${esc(r.request)}">request</a>` : ''}</td></tr>`;
+  }).join('');
+  const total = q.reduce((a, r) => a + num(r.time_ms), 0);
+  $('stat').textContent = `${q.length} queries · ${total.toFixed(0)} ms`;
+  $('req').innerHTML = onlyReq ? `<a id="all-req">show all requests</a>` : '';
+}
+$('q').oninput = render;
+$('clear').onclick = () => { fetch('/dumps/clear', { method: 'POST' }); rows = []; render(); };
+document.addEventListener('click', e => { const r = e.target.dataset?.r; if (r) { onlyReq = r; render(); } if (e.target.id === 'all-req') { onlyReq = null; render(); } });
+(async () => {
+  const res = await fetch('/dumps/stream'), rd = res.body.getReader(), dec = new TextDecoder(); let buf = '', t = 0;
+  for (;;) {
+    const { done, value } = await rd.read(); if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const lines = buf.split('\n'); buf = lines.pop();
+    for (const l of lines) { try { const r = JSON.parse(l); if (r.type === 'query' || r.type === 'n1') rows.push(r); } catch {} }
+    if (rows.length > 2000) rows = rows.slice(-2000);
+    clearTimeout(t); t = setTimeout(render, 100);
+  }
+})();
+</script>

@@ -244,7 +244,8 @@ fn run() -> Result<()> {
             lines,
             follow,
         } => commands::local::logs(home.as_deref(), name, lines, follow),
-        Command::Tinker { site, cmd: None } => commands::local::tinker(home.as_deref(), site),
+        Command::Tinker { web: true, .. } => commands::local::tinker_web(home.as_deref()),
+        Command::Tinker { site, cmd: None, .. } => commands::local::tinker(home.as_deref(), site),
         Command::Tinker { cmd: Some(cmd), .. } => {
             commands::tinker::run(home.as_deref(), cmd, args.json)
         }

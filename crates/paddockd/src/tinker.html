@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Web Tinker</title>
+<style>
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 system-ui,sans-serif; display:flex; flex-direction:column; height:100vh }
+  header { display:flex; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd) }
+  h1 { font-size:15px; margin:0 8px 0 0 }
+  select,button { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
+  button { background:var(--ac); color:#fff; border-color:var(--ac); cursor:pointer }
+  button:disabled { opacity:.5 }
+  main { flex:1; display:grid; grid-template-rows:1fr 1fr; min-height:0 }
+  textarea,pre { margin:0; padding:12px 16px; font:13px/1.5 ui-monospace,Menlo,monospace; background:var(--bg); color:var(--fg); border:0; overflow:auto; resize:none; outline:none }
+  textarea { border-bottom:1px solid var(--bd) }
+  pre { white-space:pre-wrap }
+  .err { color:#d33 } small { color:var(--mut); margin-left:auto }
+</style>
+<header>
+  <h1>Web Tinker</h1>
+  <select id="site" aria-label="Site"></select>
+  <button id="run">Run</button>
+  <small>⌘/Ctrl+Enter · runs <code>artisan tinker --execute</code> as you</small>
+</header>
+<main>
+  <textarea id="code" spellcheck="false" aria-label="PHP code" placeholder="User::count()"></textarea>
+  <pre id="out" aria-live="polite"></pre>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const H = { 'x-paddock-tinker': location.hash.slice(1), 'content-type': 'application/json' };
+fetch('/tinker/sites', { headers: H }).then(r => r.ok ? r.json() : Promise.reject('Open this page with `paddock tinker --web` — it needs the access token.')).then(s => {
+  $('site').replaceChildren(...s.map(n => new Option(n)));
+  const last = localStorage.getItem('tinker-site'); if (last && s.includes(last)) $('site').value = last;
+});
+$('code').value = localStorage.getItem('tinker-code') || '';
+async function run() {
+  const code = $('code').value; localStorage.setItem('tinker-code', code); localStorage.setItem('tinker-site', $('site').value);
+  $('run').disabled = true; $('out').className = ''; $('out').textContent = 'Running…';
+  try {
+    const r = await fetch('/tinker/run', { method: 'POST', headers: H, body: JSON.stringify({ site: $('site').value, code }) });
+    const j = await r.json();
+    $('out').textContent = j.output || j.error || '(no output)';
+    if (!j.ok) $('out').className = 'err';
+  } catch (e) { $('out').className = 'err'; $('out').textContent = String(e); }
+  $('run').disabled = false;
+}
+$('run').onclick = run;
+$('code').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); run(); } });
+</script>

@@ -34,7 +34,7 @@ use tokio::sync::{broadcast, oneshot};
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
 
-type DumpsBody = BoxBody<Bytes, Box<dyn std::error::Error + Send + Sync>>;
+pub(crate) type DumpsBody = BoxBody<Bytes, Box<dyn std::error::Error + Send + Sync>>;
 
 const RING_CAP: usize = 1000;
 pub const DEFAULT_PORT: u16 = 9912;
@@ -53,6 +53,8 @@ pub struct Dumps {
     next_id: AtomicU64,
     /// Paused breakpoints awaiting Continue/Stop, keyed by token.
     pending: Mutex<HashMap<String, oneshot::Sender<String>>>,
+    /// Turns the stream into alerts (see [`crate::notify`]).
+    detector: Mutex<crate::notify::Detector>,
 }
 
 impl Dumps {
@@ -63,6 +65,7 @@ impl Dumps {
             tx,
             next_id: AtomicU64::new(1),
             pending: Mutex::new(HashMap::new()),
+            detector: Mutex::new(Default::default()),
         })
     }
 
@@ -104,7 +107,14 @@ impl Dumps {
             }
             ring.push_back(payload.clone());
         }
-        let _ = self.tx.send(payload); // ignore "no receivers"
+        let _ = self.tx.send(payload.clone()); // ignore "no receivers"
+
+        // Alerts are stored and broadcast like any payload; they never re-enter
+        // the detector (it ignores `type:"alert"`).
+        let alerts = self.detector.lock().unwrap().observe(&payload, std::time::Instant::now());
+        for alert in alerts {
+            self.push(alert);
+        }
     }
 
     fn snapshot(&self) -> Vec<Value> {
@@ -164,6 +174,10 @@ async fn handle(
         return Ok(text(StatusCode::FORBIDDEN, why));
     }
 
+    if crate::tinker::handles(&path) {
+        return Ok(crate::tinker::handle(req).await);
+    }
+
     // Pause/resume carry a token in the path.
     if method == Method::GET {
         if let Some(token) = path.strip_prefix("/dumps/pause/") {
@@ -183,10 +197,25 @@ async fn handle(
     }
 
     let resp = match (&method, path.as_str()) {
+        // Same-host only: the page shows query bindings, which a DNS-rebinding
+        // page must not be able to read.
+        (&Method::GET, "/queries") => {
+            let host = req.headers().get("host").and_then(|v| v.to_str().ok());
+            if crate::tinker::same_origin(host, None, port()) {
+                crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", include_str!("queries.html"))
+            } else {
+                text(StatusCode::FORBIDDEN, "forbidden")
+            }
+        }
         (&Method::GET, "/dumps/stream") => stream_response(dumps),
         (&Method::POST, "/dumps/clear") => {
             dumps.clear();
             text(StatusCode::OK, "cleared")
+        }
+        // Browsers stamp every cross-site POST with an Origin; PHP clients
+        // don't. Refusing it keeps a web page from planting payloads here.
+        (&Method::POST, "/") | (&Method::POST, "/dumps") if req.headers().contains_key("origin") => {
+            text(StatusCode::FORBIDDEN, "cross-site ingest refused")
         }
         (&Method::POST, "/") | (&Method::POST, "/dumps") => ingest(req, dumps).await,
         (&Method::GET, "/") | (&Method::GET, "/health") => text(StatusCode::OK, "dumps ok"),

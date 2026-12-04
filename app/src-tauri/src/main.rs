@@ -331,6 +331,51 @@ async fn dumps_snapshot() -> Result<Vec<Value>, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// Turn the daemon's `type:"alert"` events (failed job, N+1, slow route) into
+/// macOS notifications. The daemon runs under launchd, outside the GUI session, so
+/// the app — which is in it — tails the dump stream and posts them. Only alerts
+/// from the last 30 s notify: every (re)connect backfills the daemon's ring.
+fn spawn_alert_notifier() {
+    std::thread::spawn(|| loop {
+        if let Some(addr) = DUMPS_ADDR.to_socket_addrs().ok().and_then(|mut a| a.next()) {
+            if let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
+                let req = format!("GET /dumps/stream HTTP/1.1\r\nHost: {DUMPS_ADDR}\r\n\r\n");
+                if s.write_all(req.as_bytes()).is_ok() {
+                    use std::io::BufRead;
+                    // Chunk-size lines and headers aren't JSON and are skipped.
+                    for line in std::io::BufReader::new(s).lines().map_while(Result::ok) {
+                        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { continue };
+                        if v["type"] != "alert" {
+                            continue;
+                        }
+                        let now_ms = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis() as f64)
+                            .unwrap_or(0.0);
+                        if now_ms - v["received_at"].as_f64().unwrap_or(0.0) < 30_000.0 {
+                            notify(v["title"].as_str().unwrap_or("Paddock"), v["body"].as_str().unwrap_or(""));
+                        }
+                    }
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    });
+}
+
+/// Post one notification. The text travels as `argv` items, never spliced into
+/// the script, so a hostile job name or SQL string can't inject AppleScript.
+fn notify(title: &str, body: &str) {
+    let _ = std::process::Command::new("osascript")
+        .args([
+            "-e", "on run argv",
+            "-e", "display notification (item 2 of argv) with title (item 1 of argv)",
+            "-e", "end run",
+            title, body,
+        ])
+        .status();
+}
+
 fn show_main(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -346,6 +391,7 @@ fn main() {
             dpl_json, dpl_run, dpl_has, dpl_path
         ])
         .setup(|app| {
+            spawn_alert_notifier();
             let show = MenuItem::with_id(app, "show", "Show Paddock", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;

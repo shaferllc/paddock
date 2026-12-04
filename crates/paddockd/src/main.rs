@@ -34,6 +34,7 @@ mod interim;
 mod jetty;
 mod launchd;
 mod mail;
+mod notify;
 mod proc;
 mod proxy;
 mod queue;
@@ -45,6 +46,7 @@ mod services;
 mod shareauth;
 mod sms;
 mod snapshots;
+mod tinker;
 mod tls;
 #[cfg(windows)]
 mod winsys;
@@ -251,6 +253,8 @@ fn main() -> anyhow::Result<()> {
                 tracing::warn!(error = %e, "sms catcher not started");
             }
         });
+
+        tinker::init();
 
         // Dumps receiver (LaraDumps-style debugger).
         let dumps_buf = dumps::Dumps::new();

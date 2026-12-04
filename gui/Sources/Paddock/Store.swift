@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import Darwin
+import UserNotifications
 
 /// An installed PHP version and its binary — for the per-version extension /
 /// OPcache manager.
@@ -1416,6 +1417,7 @@ final class Store: ObservableObject {
         // Backfill can resend ids we already have; de-dupe. A set, not a linear
         // scan — a single request can emit hundreds of query dumps at once.
         guard dumpIDs.insert(entry.id).inserted else { return }
+        postNotificationIfFresh(entry)
         pendingDumps.append(entry)
         // A paused breakpoint is holding a live request open, so it can't wait
         // for the coalesce tick — surface it (and the batch so far) at once.
@@ -1424,6 +1426,24 @@ final class Store: ObservableObject {
             flushPendingDumps()
         } else {
             scheduleFlush()
+        }
+    }
+
+    /// Turn a daemon-detected `alert` into a native notification. The stream
+    /// backfills the daemon's ring on every (re)connect, so only alerts from the
+    /// last half minute notify — otherwise each reconnect replays old ones.
+    private func postNotificationIfFresh(_ entry: DumpEntry) {
+        guard entry.kind == "alert",
+              let at = entry.received_at,
+              Date().timeIntervalSince1970 - at / 1000 < 30
+        else { return }
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = entry.title ?? "dply"
+            content.body = entry.body ?? ""
+            center.add(UNNotificationRequest(identifier: "dpl-alert-\(entry.id)", content: content, trigger: nil))
         }
     }
 
