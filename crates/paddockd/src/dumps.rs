@@ -192,6 +192,7 @@ fn is_viewer_path(path: &str, method: &Method) -> bool {
         || crate::frontend::handles(path)
         || crate::loadtest::handles(path)
         || crate::timeline::handles(path)
+        || crate::cron::viewer(path)
         || crate::pulse::handles(path)
         || crate::lighthouse::handles(path)
         || crate::flags::handles(path)
@@ -293,6 +294,9 @@ async fn handle(
     }
     if crate::timeline::handles(&path) {
         return Ok(crate::timeline::handle(req, &dumps).await);
+    }
+    if crate::cron::handles(&path) {
+        return Ok(crate::cron::handle(req).await);
     }
     if crate::pulse::handles(&path) {
         return Ok(crate::pulse::handle(req).await);
@@ -590,7 +594,7 @@ mod viewer_guard_tests {
     #[test]
     fn viewer_pages_work_in_a_browser_but_nothing_else_does() {
         let (get, post, h) = (Method::GET, Method::POST, "127.0.0.1:9912");
-        for p in ["/queries", "/exceptions.json", "/performance.json", "/dumps/stream", "/tinker/sites", "/webhooks.json", "/redis/keys.json", "/mocks", "/mocks.json", "/requests", "/requests.json", "/queues", "/queues/overview.json", "/dumps-view", "/dumps-view/holds", "/mail", "/mail.json", "/mail/html", "/frontend", "/frontend.json", "/frontend/bundle.json", "/loadtest", "/loadtest.json", "/flags", "/flags.json", "/snapshots", "/snapshots.json", "/timeline", "/timeline.json", "/traces", "/traces.json", "/database", "/database/instances.json", "/pulse", "/pulse.json", "/lighthouse", "/lighthouse.json"] {
+        for p in ["/queries", "/exceptions.json", "/performance.json", "/dumps/stream", "/tinker/sites", "/webhooks.json", "/redis/keys.json", "/mocks", "/mocks.json", "/requests", "/requests.json", "/queues", "/queues/overview.json", "/dumps-view", "/dumps-view/holds", "/mail", "/mail.json", "/mail/html", "/frontend", "/frontend.json", "/frontend/bundle.json", "/loadtest", "/loadtest.json", "/flags", "/flags.json", "/snapshots", "/snapshots.json", "/timeline", "/timeline.json", "/traces", "/traces.json", "/database", "/database/instances.json", "/cron", "/cron.json", "/cron/runs.json", "/pulse", "/pulse.json", "/lighthouse", "/lighthouse.json"] {
             assert_eq!(gate(p, &get, h, false, Some("same-origin")), None, "{p}");
         }
         assert_eq!(gate("/tinker/run", &post, h, true, Some("same-origin")), None);

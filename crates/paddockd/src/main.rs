@@ -23,6 +23,7 @@ mod branchdb;
 mod ca;
 #[cfg(any(windows, test))]
 mod cgipool;
+mod cron;
 mod device;
 mod devserver;
 mod dns;

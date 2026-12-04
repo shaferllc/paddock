@@ -346,9 +346,49 @@ fn schedule_on_off_run_now_and_status() {
     assert_eq!(last["exit"], 0, "{st}");
     assert!(last.to_string().contains("fake-task"), "{st}");
 
+    // The cron monitor shows the run (with its output), the task list, and its
+    // token-gated "run now" starts another one.
+    let job = || {
+        let (_, body) = viewer_req(&sb, "GET", "/cron.json", None, "");
+        serde_json::from_str::<Value>(&body).unwrap()["jobs"]
+            .as_array()
+            .and_then(|j| j.iter().find(|j| j["id"] == "sched:sapp").cloned())
+            .unwrap_or(Value::Null)
+    };
+    let j = job();
+    assert_eq!((j["last"]["status"].as_str(), j["last"]["source"].as_str(), j["total"].as_u64()), (Some("ok"), Some("manual"), Some(1)), "{j}");
+    let (_, body) = viewer_req(&sb, "GET", "/cron/runs.json?job=sched%3Asapp", None, "");
+    assert!(body.contains("fake-task"), "{body}");
+    assert!(wait_until(30, || job()["tasks"].to_string().contains("fake-task")), "tasks never listed: {}", job());
+    assert_eq!(viewer_req(&sb, "POST", "/cron/run", None, r#"{"site":"sapp"}"#).0, 403);
+    let token = std::fs::read_to_string(sb.root.join("r/paddock/tinker-token")).expect("token file");
+    assert_eq!(viewer_req(&sb, "POST", "/cron/run", Some(token.trim()), r#"{"site":"sapp"}"#).0, 200);
+    assert!(wait_until(30, || job()["total"] == 2), "run-now from the page never ran: {}", job());
+    assert_eq!(runs(&app), before + 2, "{:?}", app.artisan_log());
+
     sb.paddock_ok(&["schedule", "off", "sapp"]);
     let st = sb.json(&["schedule", "status", "sapp"]);
     assert_eq!(st["schedule"]["enabled"], false, "{st}");
+}
+
+/// One request to the viewer listener as the page would send it: (status, body).
+fn viewer_req(sb: &Sandbox, method: &str, path: &str, token: Option<&str>, body: &str) -> (u16, String) {
+    use std::io::{Read, Write};
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", sb.ports.dumps)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    let tok = token.map(|t| format!("x-paddock-tinker: {t}\r\n")).unwrap_or_default();
+    write!(
+        s,
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nSec-Fetch-Site: same-origin\r\n{tok}Content-Length: {}\r\n\r\n{body}",
+        sb.ports.dumps,
+        body.len()
+    )
+    .unwrap();
+    let mut raw = Vec::new();
+    let _ = s.read_to_end(&mut raw);
+    let text = String::from_utf8_lossy(&raw).into_owned();
+    let status = text.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+    (status, text.split("\r\n\r\n").nth(1).unwrap_or("").to_string())
 }
 
 /// An HTTP/1.1 WebSocket-style Upgrade through the proxy. Returns the stream

@@ -8,6 +8,8 @@
   .l{display:flex;gap:10px;padding:1px 16px;border-bottom:1px solid var(--line);align-items:baseline}
   .l:hover{background:var(--hover)}
   .l .ts{color:var(--text-3);flex:none;font-variant-numeric:tabular-nums}
+  .l .sr{flex:none;max-width:16em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px}
+  .l .jn{color:var(--text-3);flex:none}
   .l .lv{flex:none;min-width:5.6em;justify-content:center;font-size:10.5px}
   .l .tx{flex:1;min-width:0;white-space:pre;overflow:hidden;text-overflow:ellipsis}
   body.wrap .l .tx{white-space:pre-wrap;word-break:break-all;overflow:visible}
@@ -29,6 +31,7 @@
 </div>
 <div class="toolbar">
   <select id="src" aria-label="Log source"></select>
+  <span id="mergepick" title="Pick several sources to see them merged by time"></span>
   <div class="seg" id="lvl" role="group" aria-label="Level"></div>
   <input id="q" type="search" placeholder="Search lines" aria-label="Search">
   <label class="switch"><input type="checkbox" id="follow" checked> Follow</label>
@@ -42,8 +45,9 @@
 </div>
 <script>
 const MAX = 2000, buf = [];
-let offset = null, paused = false, loading = false, down = false, loaded = false, min = 0, noSources = false;
-const RANK = { DEBUG: 0, INFO: 0, NOTICE: 0, WARNING: 1, WARN: 1, ERROR: 2, CRITICAL: 2, ALERT: 2, EMERGENCY: 2 };
+const offsets = {}, labels = {}, byLabel = new Map();
+let merged = new Set(), maxMerge = 8, paused = false, loading = false, down = false, loaded = false, min = 0, noSources = false;
+const RANK = { DEBUG: 0, LOG: 0, INFO: 0, NOTICE: 0, WARNING: 1, WARN: 1, ERROR: 2, CRITICAL: 2, ALERT: 2, EMERGENCY: 2 };
 const TONE = l => (RANK[l] ?? 0) >= 2 ? 'bad' : (RANK[l] ?? 0) === 1 ? 'warn' : l === 'DEBUG' ? '' : 'info';
 const pane = $('pane');
 
@@ -62,7 +66,7 @@ function mark(text, q) {
 
 function empty() {
   const d = el('div', 'empty'), code = el('pre', 'code', 'tail -f storage/logs/laravel.log');
-  if (noSources) d.append(el('b', null, 'No log files found yet'), el('p', null, 'Paddock tails Laravel and php-fpm logs for your sites. Once a site writes one it shows up in the source list. To make one appear, log something from the site, for example:'), el('pre', 'code', "php artisan tinker --execute=\"logger('hello from paddock');\""));
+  if (noSources) d.append(el('b', null, 'No log files found yet'), el('p', null, 'Paddock tails Laravel, php-fpm, dev-server, worker, app (log/*.log and friends) and daemon logs. Once a site writes one it shows up in the source list. To make one appear, log something from the site, for example:'), el('pre', 'code', "php artisan tinker --execute=\"logger('hello from paddock');\""));
   else if (!loaded) d.append(el('b', null, 'Loading…'));
   else if (buf.length) d.append(el('b', null, 'Nothing matches'), el('p', null, 'Every buffered line is hidden by the level or search filter.'));
   else d.append(el('b', null, 'Waiting for new lines'), el('p', null, 'Tailing starts at the end of the file, so only lines written from now on appear. Trigger one from the site, or:'), code);
@@ -77,40 +81,63 @@ function render() {
   log.replaceChildren(...(vis.length ? vis.map(l => {
     const r = RANK[l.level] ?? 0, d = el('div', 'l' + (r >= 2 ? ' err' : r === 1 ? ' wrn' : l.level === 'DEBUG' ? ' dbg' : ''));
     const tx = el('span', 'tx', null, { title: l.text.length > 160 ? l.text.slice(0, 600) : '' }); tx.append(...mark(l.text, q));
-    d.append(el('span', 'ts', l.ts), el('span', 'badge lv ' + TONE(l.level), l.level), tx); return d;
+    d.append(el('span', 'ts', l.ts), ...(merged.size ? [el('span', 'badge sr', labels[l.src] || l.src, { title: l.src })] : []), el('span', 'badge lv ' + TONE(l.level), l.level), ...(l.json ? [el('span', 'jn', '{}', { title: 'JSON line' })] : []), tx); return d;
   }) : [empty()]));
   $('stat').textContent = vis.length + ' / ' + buf.length + ' lines' + (buf.length >= MAX ? ' (oldest dropped past ' + MAX + ')' : '');
   $('live').replaceChildren(el('span', 'dot' + (down ? ' err' : paused ? ' off' : '')), document.createTextNode(down ? 'unreachable' : paused ? 'paused' : 'tailing'));
   if (stick && vis.length) pane.scrollTop = pane.scrollHeight;
 }
 
+async function pull(id) {
+  const r = await api('/logs/tail.json?source=' + encodeURIComponent(id) + (offsets[id] == null ? '' : '&after=' + offsets[id]));
+  if (!r.ok) throw 0;
+  const j = await r.json();
+  if (j.reset) for (let i = buf.length - 1; i >= 0; i--) if (buf[i].src === id) buf.splice(i, 1);
+  offsets[id] = j.next;
+  const seen = Date.now();
+  return { reset: j.reset, lines: j.lines.map(l => ({ ...l, src: id, t: l.t ?? seen })) };
+}
+
 async function poll() {
-  if (paused || loading || !$('src').value) return;
+  const ids = merged.size ? [...merged] : $('src').value ? [$('src').value] : [];
+  if (paused || loading || !ids.length) return;
   loading = true;
   try {
-    const r = await api('/logs/tail.json?source=' + encodeURIComponent($('src').value) + (offset === null ? '' : '&after=' + offset));
-    if (!r.ok) throw 0;
-    const j = await r.json();
+    const res = await Promise.all(ids.map(pull));
     const was = down; down = false; loaded = true;
-    if (j.reset) buf.length = 0;
-    offset = j.next; buf.push(...j.lines);
+    const fresh = res.flatMap(r => r.lines);
+    buf.push(...fresh);
+    // Merged view: interleave by each line's own time (arrival time when it has none).
+    if (merged.size && fresh.length) buf.sort((a, b) => a.t - b.t);
     if (buf.length > MAX) buf.splice(0, buf.length - MAX);
-    if (j.lines.length || j.reset || was || buf.length === 0) render();
+    if (fresh.length || res.some(r => r.reset) || was || buf.length === 0) render();
   } catch { down = true; render(); } finally { loading = false; }
 }
+
+function reset() { buf.length = 0; for (const k in offsets) delete offsets[k]; loaded = false; render(); poll(); }
 
 async function init() {
   try {
     const j = await (await api('/logs/sources.json')).json();
     $('src').replaceChildren(...j.sources.map(s => new Option(s.label, s.id)));
+    maxMerge = j.max_merge || 8;
+    for (const s of j.sources) { labels[s.id] = s.label; byLabel.set(s.label, s.id); }
+    picker.set(j.sources.map(s => s.label));
     noSources = !j.sources.length; loaded = noSources;
     const note = j.notes.join(' '); $('note').textContent = note; $('note').hidden = !note;
   } catch { down = true; loaded = true; }
   render(); poll(); setInterval(poll, 1500);
 }
 
+const picker = sitePicker({ label: 'Merge…', multi: true, onChange: sel => {
+  merged = new Set([...sel].slice(0, maxMerge).map(n => byLabel.get(n)).filter(Boolean));
+  if (sel.size > maxMerge) toast('Merging the first ' + maxMerge + ' sources');
+  reset();
+} });
+$('mergepick').append(picker.el);
+
 function setPaused(p) { paused = p; $('pause').textContent = p ? 'Resume' : 'Pause'; render(); poll(); }
-$('src').onchange = () => { buf.length = 0; offset = null; loaded = false; render(); poll(); };
+$('src').onchange = () => { merged = new Set(); picker.clear(); reset(); };
 $('q').oninput = render;
 $('follow').onchange = () => { if ($('follow').checked) pane.scrollTop = pane.scrollHeight; };
 $('wrap').onchange = () => document.body.classList.toggle('wrap', $('wrap').checked);
