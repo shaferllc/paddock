@@ -357,6 +357,7 @@ fn run() -> Result<()> {
         Command::Mcp {
             command,
             allow_tinker,
+            allow_actions,
             tinker_conn,
         } => {
             use cli::McpCmd;
@@ -366,6 +367,7 @@ fn run() -> Result<()> {
                     home,
                     commands::mcp::McpOpts {
                         allow_tinker,
+                        allow_actions,
                         tinker_conns: if allow_tinker { tinker_conn } else { vec![] },
                     },
                 ),
@@ -373,7 +375,8 @@ fn run() -> Result<()> {
                     client,
                     command,
                     with_tinker,
-                }) => commands::mcp::install(home, client, command, with_tinker),
+                    with_actions,
+                }) => commands::mcp::install(home, client, command, with_tinker, with_actions),
                 Some(McpCmd::Uninstall { client }) => commands::mcp::uninstall(home, client),
                 Some(McpCmd::Status { client }) => commands::mcp::status(home, client, args.json),
             }

@@ -344,6 +344,9 @@ pub enum Command {
         /// Also expose the Tinker tools (they execute PHP in your sites; off unless you ask).
         #[arg(long)]
         allow_tinker: bool,
+        /// Also expose the tools that change local state (send test webhooks, add mocks, set flags, run load tests/audits, create snapshots, triage exceptions). Off unless you ask.
+        #[arg(long)]
+        allow_actions: bool,
         /// A saved Tinker connection id the assistant may name (repeatable; needs --allow-tinker).
         #[arg(long = "tinker-conn")]
         tinker_conn: Vec<String>,
@@ -2254,6 +2257,9 @@ pub enum McpCmd {
         /// Also register the Tinker tools (asks for confirmation; they execute PHP in your sites).
         #[arg(long)]
         with_tinker: bool,
+        /// Also register the acting tools (asks for confirmation; they change local state).
+        #[arg(long)]
+        with_actions: bool,
     },
     /// Remove the `paddock` entry from an AI client's config.
     Uninstall {

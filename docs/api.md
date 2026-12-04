@@ -1,0 +1,147 @@
+# Daemon local HTTP API
+
+`paddockd` serves every debug tool (Queries, Exceptions, Requests, Timeline, Mail, ...) as a page plus a JSON feed on one loopback listener. The pages are thin clients of those feeds, so scripts, the CLI and the [MCP server](mcp.md) can use the same data. This document is derived from the route handlers in `crates/paddockd/src/`; when code and this file disagree, the code wins.
+
+Everything is in memory or in `~/.paddock`, bounded, and loopback only.
+
+## Base URL and access model
+
+- Base URL: `http://127.0.0.1:9912` (`PADDOCK_DUMPS_PORT` overrides the port). Nothing here is reachable from the network.
+- **Host check.** The `Host` header must be `127.0.0.1`, `localhost` or `[::1]`, with this listener's port or no port. Anything else (a rebound DNS name, a LAN IP) gets `403 forbidden: unexpected Host`. The tool handlers are stricter: they want exactly `127.0.0.1:<port>` or `localhost:<port>`. Send `Host: 127.0.0.1:9912` and you are fine. (`host.docker.internal` is accepted for ingest `POST` only, so a container can send dumps.)
+- **No browser cross-site.** A request with an `Origin` header is refused except from our own viewer pages, and a `Sec-Fetch-Site` other than `none` is refused (`same-origin` is allowed on viewer paths, and top-level page navigations are allowed). `OPTIONS`/CORS is never answered. A plain non-browser client (curl, a script, an MCP server) sends none of these and is allowed for `GET`.
+- **Token for anything that acts.** Reads need no credentials. Anything that changes state, runs code, makes the daemon send a request, or reveals unmasked data needs the daemon's secret token in the `x-paddock-tinker` header. The daemon creates it at start (32 random bytes, hex) in `~/.paddock/run/tinker-token`, mode 0600, and compares in constant time. Missing or wrong: `403 forbidden`.
+
+```sh
+TOKEN=$(cat ~/.paddock/run/tinker-token)
+curl -s -H "x-paddock-tinker: $TOKEN" -H 'content-type: application/json' \
+  -d '{"site":"myapp","name":"new_checkout","value":true}' \
+  http://127.0.0.1:9912/flags/set
+```
+
+Treat the token like a password: whoever can read it can run PHP in your sites (`/tinker/run`). Do not paste it into chats or logs.
+
+Conventions: feed responses are `application/json`; acting endpoints reply `200 {"ok":true,...}` or `200 {"ok":false,"error":"..."}` (a few return `400` with `{"error":...}`); request bodies are JSON with small caps (1-16 KB unless noted). Unknown path: `404 not found`. Ids in query strings are compared raw by several handlers, so do not percent-encode `~` (timeline keys contain it).
+
+## JSON feeds (read-only, no token)
+
+| Path | Params | Response sketch | Caps |
+|---|---|---|---|
+| `GET /dumps/stream` | | NDJSON, backfills the ring then live-tails forever. One object per event: `{type, site, request, id, received_at, ...}`. Types include `query` (`sql`, `shape`, `time_ms`, `bindings`, `file`, `line`), `request`, `dump`, `job`, `timer`, `measure`. | ring of 1000 |
+| `GET /exceptions.json` | | `[{id, site, level, class, message, location, trace, frames:[{file,line,call,vendor}], count, first, last, spark[24], status}]`, newest first. `status` is `open`, `resolved` or `ignored`. | |
+| `GET /requests.json` | `site`, `after=<id>`; or `id` + `site` | list: `{sites:[{name,on,count}], bodies, ring_cap, body_cap_bytes, rows:[{id,site,at_ms,method,host,target,status,duration_ms,size,replay}]}`; detail: `{request, curl}` with headers and bodies masked. `raw=1` needs the token. | ring per site; list limited to a server max |
+| `GET /timeline.json` | `key=<key>` | list: `{requests:[{key,site,method,path,status,start_ms,dur_ms,request_id,capture_id,counts:{query,dup,exception,mail,job,dump,timer}}]}` newest first; with `key`: summary plus `items:[{kind,id,off_ms,dur_ms,title,sub,q,dup,page}]`, `span_ms`, `ai` (markdown). | 150 requests, 300 items per kind |
+| `GET /performance.json` | | rollup of recent requests and queries per site. | |
+| `GET /pulse.json` | `range=1h\|24h\|7d` (default 24h) | hourly-bucket rollups: slowest routes, heaviest endpoints, costly queries, error rate. | 7 days |
+| `GET /traces.json` | `trace=<id>`; `event=<n>` | list: `{traces, events, ring, otlp, dsn}`; `trace`: `{spans}`; `event`: one Sentry event. | 500 spans, 500 events |
+| `GET /webhooks.json` | `id`; `hook`, `q`, `full=1` | list `[{id,hook,method,path,query,received_at,body_len,truncated,sig}]` newest first; `id` adds `headers`, `body`, `binary`. | ring 200, body 1 MB |
+| `GET /webhooks/catalog.json` | | sample providers and events for `/webhooks/trigger`. | |
+| `GET /mocks.json` | | `[{name,port,routes,route_list,count,misses,faults,last,log[newest first],delay_ms,fail_pct,...}]` | |
+| `GET /mail.json` | `q`, `mailbox`; or `id` | list of captured messages, or one message's detail. | list 200 |
+| `GET /outbound.json` | `after=<id>`; or `id` | list of third-party HTTP calls plus proxy status; `id`: `{rec, curl}`. Secrets masked at record time. | ring 300, body 32 KB kept |
+| `GET /cron.json` | | schedulers and ping jobs: `{jobs:[{id,kind,expr,last,next,failed,...}]}` | 256 jobs |
+| `GET /cron/runs.json` | `job=<id>` | `{job, runs:[...]}` newest first, output tails masked. | 50 runs, 8 KB tails |
+| `GET /processes.json` | | `{now, procs:[...], ...}` CPU, RSS, threads, restarts for supervised processes. | 15 min ring |
+| `GET /processes/profile.json` | `pid` | profiler tools, saved profiles, per-process hints. | |
+| `GET /processes/scrape.json` | `site` or `port` | parsed Prometheus `/metrics` of the last scrape. | |
+| `GET /flags.json` | | `{flags:{<site>:{<branch or "">:{NAME:value}}}}` | |
+| `GET /snapshots.json` | | `{rows:[{site,id,created,size,compression,notes,entries,...}], total}` | |
+| `GET /loadtest.json` | | `{running, runs:[...summary: requests, errors, rps, p50/p95/p99, status{}], sites, max_secs, max_conc, keep}` | 60 s, 64 conns, 8 runs |
+| `GET /lighthouse.json` | | `{runs:{<site>:[...]}, sites, auditing, full_available, ...}` | 20 runs per site |
+| `GET /frontend.json` | | per-site dev-server status and parsed output. | |
+| `GET /frontend/bundle.json` | `site` | production bundle report (largest assets, gzip estimate). | |
+| `GET /logs/sources.json` | | `{sources:[{id,label}], notes, max_merge}` | |
+| `GET /logs/tail.json` | `source=<id>`, `after=<offset>` | `{lines:[{ts,level,text,t,json}], next, reset}`; secret-looking values masked. | |
+| `GET /storage/instances.json` | | `{instances:[{name,engine,port,console_port,env,env_text}], authed}`; the secret key is masked unless the token is sent. | |
+| `GET /storage/buckets.json` | `port` | `{buckets}` | |
+| `GET /storage/objects.json` | `port`, `bucket`, `prefix`, `token` (continuation) | `{bucket,prefix,parent,crumbs,listing}` | |
+| `GET /database/instances.json` | | Postgres/MySQL/MariaDB services. | |
+| `GET /database/dbs.json`, `/database/tables.json`, `/database/table.json` | `port`, `db`, `table`, `size`, `page`, `sort`, `dir` | databases, tables (`{tables,truncated}`), a table's columns, indexes and rows; secret-looking columns masked without the token. | 200 rows per page, 500-char cells |
+| `GET /redis/instances.json`, `/redis/keys.json`, `/redis/key.json` | `port`, `cursor`, `match`, `key` | Redis/Valkey instances, a key scan, one key's value. | |
+| `GET /queues/sites.json`, `/queues/overview.json`, `/queues/jobs.json`, `/queues/job.json` | `site`, `queue`, `state`, `id` | queue depths and jobs; Laravel database/failed-job views run PHP and answer `needs_token: true` without the token. | |
+| `GET /dumps-view/holds` | | ids of paused breakpoints `[n,...]` | |
+| `GET /api.json` | `c`, `r` | saved API client collections; with both, one saved request. | |
+
+The page for each feed is the same path without `.json` (`/exceptions`, `/queries`, ...); `/` is the tools hub.
+
+## Acting endpoints (token required)
+
+All are `POST`, JSON body, header `x-paddock-tinker: <token>`. Without the token: `403 forbidden`.
+
+| Path | Body | Effect / response | Caps |
+|---|---|---|---|
+| `/exceptions/state` | `{id, state:"open\|resolved\|ignored"}` | triage mark. `{ok:true}` or `400 {error}`. | 4 KB |
+| `/requests/ctl` | `{action:"on\|off\|clear\|bodies", site, on}` | capture on/off (and clear) per site, or `bodies` globally. | 4 KB |
+| `/requests/replay` | `{site, id}` | replay a captured request to the local site. | 4 KB |
+| `/webhooks/trigger` | `{site, provider, event, path?, secret?}` | send a signed sample (see `/webhooks/catalog.json`) to the site's route (default `/webhook`). `{ok, status, signed, ...}`. The secret is never stored. | |
+| `/webhooks/replay` | `{id, site, path?, method?, headers?, body?, resign_secret?}` | re-send a capture, optionally edited and re-signed. | body 4 MB |
+| `/webhooks/verify` | `{id, secret, scheme?}` | check a capture's signature (Stripe, GitHub). | |
+| `/mocks/record` | `{name, url, method?, path?, headers?}` | the daemon fetches one URL and saves the answer as a mock route. Redirects are not followed. | 16 KB |
+| `/flags/set` | `{site, name, value:bool\|string, branch?}` | set a flag. Returns `{flags}`. | |
+| `/flags/unset` | `{site, name, branch?}` | remove a flag. | |
+| `/loadtest/start` | `{site, path?, duration, concurrency}` | start a run. `{ok, id}`; poll `/loadtest.json`. | 1-60 s, 1-64 conns |
+| `/lighthouse/run` | `{site, path?}` | one page-speed audit. `{ok, run}`. | |
+| `/lighthouse/full` | `{site}` | full Lighthouse run in the background (if installed). | 90 s |
+| `/snapshots/act` | `{action:"create\|restore\|delete", site, id?, files?, confirm?}` | `restore` and `delete` need `confirm:true`. | 4 KB |
+| `/cron/run` | `{site, what?:"tasks"}` | run the scheduler now. | |
+| `/cron/expect` | `{job, expr}` | set a ping job's cadence. | |
+| `/cron/forget` | `{job}` | remove a ping job. | |
+| `/outbound/ctl` | `{action:"site\|inspect\|...", site\|host, on}` | toggle capture for a site, or body decryption for a host. | 4 KB |
+| `/outbound/mock` | `{id, name}` | turn a captured call into a mock route. | |
+| `/frontend/restart` | `{site}` | restart a site's dev server. | |
+| `/frontend/baseline` | `{site}` | save the bundle report as baseline. | |
+| `/traces/clear` | | empty traces and events. | |
+| `/dumps-view/continue?id=<n>` | | release a paused breakpoint. | |
+| `/mail/delete`, `/mail/clear`, `/mail/links` | `{id}` / `{mailbox}` | delete one, clear a mailbox, check a message's links. `GET /mail/attachment` also needs the token. | 4 KB |
+| `/redis/del` | `{port, key}` | delete a key. `{deleted}`. | |
+| `/queues/retry`, `/queues/delete`, `/queues/flush` | `{site, queue?, id?, confirm?}` | `flush` needs `confirm:true`. | |
+| `/processes/scrape`, `/processes/profile/run`, `/processes/profile/pprof`, `/processes/profile/import` | `{site\|port\|pid, ...}` | scrape metrics, capture or import a profile (30 s). | 8 MB import |
+| `/database/sql` | `{port, db, sql}` (token) | one read-only statement (SELECT/SHOW/DESCRIBE/EXPLAIN/WITH). | 10 s, 500 rows |
+| `/storage/object` (`GET`) | `port`, `bucket`, `key` | download an object. Token required. | |
+| `/api/send`, `/api/save`, `/api/env`, `/api/delete`, `/api/example`, `/api/discover`, `/api/mock` | per call | API client actions (send only to your registry sites). | |
+| `/tinker/run` (and `GET /tinker/sites`) | `{site, code}` | **executes PHP** in the site. Every `/tinker/*` route needs the token. | 30 s, 256 KB output |
+| `POST /dumps/clear` | | empty the dump ring. No token, but not reachable from a browser (no Origin). | |
+
+## Ingest endpoints
+
+| Where | What |
+|---|---|
+| `POST http://127.0.0.1:9912/` and `/dumps` | The PHP debug bridge posts one JSON object per event (`{type, site, request, ...}`). `type:"alert"` is reserved for the daemon (400). Requests with an `Origin` are refused. Paused breakpoints keep the request open until continued (or 60 s). |
+| `ANY http://127.0.0.1:9913/h/<name>[/anything]` (`PADDOCK_HOOKS_PORT`) | Webhook capture: stored, answered `200 {"ok":true}`. Everything else is 404. This is the only port meant to be tunnelled; it serves nothing readable. 1 MB body, ring of 200. |
+| `POST http://127.0.0.1:4318/v1/traces` (`PADDOCK_TRACES_PORT`) | OTLP/HTTP JSON (no protobuf, 415). |
+| `POST http://127.0.0.1:4318/api/<id>/envelope/` | Sentry envelope; DSN `http://paddock@127.0.0.1:4318/1`. Errors and transactions kept; no gzip. 1 MB cap. |
+| `GET\|POST http://127.0.0.1:9912/cron/ping/<slug>[/start\|/fail]` | Cron ping: slug 1-64 of `a-z 0-9 - _`, body up to 8 KB (output tail). No token; loopback only; at most 256 jobs. |
+| HTTP proxy `127.0.0.1:9914` (`PADDOCK_OUTBOUND_PORT`) | Outbound capture proxy; opted-in sites reach it through `HTTP_PROXY`/`HTTPS_PROXY`. Refuses loopback and private targets; only hosts you inspect are decrypted. |
+| SMTP `PADDOCK_SMTP_PORT`, SMS catcher `PADDOCK_SMS_PORT` (default 1026) | Mail and SMS sinks. |
+
+## CLI equivalents
+
+| Data | CLI |
+|---|---|
+| Queries / N+1 | `paddock queries ...` |
+| Captured requests | `paddock requests ...` |
+| Webhooks | `paddock webhooks list\|show\|latest\|trigger ...` |
+| Mocks | `paddock mock ...` |
+| Outbound | `paddock outbound on\|off\|status ...` |
+| Feature flags | `paddock flags list\|set\|unset` |
+| Snapshots | `paddock snapshot create\|list\|restore ...` |
+| Load test | `paddock loadtest <site> [path] --duration --concurrency` |
+| Traces | `paddock traces url\|open` |
+| Mail | `paddock mail list\|show\|latest\|wait\|clear ...` |
+| Redis | `paddock redis ...` |
+| Site logs | `paddock logs <site> -n 100` |
+| Scheduler | `paddock schedule ...` |
+| Everything above, for assistants | `paddock mcp` (below) |
+
+`paddock <command> --help` has the exact flags.
+
+## MCP tools
+
+`paddock mcp` wraps the feeds above for AI assistants. Setup, prompts and the security model are in [mcp.md](mcp.md).
+
+Read-only (always on): `list_sites`, `read_logs`, `read_dumps`, `list_mail`, `read_mail`, `list_php`, `list_services`, `db_tables`, `db_query`, `get_queries`, `get_exceptions`, `get_requests`, `get_timeline`, `get_performance`, `get_pulse`, `get_traces`, `get_webhooks`, `get_mocks`, `get_outbound`, `get_cron`, `get_processes`, `get_flags`, `list_snapshots`, `get_loadtest`, `get_lighthouse`, `get_frontend`, `list_log_sources`, `read_log_source`, `get_storage`.
+
+Service control (always on): `start_service`, `stop_service`, `restart_service`.
+
+With `--allow-actions`: `trigger_webhook`, `replay_webhook`, `mock_add`, `flags_set`, `flags_unset`, `run_loadtest`, `run_audit`, `snapshot_create`, `resolve_exception`.
+
+With `--allow-tinker`: `tinker_run`, `tinker_complete`, `tinker_history`.

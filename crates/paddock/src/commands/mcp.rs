@@ -29,7 +29,9 @@ fn is_ours_json(e: &Value) -> bool {
     let a = e.get("args").and_then(Value::as_array);
     a.is_some_and(|a| {
         a.first().and_then(Value::as_str) == Some("mcp")
-            && (a.len() == 1 || (a.len() == 2 && a[1] == "--allow-tinker"))
+            && a[1..]
+                .iter()
+                .all(|f| matches!(f.as_str(), Some("--allow-tinker" | "--allow-actions")))
     })
 }
 const LATEST_PROTOCOL: &str = "2025-06-18";
@@ -44,6 +46,7 @@ pub fn serve(home: Option<&str>, opts: McpOpts) -> Result<()> {
     let tools = Tools {
         home: home.map(str::to_string),
         opts: opts.clone(),
+        api: super::mcp_debug::Api::from_env(home),
     };
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
@@ -114,7 +117,7 @@ fn handle(
                     "protocolVersion": version,
                     "capabilities": { "tools": { "listChanged": false } },
                     "serverInfo": { "name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
-                    "instructions": "Inspect and control the user's local paddock dev environment: .test sites, logs, dumps, mail, PHP versions and database/cache services.",
+                    "instructions": "Inspect and debug the user's local paddock dev environment: .test sites, logs, dumps, mail, PHP versions, database/cache services, and the debug tools (queries and N+1, exceptions, requests, request timeline, performance, traces, webhooks, mocks, cron, flags, snapshots, load tests, page speed). Start with get_exceptions or get_queries when asked why something is slow or broken. Tools that change state exist only when the user started the server with --allow-actions.",
                 }),
             )
         }
@@ -176,6 +179,10 @@ fn tool(name: &str, description: &str, props: Value, required: &[&str], read_onl
 
 fn tool_definitions(opts: &McpOpts) -> Vec<Value> {
     let mut v = base_tool_definitions();
+    v.extend(super::mcp_debug::read_tools());
+    if opts.allow_actions {
+        v.extend(super::mcp_debug::action_tools());
+    }
     if opts.allow_tinker {
         v.extend(tinker_tool_definitions(opts));
     }
@@ -255,11 +262,22 @@ fn base_tool_definitions() -> Vec<Value> {
 const TINKER_MAX_CODE: usize = 20_000;
 const TINKER_MAX_MS: usize = 10_000;
 
+/// Names of the tools `tools/list` would show.
+#[cfg(test)]
+pub(super) fn tool_names(opts: &McpOpts) -> Vec<String> {
+    tool_definitions(opts)
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
 /// Server-start options. Tinker executes PHP, so it is opt-in and the model cannot widen it.
 #[derive(Clone, Debug, Default)]
 pub struct McpOpts {
     /// `paddock mcp --allow-tinker`
     pub allow_tinker: bool,
+    /// `paddock mcp --allow-actions`: tools that change local state (webhooks, mocks, flags, load tests, ...).
+    pub allow_actions: bool,
     /// `--tinker-conn <id>` (repeatable): the only remote connections a model may name.
     pub tinker_conns: Vec<String>,
 }
@@ -434,6 +452,7 @@ fn run_self(home: Option<&str>, argv: &[String], stdin: Option<&str>) -> Result<
 struct Tools {
     home: Option<String>,
     opts: McpOpts,
+    api: super::mcp_debug::Api,
 }
 
 fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
@@ -481,6 +500,13 @@ impl Tools {
                     let sql = str_arg(args, "sql").context("`sql` is required")?;
                     super::dbbrowse::mcp_query(self.home(), service, database, sql)
                 }
+            }
+            n if super::mcp_debug::is_read(n) => super::mcp_debug::call(&self.api, n, args),
+            n if super::mcp_debug::is_action(n) => {
+                if !self.opts.allow_actions {
+                    bail!("unknown tool `{n}`");
+                }
+                super::mcp_debug::call(&self.api, n, args)
             }
             "tinker_run" | "tinker_complete" | "tinker_history" => {
                 if !self.opts.allow_tinker {
@@ -830,12 +856,20 @@ impl Client {
         self.entry_with(command, false)
     }
 
+    #[cfg(test)]
     fn entry_with(self, command: &str, tinker: bool) -> Value {
-        let args = if tinker {
-            json!(["mcp", "--allow-tinker"])
-        } else {
-            json!(["mcp"])
-        };
+        self.entry_flags(command, tinker, false)
+    }
+
+    fn entry_flags(self, command: &str, tinker: bool, actions: bool) -> Value {
+        let mut args = vec!["mcp"];
+        if tinker {
+            args.push("--allow-tinker");
+        }
+        if actions {
+            args.push("--allow-actions");
+        }
+        let args = json!(args);
         match self {
             Client::ClaudeCode | Client::Vscode => {
                 json!({ "type": "stdio", "command": command, "args": args })
@@ -924,8 +958,9 @@ fn parse_json_object(existing: Option<&str>) -> Result<Value> {
 fn is_ours_toml(e: &toml_edit::Item) -> bool {
     e.get("args").and_then(|a| a.as_array()).is_some_and(|a| {
         a.get(0).and_then(|v| v.as_str()) == Some("mcp")
-            && (a.len() == 1
-                || (a.len() == 2 && a.get(1).and_then(|v| v.as_str()) == Some("--allow-tinker")))
+            && a.iter()
+                .skip(1)
+                .all(|v| matches!(v.as_str(), Some("--allow-tinker" | "--allow-actions")))
     })
 }
 
@@ -934,7 +969,17 @@ fn toml_install(existing: Option<&str>, command: &str) -> Result<String> {
     toml_install_with(existing, command, false)
 }
 
+#[cfg(test)]
 fn toml_install_with(existing: Option<&str>, command: &str, tinker: bool) -> Result<String> {
+    toml_install_flags(existing, command, tinker, false)
+}
+
+fn toml_install_flags(
+    existing: Option<&str>,
+    command: &str,
+    tinker: bool,
+    actions: bool,
+) -> Result<String> {
     use toml_edit::{value, Array, DocumentMut, Item, Table};
     let mut doc: DocumentMut = existing
         .unwrap_or("")
@@ -954,6 +999,9 @@ fn toml_install_with(existing: Option<&str>, command: &str, tinker: bool) -> Res
     args.push("mcp");
     if tinker {
         args.push("--allow-tinker");
+    }
+    if actions {
+        args.push("--allow-actions");
     }
     entry.insert("args", value(args));
     servers.insert(SERVER_NAME, Item::Table(entry));
@@ -1051,13 +1099,32 @@ fn confirm_tinker() -> Result<bool> {
     Ok(line.trim() == "yes")
 }
 
+/// The interactive confirmation for `--with-actions`. Refuses when there is no terminal.
+fn confirm_actions() -> Result<bool> {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {
+        bail!("--with-actions needs an interactive terminal to confirm");
+    }
+    eprintln!(
+        "This lets AI assistants change local state: send test webhooks to your sites, add mocks, set\n\
+         feature flags, run load tests and audits, create snapshots and triage exceptions. Type `yes` to allow it:"
+    );
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(line.trim() == "yes")
+}
+
 pub fn install(
     home: Option<&str>,
     client: ClientArg,
     command: Option<String>,
     with_tinker: bool,
+    with_actions: bool,
 ) -> Result<()> {
     let h = user_home(home)?;
+    if with_actions && !confirm_actions()? {
+        bail!("not enabling actions for MCP; run again without --with-actions");
+    }
     if with_tinker && !confirm_tinker()? {
         bail!("not enabling Tinker for MCP; run again without --with-tinker");
     }
@@ -1079,9 +1146,11 @@ pub fn install(
                 Format::Json { key } => json_install(
                     existing.as_deref(),
                     key,
-                    c.entry_with(&command, with_tinker),
+                    c.entry_flags(&command, with_tinker, with_actions),
                 )?,
-                Format::Toml => toml_install_with(existing.as_deref(), &command, with_tinker)?,
+                Format::Toml => {
+                    toml_install_flags(existing.as_deref(), &command, with_tinker, with_actions)?
+                }
             };
             write_atomic(&path, &out)
         })();
@@ -1260,7 +1329,7 @@ mod tests {
     fn on() -> McpOpts {
         McpOpts {
             allow_tinker: true,
-            tinker_conns: vec![],
+            ..Default::default()
         }
     }
 
@@ -1301,6 +1370,7 @@ mod tests {
         let with_conn = McpOpts {
             allow_tinker: true,
             tinker_conns: vec!["staging".into()],
+            ..Default::default()
         };
         let defs = tool_definitions(&with_conn);
         let run = defs.iter().find(|t| t["name"] == "tinker_run").unwrap();
@@ -1348,6 +1418,7 @@ mod tests {
         let allow = McpOpts {
             allow_tinker: true,
             tinker_conns: vec!["staging".into()],
+            ..Default::default()
         };
         assert!(tinker_argv("tinker_run", &json!({"code": "1", "conn": "prod"}), &allow).is_err());
         let (a, _) = tinker_argv(
@@ -1400,6 +1471,26 @@ mod tests {
             .unwrap()
             .contains("--allow-tinker"));
         assert!(!toml_install(None, "p").unwrap().contains("--allow-tinker"));
+    }
+
+    #[test]
+    fn install_entry_carries_the_actions_flag_only_when_asked() {
+        let e = Client::Cursor.entry_flags("p", true, true);
+        assert_eq!(
+            e["args"],
+            json!(["mcp", "--allow-tinker", "--allow-actions"])
+        );
+        assert!(is_ours_json(&e));
+        assert_eq!(
+            Client::Cursor.entry_flags("p", false, false)["args"],
+            json!(["mcp"])
+        );
+        assert!(toml_install_flags(None, "p", false, true)
+            .unwrap()
+            .contains("--allow-actions"));
+        assert!(!toml_install_flags(None, "p", false, false)
+            .unwrap()
+            .contains("--allow-actions"));
     }
 
     #[test]
@@ -1570,7 +1661,14 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join(".claude.json"), r#"{"projects":{"a":1}}"#).unwrap();
 
-        install(Some(&h), ClientArg::All, Some("/x/paddock".into()), false).unwrap();
+        install(
+            Some(&h),
+            ClientArg::All,
+            Some("/x/paddock".into()),
+            false,
+            false,
+        )
+        .unwrap();
         for c in ClientArg::All.clients() {
             let (path, fmt) = c.config(&home);
             let text = std::fs::read_to_string(&path).unwrap();
