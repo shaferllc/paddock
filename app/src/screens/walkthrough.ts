@@ -125,10 +125,23 @@ async function walkthroughScreen(): Promise<Node> {
   }
 
   /* ---- header actions ---- */
-  async function runAll() {
+  async function runAll(seed = false) {
     const rows: { step: Step; r: CheckResult | null }[] = [];
     const body = h("div", {}, h("p", { class: "dim" }, "Running checks..."));
     dialog({ title: "Run all checks", sub: "Each check reads the daemon's own feeds. A pass means the data is there; you still judge how it looks and feels.", body, wide: true });
+    const setup: string[] = [];
+    if (seed) {
+      const done = new Set<string>();
+      for (const step of STEPS) for (const a of step.actions) {
+        const key = `${a.id}:${a.arg ?? ""}`;
+        if (a.id === "flags_off" || done.has(key)) continue;
+        done.add(key);
+        body.replaceChildren(h("p", { class: "dim" }, `Setting up: ${a.label}...`));
+        const r = await walkAction(a.id, a.arg);
+        setup.push(`${r.ok ? "ok" : "FAILED"}  ${a.label}: ${r.message}`);
+      }
+    }
+    body.replaceChildren(h("p", { class: "dim" }, "Running checks..."));
     for (const step of STEPS) {
       const r = await runStepChecks(step);
       rows.push({ step, r });
@@ -136,7 +149,11 @@ async function walkthroughScreen(): Promise<Node> {
     }
     save(); paintRail(); paintCard();
     const checked = rows.filter((x) => x.r), good = checked.filter((x) => x.r!.pass).length;
+    const text = [`Paddock walkthrough: ${good} of ${checked.length} checks passed, ${rows.length - checked.length} manual`, "",
+      ...(setup.length ? ["Setup:", ...setup, ""] : []), "Checks:",
+      ...rows.map(({ step, r }) => r ? `${r.pass ? "PASS" : "FAIL"}  ${step.tool}: expected ${r.expected}; saw ${r.observed}` : `MANUAL  ${step.tool}`)].join("\n");
     body.replaceChildren(
+      btn("Copy all results", () => copy(text, "Results copied"), { icon: "copy", kind: "primary" }),
       h("p", { "data-testid": "wt-summary-line", style: "margin:0 0 12px" }, h("b", {}, `${good} of ${checked.length} checks passed`), `  ·  ${rows.length - checked.length} steps have no automatic check`),
       h("table", { class: "wt-table", "data-testid": "wt-summary" },
         h("thead", {}, h("tr", {}, h("th", {}, "Tool"), h("th", {}, "Check"), h("th", {}, "Saw"))),
@@ -175,7 +192,8 @@ async function walkthroughScreen(): Promise<Node> {
   root.append(
     heroHead("bug", "Walkthrough", "Try every debug tool once, with a check that the data really arrived. Your results are saved as you go.",
       btn("Set up demo data", link, { icon: "play", kind: "soft", title: "Link every demo-* app under ~/Projects/Apps/paddock-demos" }),
-      btn("Run all checks", runAll, { icon: "refresh", kind: "primary" }),
+      btn("Set up + run all", () => runAll(true), { icon: "play", kind: "primary", title: "Runs every step's setup button, then every check" }),
+      btn("Run all checks", () => runAll(false), { icon: "refresh" }),
       btn("Copy report", copyReport, { icon: "copy" }),
       btn("Reset", reset, { kind: "ghost" })),
     progressEl,
