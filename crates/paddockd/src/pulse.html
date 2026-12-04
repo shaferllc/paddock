@@ -1,0 +1,136 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pulse</title>
+<!--paddock-ui-->
+<style>
+  .wrap{max-width:1100px;margin:0 auto;padding:14px 16px 40px}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-bottom:6px}
+  .tile{border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);padding:8px 11px}.tile b{display:block;white-space:nowrap;font:600 18px var(--font-mono);font-variant-numeric:tabular-nums}.tile span{color:var(--text-3);font-size:var(--fs-xs)}
+  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:10px}
+  .site{border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);padding:10px 12px}
+  .site h3{font-size:var(--fs-md);font-weight:600;display:flex;gap:8px;align-items:center}.site h3 .grow{flex:1}
+  .site .kv{margin:6px 0}
+  svg.spark{display:block;width:100%;height:46px;margin:4px 0}svg.spark .bar{fill:var(--accent);opacity:.45}svg.spark .ln{fill:none;stroke:var(--warn);stroke-width:1.6;stroke-linejoin:round}
+  .mix{display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--surface-3);margin:6px 0 2px}.mix i{display:block;height:100%}.mix .c2{background:var(--ok)}.mix .c3{background:var(--info)}.mix .c4{background:var(--warn)}.mix .c5,.mix .c1{background:var(--bad)}
+  .legend{display:flex;gap:10px;font-size:var(--fs-xs);color:var(--text-3)}
+  .tbl td.name{font:12px var(--font-mono);max-width:0;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tbl td.num,.tbl th.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .up{color:var(--bad)}.down{color:var(--ok)}.flat{color:var(--text-3)}
+  @media(max-width:760px){.tbl th:nth-child(n+5),.tbl td:nth-child(n+5){display:none}}
+</style>
+<div class="topbar">
+  <span class="tool-ico">&#9829;</span><h1>Pulse</h1>
+  <span class="dimmer">Performance over time, hourly buckets kept for 7 days</span>
+  <span class="grow"></span>
+  <button class="btn" id="refresh" title="Refresh now (r)">Refresh</button>
+</div>
+<div class="toolbar">
+  <div class="seg" id="range" role="group" aria-label="Range"></div>
+  <div id="sitepick"></div>
+</div>
+<div class="body"><div class="pane" id="pane" style="flex:1"><div class="wrap" id="wrap"></div></div></div>
+<div class="statusbar"><span id="stat"></span><span class="grow"></span><span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> 1h / 24h / 7d</span><span><kbd>r</kbd> refresh</span></div>
+<script>
+const NS = 'http://www.w3.org/2000/svg';
+const sv = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; return e; };
+const RANGES = ['1h', '24h', '7d'];
+const ms = v => v >= 1000 ? (v / 1000).toFixed(2) + ' s' : v.toFixed(v < 10 ? 1 : 0) + ' ms';
+const pct = v => (v * 100).toFixed(v > 0 && v < .01 ? 2 : 1) + '%';
+let range = '24h', data = null, fSites = new Set(), down = false;
+const picker = sitePicker({ label: 'All sites', multi: true, onChange: s => { fSites = s; render(); } });
+$('sitepick').append(picker.el);
+
+// A trend chip: this hour vs the previous hour; for latency and errors, up is worse.
+function trend(now, prev, fmt) {
+  if (!now || !prev) return el('span', 'flat', '–', { title: 'Needs traffic in both this hour and the previous one' });
+  const d = (now - prev) / prev;
+  return el('span', d > .1 ? 'up' : d < -.1 ? 'down' : 'flat', (d > 0 ? '▲ +' : d < 0 ? '▼ ' : '') + Math.round(d * 100) + '%', { title: 'this hour ' + fmt(now) + ' vs previous ' + fmt(prev) });
+}
+
+// Request-rate bars with the p95 as a line; one point per hour.
+function spark(series) {
+  const W = 240, H = 46, n = series.length, bw = W / n;
+  const maxC = Math.max(1, ...series.map(s => s.count)), maxP = Math.max(1, ...series.map(s => s.p95));
+  const svg = sv('svg', { class: 'spark', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': 'Requests per hour with p95' });
+  series.forEach((s, i) => {
+    const h = s.count / maxC * (H - 4), r = sv('rect', { class: 'bar', x: i * bw + .5, y: H - h, width: Math.max(1, bw - 1), height: h });
+    r.append(sv('title', {}, new Date(s.t).toLocaleString([], { weekday: 'short', hour: 'numeric' }) + ': ' + s.count + ' req, p95 ' + ms(s.p95) + (s.errors ? ', ' + s.errors + ' 5xx' : '')));
+    svg.append(r);
+  });
+  svg.append(sv('polyline', { class: 'ln', points: series.map((s, i) => (i * bw + bw / 2) + ',' + (H - 2 - s.p95 / maxP * (H - 6))).join(' '), 'vector-effect': 'non-scaling-stroke' }));
+  return svg;
+}
+
+function mix(status) {
+  const total = Object.values(status).reduce((a, b) => a + b, 0);
+  if (!total) return el('div', 'dimmer', 'no status codes seen');
+  const bar = el('div', 'mix', null, { role: 'img', 'aria-label': 'Status classes' }), lg = el('div', 'legend');
+  for (const k of Object.keys(status)) if (status[k]) { const i = el('i', 'c' + k[0]); i.style.width = status[k] / total * 100 + '%'; bar.append(i); lg.append(el('span', null, k + ' ' + status[k])); }
+  const w = el('div'); w.append(bar, lg); return w;
+}
+
+function siteCard(s) {
+  const c = el('div', 'site'), h = el('h3', null, s.site), kv = el('div', 'kv');
+  h.append(el('span', 'grow'), el('span', 'badge ' + (s.err_rate >= .05 ? 'bad' : s.err_rate > 0 ? 'warn' : 'ok'), pct(s.err_rate) + ' 5xx'));
+  const row = (k, ...v) => { const d = el('span'); d.append(...v); kv.append(el('span', 'dimmer', k), d); };
+  row('Requests', document.createTextNode(s.count + '  '), trend(s.now.count, s.prev.count, String));
+  row('p95', document.createTextNode(ms(s.p95) + '  '), trend(s.now.p95, s.prev.p95, ms));
+  row('Avg', document.createTextNode(ms(s.avg)));
+  c.append(h, spark(s.series), kv, mix(s.status)); return c;
+}
+
+function table(title, rows, cols) {
+  const out = [el('div', 'sec', title)];
+  if (!rows.length) { out.push(el('p', 'dimmer', 'Nothing in this range.')); return out; }
+  const t = el('table', 'tbl'), hr = el('tr'), th = el('thead'), tb = el('tbody');
+  for (const [, label, num] of cols) hr.append(el('th', num ? 'num' : '', label));
+  th.append(hr); t.append(th);
+  for (const r of rows) {
+    const tr = el('tr');
+    for (const [k, , num] of cols) {
+      const td = el('td', num ? 'num' : k === 'name' ? 'name' : '');
+      if (k === 'trend') td.append(trend(r.now && r.now.p95, r.prev && r.prev.p95, ms));
+      else if (k === 'name') { td.textContent = r.name; td.title = r.site + '  ' + r.name; }
+      else td.textContent = ['avg', 'p50', 'p95', 'max', 'total'].includes(k) ? ms(r[k]) : r[k];
+      tr.append(td);
+    }
+    tb.append(tr);
+  }
+  t.append(tb); out.push(t); return out;
+}
+
+function render() {
+  $('range').replaceChildren(...RANGES.map(k => { const b = el('button', null, k, { type: 'button', 'aria-pressed': String(range === k) }); b.onclick = () => { range = k; load(); }; return b; }));
+  const w = $('wrap');
+  if (!data) { const d = el('div', 'empty'); d.append(el('b', null, down ? 'Could not reach the daemon' : 'Loading…')); w.replaceChildren(d); return; }
+  const keep = r => !fSites.size || fSites.has(r.site);
+  const sites = data.sites.filter(keep), total = sites.reduce((a, s) => a + s.count, 0);
+  if (!data.sites.length && !data.slowest.length && !data.queries.length) {
+    const d = el('div', 'empty'); d.append(el('b', null, 'No history yet'), el('p', null, 'Pulse counts every request and query event the dumps receiver sees, per hour. Seed some, or browse a site.'), el('pre', 'code', 'scripts/seed-pulse.sh'));
+    w.replaceChildren(d); $('stat').textContent = data.hours_stored + ' hours stored'; return;
+  }
+  const st = {}; for (const s of sites) for (const k in s.status) st[k] = (st[k] || 0) + s.status[k];
+  const err = (st['5xx'] || 0) / Math.max(1, Object.values(st).reduce((a, b) => a + b, 0));
+  const tile = (v, l) => { const t = el('div', 'tile'); t.append(el('b', null, v), el('span', null, l)); return t; };
+  const tiles = el('div', 'tiles'); tiles.append(tile(String(total), 'requests (' + range + ')'), tile(String(sites.length), 'sites'), tile(pct(err), '5xx rate'), tile(data.hours_stored + ' h', 'history stored'));
+  const cards = el('div', 'cards'); sites.forEach(s => cards.append(siteCard(s)));
+  const rc = [['name', 'Route'], ['site', 'Site'], ['count', 'Count', 1], ['p95', 'p95', 1], ['trend', 'vs prev hour', 1], ['avg', 'Avg', 1], ['total', 'Total', 1]];
+  w.replaceChildren(tiles, el('div', 'sec', 'Sites'), cards,
+    ...table('Slowest routes (p95)', data.slowest.filter(keep), rc),
+    ...table('Heaviest endpoints (total time)', data.heaviest.filter(keep), rc),
+    ...table('Costliest queries (total time)', data.queries.filter(keep), [['name', 'Query'], ['site', 'Site'], ['count', 'Count', 1], ['p95', 'p95', 1], ['avg', 'Avg', 1], ['max', 'Max', 1], ['total', 'Total', 1]]));
+  $('stat').textContent = sites.length + ' sites · ' + data.hours_stored + ' hours stored · updated ' + new Date().toLocaleTimeString();
+}
+
+async function load() {
+  try { const r = await api('/pulse.json?range=' + range); if (!r.ok) throw 0; data = await r.json(); down = false; picker.set(data.sites.map(s => s.site)); } catch { down = true; }
+  render();
+}
+$('refresh').onclick = load;
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  if (e.key === 'r') load(); else if (e.key >= '1' && e.key <= '3') { range = RANGES[+e.key - 1]; load(); }
+});
+render(); load(); setInterval(() => { if (!document.hidden) load(); }, 15000);
+</script>

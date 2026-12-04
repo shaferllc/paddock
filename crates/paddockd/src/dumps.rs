@@ -133,6 +133,7 @@ impl Dumps {
         // Alerts are stored and broadcast like any payload; they never re-enter
         // the detector (it ignores `type:"alert"`).
         self.perf.lock().unwrap().observe(&payload);
+        crate::pulse::observe(&payload);
         let alerts = self.detector.lock().unwrap().observe(&payload, std::time::Instant::now());
         for alert in alerts {
             self.push(alert);
@@ -189,6 +190,8 @@ fn is_viewer_path(path: &str, method: &Method) -> bool {
         || crate::mailview::handles(path)
         || crate::frontend::handles(path)
         || crate::loadtest::handles(path)
+        || crate::pulse::handles(path)
+        || crate::lighthouse::handles(path)
         || crate::flags::handles(path)
         || crate::snapshots::handles(path)
         || (method == Method::GET
@@ -281,6 +284,12 @@ async fn handle(
     }
     if crate::loadtest::handles(&path) {
         return Ok(crate::loadtest::handle(req).await);
+    }
+    if crate::pulse::handles(&path) {
+        return Ok(crate::pulse::handle(req).await);
+    }
+    if crate::lighthouse::handles(&path) {
+        return Ok(crate::lighthouse::handle(req).await);
     }
     if crate::snapshots::handles(&path) {
         return Ok(crate::snapshots::handle(req).await);
@@ -569,7 +578,7 @@ mod viewer_guard_tests {
     #[test]
     fn viewer_pages_work_in_a_browser_but_nothing_else_does() {
         let (get, post, h) = (Method::GET, Method::POST, "127.0.0.1:9912");
-        for p in ["/queries", "/exceptions.json", "/performance.json", "/dumps/stream", "/tinker/sites", "/webhooks.json", "/redis/keys.json", "/mocks", "/mocks.json", "/requests", "/requests.json", "/queues", "/queues/overview.json", "/dumps-view", "/dumps-view/holds", "/mail", "/mail.json", "/mail/html", "/frontend", "/frontend.json", "/frontend/bundle.json", "/loadtest", "/loadtest.json", "/flags", "/flags.json", "/snapshots", "/snapshots.json"] {
+        for p in ["/queries", "/exceptions.json", "/performance.json", "/dumps/stream", "/tinker/sites", "/webhooks.json", "/redis/keys.json", "/mocks", "/mocks.json", "/requests", "/requests.json", "/queues", "/queues/overview.json", "/dumps-view", "/dumps-view/holds", "/mail", "/mail.json", "/mail/html", "/frontend", "/frontend.json", "/frontend/bundle.json", "/loadtest", "/loadtest.json", "/pulse", "/pulse.json", "/lighthouse", "/lighthouse.json", "/flags", "/flags.json", "/snapshots", "/snapshots.json"] {
             assert_eq!(gate(p, &get, h, false, Some("same-origin")), None, "{p}");
         }
         assert_eq!(gate("/tinker/run", &post, h, true, Some("same-origin")), None);

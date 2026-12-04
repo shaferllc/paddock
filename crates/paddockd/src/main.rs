@@ -38,6 +38,7 @@ mod fpm;
 mod interim;
 mod jetty;
 mod launchd;
+mod lighthouse;
 mod loadtest;
 mod logs;
 mod mail;
@@ -47,6 +48,7 @@ mod notify;
 mod perf;
 mod proc;
 mod proxy;
+mod pulse;
 mod queue;
 mod queues;
 mod redis;
@@ -294,6 +296,7 @@ fn main() -> anyhow::Result<()> {
         // Dumps receiver (LaraDumps-style debugger).
         let dumps_buf = dumps::Dumps::new();
         let exceptions_task = tokio::spawn(exceptions::watch(dumps_buf.clone()));
+        tokio::spawn(pulse::run());
         let dumps_task = {
             let dumps_buf = dumps_buf.clone();
             tokio::spawn(async move {
