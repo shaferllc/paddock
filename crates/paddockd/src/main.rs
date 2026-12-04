@@ -47,6 +47,7 @@ mod mocks;
 mod notify;
 mod perf;
 mod proc;
+mod procs;
 mod proxy;
 mod pulse;
 mod queue;
@@ -307,6 +308,7 @@ fn main() -> anyhow::Result<()> {
         let dumps_buf = dumps::Dumps::new();
         let exceptions_task = tokio::spawn(exceptions::watch(dumps_buf.clone()));
         tokio::spawn(pulse::run());
+        tokio::spawn(procs::run());
         let dumps_task = {
             let dumps_buf = dumps_buf.clone();
             tokio::spawn(async move {

@@ -1,0 +1,260 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Processes</title>
+<!--paddock-ui-->
+<style>
+  .toolbar label.f{display:inline-flex;align-items:center;gap:6px;color:var(--text-3);font-size:var(--fs-xs)}
+  .toolbar input[type=number]{width:6.5em}.toolbar #path{width:11em;font-family:var(--font-mono)}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+  .tile{border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);padding:10px 12px}
+  .tile .h{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.tile .h b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tile .v{font:600 13px var(--font-mono)}.tile .s{color:var(--text-3);font-size:var(--fs-xs)}
+  svg.spark{display:block;overflow:visible}svg.spark path{fill:none;stroke-width:1.5;stroke-linejoin:round}svg.spark .a{stroke:none;opacity:.14}
+  .cpu{stroke:var(--accent);fill:var(--accent)}.rss{stroke:var(--info);fill:var(--info)}.thr{stroke:var(--warn);fill:var(--warn)}
+  .tbl tr.sel td{background:var(--accent-soft)}.tbl tr.gone td{opacity:.5}.tbl tr{cursor:pointer}
+  .tbl td.nm{max-width:34ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tbl td.sp{padding-top:3px;padding-bottom:3px;width:130px}
+  .graphs{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+  .gr .t{display:flex;justify-content:space-between;color:var(--text-3);font-size:var(--fs-xs);margin-bottom:2px}
+  .hint{border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);padding:10px 12px;display:grid;gap:6px}
+  .hint .h{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.hint .h b{font-weight:600}.hint p{color:var(--text-3);font-size:var(--fs-sm)}
+  .flame text{font:10.5px var(--font-mono);fill:#1b1204;pointer-events:none}.flame rect{cursor:pointer;stroke:var(--bg);stroke-width:.6}.flame rect:hover{filter:brightness(1.15)}
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:860px){.cols{grid-template-columns:1fr}}
+</style>
+<div class="topbar">
+  <span class="tool-ico">&#9881;</span><h1>Processes</h1><span class="dimmer">CPU, memory and threads of everything Paddock runs, plus /metrics and profilers</span>
+  <span class="grow"></span><span id="msg" class="dim"></span>
+  <span class="seg" id="tabs"></span>
+</div>
+<div id="bar" class="toolbar"></div>
+<div class="pane pad stack" id="main" style="flex:1"></div>
+<div class="statusbar"><span id="stat"></span><span class="grow"></span><span id="live"></span></div>
+<script>
+const ro = !authed(), NEED = 'Open this page from the Paddock app (needs the access token)';
+const NS = 'http://www.w3.org/2000/svg';
+const svg = (tag, attrs, cls) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (cls) e.setAttribute('class', cls); return e; };
+const jpost = body => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const fmtKb = kb => fmtBytes(kb * 1024);
+const fmtDur = s => s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm ' + (s % 60) + 's' : s < 86400 ? Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm' : Math.floor(s / 86400) + 'd ' + Math.floor(s % 86400 / 3600) + 'h';
+const pct = v => (v == null ? '-' : v.toFixed(1) + '%');
+let tab = 'procs', data = { procs: [], sites: [] }, sel = 0, sortBy = 'cpu', down = false, loaded = false;
+{ const t = new URLSearchParams(location.search).get('tab'); if (['procs', 'scrape', 'prof'].includes(t)) tab = t; } // deep link: ?tab=prof
+let prof = null, scrape = null, filter = '', auto = false, flame = null, zoom = null;
+
+// A sparkline or, with `big`, a graph with a max label. cls picks the colour.
+function spark(vals, cls, w = 120, h = 26, big) {
+  const s = svg('svg', { class: 'spark', width: big ? '100%' : w, height: h, viewBox: `0 0 ${w} ${h}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': 'history' });
+  if (!vals || vals.length < 2) { s.append(svg('path', { d: `M0 ${h - 1}H${w}`, class: cls })); return s; }
+  const max = Math.max(...vals, 1e-9), n = vals.length;
+  const pts = vals.map((v, i) => [(i / (n - 1)) * w, h - 1 - (v / max) * (h - 3)]);
+  const d = 'M' + pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('L');
+  s.append(svg('path', { d: d + `L${w} ${h}L0 ${h}Z`, class: cls + ' a' }), svg('path', { d, class: cls }));
+  return s;
+}
+function td(c, cls) { const e = el('td', cls); if (c instanceof Node) e.append(c); else if (c !== undefined) e.textContent = c; return e; }
+function table(head, rows, nums = []) {
+  const t = el('table', 'tbl'), tr = el('tr');
+  head.forEach((h, i) => tr.append(el('th', nums.includes(i) ? 'num' : null, h))); t.append(el('thead')); t.firstChild.append(tr);
+  const b = el('tbody'); rows.forEach(r => b.append(r)); t.append(b); return t;
+}
+const live = () => data.procs.filter(p => p.alive);
+
+// ---- Processes ----------------------------------------------------------------------------
+function tile(title, sub, cpu, rss, series) {
+  const t = el('div', 'tile'), h = el('div', 'h');
+  h.append(el('b', null, title), el('span', 'v', pct(cpu) + ' · ' + fmtKb(rss)));
+  const g = el('div'); g.style.display = 'flex'; g.style.gap = '8px'; g.append(spark(series.cpu, 'cpu', 110), spark(series.rss, 'rss', 110));
+  t.append(h, g, el('div', 's', sub)); return t;
+}
+function topTable() {
+  const l = live().slice().sort((a, b) => sortBy === 'cpu' ? (b.cpu || 0) - (a.cpu || 0) : (b.rss_kb || 0) - (a.rss_kb || 0)).slice(0, 8);
+  return table(['Process', 'Site', 'CPU', 'Memory', 'Threads'], l.map(p => {
+    const r = el('tr', p.pid === sel ? 'sel' : ''); r.onclick = () => select(p.pid);
+    r.append(td(p.name + '  #' + p.pid, 'nm'), td(p.site || '-'), td(pct(p.cpu), 'num'), td(fmtKb(p.rss_kb || 0), 'num'), td(String(p.threads ?? '-'), 'num')); return r;
+  }), [2, 3, 4]);
+}
+function treeTable() {
+  // Server order is by pid; rebuild the tree order from ppid.
+  const kids = {}; for (const p of data.procs) (kids[p.ppid] = kids[p.ppid] || []).push(p);
+  const ids = new Set(data.procs.map(p => p.pid)), order = [];
+  const walk = (p, d) => { order.push([p, d]); (kids[p.pid] || []).forEach(c => walk(c, d + 1)); };
+  data.procs.filter(p => !ids.has(p.ppid)).forEach(p => walk(p, 0));
+  return table(['Process', 'Kind', 'Site', 'PID', 'CPU', '', 'Memory', '', 'Thr', 'Up', 'Restarts'], order.map(([p, d]) => {
+    const r = el('tr', (p.pid === sel ? 'sel ' : '') + (p.alive ? '' : 'gone')); r.onclick = () => select(p.pid);
+    const nm = td(null, 'nm'); nm.style.paddingLeft = (12 + d * 14) + 'px'; nm.append(document.createTextNode(p.name)); nm.title = p.args;
+    r.append(nm, td(el('span', 'badge', p.kind)), td(p.site || '-'), td(String(p.pid), 'num'), td(p.alive ? pct(p.cpu) : 'exited', 'num'), td(spark(p.cpu_s, 'cpu', 110), 'sp'),
+      td(fmtKb(p.rss_kb || 0), 'num'), td(spark(p.rss_s, 'rss', 110), 'sp'), td(String(p.threads ?? '-'), 'num'), td(fmtDur(p.uptime_s), 'num'),
+      td(p.restarts ? el('span', 'badge warn', String(p.restarts)) : '', 'num'));
+    return r;
+  }), [3, 4, 6, 8, 9, 10]);
+}
+function detail() {
+  const p = data.procs.find(x => x.pid === sel), box = el('div', 'card pad stack');
+  if (!p) return null;
+  const head = el('div'); head.style.display = 'flex'; head.style.gap = '10px'; head.style.alignItems = 'baseline';
+  head.append(el('b', null, p.name), el('span', 'badge', p.kind), el('span', 'dimmer', 'pid ' + p.pid + (p.site ? ' · ' + p.site : '')));
+  box.append(head, el('pre', 'code', p.args));
+  const g = el('div', 'graphs');
+  for (const [label, vals, cls, f] of [['CPU', p.cpu_s, 'cpu', pct], ['Memory (RSS)', p.rss_s, 'rss', fmtKb], ['Threads', p.thr_s, 'thr', v => String(v)]]) {
+    const c = el('div', 'gr'), t = el('div', 't');
+    t.append(el('span', null, label), el('span', null, 'now ' + f(vals[vals.length - 1] ?? 0) + ' · peak ' + f(Math.max(0, ...vals))));
+    c.append(t, spark(vals, cls, 300, 60, true)); g.append(c);
+  }
+  box.append(g, el('div', 'sec', 'Profile this process'));
+  const hint = el('div', 'stack', null); hint.id = 'hints'; box.append(hint);
+  showHints(hint, p.pid);
+  return box;
+}
+const hintCache = {};
+function showHints(host, pid) {
+  const hs = hintCache[pid];
+  if (!hs) { host.append(el('p', 'dimmer', 'Looking for profilers…')); loadHints(pid); return; }
+  host.replaceChildren(...(hs.length ? hs.map(h => hintCard(h, pid)) : [el('p', 'dimmer', 'No profiler applies to this process.')]));
+}
+async function loadHints(pid) {
+  if (hintCache[pid] === null) return; hintCache[pid] = null;
+  try { const j = await (await api('/processes/profile.json?pid=' + pid)).json(); hintCache[pid] = j.hints || []; prof = j; }
+  catch { delete hintCache[pid]; return; }
+  const host = $('hints'); if (host && sel === pid) { host.replaceChildren(); showHints(host, pid); }
+}
+function hintCard(h, pid) {
+  const c = el('div', 'hint'), t = el('div', 'h');
+  t.append(el('b', null, h.tool), el('span', 'badge ' + (h.installed ? 'ok' : ''), h.installed ? 'available' : 'not found'), el('span', 'grow'));
+  const cp = el('button', 'btn sm', 'Copy command'); cp.onclick = () => copy(h.cmd); t.append(cp);
+  if (h.runnable) { const run = el('button', 'btn sm primary', 'Run 10 s'); run.disabled = ro; run.title = ro ? NEED : 'Bounded capture, saved under Profiling';
+    run.onclick = async () => { run.disabled = true; $('msg').textContent = 'Profiling ' + pid + '…';
+      try { const j = await post('/processes/profile/run', { pid, tool: h.tool, secs: 10 }); toast('Saved ' + j.name); } catch (e) { toast(e.message, 6000); }
+      $('msg').textContent = ''; run.disabled = ro; }; t.append(run); }
+  c.append(t, el('pre', 'code', h.cmd), el('p', null, h.note)); return c;
+}
+function select(pid) { sel = pid; render(); }
+function procsView() {
+  const out = [];
+  if (!data.procs.length) { const e = el('div', 'empty'); e.append(el('b', null, loaded ? (down ? 'Could not reach the daemon' : 'Collecting the first sample…') : 'Loading…'), el('p', null, 'The daemon samples every process it supervises (php-fpm, dev servers, queue workers, services) once a second while this page is open, every 10 s otherwise, and keeps 15 minutes.')); return [e]; }
+  const sg = el('div', 'seg'); [['cpu', 'By CPU'], ['rss', 'By memory']].forEach(([k, l]) => { const b = el('button', null, l, { 'aria-pressed': String(sortBy === k) }); b.onclick = () => { sortBy = k; render(); }; sg.append(b); });
+  const h = el('div'); h.style.display = 'flex'; h.style.gap = '12px'; h.style.alignItems = 'center'; h.append(el('div', 'sec', 'Top consumers'), sg); h.firstChild.style.margin = '0';
+  out.push(h, topTable(), el('div', 'sec', 'Sites'));
+  const tiles = el('div', 'tiles');
+  for (const s of data.sites) tiles.append(tile(s.site, s.procs + ' process' + (s.procs === 1 ? '' : 'es') + ' · ' + s.cpu_s.length + ' points', s.cpu, s.rss_kb, { cpu: s.cpu_s, rss: s.rss_s }));
+  out.push(tiles, el('div', 'sec', 'Process tree'), treeTable());
+  const d = detail(); if (d) out.push(el('div', 'sec', 'Selected'), d);
+  return out;
+}
+
+// ---- Scrape -------------------------------------------------------------------------------
+const lbl = m => m.labels.map(l => l[0] + '="' + l[1] + '"').join(', ');
+function rate(m) {
+  const s = m.series; if (m.kind !== 'counter' || !s || s.length < 2) return null;
+  const [t0, v0] = s[s.length - 2], [t1, v1] = s[s.length - 1]; return t1 > t0 && v1 >= v0 ? (v1 - v0) / ((t1 - t0) / 1000) : null;
+}
+const num = v => typeof v === 'string' ? v : Math.abs(v) >= 1e6 || (v !== 0 && Math.abs(v) < 0.001) ? v.toExponential(2) : String(Math.round(v * 1000) / 1000);
+function scrapeView() {
+  if (!scrape || !scrape.metrics.length) { const e = el('div', 'empty'); e.append(el('b', null, 'Nothing scraped yet'), el('p', null, ro ? NEED : 'Pick a site (or a loopback port) that serves Prometheus text at /metrics and press Scrape. Turn on Auto to graph it every 5 s.')); return [e]; }
+  const q = filter.toLowerCase(), ms = scrape.metrics.filter(m => !q || (m.name + ' ' + lbl(m)).toLowerCase().includes(q));
+  const rows = ms.slice(0, 400).map(m => {
+    const r = el('tr'), r1 = rate(m), n = td(null, 'nm'); n.append(document.createTextNode(m.name)); n.title = m.help || '';
+    r.append(n, td(el('span', 'badge', m.kind)), td(lbl(m), 'nm'), td(num(m.value), 'num'), td(r1 == null ? '' : num(r1) + '/s', 'num'), td(spark((m.series || []).map(p => p[1]), 'cpu', 110), 'sp')); return r;
+  });
+  return [el('p', 'dimmer', scrape.target + ' ' + scrape.path + ' · ' + scrape.metrics.length + ' samples · ' + fmtMs(scrape.took_ms) + ' · ' + ago(scrape.at_ms) + ' ago' + (scrape.truncated ? ' · input cut at the parser limit' : '') + (ms.length > 400 ? ' · showing 400 of ' + ms.length : '')),
+    table(['Metric', 'Type', 'Labels', 'Value', 'Rate', 'History'], rows, [3, 4])];
+}
+async function doScrape() {
+  const body = { site: $('ssite').value, port: +$('sport').value || 0, path: $('path').value || '/metrics' };
+  try { const j = await post('/processes/scrape', body); scrape = j.scrape; $('msg').textContent = ''; } catch (e) { $('msg').textContent = e.message; auto = false; $('auto').checked = false; }
+  if (tab === 'scrape') render();
+}
+
+// ---- Profiling ----------------------------------------------------------------------------
+function hash(s) { let h = 7; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
+function flameView() {
+  const box = el('div', 'card pad stack'); if (!flame) return null;
+  const z = zoom || { x: 0, w: flame.total, d: 0 };
+  const head = el('div'); head.style.display = 'flex'; head.style.gap = '10px'; head.style.alignItems = 'center';
+  head.append(el('b', null, flame.name), el('span', 'dimmer', flame.total + ' samples' + (zoom ? ' · zoomed' : ' · click a frame to zoom')), el('span', 'grow'));
+  if (zoom) { const b = el('button', 'btn sm', 'Reset zoom'); b.onclick = () => { zoom = null; render(); }; head.append(b); }
+  const close = el('button', 'btn sm', 'Close'); close.onclick = () => { flame = null; zoom = null; render(); }; head.append(close);
+  const W = 1000, H = 17, vis = flame.rects.filter(r => r[1] + r[2] > z.x && r[1] < z.x + z.w && r[0] >= z.d);
+  const maxd = Math.max(0, ...vis.map(r => r[0])) - z.d;
+  const s = svg('svg', { class: 'flame', width: '100%', viewBox: `0 0 ${W} ${(maxd + 1) * H + 2}`, role: 'img', 'aria-label': 'flame graph' });
+  for (const r of vis) {
+    const x = Math.max(0, (r[1] - z.x) / z.w) * W, w = Math.min(W - x, r[2] / z.w * W), y = (r[0] - z.d) * H + 1;
+    const g = svg('g'), rect = svg('rect', { x: x.toFixed(1), y, width: Math.max(w, .5).toFixed(1), height: H - 1, rx: 2 });
+    rect.style.fill = `hsl(${hash(r[3]) % 45 + 8} 75% 62%)`;
+    rect.onclick = () => { zoom = { x: r[1], w: r[2], d: r[0] }; render(); };
+    const t = svg('title'); t.textContent = r[3] + ' · ' + r[2] + ' samples (' + (r[2] / flame.total * 100).toFixed(1) + '%)'; g.append(rect, t);
+    const chars = Math.floor(w / 6.3); if (chars >= 4) { const tx = svg('text', { x: (x + 3).toFixed(1), y: y + 12 }); tx.textContent = r[3].length > chars ? r[3].slice(0, chars - 1) + '…' : r[3]; g.append(tx); }
+    s.append(g);
+  }
+  box.append(head, s); return box;
+}
+async function openFlame(name) {
+  try { const res = await api('/processes/profile/flame?name=' + encodeURIComponent(name)); if (!res.ok) throw 0; flame = await res.json(); zoom = null; render(); } catch { toast('Could not read ' + name); }
+}
+function profView() {
+  const out = [];
+  if (!prof) { out.push(el('p', 'dimmer', 'Looking for profilers…')); return out; }
+  out.push(el('div', 'sec', 'Installed profilers'));
+  out.push(table(['Tool', 'Status', 'Where', 'Get it'], prof.tools.map(t => { const r = el('tr'); r.style.cursor = 'default'; r.append(td(t.name), td(el('span', 'badge ' + (t.installed ? 'ok' : ''), t.installed ? 'found' : 'not found')), td(t.path || '-', 'nm'), td(t.installed ? '' : t.how)); return r; })));
+  const p = prof.php, ph = el('p', 'dimmer');
+  ph.textContent = 'PHP extensions: xdebug ' + (p.xdebug ? 'loaded (mode ' + (p.xdebug_mode || 'unset') + ')' : 'no') + ' · SPX ' + (p.spx ? 'loaded' : 'no') + ' · XHProf ' + (p.xhprof ? 'loaded' : 'no') + '. ' + (prof.root_needed ? 'Attaching to a running process needs root here, so those commands are shown, not run.' : 'Attaching to your own processes works without root here.');
+  out.push(ph);
+  out.push(el('div', 'sec', 'Go pprof'));
+  const f = el('div', 'toolbar'); f.style.padding = '0'; f.style.border = '0';
+  const site = el('select', null, null, { id: 'psite', 'aria-label': 'Site' }); site.append(...prof.sites.map(n => el('option', null, n, { value: n })));
+  const kind = el('select', null, null, { id: 'pkind', 'aria-label': 'Profile' }); kind.append(...['profile', 'heap', 'goroutine', 'allocs', 'block', 'mutex'].map(n => el('option', null, n, { value: n })));
+  const secs = el('input', null, null, { id: 'psecs', type: 'number', min: '1', max: '30', value: '10', 'aria-label': 'Seconds' });
+  const port = el('input', null, null, { id: 'pport', type: 'number', placeholder: 'or loopback port', 'aria-label': 'Port' });
+  const go = el('button', 'btn primary', 'Fetch'); go.disabled = ro; go.title = ro ? NEED : 'GET /debug/pprof/... from the site, saved below';
+  go.onclick = async () => { go.disabled = true; $('msg').textContent = 'Fetching profile…'; try { const j = await post('/processes/profile/pprof', { site: site.value, port: +port.value || 0, kind: kind.value, secs: +secs.value || 10 }); toast('Saved ' + j.name); await loadProf(); } catch (e) { toast(e.message, 6000); } $('msg').textContent = ''; go.disabled = ro; };
+  f.append(site, kind, secs, port, go); out.push(f, el('p', 'dimmer', 'Needs net/http/pprof mounted in the Go app. View with: go tool pprof -http=: <file>.'));
+  out.push(el('div', 'sec', 'Saved profiles (newest 30, 64 MB, 0600)'));
+  if (!prof.profiles.length) out.push(el('p', 'dimmer', 'None yet. Run a capture from a process, fetch a pprof profile, or import collapsed stacks:'));
+  else out.push(table(['File', 'Size', 'Age', ''], prof.profiles.map(x => {
+    const r = el('tr'); r.style.cursor = 'default'; const acts = el('span'); acts.style.display = 'flex'; acts.style.gap = '6px';
+    const dl = el('a', 'btn sm', 'Download', { href: '/processes/profile/dl?name=' + encodeURIComponent(x.name), download: x.name }); acts.append(dl);
+    if (x.flame) { const b = el('button', 'btn sm primary', 'Flame graph'); b.onclick = () => openFlame(x.name); acts.append(b); }
+    r.append(td(x.name, 'nm'), td(fmtBytes(x.size), 'num'), td(ago(x.at_ms) + ' ago', 'num'), td(acts)); return r; }), [1, 2]));
+  out.push(el('pre', 'code', 'curl -H "x-paddock-tinker: $(cat ~/.paddock/run/tinker-token)" --data-binary @out.folded "http://' + location.host + '/processes/profile/import?name=my-run"'));
+  const fl = flameView(); if (fl) out.push(fl);
+  return out;
+}
+async function loadProf() { try { prof = await (await api('/processes/profile.json')).json(); } catch { prof = null; } if (tab === 'prof') render(); else if (tab === 'scrape') toolbar(); }
+
+// ---- shell --------------------------------------------------------------------------------
+async function post(url, body) {
+  if (ro) throw new Error(NEED);
+  const res = await api(url, jpost(body)); if (!res.ok) throw new Error('refused (' + res.status + ')');
+  const j = await res.json(); if (!j.ok) throw new Error(j.error); return j;
+}
+function toolbar() {
+  const b = $('bar'); b.replaceChildren(); b.hidden = tab !== 'scrape';
+  if (tab !== 'scrape') return;
+  const site = el('select', null, null, { id: 'ssite', 'aria-label': 'Site' }); site.append(el('option', null, '(port below)', { value: '' }), ...((prof && prof.sites) || []).map(n => el('option', null, n, { value: n })));
+  site.value = (scrape && scrape.target) || ((prof && prof.sites) || [])[0] || '';
+  const port = el('input', null, null, { id: 'sport', type: 'number', placeholder: 'port', 'aria-label': 'Loopback port' });
+  const path = el('input', null, null, { id: 'path', type: 'text', value: '/metrics', 'aria-label': 'Path', spellcheck: 'false' });
+  const go = el('button', 'btn primary', 'Scrape'); go.disabled = ro; go.title = ro ? NEED : 'GET the metrics now'; go.onclick = doScrape;
+  const a = el('label', 'switch'), c = el('input', null, null, { id: 'auto', type: 'checkbox' }); c.checked = auto; c.onchange = () => { auto = c.checked; if (auto) doScrape(); }; a.append(c, document.createTextNode('Auto 5 s'));
+  const q = el('input', null, null, { type: 'search', placeholder: 'Filter metrics…', value: filter, 'aria-label': 'Filter' }); q.oninput = () => { filter = q.value; renderMain(); };
+  b.append(site, port, path, go, a, el('span', 'grow'), q);
+  if (!scrape && site.value) api('/processes/scrape.json?site=' + encodeURIComponent(site.value)).then(r => r.json()).then(j => { if (j.metrics.length) { scrape = j; render(); } }).catch(() => {});
+}
+function renderMain() { $('main').replaceChildren(...(tab === 'procs' ? procsView() : tab === 'scrape' ? scrapeView() : profView())); }
+function render() {
+  $('tabs').replaceChildren(...[['procs', 'Processes'], ['scrape', 'Scrape /metrics'], ['prof', 'Profiling']].map(([k, l]) => { const b = el('button', null, l, { 'aria-pressed': String(tab === k) }); b.onclick = () => go(k); return b; }));
+  if (!$('ssite') && tab === 'scrape') toolbar();
+  const keep = $('main').scrollTop; renderMain(); $('main').scrollTop = keep;
+  const n = live().length; $('stat').textContent = tab === 'procs' ? n + ' running · ' + data.procs.length + ' tracked · 15 min window' : tab === 'scrape' ? (scrape ? scrape.metrics.length + ' samples' : 'no scrape yet') : (prof ? prof.profiles.length + ' saved profiles' : '');
+  $('live').textContent = tab === 'procs' && !down ? 'sampling every 1 s' : down ? 'daemon unreachable' : '';
+}
+function go(k) { tab = k; toolbar(); if (k === 'prof') loadProf(); if (k === 'scrape' && !prof) loadProf().then(toolbar); render(); }
+async function load() {
+  try { const res = await api('/processes.json'); if (!res.ok) throw 0; data = await res.json(); down = false; if (!sel) { const t = live().filter(p => p.depth > 0).sort((a, b) => (b.cpu || 0) - (a.cpu || 0))[0]; if (t) sel = t.pid; } } catch { down = true; }
+  loaded = true; if (tab === 'procs') render();
+}
+render(); load(); loadProf();
+setInterval(() => { if (!document.hidden && tab === 'procs') load(); }, 1000);
+setInterval(() => { if (!document.hidden && tab === 'scrape' && auto && !ro) doScrape(); }, 5000);
+</script>
