@@ -399,6 +399,7 @@ const TOOLS: &[(&str, &str, &str, bool)] = &[
     ("traces", "Traces", "/traces", true),
     ("flags", "Feature flags", "/flags", true),
     ("snapshots", "Snapshots", "/snapshots", true),
+    ("database", "Database", "/database", true),
     ("redis", "Redis", "/redis", true),
     ("tinker", "Web Tinker", "/tinker", true),
 ];

@@ -50,6 +50,7 @@ mod proxy;
 mod queue;
 mod queues;
 mod timeline;
+mod dbbrowse;
 mod redis;
 mod registry;
 mod frontend;

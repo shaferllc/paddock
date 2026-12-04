@@ -431,6 +431,24 @@ impl Services {
         sql: &str,
         write: bool,
     ) -> Result<String> {
+        self.db_exec(engine, port, database, sql, write, None, u64::MAX).map(|(out, _)| out)
+    }
+
+    /// `db_query` with a hard `timeout` (the client is killed at the deadline; Postgres also gets
+    /// `statement_timeout`, MySQL/MariaDB their own max-execution-time) and at most `max_bytes` of
+    /// output read (the client is killed once it is reached). Returns the output and whether it was cut.
+    // ponytail: on MySQL the server-side limit only covers SELECT; a killed client can leave an odd
+    // statement running until it next writes. The dpl_ro role is read-only, so that is a CPU cost only.
+    pub fn db_exec(
+        &self,
+        engine: &str,
+        port: u16,
+        database: &str,
+        sql: &str,
+        write: bool,
+        timeout: Option<std::time::Duration>,
+        max_bytes: u64,
+    ) -> Result<(String, bool)> {
         let e = engine_by_name(engine).with_context(|| format!("unknown engine {engine}"))?;
         valid_db_name(database)?;
         if !port_open(port) {
@@ -462,7 +480,8 @@ impl Services {
                 if !write {
                     ensure_ro_role(e, port)?;
                 }
-                let mut opts = String::from("-c statement_timeout=30000");
+                let ms = timeout.map_or(30000, |t| t.as_millis());
+                let mut opts = format!("-c statement_timeout={ms}");
                 if !write {
                     opts.push_str(" -c default_transaction_read_only=on");
                 }
@@ -486,6 +505,13 @@ impl Services {
                     ensure_ro_role(e, port)?;
                     input.push_str("SET SESSION TRANSACTION READ ONLY;\n");
                 }
+                if let Some(t) = timeout {
+                    input.push_str(&if e.name == "mariadb" {
+                        format!("SET SESSION max_statement_time={};\n", t.as_secs().max(1))
+                    } else {
+                        format!("SET SESSION MAX_EXECUTION_TIME={};\n", t.as_millis())
+                    });
+                }
             }
             None => bail!("this service has no SQL databases"),
         }
@@ -508,11 +534,57 @@ impl Services {
                 .write_all(input.as_bytes())
                 .context("sending SQL")?;
         }
-        let out = child.wait_with_output()?;
-        if !out.status.success() {
-            bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+        // Read both pipes on threads so a full pipe never stalls the client; poll for exit,
+        // for the output cap, and for the deadline.
+        use std::io::Read;
+        let mut so = child.stdout.take().context("no stdout")?;
+        let mut se = child.stderr.take().context("no stderr")?;
+        let out_t = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = (&mut so).take(max_bytes).read_to_end(&mut buf);
+            let mut probe = [0u8; 1];
+            let more = so.read(&mut probe).map(|n| n > 0).unwrap_or(false);
+            (buf, more)
+        });
+        let err_t = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = (&mut se).take(64 * 1024).read_to_end(&mut buf);
+            buf
+        });
+        let deadline = timeout.map(|t| std::time::Instant::now() + t + std::time::Duration::from_secs(1));
+        let mut out_t = Some(out_t);
+        let mut got = (Vec::new(), false);
+        let (mut timed_out, mut status) = (false, None);
+        while status.is_none() {
+            if out_t.as_ref().is_some_and(|t| t.is_finished()) {
+                got = out_t.take().and_then(|t| t.join().ok()).unwrap_or_default();
+                if got.1 {
+                    let _ = child.kill(); // more output than we will keep
+                }
+                status = Some(child.wait()?);
+            } else if deadline.is_some_and(|d| std::time::Instant::now() > d) {
+                timed_out = true;
+                let _ = child.kill();
+                status = Some(child.wait()?);
+            } else if let Some(st) = child.try_wait()? {
+                status = Some(st);
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
         }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        let status = status.unwrap();
+        if let Some(t) = out_t {
+            got = t.join().unwrap_or_default();
+        }
+        let (buf, more) = got;
+        let stderr = err_t.join().unwrap_or_default();
+        if timed_out {
+            bail!("the query ran past the {} s limit and was stopped", timeout.map_or(0, |t| t.as_secs()));
+        }
+        if !status.success() && !more {
+            bail!("{}", String::from_utf8_lossy(&stderr).trim());
+        }
+        Ok((String::from_utf8_lossy(&buf).into_owned(), more))
     }
 }
 
