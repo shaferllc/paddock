@@ -39,6 +39,7 @@ mod jetty;
 mod launchd;
 mod logs;
 mod mail;
+mod mailview;
 mod mocks;
 mod notify;
 mod perf;
