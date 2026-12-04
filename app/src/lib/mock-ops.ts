@@ -120,7 +120,7 @@ const mkSnap = (site: string, ago: number, label: string | null, size: number, e
   const t = now() - ago;
   const d = new Date(t * 1000);
   const id = `${d.toISOString().replace(/[-:]/g, "").slice(0, 15)}Z${label ? "-" + label : ""}`;
-  return { id, site, label, created: d.toISOString().replace(/\.\d+Z/, "Z"), created_unix: t, size, compression: "gzip", notes: [],
+  return { id, site, label, created: d.toISOString().replace(/\.\d+Z/, "Z"), created_unix: t, size, compression: "gzip", notes: [], branch: "master", head: "0000000000000000000000000000000000000000",
     entries: [{ kind: "database", file: "db.sql.gz", size: size - 2048, raw_size: (size - 2048) * 6, sha256: "ab12", engine: "postgres", db: site }, ...(env ? [{ kind: "env", file: "dotenv.gz", size: 2048, raw_size: 2048, sha256: "cd34", engine: null, db: null }] : [])] };
 };
 let snaps: Row[] = [
