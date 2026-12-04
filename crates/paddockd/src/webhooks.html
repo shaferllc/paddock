@@ -127,7 +127,7 @@ async function showDiff(a, bid) {
 // ---- export ----------------------------------------------------------------------
 const sq = s => "'" + s.replace(/'/g, "'\\''") + "'";
 function toCurl(c, base) {
-  let out = 'curl -X ' + c.method + ' ' + sq(base.replace(/\/$/, '') + c.path + (c.query ? '?' + c.query : ''));
+  let out = 'curl -X ' + sq(c.method) + ' ' + sq(base.replace(/\/$/, '') + c.path + (c.query ? '?' + c.query : ''));
   for (const [k, v] of c.headers) if (!KEEP_OUT.has(k.toLowerCase()) && !k.toLowerCase().startsWith('proxy-')) out += ' \\\n  -H ' + sq(k + ': ' + v);
   if (c.body && !c.binary) out += ' \\\n  --data-raw ' + sq(c.body);
   return out;
