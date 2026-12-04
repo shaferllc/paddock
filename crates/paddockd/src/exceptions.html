@@ -3,38 +3,106 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Exceptions</title>
 <style>
-  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --bad:#d33; --ac:#4f46e5; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --bad:#ff6b6b; --ac:#8b85ff; } }
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --bad:#d33; --ac:#4f46e5; --ok:#198754; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --bad:#ff6b6b; --ac:#8b85ff; --ok:#4cc38a; } }
   body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
-  header { display:flex; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd); position:sticky; top:0; background:var(--bg) }
-  h1 { font-size:15px; margin:0 8px 0 0 } input { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
+  header { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd); position:sticky; top:0; background:var(--bg); z-index:1 }
+  h1 { font-size:15px; margin:0 8px 0 0 }
+  input,select,button { font:inherit; padding:4px 9px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
+  button { cursor:pointer } button:hover { border-color:var(--ac) }
   small,.mut { color:var(--mut) } header small { margin-left:auto }
-  details { border-bottom:1px solid var(--bd); padding:8px 16px } summary { cursor:pointer; display:flex; gap:12px; align-items:baseline }
+  details.g { border-bottom:1px solid var(--bd); padding:8px 16px } summary { cursor:pointer; display:flex; gap:12px; align-items:center }
+  details.g.resolved summary, details.g.ignored summary { opacity:.55 }
   .n { min-width:3.5em; text-align:right; font-weight:600; color:var(--bad); font-variant-numeric:tabular-nums }
   .cls { font:12px ui-monospace,Menlo,monospace; color:var(--ac) } .msg { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .lvl { font-size:11px; padding:0 6px; border:1px solid var(--bd); border-radius:9px; color:var(--mut) }
+  svg.sp { width:72px; height:18px; flex:none } svg.sp rect { fill:var(--bad) }
+  .meta { margin:8px 0 4px } .acts { display:flex; gap:6px; margin:8px 0; flex-wrap:wrap }
+  ol.fr { margin:6px 0; padding:0; list-style:none; font:12px/1.6 ui-monospace,Menlo,monospace }
+  ol.fr li { padding:0 6px; border-radius:4px; word-break:break-all } ol.fr li.vendor { color:var(--mut) }
+  ol.fr a { color:var(--ac) } .fl { font-weight:600 }
   pre { margin:8px 0 0; padding:10px; overflow:auto; font:12px/1.5 ui-monospace,Menlo,monospace; background:color-mix(in srgb,var(--fg) 6%,transparent); border-radius:6px; white-space:pre-wrap; word-break:break-all }
-  #empty { padding:24px 16px }
+  #empty,#note { padding:12px 16px }
 </style>
-<header><h1>Exceptions</h1><input id="q" placeholder="Filter" aria-label="Filter"><small id="stat"></small></header>
-<div id="list"></div><div id="empty" class="mut" hidden>No errors in your sites' logs. 🎉</div>
+<header><h1>Exceptions</h1>
+  <input id="q" placeholder="Search" aria-label="Search">
+  <select id="site" aria-label="Site"><option value="">All sites</option></select>
+  <select id="lvl" aria-label="Level"><option value="">All levels</option><option>ERROR</option><option>CRITICAL</option><option>ALERT</option><option>EMERGENCY</option></select>
+  <select id="st" aria-label="Status"><option value="open">Open</option><option value="resolved">Resolved</option><option value="ignored">Ignored</option><option value="">All</option></select>
+  <select id="ed" aria-label="Open files in"><option value="vscode">VS Code</option><option value="phpstorm">PhpStorm</option></select>
+  <small id="stat"></small></header>
+<div id="note" class="mut">Reads each site's <code>storage/logs/laravel*.log</code>. php-fpm and nginx errors are not listed here: Paddock serves sites itself (no nginx), and php-fpm logs are per pool, not per site. Tail them on <a href="/logs">Live logs</a>.</div>
+<div id="list"></div><div id="empty" class="mut" hidden>Nothing matches.</div>
 <script>
+const TOKEN = location.hash.slice(1);
 let rows = [];
+const showVendor = new Set();
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const $ = id => document.getElementById(id);
+const store = { get(k, d) { try { return localStorage.getItem(k) || d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+$('ed').value = ['vscode', 'phpstorm'].includes(store.get('paddock.editor', 'vscode')) ? store.get('paddock.editor', 'vscode') : 'vscode';
+$('ed').onchange = () => { store.set('paddock.editor', $('ed').value); render(); };
+
+function editorUrl(f) {
+  return $('ed').value === 'phpstorm'
+    ? 'phpstorm://open?file=' + encodeURIComponent(f.file) + '&line=' + f.line
+    : 'vscode://file' + encodeURI(f.file) + ':' + f.line;
+}
+function spark(vals) {
+  const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), max = Math.max(1, ...vals);
+  s.setAttribute('viewBox', '0 0 72 18'); s.setAttribute('class', 'sp');
+  vals.forEach((v, i) => {
+    const h = v ? Math.max(2, 18 * v / max) : 0.6, r = document.createElementNS(NS, 'rect');
+    r.setAttribute('x', i * 3); r.setAttribute('width', 2); r.setAttribute('y', 18 - h); r.setAttribute('height', h);
+    s.append(r);
+  });
+  return s;
+}
+function aiPrompt(r) {
+  const app = r.frames.filter(f => !f.vendor).slice(0, 8).map(f => `  ${f.file}:${f.line}  ${f.call}`).join('\n');
+  return `I'm debugging a Laravel app (site "${r.site}") and hit this ${r.level} ${r.count > 1 ? `(${r.count} occurrences, ${r.first} to ${r.last})` : `at ${r.last}`}.\n\n` +
+    `Exception: ${r.class}\nMessage: ${r.message}\nThrown at: ${r.location || 'unknown'}\n\nApplication frames:\n${app || '  (none)'}\n\n` +
+    `Full log entry:\n${r.trace}\n\nExplain the likely root cause and suggest a fix. Ask for the files you need.`;
+}
+async function mark(r, state) {
+  if (!TOKEN) return alert('Resolving needs the access token: open this page from the Paddock app (Debug > Tools).');
+  const res = await fetch('/exceptions/state', { method: 'POST', headers: { 'x-paddock-tinker': TOKEN, 'content-type': 'application/json' }, body: JSON.stringify({ id: r.id, state }) });
+  if (!res.ok) return alert(res.status === 403 ? 'Access token refused (stale?).' : 'Could not save.');
+  r.status = state === 'open' ? 'open' : state; render();
+}
+function group(r, open) {
+  const d = el('details', 'g ' + r.status); d.dataset.k = r.id; d.open = open.has(r.id);
+  const s = el('summary');
+  s.append(spark(r.spark), el('span', 'n', r.count + '×'), el('span', 'lvl', r.level), el('span', 'cls', r.class), el('span', 'msg', r.message), el('small', 'mut', r.site + ' · ' + r.last));
+  const acts = el('div', 'acts'), b = (t, fn) => { const x = el('button', '', t); x.onclick = fn; acts.append(x); };
+  b('Copy for AI', async e => { try { await navigator.clipboard.writeText(aiPrompt(r)); e.target.textContent = 'Copied'; setTimeout(() => e.target.textContent = 'Copy for AI', 1500); } catch { e.target.textContent = 'Copy failed'; } });
+  if (r.status === 'open') { b('Resolve', () => mark(r, 'resolved')); b('Ignore', () => mark(r, 'ignored')); } else b('Reopen', () => mark(r, 'open'));
+  const fr = el('ol', 'fr'), vend = r.frames.filter(f => f.vendor).length, sv = showVendor.has(r.id);
+  for (const f of r.frames) {
+    if (f.vendor && !sv) continue;
+    const li = el('li', f.vendor ? 'vendor' : ''), where = f.file ? f.file + ':' + f.line : '[internal]';
+    if (f.open) { const a = el('a', 'fl', where); a.href = editorUrl(f); li.append(a); } else li.append(el('span', 'fl', where));
+    li.append(' ' + f.call); fr.append(li);
+  }
+  if (vend) { const t = el('button', '', sv ? 'Hide ' + vend + ' vendor frames' : 'Show ' + vend + ' vendor frames'); t.onclick = () => { sv ? showVendor.delete(r.id) : showVendor.add(r.id); render(); }; acts.append(t); }
+  const raw = el('details'); raw.append(el('summary', 'mut', 'Raw log entry'), el('pre', '', r.trace));
+  d.append(s, el('div', 'meta mut', `First seen ${r.first} · last seen ${r.last} · sparkline: last 24h`), acts, fr, raw);
+  return d;
+}
 function render() {
-  const f = document.getElementById('q').value.toLowerCase(), list = document.getElementById('list');
-  const open = new Set([...list.querySelectorAll('details[open]')].map(d => d.dataset.k));
-  const vis = rows.filter(r => !f || (r.site + r.class + r.message + r.location).toLowerCase().includes(f));
-  list.replaceChildren(...vis.map(r => {
-    const d = el('details'), k = r.site + r.class + r.location + r.message; d.dataset.k = k; d.open = open.has(k);
-    const s = el('summary');
-    s.append(el('span', 'n', r.count + '×'), el('span', 'cls', r.class), el('span', 'msg', r.message), el('small', 'mut', r.site + ' · ' + r.last));
-    d.append(s, el('div', 'mut', r.location || ''), el('pre', '', r.trace));
-    return d;
-  }));
-  document.getElementById('empty').hidden = vis.length > 0;
-  document.getElementById('stat').textContent = vis.length + ' distinct · ' + vis.reduce((a, r) => a + r.count, 0) + ' total';
+  const f = $('q').value.toLowerCase(), site = $('site').value, lvl = $('lvl').value, st = $('st').value, list = $('list');
+  const open = new Set([...list.querySelectorAll('details.g[open]')].map(d => d.dataset.k));
+  const sites = [...new Set(rows.map(r => r.site))].sort(), cur = $('site').value;
+  if ([...$('site').options].slice(1).map(o => o.value).join() !== sites.join()) {
+    $('site').replaceChildren(new Option('All sites', ''), ...sites.map(s => new Option(s, s))); $('site').value = sites.includes(cur) ? cur : '';
+  }
+  const vis = rows.filter(r => (!st || r.status === st) && (!site || r.site === site) && (!lvl || r.level === lvl) &&
+    (!f || (r.site + r.class + r.message + r.location + r.trace).toLowerCase().includes(f)));
+  list.replaceChildren(...vis.map(r => group(r, open)));
+  $('empty').hidden = vis.length > 0;
+  $('stat').textContent = vis.length + ' distinct · ' + vis.reduce((a, r) => a + r.count, 0) + ' total';
 }
 async function load() { try { rows = await (await fetch('/exceptions.json')).json(); render(); } catch {} }
-document.getElementById('q').oninput = render;
+['q', 'site', 'lvl', 'st'].forEach(i => $(i).oninput = render);
 load(); setInterval(load, 4000);
 </script>

@@ -7,8 +7,12 @@
 //! A brand-new fingerprint raises a `type:"alert"` event (the app turns it into
 //! a notification); repeats only bump the count.
 
+use bytes::Bytes;
+use http_body_util::{BodyExt, Limited};
+use hyper::body::Incoming;
+use hyper::{Method, Request, Response, StatusCode};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -23,6 +27,11 @@ const MAX_GROUPS: usize = 2000;
 /// New-exception alerts per poll, so a crash loop can't flood notifications.
 const MAX_ALERTS_PER_POLL: usize = 5;
 const MAX_TRACE: usize = 6000;
+const MAX_FRAMES: usize = 100;
+/// Occurrence timestamps kept per group (the sparkline only needs the last day).
+const MAX_TIMES: usize = 500;
+/// Resolve/ignore marks kept on disk.
+const MAX_STATE: usize = 2000;
 
 #[derive(Debug, PartialEq)]
 pub struct Entry {
@@ -34,8 +43,23 @@ pub struct Entry {
     pub trace: String,
 }
 
+/// One stack-trace frame. `open` is true only when the file lies inside the
+/// site's own root, so the page never builds an editor link to a stray path.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frame {
+    pub file: String,
+    pub line: u32,
+    pub call: String,
+    pub vendor: bool,
+    pub open: bool,
+}
+
 #[derive(Clone)]
 struct Group {
+    id: String,
+    level: String,
+    frames: Vec<Frame>,
+    times: Vec<i64>,
     site: String,
     class: String,
     message: String,
@@ -53,7 +77,7 @@ fn store() -> &'static Mutex<HashMap<String, Group>> {
 }
 
 /// `[2026-12-04 08:12:01] local.ERROR: …` → (timestamp, level, rest of line).
-fn header(line: &str) -> Option<(&str, &str, &str)> {
+pub(crate) fn header(line: &str) -> Option<(&str, &str, &str)> {
     let rest = line.strip_prefix('[')?;
     let (ts, rest) = rest.split_once("] ")?;
     let b = ts.as_bytes();
@@ -143,14 +167,22 @@ fn now_ms() -> u64 {
 }
 
 /// Record one entry; true when its fingerprint is new.
-fn record(site: &str, e: Entry) -> bool {
+fn record(site: &str, root: &Path, e: Entry) -> bool {
     let key = fingerprint(site, &e);
+    let ts = parse_ts(&e.timestamp);
+    let frames = frames(&e.location, &e.trace, root);
     let mut groups = store().lock().unwrap();
     if let Some(g) = groups.get_mut(&key) {
         g.count += 1;
         g.last = e.timestamp;
         g.last_ms = now_ms();
         g.trace = e.trace;
+        g.frames = frames;
+        g.level = e.level;
+        if g.times.len() >= MAX_TIMES {
+            g.times.remove(0);
+        }
+        g.times.push(ts);
         return false;
     }
     if groups.len() >= MAX_GROUPS {
@@ -159,8 +191,12 @@ fn record(site: &str, e: Entry) -> bool {
         }
     }
     groups.insert(
-        key,
+        key.clone(),
         Group {
+            id: id_of(&key),
+            level: e.level,
+            frames,
+            times: vec![ts],
             site: site.to_string(),
             class: e.class,
             message: e.message,
@@ -175,24 +211,232 @@ fn record(site: &str, e: Entry) -> bool {
     true
 }
 
+/// Stable short id for a group, used by the resolve/ignore marks (FNV-1a).
+fn id_of(key: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in key.bytes() {
+        h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+/// Log timestamps are local wall-clock; only differences matter here.
+fn parse_ts(ts: &str) -> i64 {
+    ts.get(..19)
+        .and_then(|t| chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%d %H:%M:%S").ok())
+        .map_or(0, |d| d.and_utc().timestamp())
+}
+
+/// The throw site plus each `#n /a/b.php(54): Foo->bar()` line of a trace.
+pub fn frames(location: &str, trace: &str, root: &Path) -> Vec<Frame> {
+    let mk = |file: &str, line: u32, call: &str| Frame {
+        file: file.to_string(),
+        line,
+        call: call.to_string(),
+        vendor: file.is_empty() || file.contains("/vendor/"),
+        open: inside(root, file),
+    };
+    let mut out = Vec::new();
+    if let Some((f, l)) = location.rsplit_once(':') {
+        if let Ok(l) = l.parse() {
+            out.push(mk(f, l, "thrown here"));
+        }
+    }
+    for l in trace.lines() {
+        if out.len() >= MAX_FRAMES {
+            break;
+        }
+        let Some(rest) = l.strip_prefix('#') else { continue };
+        let Some((n, rest)) = rest.split_once(' ') else { continue };
+        if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) || rest.starts_with('{') {
+            continue;
+        }
+        let rest = rest.replace("\\\\", "\\");
+        let parsed = rest.split_once("): ").and_then(|(loc, call)| {
+            let (f, l) = loc.rsplit_once('(')?;
+            Some((f.to_string(), l.parse().ok()?, call.to_string()))
+        });
+        match parsed {
+            Some((f, l, call)) => out.push(mk(&f, l, &call)),
+            None => out.push(mk("", 0, rest.strip_prefix("[internal function]: ").unwrap_or(&rest))),
+        }
+    }
+    out
+}
+
+/// Is `file` an absolute path inside `root`, with no `..` tricks? Lexical on
+/// purpose: nothing here touches the filesystem.
+fn inside(root: &Path, file: &str) -> bool {
+    let p = Path::new(file);
+    !root.as_os_str().is_empty()
+        && p.is_absolute()
+        && p.starts_with(root)
+        && !p.components().any(|c| matches!(c, Component::ParentDir))
+}
+
+// ---- resolve / ignore marks -------------------------------------------------
+
+/// id -> (state, count when marked). `resolved` reopens when the count grows.
+type Marks = HashMap<String, (String, u64)>;
+
+fn marks() -> &'static Mutex<Marks> {
+    static M: OnceLock<Mutex<Marks>> = OnceLock::new();
+    M.get_or_init(|| Mutex::new(state_file().map(|p| load_marks(&p)).unwrap_or_default()))
+}
+
+fn state_file() -> Option<PathBuf> {
+    paddock_core::paths::state_dir(None).ok().map(|d| d.join("exceptions-state.json"))
+}
+
+fn load_marks(path: &Path) -> Marks {
+    let v: Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    v.as_object()
+        .map(|o| {
+            o.iter()
+                .filter_map(|(k, v)| {
+                    let s = v["s"].as_str().filter(|s| matches!(*s, "resolved" | "ignored"))?;
+                    Some((k.clone(), (s.to_string(), v["n"].as_u64().unwrap_or(0))))
+                })
+                .take(MAX_STATE)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn save_marks(path: &Path, m: &Marks) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let body: serde_json::Map<String, Value> = m.iter().map(|(k, (s, n))| (k.clone(), json!({"s": s, "n": n}))).collect();
+    let tmp = path.with_extension("tmp");
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    f.write_all(Value::Object(body).to_string().as_bytes())?;
+    std::fs::rename(&tmp, path)
+}
+
+/// Apply `open` / `resolved` / `ignored` to a group id. False for an unknown id or state.
+fn set_mark(id: &str, state: &str) -> bool {
+    let (count, live) = {
+        let g = store().lock().unwrap();
+        let Some(found) = g.values().find(|g| g.id == id) else { return false };
+        (found.count, g.values().map(|g| g.id.clone()).collect::<std::collections::HashSet<_>>())
+    };
+    let mut m = marks().lock().unwrap();
+    match state {
+        "open" => {
+            m.remove(id);
+        }
+        "resolved" | "ignored" => {
+            if m.len() >= MAX_STATE && !m.contains_key(id) {
+                // Full: forget marks for groups that no longer exist, then any.
+                m.retain(|k, _| live.contains(k));
+                if m.len() >= MAX_STATE {
+                    if let Some(k) = m.keys().next().cloned() {
+                        m.remove(&k);
+                    }
+                }
+            }
+            m.insert(id.to_string(), (state.to_string(), count));
+        }
+        _ => return false,
+    }
+    if let Some(p) = state_file() {
+        let _ = save_marks(&p, &m);
+    }
+    true
+}
+
+fn status_of(m: &Marks, g: &Group) -> &'static str {
+    match m.get(&g.id) {
+        Some((s, _)) if s == "ignored" => "ignored",
+        Some((s, n)) if s == "resolved" && g.count <= *n => "resolved",
+        _ => "open",
+    }
+}
+
+fn is_ignored(site: &str, e: &Entry) -> bool {
+    let id = id_of(&fingerprint(site, e));
+    marks().lock().unwrap().get(&id).is_some_and(|(s, _)| s == "ignored")
+}
+
 /// The grouped exceptions, newest first, as JSON for the page.
 pub fn json() -> String {
     let mut v: Vec<Group> = store().lock().unwrap().values().cloned().collect();
     v.sort_by(|a, b| b.last_ms.cmp(&a.last_ms));
+    let newest = v.iter().filter_map(|g| g.times.last().copied()).max().unwrap_or(0);
+    let m = marks().lock().unwrap();
     let rows: Vec<Value> = v
-        .into_iter()
+        .iter()
         .map(|g| {
-            json!({"site": g.site, "class": g.class, "message": g.message, "location": g.location,
-                   "trace": g.trace, "count": g.count, "first": g.first, "last": g.last})
+            // 24 hourly buckets ending at the newest occurrence seen anywhere.
+            let mut spark = [0u32; 24];
+            for t in &g.times {
+                let ago = ((newest - t).max(0) / 3600) as usize;
+                if ago < 24 {
+                    spark[23 - ago] += 1;
+                }
+            }
+            let fr: Vec<Value> = g
+                .frames
+                .iter()
+                .map(|f| json!({"file": f.file, "line": f.line, "call": f.call, "vendor": f.vendor, "open": f.open}))
+                .collect();
+            json!({"id": g.id, "site": g.site, "level": g.level, "class": g.class, "message": g.message,
+                   "location": g.location, "trace": g.trace, "frames": fr, "count": g.count,
+                   "first": g.first, "last": g.last, "spark": spark, "status": status_of(&m, g)})
         })
         .collect();
     json!(rows).to_string()
 }
 
+pub fn handles(path: &str) -> bool {
+    matches!(path, "/exceptions" | "/exceptions.json" | "/exceptions/state")
+}
+
+pub async fn handle(req: Request<Incoming>) -> Response<crate::dumps::DumpsBody> {
+    use crate::tinker::{reply, same_origin, token_ok};
+    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
+    if !same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+        return reply(StatusCode::FORBIDDEN, "text/plain", "forbidden");
+    }
+    let (method, path) = (req.method().clone(), req.uri().path().to_string());
+    match (&method, path.as_str()) {
+        (&Method::GET, "/exceptions") => reply(StatusCode::OK, "text/html; charset=utf-8", PAGE),
+        (&Method::GET, "/exceptions.json") => reply(StatusCode::OK, "application/json", &json()),
+        (&Method::POST, "/exceptions/state") => {
+            if !token_ok(hdr("x-paddock-tinker").as_deref()) {
+                return reply(StatusCode::FORBIDDEN, "text/plain", "forbidden");
+            }
+            let body: Bytes = match Limited::new(req.into_body(), 4096).collect().await {
+                Ok(c) => c.to_bytes(),
+                Err(_) => return reply(StatusCode::PAYLOAD_TOO_LARGE, "text/plain", "too large"),
+            };
+            let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            let ok = match (v["id"].as_str(), v["state"].as_str()) {
+                (Some(id), Some(state)) => tokio::task::spawn_blocking({
+                    let (id, state) = (id.to_string(), state.to_string());
+                    move || set_mark(&id, &state)
+                })
+                .await
+                .unwrap_or(false),
+                _ => false,
+            };
+            if ok {
+                reply(StatusCode::OK, "application/json", "{\"ok\":true}")
+            } else {
+                reply(StatusCode::BAD_REQUEST, "application/json", "{\"error\":\"unknown group or state\"}")
+            }
+        }
+        _ => reply(StatusCode::NOT_FOUND, "text/plain", "not found"),
+    }
+}
+
 pub const PAGE: &str = include_str!("exceptions.html");
 
 /// The newest `laravel*.log` in a project (daily channels roll the filename).
-fn newest_log(project: &std::path::Path) -> Option<PathBuf> {
+pub(crate) fn newest_log(project: &std::path::Path) -> Option<PathBuf> {
     std::fs::read_dir(project.join("storage/logs"))
         .ok()?
         .flatten()
@@ -206,7 +450,7 @@ fn newest_log(project: &std::path::Path) -> Option<PathBuf> {
 }
 
 /// Read what's new in `path` since `offset`; returns the text and the new offset.
-fn read_new(path: &std::path::Path, offset: Option<u64>) -> Option<(String, u64, bool)> {
+pub(crate) fn read_new(path: &std::path::Path, offset: Option<u64>) -> Option<(String, u64, bool)> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = std::fs::File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
@@ -252,7 +496,8 @@ pub async fn watch(dumps: Arc<crate::dumps::Dumps>) {
             offsets.insert(log, next);
             for e in parse(&text) {
                 let (class, message) = (e.class.clone(), e.message.clone());
-                if record(&site, e) && !seeding {
+                let ignored = is_ignored(&site, &e);
+                if record(&site, &path, e) && !seeding && !ignored {
                     alerts.push((site.clone(), class, message));
                 }
             }
@@ -284,6 +529,44 @@ mod tests {
     }
 
     #[test]
+    fn frames_split_vendor_from_app_and_only_open_inside_the_site() {
+        let e = &parse(LOG)[0];
+        let fr = frames(&e.location, &e.trace, Path::new("/app"));
+        assert_eq!(fr[0], Frame { file: "/app/Http/Controllers/UserController.php".into(), line: 42, call: "thrown here".into(), vendor: false, open: true });
+        assert_eq!(fr.len(), 2, "{{main}} is not a frame");
+        assert!(fr[1].vendor && !fr[1].open);
+        assert_eq!(fr[1].line, 54);
+        assert_eq!(fr[1].call, "App\\Http\\Controllers\\UserController->show()");
+        // A different root: nothing is openable.
+        assert!(frames(&e.location, &e.trace, Path::new("/other")).iter().all(|f| !f.open));
+    }
+
+    #[test]
+    fn open_in_editor_refuses_paths_outside_the_root() {
+        let root = Path::new("/srv/site");
+        assert!(inside(root, "/srv/site/app/A.php"));
+        assert!(!inside(root, "/srv/site/../etc/passwd"));
+        assert!(!inside(root, "/srv/sitemap/a.php"));
+        assert!(!inside(root, "/etc/passwd"));
+        assert!(!inside(root, "relative/a.php"));
+        assert!(!inside(Path::new(""), "/a.php"));
+    }
+
+    #[test]
+    fn marks_round_trip_privately_and_reject_junk() {
+        let p = std::env::temp_dir().join(format!("paddock-exc-{}.json", std::process::id()));
+        let mut m = Marks::new();
+        m.insert("abc".into(), ("ignored".into(), 3));
+        save_marks(&p, &m).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(load_marks(&p), m);
+        std::fs::write(&p, r#"{"x":{"s":"bogus"},"y":5}"#).unwrap();
+        assert!(load_marks(&p).is_empty());
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
     fn numbers_do_not_split_a_group() {
         let a = Entry { timestamp: "t".into(), level: "ERROR".into(), class: "log.ERROR".into(), message: "Payment 4411 failed".into(), location: String::new(), trace: String::new() };
         let b = Entry { message: "Payment 9 failed".into(), ..Entry { timestamp: "t".into(), level: "ERROR".into(), class: "log.ERROR".into(), message: String::new(), location: String::new(), trace: String::new() } };
@@ -293,8 +576,8 @@ mod tests {
     #[test]
     fn records_count_repeats_and_flag_new_groups_once() {
         let mk = || parse("[2026-12-04 08:00:00] local.ERROR: Boom 1 {\"a\":1}\n").remove(0);
-        assert!(record("test-site-x", mk()));
-        assert!(!record("test-site-x", mk()));
+        assert!(record("test-site-x", Path::new("/p"), mk()));
+        assert!(!record("test-site-x", Path::new("/p"), mk()));
         let v: Value = serde_json::from_str(&json()).unwrap();
         let row = v.as_array().unwrap().iter().find(|r| r["site"] == "test-site-x").unwrap();
         assert_eq!(row["count"], 2);
