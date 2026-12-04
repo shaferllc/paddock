@@ -106,7 +106,7 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
 }
 
 /// Every local site's name — the engine picks the driver, so it isn't only Laravel.
-fn site_names() -> Vec<String> {
+pub(crate) fn site_names() -> Vec<String> {
     let Ok(path) = paddock_core::paths::local_config(None) else { return vec![] };
     let Ok(cfg) = paddock_core::config::LocalConfig::load(&path) else { return vec![] };
     paddock_core::sites::resolve(&cfg).into_iter().map(|s| s.name).collect()

@@ -148,6 +148,10 @@ fn store() -> &'static Mutex<Store> {
 
 static HTTP_PORT: AtomicU16 = AtomicU16::new(80);
 
+pub(crate) fn http_port() -> u16 {
+    HTTP_PORT.load(Ordering::Relaxed)
+}
+
 /// Tell replay which port the daemon's own site proxy listens on.
 pub fn set_http_port(p: u16) {
     HTTP_PORT.store(p, Ordering::Relaxed);

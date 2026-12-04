@@ -25,6 +25,9 @@ static STATE: OnceLock<Mutex<State>> = OnceLock::new();
 /// Fast path: the proxy checks this before touching the lock, so a daemon with
 /// capture off pays one relaxed atomic load per request.
 static ANY: AtomicBool = AtomicBool::new(false);
+/// Request bodies are only buffered while this is on (off by default: bodies
+/// carry the most sensitive data and cost memory). Set from the viewer.
+static BODIES: AtomicBool = AtomicBool::new(false);
 
 struct State {
     cap: Capture,
@@ -69,6 +72,19 @@ fn headers_of(h: &hyper::HeaderMap) -> reqlog::Headers {
         .collect()
 }
 
+/// Only text-ish bodies are worth keeping (json, xml, forms, plain, js).
+fn is_text(h: &hyper::HeaderMap) -> bool {
+    let ct = h
+        .get(hyper::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    ct.starts_with("text/")
+        || ["json", "xml", "x-www-form-urlencoded", "javascript"]
+            .iter()
+            .any(|t| ct.contains(t))
+}
+
 fn boxed_full(b: Bytes) -> ReqBody {
     Full::new(b).map_err(|e| match e {}).boxed()
 }
@@ -84,6 +100,7 @@ pub async fn prepare(req: Request<ReqBody>, host: &str, https: bool) -> (Request
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<usize>().ok());
     let chunked = parts.headers.contains_key(hyper::header::TRANSFER_ENCODING);
+    let keep_body = BODIES.load(Ordering::Relaxed) && is_text(&parts.headers);
     let mut pre = Pre {
         method: parts.method.to_string(),
         host: host.to_string(),
@@ -99,6 +116,11 @@ pub async fn prepare(req: Request<ReqBody>, host: &str, https: bool) -> (Request
         replay: parts.headers.contains_key(reqlog::REPLAY_HEADER),
     };
     let body = match (len, chunked) {
+        (Some(0) | None, false) => {
+            pre.body_complete = true;
+            body
+        }
+        _ if !keep_body => body,
         (Some(n), false) if n <= reqlog::BODY_CAP => match body.collect().await {
             Ok(c) => {
                 let bytes = c.to_bytes();
@@ -108,10 +130,6 @@ pub async fn prepare(req: Request<ReqBody>, host: &str, https: bool) -> (Request
             }
             Err(_) => boxed_full(Bytes::new()),
         },
-        (None, false) => {
-            pre.body_complete = true;
-            body
-        }
         _ => body,
     };
     (Request::from_parts(parts, body), pre)
@@ -252,8 +270,11 @@ pub async fn dispatch(
                 st.persist.remove(&site);
             }
             ANY.store(true, Ordering::Relaxed);
+            // The CLI is an explicit opt-in that also replays POSTs, so it keeps
+            // text bodies (the /requests viewer toggles this too).
+            BODIES.store(true, Ordering::Relaxed);
             msg(json!({"site": site, "capture": true, "persist": persist_on,
-                "note": "in memory only; secrets are redacted in output unless --raw; a daemon restart turns capture off"}))
+                "note": "in memory only; small text request bodies are kept; secrets are redacted in output unless --raw; a daemon restart turns capture off"}))
         }
         "off" => {
             let mut st = state().lock().unwrap();
@@ -394,6 +415,218 @@ async fn replay(state_: &DaemonState, site: &str, id: Option<u64>, raw: bool) ->
     }))
 }
 
+// ---- viewer (served on the dumps listener) ----------------------------------------
+
+pub const PAGE: &str = include_str!("requests.html");
+
+pub fn handles(path: &str) -> bool {
+    matches!(path, "/requests" | "/requests.json" | "/requests/ctl" | "/requests/replay")
+}
+
+const MAX_LIST: usize = 1000;
+const REPLAY_SNIPPET: usize = 4096;
+
+fn sq(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// `curl` for a (possibly redacted) view. Redacted values stay redacted.
+fn curl_of(v: &reqlog::View) -> String {
+    let mut out = format!(
+        "curl -X {} {}",
+        v.method,
+        sq(&format!("{}://{}{}", if v.https { "https" } else { "http" }, v.host, v.target))
+    );
+    for (k, val) in &v.request_headers {
+        if !matches!(k.to_ascii_lowercase().as_str(), "host" | "content-length" | "accept-encoding") {
+            out.push_str(&format!(" -H {}", sq(&format!("{k}: {val}"))));
+        }
+    }
+    if !v.request_body.is_empty() {
+        out.push_str(&format!(" --data-raw {}", sq(&v.request_body)));
+    }
+    out
+}
+
+fn jreply(v: serde_json::Value) -> Response<crate::dumps::DumpsBody> {
+    crate::tinker::reply(hyper::StatusCode::OK, "application/json", &v.to_string())
+}
+
+fn list_json(after: u64, site: Option<&str>) -> serde_json::Value {
+    let names = crate::tinker::site_names();
+    let st = state().lock().unwrap();
+    let mut rows: Vec<(u64, serde_json::Value)> = Vec::new();
+    for s in st.cap.enabled_sites() {
+        if site.is_some_and(|f| f != s) {
+            continue;
+        }
+        for c in st.cap.list(&s, reqlog::RING_CAP).into_iter().take_while(|c| c.id > after) {
+            let size = reqlog::header(&c.resp_headers, "content-length").parse::<u64>().ok();
+            rows.push((
+                c.id,
+                json!({"id": c.id, "site": s, "at_ms": c.at_ms, "method": c.method,
+                    "host": c.host, "target": reqlog::redact_target(&c.target), "status": c.status,
+                    "duration_ms": c.duration_ms, "size": size, "replay": c.replay}),
+            ));
+        }
+    }
+    rows.sort_by_key(|r| std::cmp::Reverse(r.0));
+    rows.truncate(MAX_LIST);
+    let sites: Vec<_> = names
+        .into_iter()
+        .map(|n| json!({"name": n, "on": st.cap.is_enabled(&n), "count": st.cap.len(&n)}))
+        .collect();
+    json!({"sites": sites, "bodies": BODIES.load(Ordering::Relaxed), "ring_cap": reqlog::RING_CAP,
+        "body_cap_bytes": reqlog::BODY_CAP, "rows": rows.into_iter().map(|r| r.1).collect::<Vec<_>>()})
+}
+
+pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dumps::DumpsBody> {
+    use hyper::{Method, StatusCode};
+    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let plain = |s: StatusCode, m: &'static str| crate::tinker::reply(s, "text/plain", m);
+    if !crate::tinker::same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+        return plain(StatusCode::FORBIDDEN, "forbidden");
+    }
+    let token = crate::tinker::token_ok(hdr("x-paddock-tinker").as_deref());
+    let (method, path) = (req.method().clone(), req.uri().path().to_string());
+    let q = |k: &str| {
+        let pre = format!("{k}=");
+        req.uri()
+            .query()
+            .and_then(|q| q.split('&').find_map(|p| p.strip_prefix(pre.as_str())))
+            .map(str::to_string)
+    };
+    match (&method, path.as_str()) {
+        (&Method::GET, "/requests") => crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", PAGE),
+        (&Method::GET, "/requests.json") => {
+            let site = q("site").map(|s| s.to_lowercase());
+            let Some(id) = q("id").and_then(|v| v.parse::<u64>().ok()) else {
+                let after = q("after").and_then(|v| v.parse().ok()).unwrap_or(0);
+                return jreply(list_json(after, site.as_deref()));
+            };
+            // Unredacted output is the one read that needs the token.
+            let raw = q("raw").as_deref() == Some("1");
+            if raw && !token {
+                return plain(StatusCode::FORBIDDEN, "forbidden");
+            }
+            let st = state().lock().unwrap();
+            match site.as_deref().and_then(|s| st.cap.get(s, id)) {
+                Some(c) => {
+                    let v = c.view(raw);
+                    let curl = curl_of(&v);
+                    jreply(json!({"request": v, "curl": curl}))
+                }
+                None => plain(StatusCode::NOT_FOUND, "not found"),
+            }
+        }
+        (&Method::POST, "/requests/ctl" | "/requests/replay") => {
+            if !token {
+                return plain(StatusCode::FORBIDDEN, "forbidden");
+            }
+            let Ok(raw) = http_body_util::Limited::new(req.into_body(), 4096)
+                .collect()
+                .await
+                .map(|c| c.to_bytes())
+            else {
+                return plain(StatusCode::BAD_REQUEST, "bad body");
+            };
+            let v: serde_json::Value = serde_json::from_slice(&raw).unwrap_or_default();
+            let site = v["site"].as_str().unwrap_or("").to_lowercase();
+            jreply(if path == "/requests/replay" {
+                replay_local(&site, v["id"].as_u64()).await
+            } else {
+                ctl(v["action"].as_str().unwrap_or(""), &site, v["on"].as_bool().unwrap_or(false))
+            })
+        }
+        _ => plain(StatusCode::NOT_FOUND, "not found"),
+    }
+}
+
+fn ctl(action: &str, site: &str, on: bool) -> serde_json::Value {
+    if action == "bodies" {
+        BODIES.store(on, Ordering::Relaxed);
+        return json!({"ok": true});
+    }
+    if !crate::tinker::site_names().iter().any(|n| n == site) {
+        return json!({"ok": false, "error": format!("no site named `{site}`")});
+    }
+    let mut st = state().lock().unwrap();
+    match action {
+        "on" => {
+            if let Err(e) = st.cap.enable(site) {
+                return json!({"ok": false, "error": e});
+            }
+            ANY.store(true, Ordering::Relaxed);
+        }
+        "off" => {
+            st.cap.disable(site);
+            st.persist.remove(site);
+            ANY.store(!st.cap.enabled_sites().is_empty(), Ordering::Relaxed);
+        }
+        "clear" => st.cap.clear(site),
+        _ => return json!({"ok": false, "error": "unknown action"}),
+    }
+    json!({"ok": true})
+}
+
+/// Replay a captured request to this daemon's own proxy, as the site's own
+/// configured host (never the captured Host header), so it can only reach a
+/// local site.
+async fn replay_local(site: &str, id: Option<u64>) -> serde_json::Value {
+    let fail = |m: String| json!({"ok": false, "error": m});
+    let Some(id) = id else { return fail("missing id".into()) };
+    let original = match state().lock().unwrap().cap.get(site, id) {
+        Some(c) => c.clone(),
+        None => return fail("that request is gone".into()),
+    };
+    let rr = match reqlog::build_replay(&original) {
+        Ok(r) => r,
+        Err(e) => return fail(format!("{e} (turn on body capture first to replay POSTs)")),
+    };
+    let host = {
+        let Ok(p) = paddock_core::paths::local_config(None) else { return fail("no config".into()) };
+        let Ok(cfg) = paddock_core::config::LocalConfig::load(&p) else { return fail("no config".into()) };
+        match paddock_core::sites::resolve(&cfg).into_iter().find(|s| s.name == site) {
+            Some(s) => s.host(),
+            None => return fail(format!("no site named `{site}`")),
+        }
+    };
+    let mut b = Request::builder().method(rr.method.as_str()).uri(&rr.target).header("host", &host);
+    for (k, v) in &rr.headers {
+        if let (Ok(k), Ok(v)) = (HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(v)) {
+            b = b.header(k, v);
+        }
+    }
+    let Ok(req) = b.body(Full::new(Bytes::from(rr.body))) else {
+        return fail("couldn't build the request".into());
+    };
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], crate::webhooks::http_port()));
+    let start = Instant::now();
+    let run = async {
+        let io = hyper_util::rt::TokioIo::new(tokio::net::TcpStream::connect(addr).await?);
+        let (mut tx, conn) = hyper::client::conn::http1::handshake(io).await?;
+        tokio::spawn(conn);
+        let resp = tx.send_request(req).await?;
+        let status = resp.status().as_u16();
+        let mut body = resp.into_body();
+        let mut buf = Vec::new();
+        while let Some(f) = body.frame().await {
+            if let Some(d) = f?.data_ref() {
+                if crate::webhooks::push_capped(&mut buf, d, REPLAY_SNIPPET) {
+                    break;
+                }
+            }
+        }
+        anyhow::Ok((status, String::from_utf8_lossy(&buf).into_owned()))
+    };
+    match tokio::time::timeout(Duration::from_secs(15), run).await {
+        Err(_) => fail("timed out".into()),
+        Ok(Err(e)) => fail(format!("{e}")),
+        Ok(Ok((status, body))) => json!({"ok": true, "status": status, "body": body,
+            "duration_ms": start.elapsed().as_millis() as u64, "original_status": original.status}),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -429,6 +662,7 @@ mod tests {
         state().lock().unwrap().cap.enable("req-test-a").unwrap();
         ANY.store(true, Ordering::Relaxed);
         assert!(enabled("req-test-a"));
+        BODIES.store(true, Ordering::Relaxed);
 
         let body = br#"{"password":"hunter2"}"#;
         let (r, pre) = prepare(req(Some(body.len()), body), "a.test", true).await;
@@ -444,6 +678,45 @@ mod tests {
         assert!(!v.request_body.contains("hunter2"));
         assert!(!format!("{:?}", v.request_headers).contains("s3cret"));
         assert!(c.view(true).request_body.contains("hunter2"));
+        BODIES.store(false, Ordering::Relaxed);
+    }
+
+    #[tokio::test]
+    async fn bodies_are_skipped_unless_enabled() {
+        let body = br#"{"a":1}"#;
+        let (r, pre) = prepare(req(Some(body.len()), body), "c.test", false).await;
+        assert!(pre.body.is_empty() && !pre.body_complete);
+        // Still passes through untouched.
+        assert_eq!(&r.into_body().collect().await.unwrap().to_bytes()[..], body);
+    }
+
+    #[test]
+    fn curl_quotes_and_follows_redaction() {
+        let c = Captured {
+            id: 1,
+            at_ms: 0,
+            method: "POST".into(),
+            host: "a.test".into(),
+            target: "/x?token=abc&q=it's".into(),
+            https: true,
+            req_headers: vec![
+                ("Authorization".into(), "Bearer s3".into()),
+                ("Host".into(), "a.test".into()),
+                ("Content-Type".into(), "application/json".into()),
+            ],
+            req_body: br#"{"k":"it's"}"#.to_vec(),
+            body_complete: true,
+            status: 200,
+            resp_headers: vec![],
+            duration_ms: 1,
+            replay: false,
+        };
+        let safe = curl_of(&c.view(false));
+        assert!(!safe.contains("s3") && !safe.contains("abc"), "{safe}");
+        let raw = curl_of(&c.view(true));
+        assert!(raw.starts_with("curl -X POST 'https://a.test/x?token=abc&q=it'\\''s'"), "{raw}");
+        assert!(raw.contains("-H 'Authorization: Bearer s3'") && !raw.contains("Host:"));
+        assert!(raw.contains("--data-raw '{\"k\":\"it'\\''s\"}'"), "{raw}");
     }
 
     #[tokio::test]

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Requests kept per site; the oldest is evicted past this.
-pub const RING_CAP: usize = 100;
+pub const RING_CAP: usize = 500;
 /// Largest request body stored. Bigger or unknown-length bodies are not captured.
 pub const BODY_CAP: usize = 64 * 1024;
 /// Header count / value-length bounds, so a hostile client can't inflate an entry.
@@ -135,7 +135,7 @@ pub fn redact_body(content_type: &str, body: &str) -> String {
 
 pub type Headers = Vec<(String, String)>;
 
-fn header<'a>(h: &'a Headers, name: &str) -> &'a str {
+pub fn header<'a>(h: &'a Headers, name: &str) -> &'a str {
     h.iter()
         .find(|(k, _)| k.eq_ignore_ascii_case(name))
         .map(|(_, v)| v.as_str())
