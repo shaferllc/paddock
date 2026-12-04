@@ -2,67 +2,128 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Live logs</title>
+<!--paddock-ui-->
 <style>
-  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --bad:#d33; --warn:#b7791f; --ac:#4f46e5; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --bad:#ff6b6b; --warn:#e0b050; --ac:#8b85ff; } }
-  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
-  header { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd); position:sticky; top:0; background:var(--bg) }
-  h1 { font-size:15px; margin:0 8px 0 0 }
-  input,select,button { font:inherit; padding:4px 9px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
-  button { cursor:pointer } small,.mut { color:var(--mut) } header small { margin-left:auto }
-  #log { padding:6px 16px 40px; font:12px/1.5 ui-monospace,Menlo,monospace }
-  .l { padding:1px 0; white-space:pre-wrap; word-break:break-all; border-bottom:1px solid color-mix(in srgb,var(--bd) 40%,transparent) }
-  .ts { color:var(--mut) } .lv { font-weight:600; margin:0 8px }
-  .ERROR,.CRITICAL,.ALERT,.EMERGENCY { color:var(--bad) } .WARNING,.WARN { color:var(--warn) } .DEBUG { color:var(--mut) }
-  #note { padding:8px 16px }
+  #log{font:12px/1.55 var(--font-mono);padding:4px 0 24px}
+  .l{display:flex;gap:10px;padding:1px 16px;border-bottom:1px solid var(--line);align-items:baseline}
+  .l:hover{background:var(--hover)}
+  .l .ts{color:var(--text-3);flex:none;font-variant-numeric:tabular-nums}
+  .l .lv{flex:none;min-width:5.6em;justify-content:center;font-size:10.5px}
+  .l .tx{flex:1;min-width:0;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+  body.wrap .l .tx{white-space:pre-wrap;word-break:break-all;overflow:visible}
+  .l.err{background:var(--bad-soft)}.l.wrn{background:var(--warn-soft)}
+  .l.dbg .tx{color:var(--text-3)}
+  mark{background:var(--accent-soft);color:var(--accent);border-radius:2px}
+  .note{padding:7px 16px;border-bottom:1px solid var(--line);background:var(--info-soft);color:var(--info);font-size:var(--fs-sm)}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:5px}.dot.off{background:var(--text-3)}.dot.err{background:var(--bad)}
+  .hint{display:flex;gap:12px;align-items:center}
+  select{max-width:260px}
+  @media(max-width:760px){.hint{display:none}input[type=search]{min-width:120px;flex:1}.l .ts{display:none}}
 </style>
-<header><h1>Live logs</h1>
+<div class="topbar">
+  <span class="tool-ico">&#9776;</span><h1>Live logs</h1>
+  <span class="grow"></span>
+  <button class="btn" id="copyb" title="Copy the visible lines">Copy</button>
+  <button class="btn" id="pause" title="Pause tailing (p)">Pause</button>
+  <button class="btn danger" id="clear" title="Clear this view (the files are not touched)">Clear</button>
+</div>
+<div class="toolbar">
   <select id="src" aria-label="Log source"></select>
-  <select id="lvl" aria-label="Level"><option value="">All levels</option><option value="1">Warning and up</option><option value="2">Error and up</option></select>
-  <input id="q" placeholder="Search" aria-label="Search">
-  <button id="pause">Pause</button><button id="clear">Clear</button>
-  <small id="stat"></small></header>
-<div id="note" class="mut"></div>
-<div id="log"></div>
+  <div class="seg" id="lvl" role="group" aria-label="Level"></div>
+  <input id="q" type="search" placeholder="Search lines" aria-label="Search">
+  <label class="switch"><input type="checkbox" id="follow" checked> Follow</label>
+  <label class="switch"><input type="checkbox" id="wrap"> Wrap</label>
+</div>
+<div id="note" class="note" hidden></div>
+<div class="body"><div class="pane list" id="pane" style="flex:1"><div id="log"></div></div></div>
+<div class="statusbar">
+  <span id="live"></span><span id="stat"></span><span class="grow"></span>
+  <span class="hint"><span><kbd>/</kbd> search</span><span><kbd>p</kbd> pause</span><span><kbd>f</kbd> follow</span><span><kbd>w</kbd> wrap</span></span>
+</div>
 <script>
 const MAX = 2000, buf = [];
-let offset = null, paused = false, loading = false;
-const $ = id => document.getElementById(id);
+let offset = null, paused = false, loading = false, down = false, loaded = false, min = 0, noSources = false;
 const RANK = { DEBUG: 0, INFO: 0, NOTICE: 0, WARNING: 1, WARN: 1, ERROR: 2, CRITICAL: 2, ALERT: 2, EMERGENCY: 2 };
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const TONE = l => (RANK[l] ?? 0) >= 2 ? 'bad' : (RANK[l] ?? 0) === 1 ? 'warn' : l === 'DEBUG' ? '' : 'info';
+const pane = $('pane');
+
+function drawLvl() {
+  $('lvl').replaceChildren(...[[0, 'All'], [1, 'Warning+'], [2, 'Error+']].map(([v, t]) => {
+    const b = el('button', null, t, { type: 'button', 'aria-pressed': String(min === v) });
+    b.onclick = () => { min = v; render(); }; return b;
+  }));
+}
+
+function mark(text, q) {
+  const i = q ? text.toLowerCase().indexOf(q) : -1;
+  if (i < 0) return [document.createTextNode(text)];
+  return [document.createTextNode(text.slice(0, i)), el('mark', null, text.slice(i, i + q.length)), document.createTextNode(text.slice(i + q.length))];
+}
+
+function empty() {
+  const d = el('div', 'empty'), code = el('pre', 'code', 'tail -f storage/logs/laravel.log');
+  if (noSources) d.append(el('b', null, 'No log files found yet'), el('p', null, 'Paddock tails Laravel and php-fpm logs for your sites. Once a site writes one it shows up in the source list. To make one appear, log something from the site, for example:'), el('pre', 'code', "php artisan tinker --execute=\"logger('hello from paddock');\""));
+  else if (!loaded) d.append(el('b', null, 'Loading…'));
+  else if (buf.length) d.append(el('b', null, 'Nothing matches'), el('p', null, 'Every buffered line is hidden by the level or search filter.'));
+  else d.append(el('b', null, 'Waiting for new lines'), el('p', null, 'Tailing starts at the end of the file, so only lines written from now on appear. Trigger one from the site, or:'), code);
+  return d;
+}
 
 function render() {
-  const min = Number($('lvl').value || 0), q = $('q').value.toLowerCase(), log = $('log');
-  const stick = innerHeight + scrollY >= document.body.scrollHeight - 40;
-  const vis = buf.filter(l => (RANK[l.level] ?? 0) >= min && (!q || (l.level + l.text).toLowerCase().includes(q)));
-  log.replaceChildren(...vis.map(l => { const d = el('div', 'l'); d.append(el('span', 'ts', l.ts), el('span', 'lv ' + l.level, l.level), document.createTextNode(l.text)); return d; }));
-  $('stat').textContent = vis.length + ' / ' + buf.length + ' lines' + (paused ? ' · paused' : '');
-  if (stick) scrollTo(0, document.body.scrollHeight);
+  drawLvl();
+  const q = $('q').value.toLowerCase(), log = $('log');
+  const stick = $('follow').checked;
+  const vis = buf.filter(l => (RANK[l.level] ?? 0) >= min && (!q || (l.level + ' ' + l.text).toLowerCase().includes(q)));
+  log.replaceChildren(...(vis.length ? vis.map(l => {
+    const r = RANK[l.level] ?? 0, d = el('div', 'l' + (r >= 2 ? ' err' : r === 1 ? ' wrn' : l.level === 'DEBUG' ? ' dbg' : ''));
+    const tx = el('span', 'tx', null, { title: l.text.length > 160 ? l.text.slice(0, 600) : '' }); tx.append(...mark(l.text, q));
+    d.append(el('span', 'ts', l.ts), el('span', 'badge lv ' + TONE(l.level), l.level), tx); return d;
+  }) : [empty()]));
+  $('stat').textContent = vis.length + ' / ' + buf.length + ' lines' + (buf.length >= MAX ? ' (oldest dropped past ' + MAX + ')' : '');
+  $('live').replaceChildren(el('span', 'dot' + (down ? ' err' : paused ? ' off' : '')), document.createTextNode(down ? 'unreachable' : paused ? 'paused' : 'tailing'));
+  if (stick && vis.length) pane.scrollTop = pane.scrollHeight;
 }
+
 async function poll() {
   if (paused || loading || !$('src').value) return;
   loading = true;
   try {
-    const r = await fetch('/logs/tail.json?source=' + encodeURIComponent($('src').value) + (offset === null ? '' : '&after=' + offset));
+    const r = await api('/logs/tail.json?source=' + encodeURIComponent($('src').value) + (offset === null ? '' : '&after=' + offset));
     if (!r.ok) throw 0;
     const j = await r.json();
+    const was = down; down = false; loaded = true;
     if (j.reset) buf.length = 0;
     offset = j.next; buf.push(...j.lines);
     if (buf.length > MAX) buf.splice(0, buf.length - MAX);
-    if (j.lines.length || j.reset) render();
-  } catch {} finally { loading = false; }
+    if (j.lines.length || j.reset || was || buf.length === 0) render();
+  } catch { down = true; render(); } finally { loading = false; }
 }
+
 async function init() {
   try {
-    const j = await (await fetch('/logs/sources.json')).json();
+    const j = await (await api('/logs/sources.json')).json();
     $('src').replaceChildren(...j.sources.map(s => new Option(s.label, s.id)));
-    $('note').textContent = (j.sources.length ? '' : 'No log files found yet. ') + j.notes.join(' ');
-  } catch {}
-  poll(); setInterval(poll, 1500);
+    noSources = !j.sources.length; loaded = noSources;
+    const note = j.notes.join(' '); $('note').textContent = note; $('note').hidden = !note;
+  } catch { down = true; loaded = true; }
+  render(); poll(); setInterval(poll, 1500);
 }
-$('src').onchange = () => { buf.length = 0; offset = null; render(); poll(); };
-$('lvl').oninput = $('q').oninput = render;
+
+function setPaused(p) { paused = p; $('pause').textContent = p ? 'Resume' : 'Pause'; render(); poll(); }
+$('src').onchange = () => { buf.length = 0; offset = null; loaded = false; render(); poll(); };
+$('q').oninput = render;
+$('follow').onchange = () => { if ($('follow').checked) pane.scrollTop = pane.scrollHeight; };
+$('wrap').onchange = () => document.body.classList.toggle('wrap', $('wrap').checked);
 $('clear').onclick = () => { buf.length = 0; render(); };
-$('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'Resume' : 'Pause'; render(); poll(); };
+$('pause').onclick = () => setPaused(!paused);
+$('copyb').onclick = () => { const t = [...$('log').querySelectorAll('.l')].map(d => d.textContent).join('\n'); t ? copy(t, 'Copied visible lines') : toast('Nothing to copy'); };
+// Scrolling up by hand turns Follow off; reaching the bottom turns it back on.
+pane.addEventListener('scroll', () => { const atEnd = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 24; if ($('follow').checked !== atEnd) $('follow').checked = atEnd; });
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { if (e.key === 'Escape') e.target.blur(); return; }
+  if (e.key === '/') { e.preventDefault(); $('q').focus(); } else if (e.key === 'p') setPaused(!paused);
+  else if (e.key === 'f') { $('follow').checked = !$('follow').checked; $('follow').onchange(); } else if (e.key === 'w') { $('wrap').checked = !$('wrap').checked; $('wrap').onchange(); }
+});
 init();
 </script>

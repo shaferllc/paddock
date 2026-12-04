@@ -2,138 +2,202 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Requests</title>
+<!--paddock-ui-->
 <style>
-  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; --bad:#d33; --ok:#1a8f4c; --warn:#b7791f; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; --bad:#ff6b6b; --ok:#4cd98a; --warn:#e0b050; } }
-  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
-  header { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:10px 16px; border-bottom:1px solid var(--bd) }
-  h1 { font-size:15px; margin:0 8px 0 0 } header small { margin-left:auto }
-  select,input,button { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
-  button { cursor:pointer } button:disabled { opacity:.5; cursor:default }
-  label { display:inline-flex; gap:4px; align-items:center }
-  .mut { color:var(--mut) } main { display:grid; grid-template-columns:minmax(320px,46%) 1fr; height:calc(100vh - 95px) }
-  #list,#det { overflow:auto } #list { border-right:1px solid var(--bd) }
-  .row { display:flex; gap:8px; padding:6px 14px; border-bottom:1px solid var(--bd); cursor:pointer; align-items:baseline }
-  .row.sel { background:color-mix(in srgb,var(--ac) 14%,transparent) }
-  .m { font:600 11px ui-monospace,Menlo,monospace; color:var(--ac); min-width:3.8em } .p { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-  .s { font:600 12px ui-monospace,Menlo,monospace; min-width:2.4em } .s2 { color:var(--ok) } .s3 { color:var(--mut) } .s4 { color:var(--warn) } .s5 { color:var(--bad) }
-  #det { padding:12px 16px } h2 { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--mut); margin:16px 0 6px }
-  table { border-collapse:collapse; width:100% } td { padding:2px 8px 2px 0; vertical-align:top; word-break:break-all; font:12px ui-monospace,Menlo,monospace } td:first-child { color:var(--mut); white-space:nowrap }
-  pre { margin:0; padding:10px; overflow:auto; font:12px/1.5 ui-monospace,Menlo,monospace; background:color-mix(in srgb,var(--fg) 6%,transparent); border-radius:6px; white-space:pre-wrap; word-break:break-all }
-  .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap } .pad { padding:24px 16px } .bad { color:var(--bad) } .ok { color:var(--ok) }
-  #sites { display:flex; gap:12px; flex-wrap:wrap; padding:6px 16px; border-bottom:1px solid var(--bd) }
+  .st{font:600 11px var(--font-mono);min-width:2.6em;justify-content:center;font-variant-numeric:tabular-nums}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:5px}.dot.off{background:var(--text-3)}.dot.err{background:var(--bad)}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  .row .t{min-width:4.8em;text-align:right}.row .d{min-width:4.6em;text-align:right;color:var(--text-3);font-size:var(--fs-xs);font-variant-numeric:tabular-nums}.row .d.slow{color:var(--warn);font-weight:600}
+  .url{font:13px var(--font-mono);word-break:break-all;margin:8px 0 10px}
+  .acts{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+  .tabs{margin:14px 0 10px}
+  .tbl td:first-child{color:var(--text-3);white-space:nowrap;font-family:var(--font-mono);font-size:12px;width:1%}.tbl td:last-child{font-family:var(--font-mono);font-size:12px;word-break:break-all}
+  .hint{display:flex;gap:12px;align-items:center}
+  @media(max-width:760px){.split{grid-template-columns:1fr;grid-template-rows:minmax(160px,42%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}.hint{display:none}input[type=search]{min-width:120px;flex:1}}
 </style>
-<header>
-  <h1>Requests</h1>
-  <select id="fsite" aria-label="Filter by site"><option value="">All sites</option></select>
-  <select id="fstatus" aria-label="Filter by status"><option value="">Any status</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
-  <select id="fmethod" aria-label="Filter by method"><option value="">Any method</option></select>
-  <label><input type="checkbox" id="fslow"> Slow (&ge;500 ms)</label>
+<div class="topbar">
+  <span class="tool-ico">&#8644;</span><h1>Requests</h1>
+  <span class="grow"></span>
+  <label class="switch" title="Keep small text request bodies"><input type="checkbox" id="bodies"> Capture text bodies</label>
+  <button class="btn" id="pause" title="Pause live updates (p)">Pause</button>
+  <button class="btn danger" id="clear" title="Discard captured requests">Clear</button>
+</div>
+<div class="toolbar">
+  <div id="capslot"></div>
+  <div id="chips" class="chips"></div>
+  <span class="dimmer">|</span>
+  <div id="fslot"></div>
+  <div class="seg" id="fstatus" role="group" aria-label="Status"></div>
+  <div class="seg" id="fmethod" role="group" aria-label="Method"></div>
+  <label class="switch"><input type="checkbox" id="fslow"> Slow &ge;500 ms</label>
   <input id="q" type="search" placeholder="Search path, host, status" aria-label="Search">
-  <label><input type="checkbox" id="bodies"> Capture text bodies</label>
-  <small id="stat" class="mut"></small>
-</header>
-<div id="sites"></div>
-<main><div id="list"></div><div id="det"><div class="mut">Select a request.</div></div></main>
+</div>
+<div class="split">
+  <div class="pane list" id="list"></div>
+  <div class="pane pad" id="det"></div>
+</div>
+<div class="statusbar">
+  <span id="live"></span><span id="stat"></span><span class="grow"></span>
+  <span class="hint"><span><kbd>j</kbd> <kbd>k</kbd> move</span><span><kbd>/</kbd> search</span><span><kbd>c</kbd> curl</span><span><kbd>r</kbd> replay</span><span><kbd>p</kbd> pause</span></span>
+</div>
 <script>
-const $ = id => document.getElementById(id);
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-const TOKEN = location.hash.slice(1);
-const H = { 'x-paddock-tinker': TOKEN, 'content-type': 'application/json' };
 const MAX = 1000;
-let rows = [], sel = null, sites = [], ringCap = 0, reveal = false;
+let rows = [], sel = null, sites = [], ringCap = 0, reveal = false, tab = 'headers', paused = false, down = false, loaded = false, curl = '', fStatus = '', fMethod = '', fSites = new Set(), detSeq = 0;
 const when = ms => new Date(ms).toLocaleTimeString();
-const cls = s => 's s' + Math.floor(s / 100);
+const tone = s => s >= 500 ? 'bad' : s >= 400 ? 'warn' : s >= 300 ? 'info' : 'ok';
+const jpost = body => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const ro = !authed();
+
+const capPick = sitePicker({ label: '+ Capture site', multi: false, onChange: s => { capPick.clear(); for (const n of s) ctl({ action: 'on', site: n }); } });
+const fPick = sitePicker({ label: 'All sites', multi: true, onChange: s => { fSites = s; renderList(); } });
+$('capslot').append(capPick.el); $('fslot').append(fPick.el);
+capPick.el.firstChild.disabled = ro; capPick.el.title = ro ? 'Open this page from the Paddock app (needs the access token)' : 'Start capturing a site';
+
+function seg(id, opts, get, set) {
+  $(id).replaceChildren(...opts.map(([v, label]) => {
+    const b = el('button', null, label, { type: 'button', 'aria-pressed': String(get() === v) });
+    b.onclick = () => { set(v); renderList(); }; return b;
+  }));
+}
 
 function visible() {
-  const site = $('fsite').value, st = $('fstatus').value, m = $('fmethod').value, q = $('q').value.toLowerCase(), slow = $('fslow').checked;
-  return rows.filter(r => (!site || r.site === site) && (!st || String(r.status)[0] === st) && (!m || r.method === m)
+  const q = $('q').value.toLowerCase(), slow = $('fslow').checked;
+  return rows.filter(r => (!fSites.size || fSites.has(r.site)) && (!fStatus || String(r.status)[0] === fStatus) && (!fMethod || r.method === fMethod)
     && (!slow || r.duration_ms >= 500) && (!q || (r.host + r.target + ' ' + r.status).toLowerCase().includes(q)));
+}
+
+function codeBox(text) {
+  const w = el('div', 'stack'), p = el('pre', 'code', text), b = el('button', 'btn sm', 'Copy', { type: 'button' });
+  b.onclick = () => copy(text); w.append(p, b); return w;
+}
+
+function emptyState() {
+  const on = sites.filter(s => s.on), d = el('div', 'empty');
+  if (!on.length) {
+    d.append(el('b', null, 'Capture is off'), el('p', null, 'Requests are only recorded, in memory, for sites you switch on. Pick a site above, or from a terminal:'), codeBox('paddock requests on <site>'));
+  } else {
+    d.append(el('b', null, 'Waiting for traffic'), el('p', null, 'Capturing ' + on.map(s => s.name).join(', ') + '. Make a request and it will appear here, for example:'), codeBox('curl -sI https://' + on[0].name + '/'));
+  }
+  return d;
+}
+
+function renderChips() {
+  const on = sites.filter(s => s.on);
+  capPick.set(sites.filter(s => !s.on).map(s => s.name));
+  fPick.set(sites.filter(s => s.on || s.count).map(s => s.name));
+  $('chips').replaceChildren(...on.map(s => {
+    const c = el('span', 'chip', s.name + ' · ' + s.count), x = el('button', null, '×', { type: 'button', title: 'Stop capturing ' + s.name, 'aria-label': 'Stop capturing ' + s.name });
+    x.disabled = ro; x.onclick = () => ctl({ action: 'off', site: s.name }); c.append(x); return c;
+  }));
+  $('clear').disabled = ro || !on.length;
 }
 
 function renderList() {
   const vis = visible();
-  const ms = [...new Set(rows.map(r => r.method))].sort(), o = $('fmethod'), cur = o.value;
-  if (ms.join() !== [...o.options].slice(1).map(x => x.value).join()) {
-    o.replaceChildren(new Option('Any method', ''), ...ms.map(n => new Option(n, n))); o.value = ms.includes(cur) ? cur : '';
-  }
-  $('list').replaceChildren(...(vis.length ? vis.slice(0, 500).map(r => {
-    const d = el('div', 'row' + (r.id === sel?.id ? ' sel' : ''));
-    d.append(el('span', 'm', r.method), el('span', cls(r.status), String(r.status)), el('span', 'p', r.host + r.target),
-      el('small', 'mut', r.duration_ms + ' ms'), el('small', 'mut', when(r.at_ms)));
-    d.onclick = () => { sel = r; reveal = false; renderList(); show(); };
-    return d;
-  }) : [el('div', 'pad mut', sites.some(s => s.on) ? 'Nothing captured yet. Make a request to a captured site.' : 'Capture is off. Tick a site above to start (needs the app, or paddock requests on <site>).')]));
-  $('stat').textContent = vis.length + ' shown · ' + rows.length + ' kept (up to ' + ringCap + ' per site)';
+  const ms = [...new Set(rows.map(r => r.method))].sort();
+  if (fMethod && !ms.includes(fMethod)) fMethod = '';
+  seg('fstatus', [['', 'Any'], ['2', '2xx'], ['3', '3xx'], ['4', '4xx'], ['5', '5xx']], () => fStatus, v => fStatus = v);
+  seg('fmethod', [['', 'All'], ...ms.map(m => [m, m])], () => fMethod, v => fMethod = v);
+  $('list').replaceChildren(...(!loaded ? [el('div', 'empty', 'Loading…')] : vis.length ? vis.slice(0, 500).map(r => {
+    const d = el('div', 'row' + (r.id === sel?.id && r.site === sel?.site ? ' sel' : ''));
+    d.append(el('span', 'm', r.method), el('span', 'badge st ' + tone(r.status), String(r.status)), el('span', 'p', r.host + r.target, { title: r.host + r.target }),
+      el('span', 'd' + (r.duration_ms >= 500 ? ' slow' : ''), r.duration_ms + ' ms'), el('span', 't', when(r.at_ms)));
+    d.onclick = () => pick(r); d._r = r; return d;
+  }) : [rows.length ? el('div', 'empty', 'No requests match these filters.') : emptyState()]));
+  $('stat').textContent = vis.length + ' shown · ' + rows.length + ' kept (up to ' + ringCap + ' per site)' + (ro ? ' · read-only' : '');
+  $('live').replaceChildren(el('span', 'dot' + (down ? ' err' : paused ? ' off' : '')), document.createTextNode(down ? 'daemon unreachable' : paused ? 'paused' : 'live'));
 }
 
-function renderSites() {
-  const f = $('fsite'), cur = f.value;
-  f.replaceChildren(new Option('All sites', ''), ...sites.filter(s => s.on || s.count).map(s => new Option(s.name, s.name))); f.value = cur;
-  $('sites').replaceChildren(el('span', 'mut', 'Capture:'), ...sites.map(s => {
-    const l = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = s.on; c.disabled = !TOKEN;
-    c.onchange = () => ctl({ action: c.checked ? 'on' : 'off', site: s.name });
-    l.append(c, document.createTextNode(s.name + (s.on ? ' (' + s.count + ')' : ''))); return l;
-  }), ...(sites.some(s => s.on) ? [(() => { const b = el('button', '', 'Clear'); b.disabled = !TOKEN; b.onclick = () => sites.filter(s => s.on).forEach(s => ctl({ action: 'clear', site: s.name }).then(() => { rows = rows.filter(r => r.site !== s.name); renderList(); })); return b; })()] : []));
-}
+function pick(r) { sel = r; reveal = false; renderList(); show(); }
 
 async function ctl(body) {
-  try { await fetch('/requests/ctl', { method: 'POST', headers: H, body: JSON.stringify(body) }); } catch {}
+  try { await api('/requests/ctl', jpost(body)); } catch { toast('Request failed'); }
   poll(true);
 }
 
 async function poll(full) {
+  if (paused && !full) return;
   try {
     const after = full || !rows.length ? 0 : rows[0].id;
-    const d = await (await fetch('/requests.json?after=' + after)).json();
+    const res = await api('/requests.json?after=' + after);
+    if (!res.ok) throw 0;
+    const d = await res.json();
+    down = false; loaded = true;
     sites = d.sites; ringCap = d.ring_cap; $('bodies').checked = d.bodies;
     if (full || !rows.length) rows = d.rows; else rows = d.rows.concat(rows).slice(0, MAX);
     // Drop rows of sites that stopped capturing (their buffer was discarded).
     const live = new Set(sites.filter(s => s.on).map(s => s.name)); rows = rows.filter(r => live.has(r.site));
-    renderSites(); renderList();
-  } catch {}
+    renderChips(); renderList();
+  } catch { down = true; loaded = true; renderList(); }
 }
 
 function table(pairs) {
-  const t = el('table');
-  for (const [k, v] of pairs) { const tr = el('tr'); tr.append(el('td', '', k), el('td', '', v)); t.append(tr); }
+  if (!pairs.length) return el('div', 'dimmer', 'None.');
+  const t = el('table', 'tbl');
+  for (const [k, v] of pairs) { const tr = el('tr'); tr.append(el('td', null, k), el('td', null, v)); t.append(tr); }
   return t;
 }
 
+function placeholder(title, text) { const d = el('div', 'empty'); d.append(el('b', null, title)); if (text) d.append(el('p', null, text)); return d; }
+
 async function show() {
-  const d = $('det'), r = sel;
-  if (!r) return;
-  const res = await fetch('/requests.json?site=' + encodeURIComponent(r.site) + '&id=' + r.id + (reveal ? '&raw=1' : ''), { headers: H });
-  if (!res.ok) { d.replaceChildren(el('div', 'mut', 'That request is gone.')); return; }
-  const { request: c, curl } = await res.json();
-  const bar = el('div', 'bar'), rv = el('button', '', reveal ? 'Hide secrets' : 'Reveal secrets'), cp = el('button', '', 'Copy as curl'),
-    rp = el('button', '', 'Replay'), out = el('span', 'mut');
-  rv.disabled = rp.disabled = !TOKEN; rv.title = rp.title = TOKEN ? '' : 'Open this page from the Paddock app (needs the access token)';
-  rv.onclick = () => { reveal = !reveal; show(); };
-  cp.onclick = async () => { try { await navigator.clipboard.writeText(curl); out.textContent = 'Copied' + (c.redacted ? ' (secrets masked)' : ''); } catch { out.textContent = 'Copy failed'; } };
-  rp.onclick = async () => {
-    rp.disabled = true; out.textContent = 'Replaying…';
-    try {
-      const j = await (await fetch('/requests/replay', { method: 'POST', headers: H, body: JSON.stringify({ site: r.site, id: r.id }) })).json();
-      out.className = j.ok ? 'ok' : 'bad';
-      out.textContent = j.ok ? 'Replay: ' + j.status + ' in ' + j.duration_ms + ' ms (was ' + j.original_status + ')' : j.error;
-    } catch (e) { out.className = 'bad'; out.textContent = 'Replay failed'; }
-    rp.disabled = !TOKEN; poll(false);
-  };
-  bar.append(rv, cp, rp, out);
-  d.replaceChildren(
-    el('h2', '', c.method + ' ' + c.status + ' · ' + c.duration_ms + ' ms'),
-    el('div', '', (c.https ? 'https://' : 'http://') + c.host + c.target), bar,
-    el('h2', '', 'Request headers'), table(c.request_headers),
-    el('h2', '', 'Response headers'), table(c.response_headers),
-    el('h2', '', 'Request body'),
-    c.request_body ? el('pre', '', c.request_body)
-      : el('div', 'mut', c.body_bytes ? '' : $('bodies').checked ? 'No body (or not text / too large).' : 'Not captured. Tick “Capture text bodies” to keep small text bodies.'));
+  const d = $('det'), r = sel, seq = ++detSeq;
+  if (!r) { d.replaceChildren(placeholder('Select a request', 'Headers, body, copy as curl and replay show up here. Use j / k to move.')); return; }
+  d.replaceChildren(placeholder('Loading…'));
+  let c;
+  try {
+    const res = await api('/requests.json?site=' + encodeURIComponent(r.site) + '&id=' + r.id + (reveal ? '&raw=1' : ''));
+    if (seq !== detSeq) return;
+    if (!res.ok) { d.replaceChildren(placeholder('That request is gone')); curl = ''; return; }
+    const j = await res.json(); c = j.request; curl = j.curl;
+  } catch { if (seq === detSeq) d.replaceChildren(placeholder('Could not load this request')); return; }
+  if (seq !== detSeq) return;
+  const out = el('span', 'dim'), mk = (t, fn) => { const b = el('button', 'btn', t, { type: 'button' }); b.onclick = fn; return b; };
+  const rv = mk(reveal ? 'Hide secrets' : 'Reveal secrets', () => { reveal = !reveal; show(); }), cp = mk('Copy as curl', () => copyCurl(c.redacted)), rp = mk('Replay', () => replay(rp, out));
+  rp.id = 'replay'; rv.disabled = rp.disabled = ro; rv.title = rp.title = ro ? 'Open this page from the Paddock app (needs the access token)' : '';
+  const acts = el('div', 'acts'); acts.append(rp, cp, rv, out);
+  const head = el('div', 'acts'); head.append(el('span', 'badge acc', c.method), el('span', 'badge ' + tone(c.status), String(c.status)), el('span', 'dim', c.duration_ms + ' ms'), el('span', 'dimmer', when(r.at_ms) + ' · ' + r.site));
+  const body = c.request_body ? codeBox(c.request_body)
+    : el('div', 'dimmer', c.body_bytes ? 'Body kept out (not text, or too large).' : $('bodies').checked ? 'No request body.' : 'Not captured. Switch on “Capture text bodies” to keep small text bodies.');
+  const t = el('div', 'seg tabs', null, { role: 'tablist' });
+  for (const [k, label] of [['headers', 'Headers'], ['body', 'Body']]) { const b = el('button', null, label, { type: 'button', 'aria-pressed': String(tab === k) }); b.onclick = () => { tab = k; show(); }; t.append(b); }
+  d.replaceChildren(head, el('div', 'url', (c.https ? 'https://' : 'http://') + c.host + c.target), acts, t,
+    ...(tab === 'headers' ? [el('div', 'sec', 'Request headers (' + c.request_headers.length + ')'), table(c.request_headers), el('div', 'sec', 'Response headers (' + c.response_headers.length + ')'), table(c.response_headers)]
+      : [el('div', 'sec', 'Request body'), body]));
 }
 
-for (const id of ['fsite', 'fstatus', 'fmethod', 'q', 'fslow']) $(id).addEventListener('input', renderList);
-$('bodies').disabled = !TOKEN;
+function copyCurl(redacted) { if (curl) copy(curl, 'Copied' + (redacted ? ' (secrets masked)' : '')); }
+
+async function replay(btn, out) {
+  btn.disabled = true; out.className = 'dim'; out.textContent = 'Replaying…';
+  try {
+    const j = await (await api('/requests/replay', jpost({ site: sel.site, id: sel.id }))).json();
+    out.className = j.ok ? 'ok' : 'bad';
+    out.textContent = j.ok ? 'Replay: ' + j.status + ' in ' + j.duration_ms + ' ms (was ' + j.original_status + ')' : j.error;
+  } catch { out.className = 'bad'; out.textContent = 'Replay failed'; }
+  btn.disabled = ro; poll(false);
+}
+
+function move(n) {
+  const vis = visible(); if (!vis.length) return;
+  const i = vis.findIndex(r => r.id === sel?.id && r.site === sel?.site), r = vis[Math.min(vis.length - 1, Math.max(0, i + n))];
+  pick(r); const e = [...$('list').children].find(x => x._r === r); if (e) e.scrollIntoView({ block: 'nearest' });
+}
+
+function setPaused(p) { paused = p; $('pause').textContent = p ? 'Resume' : 'Pause'; renderList(); if (!p) poll(false); }
+$('pause').onclick = () => setPaused(!paused);
+$('clear').onclick = () => Promise.all(sites.filter(s => s.on).map(s => api('/requests/ctl', jpost({ action: 'clear', site: s.name })))).then(() => { rows = []; sel = null; show(); poll(true); });
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { if (e.key === 'Escape') e.target.blur(); return; }
+  if (e.key === 'j') move(1); else if (e.key === 'k') move(-1); else if (e.key === '/') { e.preventDefault(); $('q').focus(); }
+  else if (e.key === 'c' && sel) copyCurl(); else if (e.key === 'r' && sel && !ro) { const b = $('replay'); b && b.click(); }
+  else if (e.key === 'p') setPaused(!paused); else if (e.key === 'Escape') { sel = null; renderList(); show(); }
+});
+$('q').oninput = $('fslow').oninput = renderList;
+$('bodies').disabled = ro;
 $('bodies').onchange = () => ctl({ action: 'bodies', on: $('bodies').checked });
+renderList(); show(); renderChips();
 poll(true);
 setInterval(() => { if (!document.hidden) poll(false); }, 1500);
 </script>
