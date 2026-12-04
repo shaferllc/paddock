@@ -77,6 +77,7 @@ Commands:
   reverb        Laravel Reverb (websockets) per site. The daemon supervises `reverb:start` on the site's PHP, routes `/app` and `/apps` to it, and writes the REVERB_* settings to `.env`. With no subcommand: status
   device        Test on a phone: LAN URL, QR code, and the CA certificate. Off by default. `paddock device [site]` shows status; `on [site]` starts the LAN helper (auto-off after 15 minutes); `off` stops it; `url <site>` prints a site's LAN URL
   requests      Capture, inspect and replay a site's proxied requests (off until enabled per site; secrets redacted unless `--raw`)
+  queries       Query diagnostics from the daemon's recent query events
   xdebug        Control Xdebug per site: step debugging, profiling, tracing
   resolution    Choose how .test resolves: `hosts` (Private-Relay-safe) or `resolver`
   takeover      Take over ports 80/443 from Valet/Apache so paddock serves .test (sudo)
@@ -4155,6 +4156,39 @@ Arguments:
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock queries`
+
+```text
+Query diagnostics from the daemon's recent query events
+
+Usage: paddock queries [OPTIONS] <COMMAND>
+
+Commands:
+  findings  N+1 runs (one query shape repeated within a request) and slow queries among the daemon's recent query events. Thresholds: `[detector]` in ~/.paddock/config.toml
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock queries findings`
+
+```text
+N+1 runs (one query shape repeated within a request) and slow queries among the daemon's recent query events. Thresholds: `[detector]` in ~/.paddock/config.toml
+
+Usage: paddock queries findings [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --site <SITE>              Only this site
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help

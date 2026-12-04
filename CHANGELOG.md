@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- N+1 and slow-query detector: one pure detector (`paddock-core::querydetect`) groups queries by site and request, flags a shape run 10+ times in a request, and any query over 100 ms. The daemon's N+1 alerts now come from it (package `n1` events are de-duplicated against it), and `paddock queries findings [--site X] [--json]` lists what it finds in the recent query events. Thresholds live in an optional `[detector]` table in `~/.paddock/config.toml` (`n1_min_repeats`, `slow_query_ms`, `slow_route_floor_ms`, `slow_route_factor`; clamped; read at daemon start).
 - Branch-aware databases now work on MySQL/MariaDB as well as Postgres (the engine is detected from the port; switches move tables with `RENAME TABLE`, base tables only), and `paddock db prune <site>` drops parked databases whose git branch is gone.
 - Web Tinker: `paddock tinker --web` opens a browser REPL (runs through the Tinker engine, so drivers and the project trust gate apply). Guarded by a per-daemon secret token, a Host/Origin check and a CSP.
 - Exceptions inbox at `http://127.0.0.1:9912/exceptions`: errors from each site's `storage/logs/laravel*.log` grouped by fingerprint (count, first/last seen, latest stack trace). A new exception raises an alert; no app package needed.

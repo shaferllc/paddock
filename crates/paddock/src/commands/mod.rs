@@ -34,6 +34,7 @@ pub mod parity;
 pub mod preload;
 pub mod profile;
 pub mod queue;
+pub mod queries;
 pub mod requests;
 pub mod reverb;
 pub mod schedule;

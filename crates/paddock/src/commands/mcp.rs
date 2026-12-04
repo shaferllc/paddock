@@ -674,6 +674,16 @@ fn tail_lines(path: &Path, n: usize) -> Result<String> {
 /// Recent dumps from the receiver's NDJSON stream. The stream backfills the
 /// ring and then tails live forever, so read for a moment and stop.
 fn read_dumps(limit: usize) -> Result<String> {
+    let dumps = fetch_dumps()?;
+    if dumps.is_empty() {
+        return Ok("No dumps captured yet. Call dumps($value) in a served .test site.".into());
+    }
+    let start = dumps.len().saturating_sub(limit);
+    Ok(serde_json::to_string_pretty(&dumps[start..])?)
+}
+
+/// The receiver's whole ring (up to 1000 payloads), oldest first.
+pub fn fetch_dumps() -> Result<Vec<Value>> {
     use std::net::{SocketAddr, TcpStream};
     use std::time::{Duration, Instant};
 
@@ -709,12 +719,7 @@ fn read_dumps(limit: usize) -> Result<String> {
             Err(e) => return Err(e.into()),
         }
     }
-    let dumps = parse_ndjson_body(&raw);
-    if dumps.is_empty() {
-        return Ok("No dumps captured yet. Call dumps($value) in a served .test site.".into());
-    }
-    let start = dumps.len().saturating_sub(limit);
-    Ok(serde_json::to_string_pretty(&dumps[start..])?)
+    Ok(parse_ndjson_body(&raw))
 }
 
 /// The JSON objects in an HTTP response body, ignoring the headers and any line

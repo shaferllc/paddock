@@ -499,6 +499,9 @@ fn run() -> Result<()> {
                 Some(DeviceCmd::Url { site }) => commands::device::url(home, site, args.json),
             }
         }
+        Command::Queries { command: cli::QueriesCmd::Findings { site } } => {
+            commands::queries::findings(home.as_deref(), site, args.json)
+        }
         Command::Requests { command } => {
             commands::requests::run(home.as_deref(), command, args.json)
         }
