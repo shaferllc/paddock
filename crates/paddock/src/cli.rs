@@ -484,6 +484,12 @@ pub enum Command {
         /// Site to show (default: the current directory's).
         site: Option<String>,
     },
+    /// Local feature flags per site and git branch, injected into the site's PHP
+    /// requests as `PADDOCK_FLAG_<NAME>` (stored in ~/.paddock, never in the project's .env).
+    Flags {
+        #[command(subcommand)]
+        command: FlagsCmd,
+    },
     /// Capture, inspect and replay a site's proxied requests (off until enabled
     /// per site; secrets redacted unless `--raw`).
     Requests {
@@ -2322,6 +2328,49 @@ pub enum QueriesCmd {
         /// Only this site.
         #[arg(long)]
         site: Option<String>,
+    },
+}
+
+/// `paddock flags` subcommands. The site defaults to the current directory's;
+/// without `--branch` a flag applies on every branch.
+#[derive(Subcommand)]
+pub enum FlagsCmd {
+    /// List flags (all sites unless a site is given or you are inside one).
+    List {
+        site: Option<String>,
+        /// Only flags scoped to this branch.
+        #[arg(long)]
+        branch: Option<String>,
+    },
+    /// Set a flag: `on`/`off`/`true`/`false` make it a boolean, anything else a string.
+    Set {
+        name: String,
+        value: String,
+        site: Option<String>,
+        /// Only while this git branch is checked out.
+        #[arg(long)]
+        branch: Option<String>,
+    },
+    /// Remove a flag.
+    Unset {
+        name: String,
+        site: Option<String>,
+        #[arg(long)]
+        branch: Option<String>,
+    },
+    /// Shorthand for `set NAME on`.
+    On {
+        name: String,
+        site: Option<String>,
+        #[arg(long)]
+        branch: Option<String>,
+    },
+    /// Shorthand for `set NAME off`.
+    Off {
+        name: String,
+        site: Option<String>,
+        #[arg(long)]
+        branch: Option<String>,
     },
 }
 

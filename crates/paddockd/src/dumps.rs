@@ -189,6 +189,7 @@ fn is_viewer_path(path: &str, method: &Method) -> bool {
         || crate::mailview::handles(path)
         || crate::frontend::handles(path)
         || crate::loadtest::handles(path)
+        || crate::flags::handles(path)
         || (method == Method::GET
             && matches!(
                 path,
@@ -258,6 +259,9 @@ async fn handle(
     }
     if crate::logs::handles(&path) {
         return Ok(crate::logs::handle(req).await);
+    }
+    if crate::flags::handles(&path) {
+        return Ok(crate::flags::handle(req).await);
     }
     if crate::requests::handles(&path) {
         return Ok(crate::requests::handle(req).await);
@@ -561,7 +565,7 @@ mod viewer_guard_tests {
     #[test]
     fn viewer_pages_work_in_a_browser_but_nothing_else_does() {
         let (get, post, h) = (Method::GET, Method::POST, "127.0.0.1:9912");
-        for p in ["/queries", "/exceptions.json", "/performance.json", "/dumps/stream", "/tinker/sites", "/webhooks.json", "/redis/keys.json", "/mocks", "/mocks.json", "/requests", "/requests.json", "/queues", "/queues/overview.json", "/dumps-view", "/dumps-view/holds", "/mail", "/mail.json", "/mail/html", "/frontend", "/frontend.json", "/frontend/bundle.json", "/loadtest", "/loadtest.json"] {
+        for p in ["/queries", "/exceptions.json", "/performance.json", "/dumps/stream", "/tinker/sites", "/webhooks.json", "/redis/keys.json", "/mocks", "/mocks.json", "/requests", "/requests.json", "/queues", "/queues/overview.json", "/dumps-view", "/dumps-view/holds", "/mail", "/mail.json", "/mail/html", "/frontend", "/frontend.json", "/frontend/bundle.json", "/loadtest", "/loadtest.json", "/flags", "/flags.json"] {
             assert_eq!(gate(p, &get, h, false, Some("same-origin")), None, "{p}");
         }
         assert_eq!(gate("/tinker/run", &post, h, true, Some("same-origin")), None);

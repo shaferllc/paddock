@@ -33,6 +33,7 @@ mod exceptions;
 mod fastcgi;
 #[cfg(test)]
 mod fastcgi_bench;
+mod flags;
 mod fpm;
 mod interim;
 mod jetty;

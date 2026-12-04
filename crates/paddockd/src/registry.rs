@@ -37,6 +37,8 @@ pub struct SiteRoute {
     /// If set, the site runs on an Octane server at this loopback port — the
     /// proxy forwards to it instead of serving over FastCGI.
     pub upstream: Option<u16>,
+    /// `PADDOCK_FLAG_*` params for this site on its checked-out branch.
+    pub flags: Vec<(String, String)>,
 }
 
 /// Per-site routing data computed at reconcile time.
@@ -629,6 +631,7 @@ impl Registry {
             fpm_addr,
             secure: route.secure,
             upstream: route.upstream,
+            flags: crate::flags::params(site_name, &route.path),
         })
     }
 

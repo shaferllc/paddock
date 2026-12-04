@@ -1,0 +1,64 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Feature flags</title>
+<style>
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --bad:#d33; --ac:#4f46e5; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --bad:#ff6b6b; --ac:#8b85ff; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
+  header { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd) }
+  h1 { font-size:15px; margin:0 8px 0 0 } input,button { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
+  button { cursor:pointer } button.danger { color:var(--bad) } .mut { color:var(--mut) }
+  table { border-collapse:collapse; width:100% } td,th { text-align:left; padding:6px 16px; border-bottom:1px solid var(--bd) }
+  code { font:12px ui-monospace,Menlo,monospace } .err { color:var(--bad); padding:8px 16px } .on { color:var(--ac); font-weight:600 }
+</style>
+<header>
+  <h1>Feature flags</h1>
+  <input id="site" placeholder="site" aria-label="Site" size="14">
+  <input id="branch" placeholder="branch (optional)" aria-label="Branch" size="18">
+  <input id="name" placeholder="NAME" aria-label="Flag name" size="16">
+  <input id="value" placeholder="on, off or text" aria-label="Value" size="14">
+  <button id="add">Set</button>
+</header>
+<div id="err" class="err" hidden></div>
+<p class="mut" style="padding:0 16px">Injected as <code>PADDOCK_FLAG_&lt;NAME&gt;</code> on the site's next PHP request. Never written to the project's .env. A branch flag wins over the site's while that branch is checked out. Changing flags needs the access token, so open this page from the Paddock app.</p>
+<table><thead><tr><th>Site</th><th>Branch</th><th>Flag</th><th>Value</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+<div id="empty" class="mut" style="padding:16px" hidden>No flags yet.</div>
+<script>
+const TOKEN = location.hash.slice(1);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const $ = id => document.getElementById(id);
+function fail(e) { $('err').hidden = !e; $('err').textContent = e ? String(e.message || e) : ''; }
+async function call(path, body) {
+  const r = await fetch(path, body ? { method: 'POST', headers: { 'x-paddock-tinker': TOKEN, 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || (r.status === 403 ? 'changing flags needs the access token (open from the Paddock app)' : r.status));
+  return j.flags;
+}
+const act = (path, b) => call(path, b).then(draw, fail);
+function draw(flags) {
+  fail();
+  const rows = [];
+  for (const [site, scopes] of Object.entries(flags))
+    for (const [branch, m] of Object.entries(scopes))
+      for (const [name, value] of Object.entries(m)) rows.push({ site, branch, name, value });
+  $('empty').hidden = rows.length > 0;
+  $('rows').replaceChildren(...rows.map(r => {
+    const tr = el('tr');
+    const base = { site: r.site, branch: r.branch, name: r.name };
+    const val = el('td');
+    if (typeof r.value === 'boolean') {
+      const b = el('button', r.value ? 'on' : '', r.value ? 'on' : 'off');
+      b.onclick = () => act('/flags/set', { ...base, value: !r.value });
+      val.append(b);
+    } else val.append(el('code', '', r.value));
+    const del = el('button', 'danger', 'Remove');
+    del.onclick = () => act('/flags/unset', base);
+    const d = el('td'); d.append(del);
+    tr.append(el('td', '', r.site), el('td', 'mut', r.branch || 'all branches'), el('td', '', 'PADDOCK_FLAG_' + r.name), val, d);
+    return tr;
+  }));
+}
+$('add').onclick = () => act('/flags/set', { site: $('site').value, branch: $('branch').value, name: $('name').value, value: $('value').value || 'on' });
+call('/flags.json').then(draw, fail);
+</script>
