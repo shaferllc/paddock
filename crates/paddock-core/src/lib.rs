@@ -27,6 +27,7 @@ pub mod constraint;
 pub mod custom;
 pub mod dbtools;
 pub mod deploy;
+pub mod domains;
 pub mod device;
 pub mod env;
 pub mod envprofile;
