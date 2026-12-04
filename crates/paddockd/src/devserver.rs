@@ -97,6 +97,8 @@ struct Dev {
     /// The child's process *group*, so the whole tree can be signalled.
     pgid: Option<u32>,
     started: Instant,
+    /// Successful spawns over the server's life.
+    starts: u32,
     /// Consecutive failed starts. Reset once a run stays up.
     failures: u32,
     /// Earliest time we may try again after a failure.
@@ -125,6 +127,11 @@ pub struct DevInfo {
     /// Human explanation when it isn't running (exit status, backoff, gave up).
     pub detail: Option<String>,
     pub log: String,
+    pub project: String,
+    /// Seconds the current process has been up.
+    pub uptime_secs: Option<u64>,
+    /// Starts after the first (crash restarts and manual ones).
+    pub restarts: u32,
 }
 
 pub struct DevServers {
@@ -198,6 +205,7 @@ impl DevServers {
             child: None,
             pgid: None,
             started: Instant::now(),
+            starts: 0,
             failures: 0,
             retry_at: None,
             port: None,
@@ -322,6 +330,7 @@ impl DevServers {
                 child: None,
                 pgid: None,
                 started: Instant::now(),
+                starts: 0,
                 failures: 0,
                 retry_at: None,
                 port: None,
@@ -426,6 +435,9 @@ impl DevServers {
                 port: dev.port,
                 detail: dev.detail.clone(),
                 log: dev.log.to_string_lossy().into_owned(),
+                project: dev.project.to_string_lossy().into_owned(),
+                uptime_secs: dev.child.is_some().then(|| dev.started.elapsed().as_secs()),
+                restarts: dev.starts.saturating_sub(1),
             })
             .collect()
     }
@@ -550,6 +562,7 @@ impl Dev {
                 self.pgid = child.id();
                 self.child = Some(child);
                 self.started = Instant::now();
+                self.starts += 1;
                 self.port = None;
                 self.detail = None;
                 tracing::info!(site, script = %self.script, agent = %self.agent, "dev server started");
@@ -594,6 +607,7 @@ impl Dev {
                 self.pgid = child.id();
                 self.child = Some(child);
                 self.started = Instant::now();
+                self.starts += 1;
                 // The port is ours to give, not the server's to announce.
                 self.port = Some(spec.port);
                 self.ready = false;
@@ -732,7 +746,7 @@ fn read_from(path: &Path, from: u64, limit: u64) -> Option<String> {
 }
 
 /// The last `limit` bytes of a file, as lossy UTF-8.
-fn tail(path: &Path, limit: u64) -> Option<String> {
+pub(crate) fn tail(path: &Path, limit: u64) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
@@ -780,7 +794,12 @@ const SUPERVISE_EVERY: Duration = Duration::from_secs(3);
 pub async fn watch(state: crate::server::DaemonState) {
     loop {
         tokio::time::sleep(SUPERVISE_EVERY).await;
-        state.registry.lock().await.supervise_dev();
+        let mut reg = state.registry.lock().await;
+        reg.supervise_dev();
+        for site in crate::frontend::take_restarts() {
+            let _ = reg.restart_dev(&site);
+        }
+        crate::frontend::publish(reg.dev_statuses());
     }
 }
 
