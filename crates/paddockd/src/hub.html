@@ -21,29 +21,6 @@
   .note{margin-top:22px;color:var(--text-3);font-size:var(--fs-sm)}
   @media(max-width:700px){input[type=search]{flex:1}.hide-s{display:none}}
 </style>
-<main>
-  <h1>Paddock tools</h1>
-  <p class="s">Everything the daemon serves on this port. Local only.</p>
-  <ul>
-    <li><a class="t" href="/queries"><b>Query inspector</b><span>Live queries, slow and N+1 flags, repeated shapes.</span></a></li>
-    <li><a class="t" href="/exceptions"><b>Exceptions</b><span>Errors from your sites' Laravel logs, grouped.</span></a></li>
-    <li><a class="t" href="/logs"><b>Live logs</b><span>Tail Laravel and php-fpm logs with level filter and search. Read-only.</span></a></li>
-    <li><a class="t" href="/performance"><b>Performance</b><span>Route latency percentiles and the costliest queries.</span></a></li>
-    <li><a class="t" href="/webhooks"><b>Webhooks</b><span>Captured webhooks, with replay to a local site. Replay needs <code>paddock webhooks open</code>.</span></a></li>
-    <li><a class="t" href="/mocks"><b>Mocks</b><span>Canned APIs served at <code>&lt;name&gt;.mock.test</code>, and their request log.</span></a></li>
-    <li><a class="t" href="/mail"><b>Mail</b><span>Mail your sites send to the local SMTP sink: sandboxed HTML preview, headers, attachments, link and HTML checks.</span></a></li>
-    <li><a class="t" href="/requests"><b>Requests</b><span>Every request your sites serve: headers, status, timing, copy as curl, replay. Capture is per site; secrets are masked.</span></a></li>
-    <li><a class="t" href="/queues"><b>Queues</b><span>Laravel (redis/database), Sidekiq and BullMQ jobs per site: counts, failed-job detail. Retry, delete and flush need the access token.</span></a></li>
-    <li><a class="t" href="/dumps-view"><b>Dumps</b><span>Colored, labeled dumps with search, timers (<code>measure</code>), screens and a real pause that holds the request. Continue needs <code>paddock tinker --web</code>'s token.</span></a></li>
-    <li><a class="t" href="/frontend"><b>Frontend</b><span>Dev server status, parsed Vite/webpack/esbuild errors, and production bundle sizes. Restart needs the app's access token.</span></a></li>
-    <li><a class="t" href="/loadtest"><b>Load test</b><span>Hammer a local site through the proxy (up to 60 s, 64 connections): latency graph, p50/p95/p99, errors, run-vs-run compare. Starting needs <code>paddock loadtest</code> or the app.</span></a></li>
-    <li><a class="t" href="/flags"><b>Feature flags</b><span>Per-site, per-branch toggles injected as <code>PADDOCK_FLAG_*</code> env vars. Changing them needs the access token; or use <code>paddock flags</code>.</span></a></li>
-    <li><a class="t" href="/snapshots"><b>Snapshots</b><span>Per-site database and uncommitted-file snapshots. Restore and delete need the access token; clone with <code>paddock snapshot clone</code>.</span></a></li>
-    <li><a class="t" href="/redis"><b>Redis</b><span>Keys, TTLs and hit rate. Deleting needs <code>paddock redis open</code>.</span></a></li>
-    <li><a class="t" href="/tinker"><b>Web Tinker</b><span>Run PHP in a site. Open it with <code>paddock tinker --web</code> (it needs an access token).</span></a></li>
-  </ul>
-  <p class="k">Tools that run code or delete things need a secret token, so open those from the CLI or the Paddock app.</p>
-</main>
 <div class="topbar">
   <span class="tool-ico">&#9638;</span><h1>Paddock tools</h1><span class="dimmer hide-s">Everything the daemon serves on this port. Local only.</span>
   <span class="grow"></span>
@@ -70,6 +47,8 @@ const GROUPS = [
   ]],
   ['Workers and data', [
     ['/queues', '☰', 'Queues', 'Laravel, Sidekiq and BullMQ jobs per site: counts, failed-job detail. Retry and flush need the token.'],
+    ['/snapshots', '◷', 'Snapshots', 'Per-site database and uncommitted-file snapshots. Restore and delete need the access token.'],
+    ['/flags', '⚑', 'Feature flags', 'Per-site, per-branch toggles injected as `PADDOCK_FLAG_*` env vars into PHP requests.'],
     ['/redis', 'R', 'Redis', 'Keys, TTLs and hit rate. Deleting needs `paddock redis open`.'],
   ]],
   ['Build and load', [
