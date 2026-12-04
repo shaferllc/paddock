@@ -2,116 +2,175 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Frontend</title>
+<!--paddock-ui-->
 <style>
-  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; --bad:#d33; --ok:#1a8f4c; --warn:#b7791f; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; --bad:#ff6b6b; --ok:#4cd98a; --warn:#e0b050; } }
-  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
-  header { display:flex; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd) }
-  h1 { font-size:15px; margin:0 8px 0 0 } header small { margin-left:auto }
-  button { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg); cursor:pointer }
-  button:disabled { opacity:.5; cursor:default }
-  .mut { color:var(--mut) } .bad { color:var(--bad) } .ok { color:var(--ok) } .warn { color:var(--warn) } .hmr { color:var(--ac) }
-  main { padding:12px 16px; display:grid; gap:14px }
-  section { border:1px solid var(--bd); border-radius:8px; padding:10px 14px }
-  .bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap }
-  h2 { font-size:14px; margin:0 } h3 { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--mut); margin:14px 0 6px }
-  pre { margin:0; padding:8px; max-height:260px; overflow:auto; font:12px/1.5 ui-monospace,Menlo,monospace; background:color-mix(in srgb,var(--fg) 6%,transparent); border-radius:6px; white-space:pre-wrap; word-break:break-all }
-  table { border-collapse:collapse; width:100% } td,th { padding:2px 10px 2px 0; text-align:left; font:12px ui-monospace,Menlo,monospace; word-break:break-all }
-  td.n,th.n { text-align:right; white-space:nowrap }
-  .err { padding:3px 0; border-bottom:1px solid var(--bd) } .err b { font:600 12px ui-monospace,Menlo,monospace }
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--text-3);display:inline-block;flex:none}.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}.dot.warn{background:var(--warn)}
+  .live{display:inline-flex;align-items:center;gap:6px}
+  .row .p b{font-weight:600}.row .p small{color:var(--text-3);margin-left:8px;font-size:var(--fs-xs)}
+  .acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0 4px}
+  .head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.head h2{font-size:var(--fs-xl);font-weight:600;letter-spacing:-.01em}
+  .stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;margin-top:12px}
+  .stat{border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);padding:8px 10px}.stat b{display:block;font:600 15px var(--font-mono);font-variant-numeric:tabular-nums}.stat span{color:var(--text-3);font-size:var(--fs-xs)}
+  .err{padding:6px 10px;border:1px solid color-mix(in srgb,var(--bad) 30%,transparent);background:var(--bad-soft);border-radius:var(--r-sm);margin-bottom:6px;font-size:var(--fs-sm)}
+  .err b{font:600 12px var(--font-mono);color:var(--bad);display:block;word-break:break-all}.err span{color:var(--text-2)}
+  pre.out{max-height:300px;font-size:11.5px;line-height:1.5}pre.out div.err{all:unset;display:block;color:var(--bad)}pre.out div.warn{color:var(--warn)}pre.out div.hmr{color:var(--info)}
+  .tbl td.n,.tbl th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.tbl td:first-child{word-break:break-all;font-family:var(--font-mono);font-size:12px}
+  .bar{height:6px;border-radius:3px;background:var(--accent);min-width:2px;opacity:.75}
+  .hint{display:flex;gap:12px}
+  @media(max-width:760px){.split{grid-template-columns:1fr;grid-template-rows:minmax(150px,38%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}.hint{display:none}input[type=search]{min-width:120px;flex:1}}
 </style>
-<header><h1>Frontend</h1><span class="mut">Dev servers and production bundles</span><small id="stat" class="mut"></small></header>
-<main id="main"><div class="mut">Loading…</div></main>
+<div class="topbar">
+  <span class="tool-ico">&#9881;</span><h1>Frontend</h1><span class="dimmer">Dev servers and production bundles</span>
+  <span class="grow"></span>
+  <button class="btn" id="refresh" title="Reload now (r)">Refresh</button>
+</div>
+<div class="toolbar">
+  <input id="q" type="search" placeholder="Filter sites" aria-label="Filter sites">
+  <label class="switch"><input type="checkbox" id="prob"> Only problems</label>
+  <label class="switch"><input type="checkbox" id="dev"> Only with a dev server</label>
+</div>
+<div class="split">
+  <div class="pane list" id="list"></div>
+  <div class="pane pad" id="det"></div>
+</div>
+<div class="statusbar">
+  <span id="live" class="live"></span><span id="stat"></span><span class="grow"></span>
+  <span class="hint"><span><kbd>j</kbd> <kbd>k</kbd> move</span><span><kbd>/</kbd> filter</span><span><kbd>s</kbd> scan bundle</span><span><kbd>r</kbd> refresh</span></span>
+</div>
 <script>
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-const TOKEN = location.hash.slice(1);
-const H = { 'x-paddock-tinker': TOKEN, 'content-type': 'application/json' };
+const ro = !authed();
 const kb = n => n >= 1048576 ? (n / 1048576).toFixed(2) + ' MB' : n >= 1024 ? (n / 1024).toFixed(1) + ' KB' : n + ' B';
 const sgn = n => n == null ? '' : n === 0 ? '±0' : (n > 0 ? '+' : '−') + kb(Math.abs(n));
 const dur = s => s == null ? '' : s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm ' + (s % 60) + 's' : Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm';
-const bundles = {}, open = new Set();
+const NEED = 'Open this page from the Paddock app (needs the access token)';
+const bundles = {}, open = new Set(), restarted = {};
+let last = [], sel = null, loaded = false, down = false, updated = 0;
+const post = (path, body) => api(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+const state = s => !s.dev ? ['off', 'none'] : !s.dev.running ? ['bad', 'stopped'] : s.dev.errors.length ? ['warn', 'errors'] : ['ok', 'running'];
+const problem = s => s.dev && (!s.dev.running || s.dev.errors.length);
+const codeBox = text => { const w = el('div', 'stack'), b = el('button', 'btn sm', 'Copy', { type: 'button' }); b.onclick = () => copy(text); w.append(el('pre', 'code', text), b); return w; };
 
-function post(path, body) { return fetch(path, { method: 'POST', headers: H, body: JSON.stringify(body) }).then(r => r.json()); }
+function visible() {
+  const q = $('q').value.toLowerCase();
+  return last.filter(s => (!q || s.name.toLowerCase().includes(q)) && (!$('prob').checked || problem(s)) && (!$('dev').checked || s.dev));
+}
+
+function renderList() {
+  const vis = visible(), on = last.filter(s => s.dev);
+  if (!vis.some(s => s.name === sel) && vis.length && !last.some(s => s.name === sel && !vis.includes(s))) sel = vis[0].name;
+  $('list').replaceChildren(...(!loaded ? [el('div', 'empty', 'Loading…')] : vis.length ? vis.map(s => {
+    const [tone, label] = state(s), d = el('div', 'row' + (s.name === sel ? ' sel' : ''));
+    const p = el('span', 'p', null, { title: s.name }); p.append(el('b', null, s.name));
+    if (s.dev && s.dev.port) p.append(el('small', null, ':' + s.dev.port));
+    d.append(el('span', 'dot ' + tone), p, el('span', 'badge ' + (tone === 'off' ? '' : tone), label));
+    d._n = s.name; d.onclick = () => { sel = s.name; renderList(); renderDet(); }; return d;
+  }) : [last.length ? el('div', 'empty', 'No sites match these filters.') : noSites()]));
+  $('stat').textContent = vis.length + ' of ' + last.length + ' sites · ' + on.filter(s => s.dev.running).length + ' dev servers running' + (ro ? ' · read-only' : '');
+  $('live').replaceChildren(el('span', 'dot ' + (down ? 'bad' : 'ok')), document.createTextNode(down ? 'daemon unreachable' : updated ? 'live · updated ' + new Date(updated).toLocaleTimeString() : 'connecting'));
+}
+
+function noSites() {
+  const d = el('div', 'empty');
+  d.append(el('b', null, 'No sites yet'), el('p', null, 'Link a project and its Vite, webpack or esbuild dev server shows up here with parsed build errors. From a terminal:'), codeBox('paddock link .'));
+  return d;
+}
 
 function bundleView(b) {
   const box = el('div');
   if (b.error) { box.append(el('div', 'bad', b.error)); return box; }
-  if (!b.count) { box.append(el('div', 'mut', 'No build output found (looked in public/build, dist, build, .next/static, .output/public, out). Run your production build first.')); return box; }
-  const d = b.total_delta;
-  box.append(el('div', '', b.count + ' files in ' + b.dirs.join(', ') + ' · ' + kb(b.total_raw) + ' raw · ≈' + kb(b.total_gzip) + ' gzip'
-    + (b.has_baseline ? ' · ' + sgn(d) + ' vs last saved scan' : ' · no saved scan to compare with') + (b.truncated ? ' · truncated at 5000 files' : '')));
-  const t = el('table'), head = el('tr');
-  for (const [h, c] of [['File', ''], ['Raw', 'n'], ['≈Gzip', 'n'], ['Change', 'n']]) head.append(Object.assign(el('th', c, h)));
+  if (!b.count) { const e = el('div', 'empty'); e.append(el('b', null, 'No build output found'), el('p', null, 'Looked in public/build, dist, build, .next/static, .output/public and out. Run your production build first, then scan again:'), codeBox('npm run build')); return e; }
+  const mx = Math.max(1, ...b.files.map(f => f.raw));
+  box.append(el('div', 'dim', b.count + ' files in ' + b.dirs.join(', ') + ' · ' + kb(b.total_raw) + ' raw · ≈' + kb(b.total_gzip) + ' gzip'
+    + (b.has_baseline ? ' · ' + sgn(b.total_delta) + ' vs last saved scan' : ' · no saved scan to compare with') + (b.truncated ? ' · truncated at 5000 files' : '')));
+  const t = el('table', 'tbl'), head = el('tr');
+  for (const [h, c] of [['File', ''], ['Size', ''], ['Raw', 'n'], ['≈Gzip', 'n'], ['Change', 'n']]) head.append(el('th', c, h));
   t.append(head);
   for (const f of b.files) {
-    const tr = el('tr'), ch = f.new ? 'new' : sgn(f.delta);
-    tr.append(el('td', '', f.path), el('td', 'n', kb(f.raw)), el('td', 'n', kb(f.gzip)), el('td', 'n ' + (f.new || f.delta > 0 ? 'warn' : f.delta < 0 ? 'ok' : 'mut'), b.has_baseline ? ch : ''));
+    const tr = el('tr'), ch = f.new ? 'new' : sgn(f.delta), bar = el('div', 'bar'); bar.style.width = Math.max(2, f.raw / mx * 100) + '%';
+    const sz = el('td'); sz.style.width = '18%'; sz.append(bar);
+    tr.append(el('td', null, f.path, { title: f.path }), sz, el('td', 'n', kb(f.raw)), el('td', 'n', kb(f.gzip)), el('td', 'n ' + (f.new || f.delta > 0 ? 'warn' : f.delta < 0 ? 'ok' : 'dimmer'), b.has_baseline ? ch : ''));
     t.append(tr);
   }
   box.append(t);
-  if (b.removed.length) box.append(el('div', 'mut', 'Removed since last scan: ' + b.removed.map(r => r.path).join(', ')));
+  if (b.removed.length) box.append(el('div', 'dimmer', 'Removed since last scan: ' + b.removed.map(r => r.path).join(', ')));
   return box;
 }
 
-function card(s) {
-  const c = el('section'), dev = s.dev, bar = el('div', 'bar');
-  bar.append(el('h2', '', s.name));
-  if (dev) {
-    bar.append(el('span', dev.running ? 'ok' : 'bad', dev.running ? 'running' : 'stopped'));
-    const bits = [dev.script && 'script ' + dev.script, dev.port && 'port ' + dev.port, dev.uptime_secs != null && 'up ' + dur(dev.uptime_secs), dev.restarts + ' restarts'].filter(Boolean);
-    bar.append(el('span', 'mut', bits.join(' · ')));
-    const rs = el('button', '', 'Restart'); rs.disabled = !TOKEN; rs.title = TOKEN ? '' : 'Open this page from the Paddock app (needs the access token)';
-    rs.onclick = async () => { rs.disabled = true; const j = await post('/frontend/restart', { site: s.name }).catch(() => ({ error: 'failed' })); rs.textContent = j.ok ? 'Restart queued' : j.error; setTimeout(load, 4000); };
-    bar.append(rs);
-  } else bar.append(el('span', 'mut', 'no dev server supervised (turn one on with paddock dev on ' + s.name + ')'));
-  const sc = el('button', '', open.has(s.name) ? 'Refresh bundle report' : 'Scan bundle');
-  sc.onclick = async () => { open.add(s.name); sc.disabled = true; bundles[s.name] = await (await fetch('/frontend/bundle.json?site=' + encodeURIComponent(s.name))).json().catch(() => ({ error: 'scan failed' })); render(); };
-  bar.append(sc);
-  c.append(bar);
-  if (dev && dev.detail) c.append(el('div', 'warn', dev.detail));
-  if (dev && dev.errors.length) {
-    c.append(el('h3', '', 'Build errors (most recent first)'));
-    for (const e of dev.errors) {
-      const d = el('div', 'err');
-      d.append(el('b', 'bad', e.file ? e.file + (e.line ? ':' + e.line + (e.col ? ':' + e.col : '') : '') : 'error'), el('span', '', '  ' + e.message));
-      c.append(d);
-    }
-  }
-  if (dev) {
-    c.append(el('h3', '', 'Recent output'));
-    const pre = el('pre');
-    for (const l of dev.output) pre.append(el('div', l.k, l.t || ' '));
-    if (!dev.output.length) pre.append(el('span', 'mut', 'No output yet.'));
-    c.append(pre);
-    queueMicrotask(() => { pre.scrollTop = pre.scrollHeight; });
-  }
-  if (open.has(s.name)) {
-    c.append(el('h3', '', 'Production bundle'));
-    const b = bundles[s.name];
-    if (!b) c.append(el('div', 'mut', 'Scanning…'));
-    else {
-      c.append(bundleView(b));
-      const sv = el('button', '', 'Save as baseline'); sv.disabled = !TOKEN || !b.count; sv.title = TOKEN ? 'Later scans diff against this one' : 'Needs the access token';
-      sv.onclick = async () => { sv.disabled = true; const j = await post('/frontend/baseline', { site: s.name }); sv.textContent = j.saved ? 'Saved' : 'Could not save'; };
-      c.append(sv);
-    }
-  }
-  return c;
+async function scan(name) {
+  open.add(name); bundles[name] = null; renderDet();
+  bundles[name] = await (await fetch('/frontend/bundle.json?site=' + encodeURIComponent(name))).json().catch(() => ({ error: 'scan failed' }));
+  if (sel === name) renderDet();
 }
 
-let last = [];
-function render() {
-  const m = document.getElementById('main');
-  // Keep an in-progress click alive: rebuild only when nothing is mid-flight.
-  m.replaceChildren(...(last.length ? last.map(card) : [el('div', 'mut', 'No sites yet.')]));
+function renderDet() {
+  const d = $('det'), s = last.find(x => x.name === sel), prev = d.querySelector('pre.out'), atEnd = !prev || prev.scrollTop + prev.clientHeight >= prev.scrollHeight - 8, keep = prev ? prev.scrollTop : 0;
+  if (!s) { const e = el('div', 'empty'); e.append(el('b', null, loaded ? 'Select a site' : 'Loading…'), loaded ? el('p', null, 'Dev-server status, build errors, recent output and production bundle sizes show up here. Use j / k to move.') : ''); d.replaceChildren(e); return; }
+  const dev = s.dev, [tone, label] = state(s), out = [];
+  const head = el('div', 'head'); head.append(el('h2', null, s.name), el('span', 'badge ' + (tone === 'off' ? '' : tone), label));
+  out.push(head);
+  const acts = el('div', 'acts');
+  if (dev) {
+    const rs = el('button', 'btn', restarted[s.name] || 'Restart', { type: 'button' }); rs.disabled = ro || !!restarted[s.name]; rs.title = ro ? NEED : 'Restart the dev server';
+    rs.onclick = async () => { rs.disabled = true; const j = await post('/frontend/restart', { site: s.name }).catch(() => ({ error: 'failed' })); restarted[s.name] = j.ok ? 'Restart queued' : j.error; renderDet(); setTimeout(() => { delete restarted[s.name]; load(); }, 4000); };
+    acts.append(rs);
+  }
+  const sc = el('button', 'btn' + (dev ? '' : ' primary'), open.has(s.name) ? 'Refresh bundle report' : 'Scan bundle', { type: 'button' }); sc.onclick = () => scan(s.name); acts.append(sc);
+  out.push(acts);
+  if (dev) {
+    const st = el('div', 'stats');
+    for (const [k, v] of [['script', dev.script || '–'], ['port', dev.port || '–'], ['uptime', dev.uptime_secs != null ? dur(dev.uptime_secs) : '–'], ['restarts', String(dev.restarts)]]) { const c = el('div', 'stat'); c.append(el('b', null, v), el('span', null, k)); st.append(c); }
+    out.push(st);
+    if (dev.detail) out.push(el('div', 'warn', dev.detail, { style: 'margin-top:10px' }));
+    if (dev.errors.length) {
+      out.push(el('div', 'sec', 'Build errors (' + dev.errors.length + ', most recent first)'));
+      for (const e of dev.errors) { const x = el('div', 'err'); x.append(el('b', null, e.file ? e.file + (e.line ? ':' + e.line + (e.col ? ':' + e.col : '') : '') : 'error'), el('span', null, e.message)); out.push(x); }
+    }
+    out.push(el('div', 'sec', 'Recent output'));
+    const pre = el('pre', 'code out');
+    for (const l of dev.output) pre.append(el('div', l.k, l.t || ' '));
+    if (!dev.output.length) pre.append(el('span', 'dimmer', 'No output yet.'));
+    out.push(pre);
+  } else {
+    const e = el('div', 'empty'); e.append(el('b', null, 'No dev server supervised'), el('p', null, 'Paddock can run and watch this site’s dev server and parse its build errors. Turn one on from a terminal:'), codeBox('paddock dev on ' + s.name));
+    out.push(e);
+  }
+  if (open.has(s.name)) {
+    out.push(el('div', 'sec', 'Production bundle'));
+    const b = bundles[s.name];
+    if (!b) out.push(el('div', 'dimmer', 'Scanning…'));
+    else {
+      out.push(bundleView(b));
+      const sv = el('button', 'btn', 'Save as baseline', { type: 'button', style: 'margin-top:10px' }); sv.disabled = ro || !b.count; sv.title = ro ? 'Needs the access token' : 'Later scans diff against this one';
+      sv.onclick = async () => { sv.disabled = true; const j = await post('/frontend/baseline', { site: s.name }); sv.textContent = j.saved ? 'Saved' : 'Could not save'; };
+      out.push(sv);
+    }
+  }
+  d.replaceChildren(...out);
+  const pre = d.querySelector('pre.out'); if (pre) pre.scrollTop = atEnd ? pre.scrollHeight : keep;
 }
+
 async function load() {
   try {
-    last = (await (await fetch('/frontend.json')).json()).sites;
-    document.getElementById('stat').textContent = 'updated ' + new Date().toLocaleTimeString();
-    render();
-  } catch {}
+    const r = await fetch('/frontend.json'); if (!r.ok) throw 0;
+    last = (await r.json()).sites; down = false; updated = Date.now();
+  } catch { down = true; }
+  loaded = true; renderList(); renderDet();
 }
+
+function move(n) {
+  const vis = visible(); if (!vis.length) return;
+  const i = vis.findIndex(s => s.name === sel); sel = vis[Math.min(vis.length - 1, Math.max(0, i + n))].name; renderList(); renderDet();
+  const e = [...$('list').children].find(x => x._n === sel); if (e) e.scrollIntoView({ block: 'nearest' });
+}
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { if (e.key === 'Escape') e.target.blur(); return; }
+  if (e.key === 'j') move(1); else if (e.key === 'k') move(-1); else if (e.key === '/') { e.preventDefault(); $('q').focus(); }
+  else if (e.key === 's' && sel) scan(sel); else if (e.key === 'r') load();
+});
+$('q').oninput = $('prob').onchange = $('dev').onchange = () => { renderList(); renderDet(); };
+$('refresh').onclick = load;
+renderList(); renderDet();
 load();
 setInterval(() => { if (!document.hidden) load(); }, 4000);
 </script>

@@ -2,48 +2,58 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Webhooks</title>
+<!--paddock-ui-->
 <style>
-  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; --bad:#d33; --ok:#1a8f4c; --warn:#b36b00; --add:#1a8f4c24; --del:#d3333324; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; --bad:#ff6b6b; --ok:#4cd98a; --warn:#e0a040; } }
-  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
-  header { display:flex; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd); flex-wrap:wrap }
-  h1 { font-size:15px; margin:0 8px 0 0 } header small { margin-left:auto }
-  select,input,button,textarea { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
-  textarea { width:100%; box-sizing:border-box; font:12px/1.5 ui-monospace,Menlo,monospace }
-  button { cursor:pointer } button:disabled { opacity:.5; cursor:default } button.on { border-color:var(--ac); color:var(--ac) }
-  .mut { color:var(--mut) } main { display:grid; grid-template-columns:minmax(260px,36%) 1fr; height:calc(100vh - 51px) }
-  #list,#det { overflow:auto } #list { border-right:1px solid var(--bd) }
-  .row { display:flex; gap:8px; padding:7px 14px; border-bottom:1px solid var(--bd); cursor:pointer; align-items:baseline }
-  .row.sel { background:color-mix(in srgb,var(--ac) 14%,transparent) } .row.pin { border-left:3px solid var(--warn); padding-left:11px }
-  .m { font:600 11px ui-monospace,Menlo,monospace; color:var(--ac); min-width:3.6em } .p { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-  .badge { font:600 10px system-ui; border:1px solid var(--bd); border-radius:8px; padding:0 6px; color:var(--mut) }
-  #det { padding:12px 16px } h2 { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--mut); margin:16px 0 6px }
-  table { border-collapse:collapse; width:100% } td { padding:2px 8px 2px 0; vertical-align:top; word-break:break-all; font:12px ui-monospace,Menlo,monospace } td:first-child { color:var(--mut); white-space:nowrap }
-  pre { margin:0; padding:10px; overflow:auto; font:12px/1.5 ui-monospace,Menlo,monospace; background:color-mix(in srgb,var(--fg) 6%,transparent); border-radius:6px; white-space:pre-wrap; word-break:break-all }
-  mark { background:#ffd54f; color:#000; border-radius:2px }
-  .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:4px 0 } .ok { color:var(--ok) } .bad { color:var(--bad) } .warn { color:var(--warn) } .pad { padding:24px 16px }
-  .diff { display:grid; grid-template-columns:1fr 1fr; gap:0 8px } .diff pre { border-radius:0; padding:1px 6px; min-height:1.5em } .diff .add { background:var(--add) } .diff .del { background:var(--del) } .diff .gap { opacity:.35 }
-  .edit { display:grid; gap:6px; margin-top:6px }
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:5px}.dot.off{background:var(--text-3)}.dot.err{background:var(--bad)}
+  .list>.row.pin{box-shadow:inset 3px 0 var(--warn)}.list>.row.pin.sel{box-shadow:inset 3px 0 var(--warn),inset 5px 0 var(--accent)}
+  .row .t{min-width:5.2em;text-align:right}
+  .acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}.acts .grow{flex:1 1 120px}
+  .url{font:13px var(--font-mono);word-break:break-all;margin:8px 0 4px}
+  .tbl td:first-child{color:var(--text-3);white-space:nowrap;font-family:var(--font-mono);font-size:12px;width:1%}.tbl td:last-child{font-family:var(--font-mono);font-size:12px;word-break:break-all}
+  mark{background:var(--warn);color:#000;border-radius:2px}
+  .diff{display:grid;grid-template-columns:1fr 1fr;gap:0 8px}.diff pre{margin:0;border:0;border-radius:0;padding:1px 6px;min-height:1.5em;font:12px/1.5 var(--font-mono);white-space:pre-wrap;word-break:break-all}
+  .diff .add{background:var(--ok-soft)}.diff .del{background:var(--bad-soft)}.diff .gap{opacity:.35}
+  .edit{display:grid;gap:6px;margin-top:8px}.edit[hidden],textarea[hidden],.tip[hidden]{display:none}.edit label.l{color:var(--text-3);font-size:var(--fs-xs);text-transform:uppercase;letter-spacing:.05em}textarea{width:100%;font:12px/1.5 var(--font-mono)}
+  .card .acts:first-child{margin-top:0}.card .acts:last-child{margin-bottom:0}
+  input.wide{flex:1 1 220px;min-width:0}
+  .hint{display:flex;gap:12px}
+  @media(max-width:760px){.split{grid-template-columns:1fr;grid-template-rows:minmax(160px,40%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}.hint{display:none}input[type=search]{min-width:120px;flex:1}.diff{grid-template-columns:1fr}}
 </style>
-<header>
-  <h1>Webhooks</h1>
+<div class="topbar">
+  <span class="tool-ico">&#8675;</span><h1>Webhooks</h1>
+  <span class="grow"></span>
+  <button class="btn primary" id="trig" title="Send a signed sample event (Stripe, GitHub, Shopify) to a local site (t)">Test events</button>
+  <button class="btn" id="expall" title="Download every capture currently shown as JSON">Export shown</button>
+  <button class="btn" id="pause" title="Pause live updates">Pause</button>
+</div>
+<div class="toolbar">
   <select id="hook" aria-label="Filter by hook"><option value="">All hooks</option></select>
-  <input id="q" type="search" placeholder="Search path, headers, body" size="26" aria-label="Search captures">
-  <button id="trig" title="Send a signed sample event (Stripe, GitHub, Shopify) to a local site">Test events</button>
-  <button id="expall"title="Download every capture currently shown as JSON">Export shown</button>
-  <small id="stat" class="mut"></small>
-</header>
-<main><div id="list"></div><div id="det"><div class="mut">Select a request.</div></div></main>
+  <div class="seg" id="fmethod" role="group" aria-label="Method"></div>
+  <label class="switch"><input type="checkbox" id="fsig"> Signed only</label>
+  <input id="q" type="search" placeholder="Search path, headers, body" aria-label="Search captures">
+</div>
+<div class="split">
+  <div class="pane list" id="list"></div>
+  <div class="pane pad" id="det"></div>
+</div>
+<div class="statusbar">
+  <span id="live"></span><span id="stat"></span><span class="grow"></span>
+  <span class="hint"><span><kbd>j</kbd> <kbd>k</kbd> move</span><span><kbd>/</kbd> search</span><span><kbd>p</kbd> pin</span><span><kbd>t</kbd> test events</span><span><kbd>Esc</kbd> close</span></span>
+</div>
 <script>
-const $ = id => document.getElementById(id);
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-const TOKEN = location.hash.slice(1);
-const H = { 'x-paddock-tinker': TOKEN, 'content-type': 'application/json' };
-let rows = [], sel = null, sites = [], hooks = new Set();
+let rows = [], sel = null, sites = [], hooks = new Set(), paused = false, down = false, loaded = false, fMethod = '', detSeq = 0;
+const ro = !authed();
+const NEED = 'Open with `paddock webhooks open` to enable this';
 const pinned = new Map();          // id -> full capture; page memory only
 let secret = '';                   // signing secret: this page's memory only, never stored or sent anywhere but verify/replay
 const when = ms => new Date(ms).toLocaleTimeString();
 const KEEP_OUT = new Set(['host','content-length','connection','transfer-encoding','keep-alive','upgrade','te','trailer','expect','accept-encoding','x-paddock-tinker']);
+const jpost = body => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const field = (cls, attrs) => el('input', cls, null, attrs);
+const lbl = text => el('label', 'l', text);
+const block = (title, ...kids) => { const c = el('div', 'card'); c.append(...kids); return [el('div', 'sec', title), c]; };
+const codeBox = text => { const w = el('div', 'stack'), b = el('button', 'btn sm', 'Copy', { type: 'button' }); b.onclick = () => copy(text); w.append(el('pre', 'code', text), b); return w; };
+const placeholder = (title, text, extra) => { const d = el('div', 'empty'); d.append(el('b', null, title)); if (text) d.append(el('p', null, text)); if (extra) d.append(extra); return d; };
 
 // ---- body formatting -------------------------------------------------------------
 function prettyXml(s) {
@@ -112,19 +122,6 @@ function diffTable(a, b) {
 const headerLines = c => c.headers.map(([k, v]) => k.toLowerCase() + ': ' + v).sort();
 const label = c => '#' + c.id + ' ' + c.method + ' /h/' + c.hook + (c.path === '/' ? '' : c.path);
 
-async function showDiff(a, bid) {
-  const r = await fetch('/webhooks.json?id=' + bid); const d = $('det');
-  if (!r.ok) { d.replaceChildren(el('div', 'mut', 'That capture is gone.')); return; }
-  const b = await r.json(), back = el('button', '', '← Back');
-  back.onclick = () => showDetail(a);
-  const [hg, hc] = diffTable(headerLines(a), headerLines(b));
-  const [bg, bc] = diffTable(format(a).text.split('\n'), format(b).text.split('\n'));
-  const head = el('div', 'diff'); head.append(el('strong', '', 'A ' + label(a)), el('strong', '', 'B ' + label(b)));
-  d.replaceChildren(back, el('h2', '', 'Diff'), head,
-    el('h2', '', 'Headers (' + (hc || 'identical') + (hc ? ' changed' : '') + ')'), hg,
-    el('h2', '', 'Body (' + (bc || 'identical') + (bc ? ' changed' : '') + ')'), bg);
-}
-
 // ---- export ----------------------------------------------------------------------
 const sq = s => "'" + s.replace(/'/g, "'\\''") + "'";
 function toCurl(c, base) {
@@ -138,110 +135,135 @@ function download(name, text) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
+
+
+async function showDiff(a, bid) {
+  const d = $('det'), r = await api('/webhooks.json?id=' + bid);
+  if (!r.ok) { d.replaceChildren(placeholder('That capture is gone')); return; }
+  const b = await r.json(), back = el('button', 'btn', '← Back', { type: 'button' });
+  back.onclick = () => showDetail(a);
+  const [hg, hc] = diffTable(headerLines(a), headerLines(b));
+  const [bg, bc] = diffTable(format(a).text.split('\n'), format(b).text.split('\n'));
+  const head = el('div', 'diff'); head.append(el('strong', null, 'A ' + label(a)), el('strong', null, 'B ' + label(b)));
+  const cnt = c => el('span', 'badge ' + (c ? 'warn' : 'ok'), c ? c + ' changed' : 'identical');
+  const hs = el('div', 'sec', 'Headers '), bs = el('div', 'sec', 'Body '); hs.append(cnt(hc)); bs.append(cnt(bc));
+  d.replaceChildren(back, el('div', 'sec', 'Diff', { style: 'margin-top:14px' }), head, hs, hg, bs, bg);
+}
+
 // ---- list ------------------------------------------------------------------------
+function visible() {
+  const f = $('hook').value, sig = $('fsig').checked;
+  return rows.filter(r => (!f || r.hook === f) && (!fMethod || r.method === fMethod) && (!sig || r.sig));
+}
 function renderList() {
-  const f = $('hook').value, vis = rows.filter(r => !f || r.hook === f);
+  const f = $('hook').value, vis = visible();
   const names = [...hooks].sort(), o = $('hook');
   if (names.join() !== [...o.options].slice(1).map(x => x.value).join()) {
     o.replaceChildren(new Option('All hooks', ''), ...names.map(n => new Option(n, n))); o.value = names.includes(f) ? f : '';
   }
-  const pins = [...pinned.values()].filter(p => (!f || p.hook === f)).sort((a, b) => b.id - a.id);
+  const ms = [...new Set(rows.map(r => r.method))].sort();
+  if (fMethod && !ms.includes(fMethod)) fMethod = '';
+  $('fmethod').replaceChildren(...[['', 'All'], ...ms.map(m => [m, m])].map(([v, t]) => {
+    const b = el('button', null, t, { type: 'button', 'aria-pressed': String(fMethod === v) }); b.onclick = () => { fMethod = v; renderList(); }; return b;
+  }));
+  const pins = [...pinned.values()].filter(p => !f || p.hook === f).sort((a, b) => b.id - a.id);
   const mk = (r, isPin) => {
-    const d = el('div', 'row' + (r.id === sel ? ' sel' : '') + (isPin ? ' pin' : ''));
-    d.append(el('span', 'm', r.method), el('span', 'p', '/h/' + r.hook + (r.path === '/' ? '' : r.path)));
-    if (r.sig) d.append(el('span', 'badge', r.sig));
-    d.append(el('small', 'mut', (isPin ? '📌 ' : '') + when(r.received_at)));
-    d.onclick = () => { sel = r.id; renderList(); show(r.id); };
+    const d = el('div', 'row' + (r.id === sel ? ' sel' : '') + (isPin ? ' pin' : '')), path = '/h/' + r.hook + (r.path === '/' ? '' : r.path);
+    d.append(el('span', 'm', r.method), el('span', 'p', path, { title: path }));
+    if (r.sig) d.append(el('span', 'badge info', r.sig));
+    d.append(el('span', 't', (isPin ? '\u{1F4CC} ' : '') + when(r.received_at)));
+    d.onclick = () => { sel = r.id; renderList(); show(r.id); }; d._id = r.id;
     return d;
   };
   const nodes = [...pins.map(p => mk(p, true)), ...vis.filter(r => !pinned.has(r.id)).map(r => mk(r, false))];
-  $('list').replaceChildren(...(nodes.length ? nodes : [el('div', 'pad mut', 'No webhooks yet. Send one to the capture URL (paddock webhooks url).')]));
-  $('stat').textContent = vis.length + ' shown · ' + rows.length + ' kept' + (pinned.size ? ' · ' + pinned.size + ' pinned' : '');
+  $('list').replaceChildren(...(!loaded ? [el('div', 'empty', 'Loading…')] : nodes.length ? nodes : [rows.length ? el('div', 'empty', 'No captures match these filters.') : emptyState()]));
+  $('stat').textContent = vis.length + ' shown · ' + rows.length + ' kept' + (pinned.size ? ' · ' + pinned.size + ' pinned' : '') + (ro ? ' · read-only' : '');
+  $('live').replaceChildren(el('span', 'dot' + (down ? ' err' : paused ? ' off' : '')), document.createTextNode(down ? 'daemon unreachable' : paused ? 'paused' : 'live'));
+}
+function emptyState() {
+  const w = el('div', 'stack');
+  w.append(codeBox('paddock webhooks url'), codeBox("curl -X POST http://127.0.0.1:9913/h/test -H 'content-type: application/json' -d '{\"hello\":\"paddock\"}'"), el('p', null, 'Or press Test events above to send a signed sample to a local site.'));
+  return placeholder('No webhooks captured yet', 'Point a provider (Stripe, GitHub, Shopify) at your capture URL, or fire one yourself. Every request to /h/<name> is stored in memory, answered 200, and shows up here. Find the URL with:', w);
 }
 
 // ---- detail ----------------------------------------------------------------------
 async function show(id) {
+  const seq = ++detSeq, d = $('det');
   if (pinned.has(id) && !rows.some(r => r.id === id)) { showDetail(pinned.get(id)); return; }
-  const r = await fetch('/webhooks.json?id=' + id);
-  if (!r.ok) { if (pinned.has(id)) showDetail(pinned.get(id)); else $('det').replaceChildren(el('div', 'mut', 'That capture is gone.')); return; }
-  const c = await r.json(); if (pinned.has(id)) pinned.set(id, c);
+  d.replaceChildren(placeholder('Loading…'));
+  let r; try { r = await api('/webhooks.json?id=' + id); } catch { if (seq === detSeq) d.replaceChildren(placeholder('Could not load this capture')); return; }
+  if (seq !== detSeq) return;
+  if (!r.ok) { if (pinned.has(id)) showDetail(pinned.get(id)); else d.replaceChildren(placeholder('That capture is gone')); return; }
+  const c = await r.json(); if (seq !== detSeq) return; if (pinned.has(id)) pinned.set(id, c);
   showDetail(c);
 }
 
 function showDetail(c) {
-  const d = $('det'), f = format(c);
-  const out = [];
-  const title = el('div', 'bar');
-  title.append(el('strong', '', c.method + ' /h/' + c.hook + c.path + (c.query ? '?' + c.query : '')));
-  const pin = el('button', pinned.has(c.id) ? 'on' : '', pinned.has(c.id) ? 'Unpin' : 'Pin');
-  pin.onclick = () => { pinned.has(c.id) ? pinned.delete(c.id) : pinned.set(c.id, c); renderList(); showDetail(c); };
-  title.append(pin);
-  out.push(title, el('div', 'mut', new Date(c.received_at).toLocaleString() + ' · ' + c.body_len + ' bytes' + (c.truncated ? ' (truncated at 1 MB)' : '')));
-
-  // signature
-  out.push(el('h2', '', 'Signature'));
-  const sbar = el('div', 'bar'), sres = el('span');
-  const sec = el('input'); sec.type = 'password'; sec.autocomplete = 'off'; sec.placeholder = 'signing secret (kept in this page only)'; sec.size = 34; sec.value = secret;
-  sec.setAttribute('aria-label', 'Signing secret'); sec.oninput = () => { secret = sec.value; };
-  const sch = el('select'); sch.setAttribute('aria-label', 'Scheme');
-  sch.append(new Option('auto' + (c.sig ? ' (' + c.sig + ')' : ''), ''), new Option('Stripe', 'stripe'), new Option('GitHub', 'github'));
-  const vb = el('button', '', 'Verify'); vb.disabled = !TOKEN;
-  vb.onclick = async () => {
-    vb.disabled = true; sres.className = ''; sres.textContent = '…';
-    try {
-      const j = await (await fetch('/webhooks/verify', { method: 'POST', headers: H, body: JSON.stringify({ id: c.id, secret, scheme: sch.value || undefined }) })).json();
-      sres.className = !j.ok ? 'bad' : j.status === 'valid' ? 'ok' : j.status === 'stale' ? 'warn' : 'bad';
-      sres.textContent = !j.ok ? j.error : (j.status === 'valid' ? '✓ valid — ' : j.status === 'stale' ? '⚠ ' : '✗ invalid — ') + j.detail;
-    } catch { sres.className = 'bad'; sres.textContent = 'failed'; }
-    vb.disabled = !TOKEN;
-  };
-  sbar.append(sec, sch, vb, sres); out.push(sbar);
-  if (!TOKEN) out.push(el('div', 'mut', 'Open with `paddock webhooks open` to enable verify and replay.'));
-  else if (!c.sig) out.push(el('div', 'mut', 'No Stripe-Signature or X-Hub-Signature-256 header on this request.'));
+  const d = $('det'), f = format(c), out = [];
+  const head = el('div', 'acts'), pin = el('button', 'btn sm', pinned.has(c.id) ? 'Unpin' : 'Pin', { type: 'button', title: 'Keep this capture at the top (p)' });
+  pin.onclick = () => togglePin(c);
+  head.append(el('span', 'badge acc', c.method));
+  if (c.sig) head.append(el('span', 'badge info', c.sig));
+  head.append(el('span', 'dim', new Date(c.received_at).toLocaleString()), el('span', 'dimmer', c.body_len + ' bytes' + (c.truncated ? ' (truncated at 1 MB)' : '')), el('span', 'grow'), pin);
+  out.push(head, el('div', 'url', '/h/' + c.hook + c.path + (c.query ? '?' + c.query : '')));
 
   // body with search
-  out.push(el('h2', '', 'Body (' + f.kind + ')'));
-  const bsearch = el('input'); bsearch.type = 'search'; bsearch.placeholder = 'Find in body'; bsearch.setAttribute('aria-label', 'Find in body');
-  const count = el('small', 'mut'), bodyBox = el('div');
+  const bsearch = field(null, { type: 'search', placeholder: 'Find in body', 'aria-label': 'Find in body' });
+  const count = el('span', 'dimmer'), bodyBox = el('div');
   const paint = () => {
     const q = bsearch.value;
     if (f.kind === 'form') {
-      const t = el('table'); let n = 0;
+      const t = el('table', 'tbl'); let n = 0;
       for (const [k, v] of f.pairs) {
         if (q && !(k + '=' + v).toLowerCase().includes(q.toLowerCase())) continue;
         const tr = el('tr'), a = el('td'), b = el('td'); a.append(highlight(k, q)[0]); b.append(highlight(v, q)[0]); tr.append(a, b); t.append(tr); n++;
       }
       count.textContent = q ? n + ' of ' + f.pairs.length + ' fields' : f.pairs.length + ' fields'; bodyBox.replaceChildren(t); return;
     }
-    const [frag, n] = highlight(f.text, q), pre = el('pre'); pre.append(frag);
+    const [frag, n] = highlight(f.text, q), pre = el('pre', 'code'); pre.append(frag);
     count.textContent = q ? n + ' match' + (n === 1 ? '' : 'es') : ''; bodyBox.replaceChildren(pre);
   };
   bsearch.oninput = paint;
-  const bbar = el('div', 'bar'); bbar.append(bsearch, count); out.push(bbar, bodyBox); paint();
+  const bbar = el('div', 'acts'); bbar.append(bsearch, count); paint();
+  out.push(el('div', 'sec', 'Body (' + f.kind + ')'), bbar, bodyBox);
+
+  // signature
+  const sres = el('span'), sec = field('wide', { type: 'password', autocomplete: 'off', placeholder: 'signing secret (kept in this page only)', 'aria-label': 'Signing secret' });
+  sec.value = secret; sec.oninput = () => { secret = sec.value; };
+  const sch = el('select', null, null, { 'aria-label': 'Scheme' }); sch.append(new Option('auto' + (c.sig ? ' (' + c.sig + ')' : ''), ''), new Option('Stripe', 'stripe'), new Option('GitHub', 'github'));
+  const vb = el('button', 'btn', 'Verify', { type: 'button' }); vb.disabled = ro; vb.title = ro ? NEED : '';
+  vb.onclick = async () => {
+    vb.disabled = true; sres.className = ''; sres.textContent = '…';
+    try {
+      const j = await (await api('/webhooks/verify', jpost({ id: c.id, secret, scheme: sch.value || undefined }))).json();
+      sres.className = !j.ok ? 'bad' : j.status === 'valid' ? 'ok' : j.status === 'stale' ? 'warn' : 'bad';
+      sres.textContent = !j.ok ? j.error : (j.status === 'valid' ? '✓ valid — ' : j.status === 'stale' ? '⚠ ' : '✗ invalid — ') + j.detail;
+    } catch { sres.className = 'bad'; sres.textContent = 'failed'; }
+    vb.disabled = ro;
+  };
+  const sbar = el('div', 'acts'); sbar.append(sec, sch, vb, sres);
+  const snote = ro ? el('div', 'dimmer', NEED + ' verify and replay.') : !c.sig ? el('div', 'dimmer', 'No Stripe-Signature or X-Hub-Signature-256 header on this request.') : null;
+  out.push(...block('Signature', sbar, ...(snote ? [snote] : [])));
 
   // diff
-  out.push(el('h2', '', 'Compare'));
-  const dsel = el('select'); dsel.setAttribute('aria-label', 'Compare with');
+  const dsel = el('select', null, null, { 'aria-label': 'Compare with' });
   dsel.append(new Option('Compare with…', ''), ...[...pinned.values(), ...rows.filter(r => !pinned.has(r.id))].filter(r => r.id !== c.id).map(r => new Option(label(r) + ' · ' + when(r.received_at), r.id)));
   dsel.onchange = () => { if (dsel.value) showDiff(c, Number(dsel.value)); };
-  out.push(dsel);
+  out.push(...block('Compare', dsel));
 
   // replay (+ edit)
-  out.push(el('h2', '', 'Replay to a local site'));
-  const site = el('select'); site.setAttribute('aria-label', 'Site'); site.append(...sites.map(s => new Option(s, s)));
-  const path = el('input'); path.placeholder = 'path override (optional)'; path.setAttribute('aria-label', 'Path override');
-  const edit = el('input'); edit.type = 'checkbox'; edit.id = 'editbox';
-  const editLbl = el('label', '', ' Edit first'); editLbl.prepend(edit);
-  const btn = el('button', '', 'Replay'), res = el('span');
-  btn.disabled = !TOKEN || !sites.length;
+  const site = el('select', null, null, { 'aria-label': 'Site' }); site.append(...sites.map(s => new Option(s, s)));
+  const path = field('wide', { type: 'text', placeholder: 'path override (optional)', 'aria-label': 'Path override' });
+  const edit = el('input', null, null, { type: 'checkbox', id: 'editbox' }), editLbl = el('label', 'switch', ' Edit first'); editLbl.prepend(edit);
+  const btn = el('button', 'btn primary', 'Replay', { type: 'button' }), res = el('span');
+  btn.disabled = ro || !sites.length; btn.title = ro ? NEED : '';
   const panel = el('div', 'edit'); panel.hidden = true;
-  const em = el('input'); em.value = c.method; em.size = 8; em.setAttribute('aria-label', 'Method');
-  const eh = el('textarea'); eh.rows = 5; eh.setAttribute('aria-label', 'Headers, one Name: value per line');
+  const em = field(null, { type: 'text', 'aria-label': 'Method', size: '8' }); em.value = c.method;
+  const eh = el('textarea', null, null, { rows: '5', 'aria-label': 'Headers, one Name: value per line', spellcheck: 'false' });
   eh.value = c.headers.filter(([k]) => !KEEP_OUT.has(k.toLowerCase())).map(([k, v]) => k + ': ' + v).join('\n');
-  const eb = el('textarea'); eb.rows = 10; eb.setAttribute('aria-label', 'Body'); eb.value = c.binary ? '' : c.body;
-  const rs = el('input'); rs.type = 'checkbox';
-  const rsLbl = el('label', 'mut', ' Re-sign with the secret above (Stripe/GitHub headers)'); rsLbl.prepend(rs);
-  panel.append(el('div', 'mut', 'Method'), em, el('div', 'mut', 'Headers'), eh, el('div', 'mut', 'Body'), eb, rsLbl);
+  const eb = el('textarea', null, null, { rows: '10', 'aria-label': 'Body', spellcheck: 'false' }); eb.value = c.binary ? '' : c.body;
+  const rs = el('input', null, null, { type: 'checkbox' }), rsLbl = el('label', 'switch', ' Re-sign with the secret above (Stripe/GitHub headers)'); rsLbl.prepend(rs);
+  panel.append(lbl('Method'), em, lbl('Headers'), eh, lbl('Body'), eb, rsLbl);
   if (c.binary) panel.prepend(el('div', 'warn', 'Binary body: editing replaces it with text.'));
   edit.onchange = () => { panel.hidden = !edit.checked; };
   btn.onclick = async () => {
@@ -254,81 +276,97 @@ function showDetail(c) {
       if (rs.checked) req.resign_secret = secret;
     }
     try {
-      const j = await (await fetch('/webhooks/replay', { method: 'POST', headers: H, body: JSON.stringify(req) })).json();
+      const j = await (await api('/webhooks/replay', jpost(req))).json();
       res.className = j.ok ? 'ok' : 'bad';
       res.textContent = j.ok ? 'HTTP ' + j.status + ' from ' + j.to + (j.resigned ? ' (re-signed as ' + j.resigned + ')' : '') : j.error;
     } catch { res.className = 'bad'; res.textContent = 'failed'; }
-    btn.disabled = false;
+    btn.disabled = ro || !sites.length;
   };
-  const rbar = el('div', 'bar'); rbar.append(site, path, editLbl, btn, res); out.push(rbar, panel);
+  const rbar = el('div', 'acts'); rbar.append(site, path, editLbl, btn, res);
+  out.push(...block('Replay to a local site', rbar, panel));
 
   // export
-  out.push(el('h2', '', 'Export'));
-  const base = el('input'); base.value = 'http://localhost:8000'; base.size = 24; base.setAttribute('aria-label', 'Base URL for curl');
-  const cbtn = el('button', '', 'Show curl'), jbtn = el('button', '', 'Download JSON'), box = el('textarea'); box.readOnly = true; box.rows = 8; box.hidden = true;
-  cbtn.onclick = () => { box.value = toCurl(c, base.value); box.hidden = false; box.select(); try { navigator.clipboard.writeText(box.value); } catch {} };
+  const base = field('wide', { type: 'text', 'aria-label': 'Base URL for curl' }); base.value = 'http://localhost:8000';
+  const cbtn = el('button', 'btn', 'Show curl', { type: 'button' }), jbtn = el('button', 'btn', 'Download JSON', { type: 'button' }), box = el('textarea', null, null, { rows: '8', readonly: '', spellcheck: 'false' }); box.hidden = true;
+  cbtn.onclick = () => { box.value = toCurl(c, base.value); box.hidden = false; box.select(); try { navigator.clipboard.writeText(box.value); toast('Copied curl'); } catch {} };
   jbtn.onclick = () => download('webhook-' + c.id + '.json', JSON.stringify(c, null, 2));
-  const xbar = el('div', 'bar'); xbar.append(base, cbtn, jbtn); out.push(xbar, box);
+  const xbar = el('div', 'acts'); xbar.append(base, cbtn, jbtn);
+  out.push(...block('Export', xbar, box));
 
   // headers
-  out.push(el('h2', '', 'Headers'));
-  const t = el('table');
-  for (const [k, v] of c.headers) { const tr = el('tr'); tr.append(el('td', '', k), el('td', '', v)); t.append(tr); }
-  out.push(t);
+  const t = el('table', 'tbl');
+  for (const [k, v] of c.headers) { const tr = el('tr'); tr.append(el('td', null, k), el('td', null, v)); t.append(tr); }
+  out.push(el('div', 'sec', 'Headers (' + c.headers.length + ')'), t);
   d.replaceChildren(...out);
 }
+
+function togglePin(c) { pinned.has(c.id) ? pinned.delete(c.id) : pinned.set(c.id, c); renderList(); showDetail(c); }
+function showEmptyDetail() { $('det').replaceChildren(placeholder('Select a capture', 'Headers, body, signature check, diff, replay and curl export show up here. Use j / k to move.')); }
 
 // ---- loading ---------------------------------------------------------------------
 let qTimer = 0;
 async function load() {
+  if (paused) return;
   try {
-    const q = $('q').value.trim();
-    rows = await (await fetch('/webhooks.json' + (q ? '?q=' + encodeURIComponent(q) : ''))).json();
-    rows.forEach(r => hooks.add(r.hook)); renderList();
-  } catch {}
+    const q = $('q').value.trim(), r = await api('/webhooks.json' + (q ? '?q=' + encodeURIComponent(q) : '')); if (!r.ok) throw 0;
+    rows = await r.json(); down = false; loaded = true;
+    rows.forEach(r => hooks.add(r.hook));
+  } catch { down = true; loaded = true; }
+  renderList();
 }
 // ---- test events (sample payloads, signed by the daemon with the secret typed here) ----
 let catalog = null;
 async function showTrigger() {
-  sel = null; renderList();
+  sel = null; renderList(); ++detSeq;
   const d = $('det');
-  if (!catalog) { try { catalog = await (await fetch('/webhooks/catalog.json')).json(); } catch { catalog = []; } }
-  const prov = el('select'), ev = el('select'), site = el('select'), path = el('input'), btn = el('button', '', 'Send'), res = el('span');
-  prov.setAttribute('aria-label', 'Provider'); ev.setAttribute('aria-label', 'Event'); site.setAttribute('aria-label', 'Site');
-  path.value = '/webhook'; path.setAttribute('aria-label', 'Path on the site');
-  site.append(...sites.map(s => new Option(s, s)));
+  if (!catalog) { try { catalog = await (await api('/webhooks/catalog.json')).json(); } catch { catalog = []; } }
+  const prov = el('select', null, null, { 'aria-label': 'Provider' }), ev = el('select', null, null, { 'aria-label': 'Event' }), site = el('select', null, null, { 'aria-label': 'Site' });
+  const path = field('wide', { type: 'text', 'aria-label': 'Path on the site' }), btn = el('button', 'btn primary', 'Send', { type: 'button' }), res = el('span');
+  path.value = '/webhook'; site.append(...sites.map(s => new Option(s, s)));
   prov.append(...[...new Set(catalog.map(c => c.provider))].map(p => new Option(p, p)));
   const fill = () => ev.replaceChildren(...catalog.filter(c => c.provider === prov.value).map(c => new Option(c.event, c.event)));
   prov.onchange = fill; fill();
-  const sec = el('input'); sec.type = 'password'; sec.autocomplete = 'off'; sec.size = 34; sec.value = secret;
-  sec.placeholder = 'signing secret (kept in this page only; blank = unsigned)'; sec.setAttribute('aria-label', 'Signing secret');
-  sec.oninput = () => { secret = sec.value; };
-  btn.disabled = !TOKEN || !sites.length;
+  const sec = field('wide', { type: 'password', autocomplete: 'off', placeholder: 'signing secret (kept in this page only; blank = unsigned)', 'aria-label': 'Signing secret' }); sec.value = secret; sec.oninput = () => { secret = sec.value; };
+  btn.disabled = ro || !sites.length; btn.title = ro ? NEED : '';
   btn.onclick = async () => {
     btn.disabled = true; res.className = ''; res.textContent = '…';
     try {
-      const j = await (await fetch('/webhooks/trigger', { method: 'POST', headers: H, body: JSON.stringify({ site: site.value, provider: prov.value, event: ev.value, secret, path: path.value }) })).json();
+      const j = await (await api('/webhooks/trigger', jpost({ site: site.value, provider: prov.value, event: ev.value, secret, path: path.value }))).json();
       res.className = j.ok ? 'ok' : 'bad';
       res.textContent = j.ok ? 'HTTP ' + j.status + ' from ' + j.to + (j.signed ? ' (signed)' : ' (unsigned)') : j.error;
     } catch { res.className = 'bad'; res.textContent = 'failed'; }
-    btn.disabled = false;
+    btn.disabled = ro || !sites.length;
   };
-  const row1 = el('div', 'bar'), row2 = el('div', 'bar'), row3 = el('div', 'bar');
+  const row1 = el('div', 'acts'), row2 = el('div', 'acts'), row3 = el('div', 'acts');
   row1.append(prov, ev); row2.append(site, path); row3.append(sec, btn, res);
-  const out = [el('h2', '', 'Send a test event to a local site'), row1, row2, row3,
-    el('div', 'mut', 'Sample payloads, signed like the real provider (Stripe-Signature, X-Hub-Signature-256, X-Shopify-Hmac-Sha256). Sent through the local proxy only. The secret is never stored.')];
-  if (!TOKEN) out.push(el('div', 'mut', 'Open with `paddock webhooks open` to enable sending.'));
-  else if (!sites.length) out.push(el('div', 'mut', 'No local sites found.'));
+  const out = [...block('Send a test event to a local site', row1, row2, row3,
+    el('div', 'dimmer', 'Sample payloads, signed like the real provider (Stripe-Signature, X-Hub-Signature-256, X-Shopify-Hmac-Sha256). Sent through the local proxy only. The secret is never stored.'))];
+  if (ro) out.push(el('div', 'dimmer', NEED + ' sending.'));
+  else if (!sites.length) out.push(el('div', 'dimmer', 'No local sites found.'));
   d.replaceChildren(...out);
 }
+function setPaused(p) { paused = p; $('pause').textContent = p ? 'Resume' : 'Pause'; renderList(); if (!p) load(); }
+function move(n) {
+  const l = [...$('list').children].filter(x => x._id !== undefined); if (!l.length) return;
+  const i = l.findIndex(x => x._id === sel), e = l[Math.min(l.length - 1, Math.max(0, i + n))];
+  sel = e._id; renderList(); show(sel); const m = [...$('list').children].find(x => x._id === sel); if (m) m.scrollIntoView({ block: 'nearest' });
+}
 $('trig').onclick = showTrigger;
-$('hook').onchange = renderList;
+$('pause').onclick = () => setPaused(!paused);
+$('hook').onchange = $('fsig').onchange = renderList;
 $('q').oninput = () => { clearTimeout(qTimer); qTimer = setTimeout(load, 250); };
 $('expall').onclick = async () => {
   const q = $('q').value.trim(), h = $('hook').value, p = new URLSearchParams({ full: '1' });
   if (q) p.set('q', q); if (h) p.set('hook', h);
-  try { download('webhooks.json', JSON.stringify(await (await fetch('/webhooks.json?' + p)).json(), null, 2)); } catch {}
+  try { download('webhooks.json', JSON.stringify(await (await api('/webhooks.json?' + p)).json(), null, 2)); } catch { toast('Export failed'); }
 };
-if (TOKEN) fetch('/tinker/sites', { headers: H }).then(r => r.ok ? r.json() : []).then(s => { sites = s; }).catch(() => {});
-load(); setInterval(load, 3000);
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { if (e.key === 'Escape') e.target.blur(); return; }
+  if (e.key === 'j') move(1); else if (e.key === 'k') move(-1); else if (e.key === '/') { e.preventDefault(); $('q').focus(); }
+  else if (e.key === 'p') { if (sel !== null) api('/webhooks.json?id=' + sel).then(r => r.json()).then(togglePin).catch(() => {}); }
+  else if (e.key === 't') showTrigger(); else if (e.key === 'Escape') { sel = null; renderList(); showEmptyDetail(); }
+});
+if (authed()) api('/tinker/sites').then(r => r.ok ? r.json() : []).then(s => { sites = s; }).catch(() => {});
+showEmptyDetail(); renderList(); load(); setInterval(() => { if (!document.hidden) load(); }, 3000);
 </script>
