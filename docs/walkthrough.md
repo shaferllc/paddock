@@ -4,6 +4,8 @@
 
 Goal: try every tool once, say what's good, bad or missing. About 45 minutes.
 
+**In the app:** Debug > Walkthrough runs this same list with buttons for the setup steps, automatic checks, ratings and a copyable report. This page is the printable version.
+
 **Setup (2 min)**
 1. Install the build, open Paddock, then `scripts/demo-setup.sh` (links every `demo-*` app and pushes sample data).
 2. Open the **Debug tools** tab in the app. Tools that act (resolve, replay, restore, record, run, write) only work from there because they need the access token. The hub at `http://127.0.0.1:9912/` is read-only in a normal browser.
@@ -30,6 +32,8 @@ For each step: **Do** it, check **Expect**, then write a note in the table at th
 | **Webhooks** | `paddock webhooks url`, curl it; then **Test events** → Stripe `payment_intent.succeeded` to `demo-webhooks` | Captures listed; JSON pretty-printed; signature badge after pasting the secret; Compare two; Replay |
 | **Mocks** | `curl --resolve stripe.mock.test:80:127.0.0.1 http://stripe.mock.test/v1/charges/ch_1` | Canned response; request counter and last request; try latency/failure via the `paddock mock add ... --fail-pct` command shown |
 | **Mail** | Visit `https://demo-mail.test/` | Message arrives; HTML preview with remote images blocked; Links tab flags the broken link; Checks flags the missing text part |
+| **API client** | Link `demo-api`, open API client, send the sample request, Discover its spec, Create mock | Response with time/size; secrets masked; 6 operations by tag; foreign hosts refused |
+| **Outbound** | `paddock outbound on demo-outbound`, visit `https://demo-outbound.test/` | Calls grouped by host; https as a tunnel unless Inspect is on; private targets refused |
 
 ## C. Data, workers, files
 | Tool | Do | Expect |
@@ -39,6 +43,8 @@ For each step: **Do** it, check **Expect**, then write a note in the table at th
 | **Queues** | Open Queues, pick a Laravel/Sidekiq/Bull site | Counts per queue; failed job detail; retry/delete (token). "No backend detected" is correct for sites without one |
 | **Snapshots** | `paddock snapshot create demo-branchdb` then open Snapshots | Listed with size/branch; Restore asks for an inline confirm and takes a safety snapshot first |
 | **Feature flags** | `paddock flags on NEW_CHECKOUT demo-flags`, reload `https://demo-flags.test/` | Output flips to `'true'` on the very next request; try a `--branch` flag |
+| **Cron monitor** | Link `demo-cron`, enable its scheduler, wait a few minutes | Jobs with last/next run, failure streak, masked output tail; ping a job to `/fail` and it turns red |
+| **Storage (MinIO)** | `paddock service create minio`, `paddock minio bucket create demo`, `scripts/seed-storage.sh` | Buckets/objects browser, Load more after 200, secret masked without the token |
 
 ## D. Speed and load
 | Tool | Do | Expect |
@@ -46,6 +52,7 @@ For each step: **Do** it, check **Expect**, then write a note in the table at th
 | **Page speed** | Open Lighthouse, audit `demo-static` | Score with findings (no title/description/viewport, blocking script, image without alt/size, missing security headers); run twice for a diff |
 | **Load test** | Open Load test from the app, site `demo-performance`, 10 s / 8 connections | Live latency graph, p50/p95/p99, status histogram; run again and use "vs" to compare |
 | **Frontend** | Open Frontend | Per-site dev-server state; "Scan bundle" on a built site lists biggest assets with a baseline diff |
+| **Processes** | Link `demo-profile`, hit `/heavy`, open Processes | CPU/RSS sparklines, `/metrics` scrape, stored profile with flame graph |
 
 ## E. Run code
 | Tool | Do | Expect |

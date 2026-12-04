@@ -536,7 +536,7 @@ fn run_check(id: &str) -> Result<Chk, String> {
         "frontend" => eval_nonempty(&daemon_get("/frontend.json")?, Some("sites"), "the feed lists your sites", "sites"),
         "tinker" => eval_nonempty(&daemon_get("/tinker/sites")?, None, "Web Tinker lists your sites", "sites"),
         "audit" => {
-            let out = String::from_utf8_lossy(&run_raw(&["audit".into(), "demo-audit".into()])?).trim().to_string();
+            let out = String::from_utf8_lossy(&run_audit()?).trim().to_string();
             chk(!out.is_empty(), "`paddock audit demo-audit` prints findings", format!("{} lines of output; first: {}", out.lines().count(), out.lines().next().unwrap_or("(none)")))
         }
         _ => return Err(format!("Unknown walkthrough check `{id}`.")),
@@ -729,5 +729,16 @@ mod tests {
         assert!(save_to(&p, &format!("\"{}\"", "a".repeat(MAX_RESULTS_BYTES))).is_err());
         assert_eq!(load_from(&p).as_deref(), Some(r#"{"v":1}"#));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// `paddock audit` exits 1 when it FINDS problems (that is its job on the deliberately bad demo),
+/// so unlike `run_raw` only a status above 1 or a missing binary is an error.
+fn run_audit() -> Result<Vec<u8>, String> {
+    let bin = crate::resolve_binary()?;
+    let out = std::process::Command::new(bin).args(["audit", "demo-audit"]).output().map_err(|e| e.to_string())?;
+    match out.status.code() {
+        Some(0) | Some(1) => Ok(out.stdout),
+        _ => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
     }
 }
