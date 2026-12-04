@@ -1,0 +1,105 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Redis</title>
+<style>
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --bad:#d33; --ac:#4f46e5; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --bad:#ff6b6b; --ac:#8b85ff; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
+  header { display:flex; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd); position:sticky; top:0; background:var(--bg) }
+  h1 { font-size:15px; margin:0 8px 0 0 } input,select,button { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
+  button { cursor:pointer } button.danger { color:var(--bad) }
+  small,.mut { color:var(--mut) } #stats { padding:8px 16px; border-bottom:1px solid var(--bd) }
+  main { display:grid; grid-template-columns:minmax(220px,1fr) 2fr; min-height:70vh }
+  #keys { border-right:1px solid var(--bd); overflow:auto } #keys div { padding:4px 16px; cursor:pointer; font:12px ui-monospace,Menlo,monospace; word-break:break-all }
+  #keys div:hover,#keys div.sel { background:color-mix(in srgb,var(--ac) 14%,transparent) }
+  #val { padding:10px 16px } .cls { font:12px ui-monospace,Menlo,monospace; color:var(--ac) }
+  pre { margin:8px 0 0; padding:10px; overflow:auto; font:12px/1.5 ui-monospace,Menlo,monospace; background:color-mix(in srgb,var(--fg) 6%,transparent); border-radius:6px; white-space:pre-wrap; word-break:break-all }
+  .err { color:var(--bad); padding:8px 16px }
+</style>
+<header>
+  <h1>Redis</h1><select id="inst" aria-label="Instance"></select>
+  <input id="q" placeholder="Match pattern, e.g. user:*" aria-label="Match pattern">
+  <button id="go">Scan</button><small id="stat"></small>
+</header>
+<div id="stats" class="mut"></div><div id="err" class="err" hidden></div>
+<div id="empty" class="mut" style="padding:24px 16px" hidden>No running Redis or Valkey instance. Create one with `paddock services`.</div>
+<main>
+  <div><div id="keys"></div><div style="padding:8px 16px"><button id="more" hidden>Load more</button></div></div>
+  <div id="val" class="mut">Pick a key.</div>
+</main>
+<script>
+const TOKEN = location.hash.slice(1);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const $ = id => document.getElementById(id);
+let cursor = '0', insts = [];
+const port = () => $('inst').value;
+async function get(path, params) {
+  const r = await fetch(path + '?' + new URLSearchParams(params));
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+function fail(e) { $('err').hidden = !e; $('err').textContent = e ? String(e.message || e) : ''; }
+function ttl(ms) { return ms == null ? 'no expiry' : ms < 1000 ? ms + ' ms' : Math.round(ms / 1000) + ' s'; }
+async function loadInstances() {
+  try {
+    insts = await get('/redis/instances.json', {});
+    $('inst').replaceChildren(...insts.map(i => { const o = el('option', '', i.name + ' (' + i.engine + ' :' + i.port + ')'); o.value = i.port; return o; }));
+    $('empty').hidden = insts.length > 0;
+    showStats(); fail();
+  } catch (e) { fail(e); }
+}
+function showStats() {
+  const i = insts.find(i => String(i.port) === port()), s = i && i.stats;
+  $('stats').textContent = !s ? '' : [
+    s.version && 'v' + s.version,
+    s.hit_rate == null ? 'hit rate n/a' : 'hit rate ' + (s.hit_rate * 100).toFixed(1) + '% (' + s.hits + ' hits / ' + s.misses + ' misses)',
+    s.used_memory_human + ' used', s.connected_clients + ' clients',
+    s.databases.map(d => d[0] + ': ' + d[1] + ' keys, ' + d[2] + ' expiring').join(' · '),
+  ].filter(Boolean).join('  |  ');
+}
+async function scan(more) {
+  if (!port()) return;
+  if (!more) { cursor = '0'; $('keys').replaceChildren(); }
+  try {
+    const r = await get('/redis/keys.json', { port: port(), match: $('q').value, cursor });
+    cursor = r.cursor;
+    $('keys').append(...r.keys.map(k => { const d = el('div', '', k); d.onclick = () => show(k, d); return d; }));
+    $('more').hidden = cursor === '0';
+    $('stat').textContent = $('keys').children.length + ' keys' + (cursor === '0' ? '' : ' so far');
+    fail();
+  } catch (e) { fail(e); }
+}
+async function show(key, row) {
+  for (const d of $('keys').children) d.classList.toggle('sel', d === row);
+  try {
+    const v = await get('/redis/key.json', { port: port(), key });
+    const box = el('div');
+    box.append(el('div', 'cls', v.type + ' · ' + v.size + (v.type === 'string' ? ' bytes' : ' items') + ' · ' + ttl(v.ttl_ms)));
+    let text = v.value.join('\n');
+    if (v.type === 'hash' || v.type === 'zset') text = v.value.map((x, i) => i % 2 ? '  ' + x : x).join('\n').replace(/\n  /g, ' => ');
+    box.append(el('pre', '', v.type === 'none' ? '(key no longer exists)' : text));
+    if (v.truncated) box.append(el('small', 'mut', 'Truncated: only the first part is shown.'));
+    const del = el('button', 'danger', 'Delete key');
+    del.onclick = () => remove(key);
+    box.append(el('div'), del);
+    $('val').replaceChildren(box); fail();
+  } catch (e) { fail(e); }
+}
+async function remove(key) {
+  if (!TOKEN) return fail('Open this page with `paddock redis open` — deleting needs the access token.');
+  if (!confirm('Delete ' + key + '?')) return;
+  try {
+    const r = await fetch('/redis/del', { method: 'POST', headers: { 'x-paddock-tinker': TOKEN, 'content-type': 'application/json' }, body: JSON.stringify({ port: Number(port()), key }) });
+    if (!r.ok) throw new Error(r.status === 403 ? 'Access token refused (stale? re-run `paddock redis open`).' : (await r.json()).error);
+    $('val').textContent = 'Deleted.'; scan(false); loadInstances();
+  } catch (e) { fail(e); }
+}
+$('go').onclick = () => scan(false);
+$('q').onkeydown = e => { if (e.key === 'Enter') scan(false); };
+$('more').onclick = () => scan(true);
+$('inst').onchange = () => { showStats(); scan(false); };
+loadInstances().then(() => scan(false));
+setInterval(loadInstances, 10000);
+</script>

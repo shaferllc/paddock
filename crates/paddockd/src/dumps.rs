@@ -161,6 +161,18 @@ pub async fn serve(dumps: Arc<Dumps>) -> Result<()> {
     }
 }
 
+/// Pages (and their JSON/stream feeds) served to the user's own browser.
+fn is_viewer_path(path: &str, method: &Method) -> bool {
+    crate::tinker::handles(path)
+        || crate::webhooks::handles(path)
+        || crate::redis::handles(path)
+        || (method == Method::GET
+            && matches!(
+                path,
+                "/queries" | "/exceptions" | "/exceptions.json" | "/performance" | "/performance.json" | "/dumps/stream"
+            ))
+}
+
 async fn handle(
     req: Request<Incoming>,
     dumps: Arc<Dumps>,
@@ -173,13 +185,17 @@ async fn handle(
     // fetch would let it read captured dumps or inject fake ones).
     let header = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok());
     let ingest_path = method == Method::POST && (path == "/" || path == "/dumps");
-    // A viewer page's own fetches carry Origin / Sec-Fetch-Site: same-origin;
-    // those handlers check Host + Origin themselves (`tinker::same_origin`).
-    let viewer = crate::tinker::handles(&path) || crate::webhooks::handles(&path);
+    // Our own viewer pages fetch from the page itself, so those requests carry
+    // `Sec-Fetch-Site: same-origin` (and POSTs an `Origin`). Let exactly that
+    // through for viewer paths — the Host check above still refuses rebound
+    // hostnames, `cross-site`/`same-site` pages stay refused, and each handler
+    // checks Host + Origin (and a token for anything that acts) itself.
+    let viewer = is_viewer_path(&path, &method);
+    let fetch_site = header("sec-fetch-site").filter(|v| !(viewer && *v == "same-origin"));
     if let Some(why) = guard(
         header("host"),
         header("origin").is_some() && !viewer,
-        header("sec-fetch-site").filter(|_| !viewer),
+        fetch_site,
         &method,
         ingest_path,
     ) {
@@ -192,6 +208,9 @@ async fn handle(
 
     if crate::webhooks::handles(&path) {
         return Ok(crate::webhooks::handle(req).await);
+    }
+    if crate::redis::handles(&path) {
+        return Ok(crate::redis::handle(req).await);
     }
 
     // Pause/resume carry a token in the path.
@@ -439,5 +458,38 @@ mod guard_tests {
     fn docker_host_name_may_ingest_but_never_read() {
         assert!(g("host.docker.internal", false, None, &Method::POST, true));
         assert!(!g("host.docker.internal", false, None, &Method::GET, false));
+    }
+}
+
+#[cfg(test)]
+mod viewer_guard_tests {
+    use super::*;
+
+    /// Mirrors how `handle` applies the guard: viewer pages may send their own
+    /// same-origin fetches; nothing else browser-shaped gets through.
+    fn gate(path: &str, method: &Method, host: &str, origin: bool, site: Option<&str>) -> Option<&'static str> {
+        let viewer = is_viewer_path(path, method);
+        guard(
+            Some(host),
+            origin && !viewer,
+            site.filter(|v| !(viewer && *v == "same-origin")),
+            method,
+            false,
+        )
+    }
+
+    #[test]
+    fn viewer_pages_work_in_a_browser_but_nothing_else_does() {
+        let (get, post, h) = (Method::GET, Method::POST, "127.0.0.1:9912");
+        for p in ["/queries", "/exceptions.json", "/performance.json", "/dumps/stream", "/tinker/sites", "/webhooks.json", "/redis/keys.json"] {
+            assert_eq!(gate(p, &get, h, false, Some("same-origin")), None, "{p}");
+        }
+        assert_eq!(gate("/tinker/run", &post, h, true, Some("same-origin")), None);
+        // A cross-site page, or a rebound hostname, is refused even on viewer paths.
+        assert!(gate("/exceptions.json", &get, h, false, Some("cross-site")).is_some());
+        assert!(gate("/queries", &get, "evil.example:9912", false, Some("same-origin")).is_some());
+        // Ingest and everything non-viewer keep refusing browser requests.
+        assert!(gate("/dumps/clear", &post, h, true, Some("same-origin")).is_some());
+        assert!(gate("/", &post, h, true, Some("cross-site")).is_some());
     }
 }

@@ -252,6 +252,11 @@ pub enum Command {
         /// Site name or project directory (default: the current directory).
         site: Option<String>,
     },
+    /// Cache browser for the local Redis/Valkey instances: keys, TTLs, hit rate.
+    Redis {
+        #[command(subcommand)]
+        cmd: RedisCmd,
+    },
     /// Named per-site environment profiles (fast, debug, profile, or your own):
     /// one command sets Xdebug, the profiler, preload and PHP together.
     Env {
@@ -2324,6 +2329,57 @@ pub enum WorkflowCmd {
         #[arg(long, default_value_t = 8080)]
         port: u16,
     },
+}
+
+/// `paddock redis <subcommand>`. Without `--port`, the instance a project's
+/// `.env` (REDIS_HOST/REDIS_PORT) points at, else the first running one.
+#[derive(Subcommand)]
+pub enum RedisCmd {
+    /// List the running Redis/Valkey instances.
+    Instances,
+    /// List keys (SCAN, never KEYS).
+    Keys {
+        /// Instance port (must be a running Paddock instance).
+        #[arg(long)]
+        port: Option<u16>,
+        /// Site whose .env picks the instance (default: the current directory).
+        #[arg(long)]
+        site: Option<String>,
+        /// Glob pattern, e.g. `user:*`.
+        #[arg(long = "match")]
+        r#match: Option<String>,
+        /// Stop after this many keys.
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+    },
+    /// Show a key: type, TTL, size and the value (cut at 64 KB / 200 elements).
+    Get {
+        key: String,
+        #[arg(long)]
+        port: Option<u16>,
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Hit rate, memory, clients and key counts.
+    Stats {
+        #[arg(long)]
+        port: Option<u16>,
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Delete a key.
+    Del {
+        key: String,
+        #[arg(long)]
+        port: Option<u16>,
+        #[arg(long)]
+        site: Option<String>,
+        /// Confirm the deletion.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Open the cache browser in your web browser (needs the daemon running).
+    Open,
 }
 
 /// `paddock tinker <subcommand>`.
