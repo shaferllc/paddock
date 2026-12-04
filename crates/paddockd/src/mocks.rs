@@ -234,6 +234,7 @@ pub fn json() -> String {
             let d = r.def.read().unwrap();
             json!({
                 "name": n, "port": r.port, "routes": d.routes.len(), "log": log,
+                "route_list": d.routes.iter().map(|x| json!({"method": x.method, "path": x.path, "status": x.status, "template": x.template})).collect::<Vec<_>>(),
                 "count": r.stats.count.load(Ordering::Relaxed),
                 "misses": r.stats.misses.load(Ordering::Relaxed),
                 "faults": r.stats.faults.load(Ordering::Relaxed),

@@ -2,50 +2,122 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Web Tinker</title>
+<!--paddock-ui-->
 <style>
-  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; } }
-  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 system-ui,sans-serif; display:flex; flex-direction:column; height:100vh }
-  header { display:flex; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd) }
-  h1 { font-size:15px; margin:0 8px 0 0 }
-  select,button { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
-  button { background:var(--ac); color:#fff; border-color:var(--ac); cursor:pointer }
-  button:disabled { opacity:.5 }
-  main { flex:1; display:grid; grid-template-rows:1fr 1fr; min-height:0 }
-  textarea,pre { margin:0; padding:12px 16px; font:13px/1.5 ui-monospace,Menlo,monospace; background:var(--bg); color:var(--fg); border:0; overflow:auto; resize:none; outline:none }
-  textarea { border-bottom:1px solid var(--bd) }
-  pre { white-space:pre-wrap }
-  .err { color:#d33 } small { color:var(--mut); margin-left:auto }
+  .ed{display:flex;flex:1;min-height:0;background:var(--surface)}
+  #gut{margin:0;padding:12px 8px 12px 12px;text-align:right;color:var(--text-3);font:13px/1.55 var(--font-mono);user-select:none;overflow:hidden;border-right:1px solid var(--line);background:var(--surface-2);min-width:3.2em;font-variant-numeric:tabular-nums}
+  #code{flex:1;min-width:0;height:auto;border:0;border-radius:0;background:transparent;padding:12px 14px;font:13px/1.55 var(--font-mono);white-space:pre;overflow:auto;resize:none;outline:none;tab-size:4}
+  .col{display:flex;flex-direction:column;min-height:0;min-width:0}
+  .pane.col{overflow:hidden}
+  .phead{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--line);background:var(--bg);flex:none}
+  .phead .sec{margin:0}
+  #out{flex:1;min-height:80px;overflow:auto;margin:0;padding:12px 16px;font:12.5px/1.55 var(--font-mono);white-space:pre-wrap;word-break:break-word}
+  #out.err{color:var(--bad)}
+  #hist{max-height:34%;overflow:auto;border-top:1px solid var(--line);flex:none}
+  #hist .row{gap:8px}#hist .row .p{font:12px var(--font-mono)}
+  #hist .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none}#hist .dot.bad{background:var(--bad)}
+  code.cmd{background:var(--surface-2);border:1px solid var(--line);border-radius:5px;padding:2px 7px;color:var(--text);font-size:12px}
+  #blank{flex:1;display:flex;min-height:0}#blank:empty{display:none}#blank .empty{flex:1}
+  @media(max-width:800px){.split{grid-template-columns:1fr;grid-template-rows:minmax(180px,45%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}}
 </style>
-<header>
-  <h1>Web Tinker</h1>
+<div class="topbar">
+  <span class="tool-ico">T</span><h1>Web Tinker</h1>
   <select id="site" aria-label="Site"></select>
-  <button id="run">Run</button>
-  <small>⌘/Ctrl+Enter · runs <code>artisan tinker --execute</code> as you</small>
-</header>
-<main>
-  <textarea id="code" spellcheck="false" aria-label="PHP code" placeholder="User::count()"></textarea>
-  <pre id="out" aria-live="polite"></pre>
-</main>
+  <span class="grow"></span>
+  <span class="dimmer">runs <code>artisan tinker --execute</code> as you</span>
+  <button class="btn primary" id="run" title="Run (Cmd/Ctrl+Enter)">Run <kbd>⌘↵</kbd></button>
+</div>
+<div class="split">
+  <div class="pane col">
+    <div class="phead"><span class="sec">PHP</span><span class="grow"></span><button class="btn ghost sm" id="clr">Clear</button></div>
+    <div class="ed"><pre id="gut" aria-hidden="true">1</pre><textarea id="code" spellcheck="false" aria-label="PHP code" placeholder="User::count()"></textarea></div>
+  </div>
+  <div class="pane col">
+    <div class="phead"><span class="sec">Output</span><span id="res"></span><span class="grow"></span><button class="btn ghost sm" id="cp" hidden>Copy</button></div>
+    <pre id="out" aria-live="polite" hidden></pre>
+    <div id="blank"></div>
+    <div id="hist"></div>
+  </div>
+</div>
+<div class="statusbar"><span id="site-s"></span><span id="pos"></span><span class="grow"></span><span><kbd>⌘</kbd><kbd>↵</kbd> run &nbsp;<kbd>Tab</kbd> indent &nbsp;<kbd>⌘</kbd><kbd>K</kbd> clear output</span></div>
 <script>
-const $ = id => document.getElementById(id);
-const H = { 'x-paddock-tinker': location.hash.slice(1), 'content-type': 'application/json' };
-fetch('/tinker/sites', { headers: H }).then(r => r.ok ? r.json() : Promise.reject('Open this page with `paddock tinker --web` — it needs the access token.')).then(s => {
-  $('site').replaceChildren(...s.map(n => new Option(n)));
-  const last = localStorage.getItem('tinker-site'); if (last && s.includes(last)) $('site').value = last;
-});
-$('code').value = localStorage.getItem('tinker-code') || '';
-async function run() {
-  const code = $('code').value; localStorage.setItem('tinker-code', code); localStorage.setItem('tinker-site', $('site').value);
-  $('run').disabled = true; $('out').className = ''; $('out').textContent = 'Running…';
-  try {
-    const r = await fetch('/tinker/run', { method: 'POST', headers: H, body: JSON.stringify({ site: $('site').value, code }) });
-    const j = await r.json();
-    $('out').textContent = j.output || j.error || '(no output)';
-    if (!j.ok) $('out').className = 'err';
-  } catch (e) { $('out').className = 'err'; $('out').textContent = String(e); }
-  $('run').disabled = false;
+const KEEP = 30;
+let hist = [], running = false;
+try { hist = JSON.parse(localStorage.getItem('tinker-hist') || '[]'); } catch {}
+const save = k => { try { localStorage.setItem(k[0], k[1]); } catch {} };
+const cmd = t => el('code', 'cmd', t);
+
+function blank(msg) {
+  const e = el('div', 'empty');
+  e.append(el('b', null, msg || 'Run some PHP'), el('p', null, 'Code runs inside the chosen site as an Artisan tinker session. Press Cmd/Ctrl+Enter, or the Run button. Try:'), cmd('User::count()'), cmd('app()->environment()'));
+  $('blank').replaceChildren(e);
 }
+function showOut(text, bad) { $('out').hidden = false; $('blank').replaceChildren(); $('out').textContent = text; $('out').className = bad ? 'err' : ''; $('cp').hidden = false; }
+function gutter() {
+  const n = $('code').value.split('\n').length; $('gut').textContent = Array.from({ length: n }, (_, i) => i + 1).join('\n');
+  $('gut').scrollTop = $('code').scrollTop;
+}
+function pos() {
+  const c = $('code'), up = c.value.slice(0, c.selectionStart).split('\n'); $('pos').textContent = 'Ln ' + up.length + ', Col ' + (up[up.length - 1].length + 1);
+}
+function drawHist() {
+  const h = $('hist'); h.replaceChildren();
+  if (!hist.length) return;
+  const t = el('div', 'phead'); t.append(el('span', 'sec', 'History'), el('span', 'grow'));
+  const x = el('button', 'btn ghost sm', 'Clear'); x.onclick = () => { hist = []; persist(); drawHist(); }; t.append(x);
+  const l = el('div', 'list');
+  for (const e of hist) {
+    const r = el('div', 'row', null, { tabindex: '0', title: e.code });
+    r.append(el('span', 'dot' + (e.ok ? '' : ' bad')), el('span', 'p', e.code.split('\n').find(s => s.trim()) || '(empty)'), el('span', 'badge', e.site), el('span', 't', ago(e.at)));
+    r.onclick = () => { $('code').value = e.code; if ([...$('site').options].some(o => o.value === e.site)) $('site').value = e.site; gutter(); pos(); $('code').focus(); };
+    r.onkeydown = ev => { if (ev.key === 'Enter') r.click(); };
+    l.append(r);
+  }
+  h.append(t, l);
+}
+const persist = () => save(['tinker-hist', JSON.stringify(hist)]);
+
+async function run() {
+  if (running) return;
+  const code = $('code').value, site = $('site').value;
+  if (!code.trim()) return toast('Nothing to run');
+  save(['tinker-code', code]); save(['tinker-site', site]);
+  running = true; $('run').disabled = true; $('res').replaceChildren(el('span', 'badge info', 'running…'));
+  const t0 = performance.now(); let ok = false;
+  try {
+    const r = await api('/tinker/run', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ site, code }) });
+    const j = await r.json(); ok = !!j.ok;
+    showOut(j.output || j.error || '(no output)', !ok);
+  } catch (e) { showOut(String(e), true); }
+  const ms = performance.now() - t0;
+  $('res').replaceChildren(el('span', 'badge ' + (ok ? 'ok' : 'bad'), ok ? 'ok' : 'error'), el('span', 'dimmer', ' ' + fmtMs(ms)));
+  hist = [{ code, site, ok, at: Date.now() }, ...hist.filter(h => h.code !== code)].slice(0, KEEP); persist(); drawHist();
+  running = false; $('run').disabled = !authed();
+}
+
 $('run').onclick = run;
-$('code').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); run(); } });
+$('clr').onclick = () => { $('code').value = ''; save(['tinker-code', '']); gutter(); pos(); $('code').focus(); };
+$('cp').onclick = () => copy($('out').textContent, 'Output copied');
+$('code').addEventListener('keydown', e => {
+  if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); document.execCommand('insertText', false, '    '); }
+});
+$('code').addEventListener('input', () => { gutter(); pos(); });
+$('code').addEventListener('keyup', pos); $('code').addEventListener('click', pos);
+$('code').addEventListener('scroll', () => { $('gut').scrollTop = $('code').scrollTop; });
+$('site').onchange = () => { $('site-s').textContent = $('site').value; };
+document.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); run(); }
+  if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); $('out').hidden = true; $('cp').hidden = true; $('res').replaceChildren(); blank(); }
+});
+
+try { $('code').value = localStorage.getItem('tinker-code') || ''; } catch {}
+gutter(); pos(); blank(); drawHist(); $('run').disabled = true;
+if (!authed()) { blank('Access token needed'); $('blank').firstChild.replaceChildren(el('b', null, 'Access token needed'), el('p', null, 'This page runs code as you, so it only works when opened with its token. Open it with:'), cmd('paddock tinker --web')); }
+else api('/tinker/sites').then(r => r.ok ? r.json() : Promise.reject('Access token refused. Re-run `paddock tinker --web`.')).then(s => {
+  $('site').replaceChildren(...s.map(n => new Option(n)));
+  let last = null; try { last = localStorage.getItem('tinker-site'); } catch {}
+  if (last && s.includes(last)) $('site').value = last;
+  $('site-s').textContent = $('site').value; $('run').disabled = !s.length;
+  if (!s.length) showOut('No sites are linked yet.', true);
+}).catch(e => showOut(String(e), true));
 </script>

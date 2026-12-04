@@ -2,95 +2,160 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Mocks</title>
+<!--paddock-ui-->
 <style>
-  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --bad:#d33; --ok:#1a8f4c; --ac:#4f46e5; --warn:#b36b00; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --bad:#ff6b6b; --ok:#4cc38a; --ac:#8b85ff; --warn:#e0a040; } }
-  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
-  header { display:flex; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd); position:sticky; top:0; background:var(--bg); z-index:1 }
-  h1 { font-size:15px; margin:0 } h2 { font-size:13px; margin:0; padding:14px 16px 2px }
-  select,input,button { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
-  button { cursor:pointer } button:disabled { opacity:.5; cursor:default }
-  .mut { color:var(--mut) } .row { display:flex; gap:12px; padding:3px 16px; font:12px ui-monospace,Menlo,monospace }
-  .m { min-width:4em; color:var(--ac) } .s { min-width:2.5em } .s.ok { color:var(--ok) } .s.bad { color:var(--bad) } .p { flex:1; word-break:break-all }
-  .sub { padding:0 16px 4px; display:flex; gap:14px; flex-wrap:wrap } .warn { color:var(--warn) } .bad { color:var(--bad) } .ok { color:var(--ok) }
-  details { margin:4px 16px } summary { cursor:pointer; color:var(--mut) }
-  pre { margin:4px 0; padding:8px; font:12px/1.5 ui-monospace,Menlo,monospace; background:color-mix(in srgb,var(--fg) 6%,transparent); border-radius:6px; white-space:pre-wrap; word-break:break-all; max-height:240px; overflow:auto }
-  #rec { padding:10px 16px; border-bottom:1px solid var(--bd) } #rec .bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center }
-  #rec input.u { flex:1; min-width:260px } #empty { padding:24px 16px }
+  #rec{padding:12px 16px;border-bottom:1px solid var(--line);background:var(--surface)}
+  #rec .bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}#rec .u{flex:1;min-width:240px}
+  #rec .hint{margin-top:8px;color:var(--text-3);font-size:var(--fs-xs)}
+  #mocks .row{flex-wrap:wrap;gap:4px 10px}#mocks .row .nm{font-weight:600}
+  #mocks .sub{width:100%;display:flex;gap:6px;flex-wrap:wrap}
+  .dhead{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--surface)}
+  .dhead h2{font:600 var(--fs-lg) var(--font-mono)}
+  .tbl td{vertical-align:middle}.tbl td.p{font-family:var(--font-mono);font-size:12px;word-break:break-all}
+  .tbl th{position:static}.tbl td.mu{color:var(--text-3);white-space:nowrap}
+  .tbl .m{font:600 11px var(--font-mono);color:var(--accent)}
+  .ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+  .ctl .card .h{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3);margin-bottom:6px}
+  .ctl .card .big{font:600 var(--fs-lg) var(--font-mono)}
+  code.cmd{display:block;margin-top:6px;background:var(--surface-2);border:1px solid var(--line);border-radius:5px;padding:5px 8px;font-size:12px;word-break:break-all;cursor:pointer}
+  details.last{margin:10px 0;border:1px solid var(--line);border-radius:var(--r-md);padding:8px 12px}details.last summary{cursor:pointer;color:var(--text-2)}details.last pre{margin-top:8px;max-height:240px}
+  @media(max-width:800px){.split{grid-template-columns:1fr;grid-template-rows:minmax(130px,34%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}input[type=search]{min-width:0;flex:1}}
 </style>
-<header><h1>Mocks</h1><span class="mut">served at &lt;name&gt;.mock.test</span></header>
-<details id="rec" open><summary>Record a real response as a mock</summary>
-  <div class="bar" style="margin-top:8px">
-    <input id="rname" placeholder="mock name" size="14" aria-label="Mock name">
+<div class="topbar">
+  <span class="tool-ico">M</span><h1>Mocks</h1><span class="dimmer">served at &lt;name&gt;.mock.test</span>
+  <span class="grow"></span>
+  <button class="btn primary" id="recbtn" aria-expanded="false">Record a response</button>
+</div>
+<div id="rec" hidden>
+  <div class="bar">
+    <input id="rname" type="text" placeholder="mock name" size="14" aria-label="Mock name">
     <select id="rmethod" aria-label="Method"><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option></select>
-    <input id="rurl" class="u" placeholder="https://api.example.com/v1/charges/ch_1" aria-label="URL to record">
-    <input id="rpath" placeholder="store as path (optional, e.g. /v1/charges/:id)" size="30" aria-label="Path to store it under">
-    <button id="rgo">Record</button><span id="rres"></span>
+    <input id="rurl" type="text" class="u" placeholder="https://api.example.com/v1/charges/ch_1" aria-label="URL to record">
+    <input id="rpath" type="text" placeholder="store as path (optional, e.g. /v1/charges/:id)" size="30" aria-label="Path to store it under">
+    <button class="btn primary" id="rgo">Record</button><span id="rres"></span>
   </div>
-  <div class="mut" style="margin-top:6px">Makes one request from this machine to exactly that URL and saves the answer as a route. Redirects are not followed; responses over 1 MB or not text are refused. Open this page with <code>paddock mock open</code> to enable it.</div>
-</details>
-<div id="list"></div><div id="empty" class="mut" hidden>No mocks. Add one: paddock mock add stripe GET /v1/charges --body '{}'</div>
+  <div class="hint">Makes one request from this machine to exactly that URL and saves the answer as a route. Redirects are not followed; responses over 1 MB or not text are refused. Open this page with <code>paddock mock open</code> to enable it.</div>
+</div>
+<div class="toolbar">
+  <input id="q" type="search" placeholder="Filter requests by path…" aria-label="Filter requests" autocomplete="off">
+  <span class="seg" id="f" role="group" aria-label="Request filter"><button data-f="all" aria-pressed="true">All</button><button data-f="miss" aria-pressed="false">Unmatched</button><button data-f="fault" aria-pressed="false">Faults</button></span>
+  <span class="grow"></span><span class="dimmer"><kbd>/</kbd> filter &nbsp;<kbd>↑</kbd><kbd>↓</kbd> mock &nbsp;<kbd>R</kbd> record</span>
+</div>
+<div class="split">
+  <div class="pane"><div id="mocks" class="list" aria-label="Mocks"></div></div>
+  <div class="pane" id="detail"></div>
+</div>
+<div class="statusbar"><span id="live"><span class="ok">●</span> live</span><span id="count"></span><span class="grow"></span><span class="dimmer">refreshes every 2s</span></div>
 <script>
-const $ = id => document.getElementById(id);
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-const TOKEN = location.hash.slice(1);
+let rows = [], sel = null, filt = 'all', loaded = false, failed = false;
 const when = ms => new Date(ms).toLocaleTimeString();
-const open = new Set();
+const open = new Set(), cmd = t => { const c = el('code', 'cmd', t, { title: 'Click to copy' }); c.onclick = () => copy(t); return c; };
+const box = (title, text, ...cmds) => { const e = el('div', 'empty'); e.append(el('b', null, title), el('p', null, text), ...cmds.map(cmd)); return e; };
+const stCls = s => s >= 500 ? 'bad' : s >= 400 ? 'warn' : 'ok';
+const pct = m => m.fail_pct ? m.fail_pct + '% ' + (m.fail_mode || 'status') + (!m.fail_mode || m.fail_mode === 'status' ? ' ' + (m.fail_status || 500) : '') : null;
+const latency = m => m.delay_ms == null ? null : m.delay_ms + (m.delay_max_ms > m.delay_ms ? '–' + m.delay_max_ms : '') + ' ms';
 
-function settings(m) {
-  const bits = [];
-  if (m.delay_ms != null) bits.push('latency ' + m.delay_ms + (m.delay_max_ms > m.delay_ms ? '–' + m.delay_max_ms : '') + ' ms');
-  if (m.fail_pct) bits.push(m.fail_pct + '% ' + (m.fail_mode || 'status') + (!m.fail_mode || m.fail_mode === 'status' ? ' ' + (m.fail_status || 500) : ''));
-  return bits;
+function drawList() {
+  const L = $('mocks');
+  if (!rows.length) { L.replaceChildren(); return; }
+  L.replaceChildren(...rows.map(m => {
+    const r = el('div', 'row' + (m.name === sel ? ' sel' : ''), null, { tabindex: '0', title: m.name + '.mock.test' });
+    r.append(el('span', 'nm p', m.name + '.mock'), el('span', 't', m.count + ' req'));
+    const s = el('div', 'sub');
+    s.append(el('span', 'badge', m.routes + ' route' + (m.routes === 1 ? '' : 's')), el('span', 'badge', ':' + m.port));
+    if (m.misses) s.append(el('span', 'badge warn', m.misses + ' unmatched'));
+    if (m.faults) s.append(el('span', 'badge bad', m.faults + ' fault' + (m.faults === 1 ? '' : 's')));
+    if (latency(m)) s.append(el('span', 'badge info', latency(m)));
+    r.append(s); r.onclick = () => { sel = m.name; draw(); };
+    r.onkeydown = e => { if (e.key === 'Enter') r.click(); };
+    return r;
+  }));
 }
-
+function setting(h, big, hint, c) {
+  const k = el('div', 'card'); k.append(el('div', 'h', h), el('div', 'big' + (big ? '' : ' dimmer'), big || 'off'), el('div', 'dimmer', hint)); k.append(cmd(c)); return k;
+}
 function lastView(m) {
-  const l = m.last;
-  if (!l) return el('div', 'sub mut', 'no requests yet');
-  const d = el('details'); d.open = open.has(m.name);
+  const l = m.last; if (!l) return null;
+  const d = el('details', 'last'); d.open = open.has(m.name);
   d.ontoggle = () => d.open ? open.add(m.name) : open.delete(m.name);
-  d.append(el('summary', '', 'Last request: ' + l.method + ' ' + l.path + ' → ' + l.status + ' at ' + when(l.at)));
-  const hs = l.headers.map(([k, v]) => k + ': ' + v).join('\n');
-  d.append(el('pre', '', hs || '(no headers)'), el('pre', '', l.body || '(no body)'));
+  d.append(el('summary', null, 'Last request: ' + l.method + ' ' + l.path + ' → ' + l.status + ' at ' + when(l.at)));
+  d.append(el('pre', 'code', l.headers.map(([k, v]) => k + ': ' + v).join('\n') || '(no headers)'), el('pre', 'code', l.body || '(no body)'));
   return d;
 }
-
-function render(rows) {
-  const list = $('list'), out = [];
-  for (const m of rows) {
-    out.push(el('h2', '', m.name + '.mock  ·  ' + m.routes + ' route(s)  ·  port ' + m.port));
-    const sub = el('div', 'sub');
-    sub.append(el('span', '', m.count + ' request(s)'));
-    const miss = el('span', m.misses ? 'warn' : 'mut', m.misses + ' unmatched'); sub.append(miss);
-    if (m.faults) sub.append(el('span', 'bad', m.faults + ' injected fault(s)'));
-    for (const b of settings(m)) sub.append(el('span', 'mut', b));
-    out.push(sub, lastView(m));
-    if (!m.log.length) out.push(el('div', 'row mut', 'no requests yet'));
-    for (const r of m.log) {
-      const row = el('div', 'row');
-      row.append(el('span', 'mut', when(r.at)), el('span', 'm', r.method),
-        el('span', 's ' + (r.matched === null ? 'bad' : 'ok'), String(r.status)), el('span', 'p', r.path + (r.fault ? '  (' + r.fault + ')' : '')), el('span', 'mut', r.ms + ' ms'));
-      out.push(row);
-    }
+function drawDetail() {
+  const D = $('detail'), m = rows.find(r => r.name === sel), top = D.scrollTop;
+  if (failed && !loaded) return D.replaceChildren(box('Could not load mocks', 'The daemon did not answer. It retries every 2 seconds.'));
+  if (!rows.length) return D.replaceChildren(box(loaded ? 'No mocks yet' : 'Loading…', 'A mock is a fake API on <name>.mock.test that your site can call while the real one is down, slow or billing you. Add a route from the terminal, or record a real response with the button above.',
+    'paddock mock add stripe GET /v1/charges --body \'{"data":[]}\'', 'paddock mock open'));
+  if (!m) return D.replaceChildren(box('Pick a mock', 'Routes, fault injection and the live request log show up here.'));
+  const w = el('div'), h = el('div', 'dhead'), url = 'http://' + m.name + '.mock.test';
+  const cu = el('button', 'btn sm', 'Copy URL'); cu.onclick = () => copy(url, 'URL copied');
+  h.append(el('h2', null, m.name + '.mock'), el('span', 'badge', m.count + ' requests'), el('span', 'grow'), cu);
+  const pad = el('div', 'pad');
+  pad.append(el('div', 'sec', 'Chaos'));
+  const ctl = el('div', 'ctl');
+  ctl.append(setting('Latency', latency(m), 'added to every response', 'paddock mock add ' + m.name + ' --delay-ms 200 --delay-max-ms 800'),
+    setting('Failure injection', pct(m), 'error %, reset or timeout', 'paddock mock add ' + m.name + ' --fail-pct 10 --fail-mode status'));
+  pad.append(ctl, el('div', 'sec', 'Routes'));
+  if (m.route_list && m.route_list.length) {
+    const t = el('table', 'tbl'), hd = el('tr'); ['Method', 'Path', 'Status', ''].forEach(x => hd.append(el('th', null, x)));
+    const th = el('thead'); th.append(hd); t.append(th); const tb = el('tbody');
+    for (const r of m.route_list) { const tr = el('tr'), s = el('td'); s.append(el('span', 'badge ' + stCls(r.status), String(r.status)));
+      const tp = el('td'); if (r.template) tp.append(el('span', 'badge acc', 'template'));
+      tr.append(el('td', 'm', r.method), el('td', 'p', r.path), s, tp); tb.append(tr); }
+    t.append(tb); pad.append(t);
+  } else pad.append(el('div', 'dimmer', m.routes + ' route(s)'));
+  const lv = lastView(m); if (lv) pad.append(el('div', 'sec', 'Last request'), lv);
+  pad.append(el('div', 'sec', 'Request log'));
+  const q = $('q').value.toLowerCase();
+  const log = m.log.filter(r => (filt === 'all' || (filt === 'miss' ? r.matched === null : !!r.fault)) && (!q || r.path.toLowerCase().includes(q)));
+  if (!log.length) pad.append(el('div', 'dimmer', m.log.length ? 'No requests match the filter.' : 'No requests yet. Point a site at ' + url + ' and they land here.'));
+  else {
+    const t = el('table', 'tbl'), hd = el('tr'); ['Time', 'Method', 'Status', 'Path', 'Took'].forEach(x => hd.append(el('th', null, x)));
+    const th = el('thead'); th.append(hd); t.append(th); const tb = el('tbody');
+    for (const r of log) { const tr = el('tr'), s = el('td'), p = el('td', 'p', r.path, { title: r.path });
+      s.append(el('span', 'badge ' + (r.matched === null ? 'bad' : stCls(r.status)), String(r.status)));
+      if (r.fault) p.append(' ', el('span', 'badge bad', r.fault));
+      tr.append(el('td', 'mu', when(r.at)), el('td', 'm', r.method), s, p, el('td', 'mu num', r.ms + ' ms')); tb.append(tr); }
+    t.append(tb); pad.append(t);
   }
-  list.replaceChildren(...out);
-  $('empty').hidden = rows.length > 0;
+  w.append(h, pad); D.replaceChildren(w); D.scrollTop = top;
 }
-async function load() { try { render(await (await fetch('/mocks.json')).json()); } catch {} }
-
-$('rgo').disabled = !TOKEN;
-if (!TOKEN) $('rres').textContent = 'Run `paddock mock open` to enable recording.';
+function draw() {
+  if (!sel || !rows.some(r => r.name === sel)) sel = rows.length ? rows[0].name : null;
+  drawList(); drawDetail();
+  const n = rows.reduce((a, m) => a + m.count, 0);
+  $('count').textContent = rows.length + ' mock' + (rows.length === 1 ? '' : 's') + ' · ' + n + ' requests';
+}
+async function load() {
+  try { rows = await (await fetch('/mocks.json')).json(); loaded = true; failed = false; $('live').replaceChildren(el('span', 'ok', '●'), ' live'); }
+  catch { failed = true; $('live').replaceChildren(el('span', 'bad', '●'), ' offline'); }
+  draw();
+}
+$('q').oninput = drawDetail;
+$('f').onclick = e => { const b = e.target.closest('button'); if (!b) return; filt = b.dataset.f; for (const x of $('f').children) x.setAttribute('aria-pressed', x === b); drawDetail(); };
+const togRec = () => { const h = !$('rec').hidden; $('rec').hidden = h; $('recbtn').setAttribute('aria-expanded', !h); if (!h) $('rname').focus(); };
+$('recbtn').onclick = togRec;
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input,select,textarea') || e.metaKey || e.ctrlKey) return;
+  if (e.key === '/') { e.preventDefault(); $('q').focus(); }
+  else if (e.key === 'R') { e.preventDefault(); togRec(); }
+  else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && rows.length) { e.preventDefault();
+    const i = rows.findIndex(r => r.name === sel); sel = rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))].name; draw(); }
+});
+$('rgo').disabled = !authed();
+if (!authed()) $('rres').textContent = 'Run `paddock mock open` to enable recording.';
 $('rgo').onclick = async () => {
   const b = $('rgo'), res = $('rres');
   b.disabled = true; res.className = ''; res.textContent = '…';
   try {
-    const j = await (await fetch('/mocks/record', { method: 'POST', headers: { 'x-paddock-tinker': TOKEN, 'content-type': 'application/json' },
+    const j = await (await api('/mocks/record', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: $('rname').value.trim(), url: $('rurl').value.trim(), method: $('rmethod').value, path: $('rpath').value.trim() || undefined }) })).json();
     res.className = j.ok ? 'ok' : 'bad';
     res.textContent = j.ok ? 'Saved ' + j.method + ' ' + j.path + ' → ' + j.status + ' (' + j.bytes + ' bytes) to ' + j.name + '.mock' : j.error;
-    if (j.ok) setTimeout(load, 800);
+    if (j.ok) { sel = j.name; setTimeout(load, 800); }
   } catch { res.className = 'bad'; res.textContent = 'failed'; }
-  b.disabled = !TOKEN;
+  b.disabled = !authed();
 };
-load(); setInterval(load, 2000);
+drawDetail(); load(); setInterval(load, 2000);
 </script>
