@@ -175,7 +175,8 @@ fn is_viewer_path(path: &str, method: &Method) -> bool {
         || (method == Method::GET
             && matches!(
                 path,
-                "/queries"
+                "/"
+                    | "/queries"
                     | "/exceptions"
                     | "/exceptions.json"
                     | "/performance"
@@ -304,6 +305,12 @@ async fn handle(
             text(StatusCode::FORBIDDEN, "cross-site ingest refused")
         }
         (&Method::POST, "/") | (&Method::POST, "/dumps") => ingest(req, dumps).await,
+        // A browser asking for `/` gets the tools hub; health probes keep "dumps ok".
+        (&Method::GET, "/")
+            if req.headers().get("accept").and_then(|v| v.to_str().ok()).is_some_and(|a| a.contains("text/html")) =>
+        {
+            crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", include_str!("hub.html"))
+        }
         (&Method::GET, "/") | (&Method::GET, "/health") => text(StatusCode::OK, "dumps ok"),
         _ => text(StatusCode::NOT_FOUND, "not found"),
     };

@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Paddock tools</title>
+<style>
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui,sans-serif }
+  main { max-width:760px; margin:40px auto; padding:0 16px } h1 { font-size:20px; margin:0 0 4px } p.s { color:var(--mut); margin:0 0 20px }
+  ul { list-style:none; padding:0; margin:0; display:grid; gap:10px } li { border:1px solid var(--bd); border-radius:10px }
+  a.t { display:block; padding:12px 16px; color:inherit; text-decoration:none } a.t:hover { border-color:var(--ac) } a.t b { color:var(--ac) }
+  a.t span { display:block; color:var(--mut); font-size:13px } code { font:12px ui-monospace,Menlo,monospace }
+  .k { margin-top:20px; color:var(--mut); font-size:13px }
+</style>
+<main>
+  <h1>Paddock tools</h1>
+  <p class="s">Everything the daemon serves on this port. Local only.</p>
+  <ul>
+    <li><a class="t" href="/queries"><b>Query inspector</b><span>Live queries, slow and N+1 flags, repeated shapes.</span></a></li>
+    <li><a class="t" href="/exceptions"><b>Exceptions</b><span>Errors from your sites' Laravel logs, grouped.</span></a></li>
+    <li><a class="t" href="/performance"><b>Performance</b><span>Route latency percentiles and the costliest queries.</span></a></li>
+    <li><a class="t" href="/webhooks"><b>Webhooks</b><span>Captured webhooks, with replay to a local site. Replay needs <code>paddock webhooks open</code>.</span></a></li>
+    <li><a class="t" href="/mocks"><b>Mocks</b><span>Canned APIs served at <code>&lt;name&gt;.mock.test</code>, and their request log.</span></a></li>
+    <li><a class="t" href="/redis"><b>Redis</b><span>Keys, TTLs and hit rate. Deleting needs <code>paddock redis open</code>.</span></a></li>
+    <li><a class="t" href="/tinker"><b>Web Tinker</b><span>Run PHP in a site. Open it with <code>paddock tinker --web</code> (it needs an access token).</span></a></li>
+  </ul>
+  <p class="k">Tools that run code or delete things need a secret token, so open those from the CLI or the Paddock app.</p>
+</main>
