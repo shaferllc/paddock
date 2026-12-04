@@ -56,5 +56,4 @@ registerCommands((): Cmd[] => TOOLS.map((t) => ({ id: `tool-${t.id}`, label: `Op
 
 export const devtoolsScreens: Screen[] = [
   { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions logs performance webhooks mocks requests http queues jobs mail email dumps frontend vite loadtest flags snapshots backup timeline traces sentry database pulse lighthouse storage s3 minio redis tinker inspector", render: devtoolsScreen },
-  { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions logs performance webhooks mocks requests http queues jobs mail email dumps frontend vite loadtest cron schedule flags snapshots backup timeline traces sentry database pulse lighthouse redis tinker inspector", render: devtoolsScreen },
 ];

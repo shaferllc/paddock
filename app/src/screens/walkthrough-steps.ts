@@ -208,4 +208,40 @@ export const STEPS: Step[] = [
     expect: ["Findings for .env not git-ignored, loose .env permissions, a missing APP_KEY, debug in production and exposed files."],
     actions: [], checks: ["audit"],
   },
+  /* ---- Added with the second tool group ---- */
+  {
+    id: "api", section: "B", tool: "API client", title: "Send a saved request and browse an OpenAPI spec", openTool: "api",
+    why: "Hoppscotch/Bruno-style requests against your local sites, with variables, plus a Swagger-style browser for a site's openapi.json.",
+    do: ["Link demo-api (paddock link ~/Projects/Apps/paddock-demos/demo-api) and open the API client from the app.", "Run the sample collection's request against demo-api.", "Switch the environment variable and send again; then use Discover on demo-api and press Try it on an operation.", "Press Create mock on the spec."],
+    expect: ["A response with status, time, size and pretty JSON.", "Secret variables show as {{name}} and are never in history or copied curl.", "Discover lists the 6 operations by tag.", "A foreign host in the URL is refused."],
+    actions: [], checks: [],
+  },
+  {
+    id: "outbound", section: "B", tool: "Outbound", title: "See what your app sends to third parties", openTool: "outbound",
+    why: "Proxyman-style view of the HTTP calls your local apps make to Stripe, Mailgun and friends.",
+    do: ["Run scripts/seed-outbound.sh or link demo-outbound and turn it on: paddock outbound on demo-outbound.", "Open Outbound and visit demo-outbound.test.", "Pick a host and try Copy as curl and Mock this."],
+    expect: ["Calls grouped by host with status and timing; headers masked.", "HTTPS shows as a tunnel (host, bytes, duration) unless you toggle Inspect for that host.", "A request to a private address is refused."],
+    actions: [], checks: [],
+  },
+  {
+    id: "cron", section: "C", tool: "Cron monitor", title: "Did my scheduled job run?", openTool: "cron",
+    why: "Healthchecks-style history of scheduled jobs: last run, duration, failures, and missed runs.",
+    do: ["Link demo-cron and turn its scheduler on (see its README), or run scripts/seed-cron.sh.", "Open Cron monitor; watch a few minutes of runs.", "Press Run now on a job; then curl http://127.0.0.1:9912/cron/ping/demo-ping/fail."],
+    expect: ["Each job with last/next run, duration and a failure streak.", "Run history with a masked output tail.", "The ping job turns red after /fail.", "Run now is refused without the token (use the app window)."],
+    actions: [], checks: [],
+  },
+  {
+    id: "storage", section: "C", tool: "Storage (MinIO)", title: "Browse a local S3 bucket", openTool: "storage",
+    why: "A local S3-compatible service with a read-only object browser, wired to the AWS_* env vars Laravel expects.",
+    do: ["paddock service create minio && paddock service start minio.", "paddock minio bucket create demo, then scripts/seed-storage.sh.", "Open Storage, open the bucket, navigate a folder with more than 200 objects."],
+    expect: ["Buckets and objects with size and last-modified.", "A Load more button after 200 items.", "The secret key is masked in the .env snippet without the token; Download works only with it."],
+    actions: [], checks: [],
+  },
+  {
+    id: "processes", section: "D", tool: "Processes", title: "CPU, memory and profiling", openTool: "processes",
+    why: "What every supervised process costs, a /metrics scraper, and ready-to-run profiler commands.",
+    do: ["Link demo-profile (README has the adapter step) and hit its /heavy and /leak endpoints.", "Open Processes: look at top consumers and the sparklines.", "Scrape demo-profile's /metrics; capture a profile with sample (macOS) and open the flame graph."],
+    expect: ["CPU% and RSS per process with 15 minutes of history.", "Counter rates from /metrics.", "A stored profile with a download link; sudo-only tools show instructions, not buttons."],
+    actions: [], checks: [],
+  },
 ];
