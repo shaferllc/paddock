@@ -714,6 +714,7 @@ fn build_params(
     if https {
         p.push(("HTTPS".into(), "on".into()));
     }
+    p.extend(route.flags.iter().cloned());
     if !path_info.is_empty() {
         p.push(("PATH_INFO".into(), path_info.to_string()));
     }

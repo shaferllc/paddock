@@ -23,6 +23,7 @@
     <li><a class="t" href="/webhooks"><b>Webhooks</b><span>Captured webhooks, with replay to a local site. Replay needs <code>paddock webhooks open</code>.</span></a></li>
     <li><a class="t" href="/mocks"><b>Mocks</b><span>Canned APIs served at <code>&lt;name&gt;.mock.test</code>, and their request log.</span></a></li>
     <li><a class="t" href="/requests"><b>Requests</b><span>Every request your sites serve: headers, status, timing, copy as curl, replay. Capture is per site; secrets are masked.</span></a></li>
+    <li><a class="t" href="/flags"><b>Feature flags</b><span>Per-site, per-branch toggles injected as <code>PADDOCK_FLAG_*</code> env vars. Changing them needs the access token; or use <code>paddock flags</code>.</span></a></li>
     <li><a class="t" href="/redis"><b>Redis</b><span>Keys, TTLs and hit rate. Deleting needs <code>paddock redis open</code>.</span></a></li>
     <li><a class="t" href="/tinker"><b>Web Tinker</b><span>Run PHP in a site. Open it with <code>paddock tinker --web</code> (it needs an access token).</span></a></li>
   </ul>

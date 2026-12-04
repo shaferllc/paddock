@@ -20,7 +20,7 @@ fn infos(home: Option<&str>) -> Result<Vec<ReverbInfo>> {
 }
 
 /// The site named, or the one whose project contains the current directory.
-fn resolve_site(home: Option<&str>, site: Option<String>) -> Result<String> {
+pub(crate) fn resolve_site(home: Option<&str>, site: Option<String>) -> Result<String> {
     if let Some(s) = site {
         return Ok(s.to_lowercase());
     }

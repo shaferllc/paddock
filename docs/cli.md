@@ -80,6 +80,7 @@ Commands:
   dev           Supervised Node dev servers per site (`npm run dev` and friends). The daemon runs the script, restarts it if it dies, and reports where it's listening — so it outlives the terminal you started it from. `paddock dev` with no subcommand lists them
   reverb        Laravel Reverb (websockets) per site. The daemon supervises `reverb:start` on the site's PHP, routes `/app` and `/apps` to it, and writes the REVERB_* settings to `.env`. With no subcommand: status
   device        Test on a phone: LAN URL, QR code, and the CA certificate. Off by default. `paddock device [site]` shows status; `on [site]` starts the LAN helper (auto-off after 15 minutes); `off` stops it; `url <site>` prints a site's LAN URL
+  flags         Local feature flags per site and git branch, injected into the site's PHP requests as `PADDOCK_FLAG_<NAME>` (stored in ~/.paddock, never in the project's .env)
   requests      Capture, inspect and replay a site's proxied requests (off until enabled per site; secrets redacted unless `--raw`)
   queries       Query diagnostics from the daemon's recent query events
   xdebug        Control Xdebug per site: step debugging, profiling, tracing
@@ -1719,6 +1720,7 @@ Commands:
   import  Create a mock from an OpenAPI 3 JSON file: one route per path and method
   rm      Delete a mock
   log     Show the recent requests a mock served (needs the daemon)
+  open    Open the mocks page in the browser, with recording enabled
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1755,14 +1757,19 @@ Arguments:
   <PATH>    `/v1/charges/:id`, or a trailing `*` for the rest
 
 Options:
-      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
-      --status <STATUS>          [default: 200]
-      --body <BODY>              Response body (inline text or JSON, 1 MB max)
-      --json                     Emit raw JSON instead of tables (dply commands)
-      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
-      --header <HEADERS>         Response header `Name: value` (repeatable)
-      --delay-ms <DELAY_MS>      Latency for the whole mock, in ms (capped at 10000)
-  -h, --help                     Print help
+      --host <HOST>                  Target a specific dply host for this invocation (else the stored default)
+      --status <STATUS>              [default: 200]
+      --body <BODY>                  Response body (inline text or JSON, 1 MB max)
+      --json                         Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>      Override $HOME for config/socket resolution (testing / sandboxes)
+      --header <HEADERS>             Response header `Name: value` (repeatable)
+      --delay-ms <DELAY_MS>          Latency for the whole mock, in ms (capped at 10000)
+      --delay-max-ms <DELAY_MAX_MS>  With --delay-ms: a random latency between the two, per reply
+      --fail-pct <FAIL_PCT>          Fail this percentage (0-100) of replies, for the whole mock
+      --fail-mode <FAIL_MODE>        How a failure looks: status (default), reset or timeout [possible values: status, reset, timeout]
+      --fail-status <FAIL_STATUS>    Status code of a `status` failure (default 500)
+      --template                     Expand {{path.id}} {{query.x}} {{header.x}} {{now}} {{uuid}} {{method}} {{path}} in this route's body and header values
+  -h, --help                         Print help
 ```
 
 #### `paddock mock import`
@@ -1809,6 +1816,20 @@ Usage: paddock mock log [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock mock open`
+
+```text
+Open the mocks page in the browser, with recording enabled
+
+Usage: paddock mock open [OPTIONS]
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
@@ -4423,6 +4444,123 @@ Arguments:
   [SITE]  Site (default: current directory)
 
 Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock flags`
+
+```text
+Local feature flags per site and git branch, injected into the site's PHP requests as `PADDOCK_FLAG_<NAME>` (stored in ~/.paddock, never in the project's .env)
+
+Usage: paddock flags [OPTIONS] <COMMAND>
+
+Commands:
+  list   List flags (all sites unless a site is given or you are inside one)
+  set    Set a flag: `on`/`off`/`true`/`false` make it a boolean, anything else a string
+  unset  Remove a flag
+  on     Shorthand for `set NAME on`
+  off    Shorthand for `set NAME off`
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock flags list`
+
+```text
+List flags (all sites unless a site is given or you are inside one)
+
+Usage: paddock flags list [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --branch <BRANCH>          Only flags scoped to this branch
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock flags set`
+
+```text
+Set a flag: `on`/`off`/`true`/`false` make it a boolean, anything else a string
+
+Usage: paddock flags set [OPTIONS] <NAME> <VALUE> [SITE]
+
+Arguments:
+  <NAME>
+  <VALUE>
+  [SITE]
+
+Options:
+      --branch <BRANCH>          Only while this git branch is checked out
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock flags unset`
+
+```text
+Remove a flag
+
+Usage: paddock flags unset [OPTIONS] <NAME> [SITE]
+
+Arguments:
+  <NAME>
+  [SITE]
+
+Options:
+      --branch <BRANCH>
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock flags on`
+
+```text
+Shorthand for `set NAME on`
+
+Usage: paddock flags on [OPTIONS] <NAME> [SITE]
+
+Arguments:
+  <NAME>
+  [SITE]
+
+Options:
+      --branch <BRANCH>
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock flags off`
+
+```text
+Shorthand for `set NAME off`
+
+Usage: paddock flags off [OPTIONS] <NAME> [SITE]
+
+Arguments:
+  <NAME>
+  [SITE]
+
+Options:
+      --branch <BRANCH>
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
