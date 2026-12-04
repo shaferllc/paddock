@@ -226,6 +226,16 @@ async fn handle(
                 crate::tinker::reply(StatusCode::OK, "application/json", &crate::exceptions::json())
             }
         }
+        (&Method::GET, "/mocks") | (&Method::GET, "/mocks.json") => {
+            let host = req.headers().get("host").and_then(|v| v.to_str().ok());
+            if !crate::tinker::same_origin(host, None, port()) {
+                text(StatusCode::FORBIDDEN, "forbidden")
+            } else if path == "/mocks" {
+                crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", crate::mocks::PAGE)
+            } else {
+                crate::tinker::reply(StatusCode::OK, "application/json", &crate::mocks::json())
+            }
+        }
         (&Method::GET, "/performance") | (&Method::GET, "/performance.json") => {
             let host = req.headers().get("host").and_then(|v| v.to_str().ok());
             if !crate::tinker::same_origin(host, None, port()) {

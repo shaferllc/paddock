@@ -35,6 +35,7 @@ mod interim;
 mod jetty;
 mod launchd;
 mod mail;
+mod mocks;
 mod notify;
 mod perf;
 mod proc;
@@ -257,6 +258,7 @@ fn main() -> anyhow::Result<()> {
         });
 
         tinker::init();
+        mocks::init();
 
         // Dumps receiver (LaraDumps-style debugger).
         let dumps_buf = dumps::Dumps::new();

@@ -26,6 +26,7 @@ pub mod mail_smtp;
 pub mod mail_spam;
 pub mod mcp;
 pub mod migrate;
+pub mod mock;
 pub mod new;
 pub mod node;
 pub mod octane;

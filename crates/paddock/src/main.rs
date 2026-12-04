@@ -268,6 +268,7 @@ fn run() -> Result<()> {
             }
             Some(cli::ShimsCmd::Sync) => commands::terminal::shims_sync(home.as_deref(), args.json),
         },
+        Command::Mock { cmd } => commands::mock::run(home.as_deref(), cmd, args.json),
         Command::Audit { site } => commands::audit::run(home.as_deref(), site, args.json),
         Command::Doctor => commands::doctor::run(home.as_deref(), args.json),
         Command::Env { cmd } => match cmd {

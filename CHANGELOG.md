@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `paddock mock list|add|import|rm|log`: serve canned third-party APIs (Stripe, etc.) at `<name>.mock.test` from `~/.paddock/mocks/<name>.toml`, with `:param`/`*` paths, header/query matchers, a latency knob, OpenAPI 3 (JSON) import and a request log at `http://127.0.0.1:9912/mocks`. See `docs/mocks.md`.
 - Branch-aware databases now work on MySQL/MariaDB as well as Postgres (the engine is detected from the port; switches move tables with `RENAME TABLE`, base tables only), and `paddock db prune <site>` drops parked databases whose git branch is gone.
 - Web Tinker: `paddock tinker --web` opens a browser REPL (runs through the Tinker engine, so drivers and the project trust gate apply). Guarded by a per-daemon secret token, a Host/Origin check and a CSP.
 - Exceptions inbox at `http://127.0.0.1:9912/exceptions`: errors from each site's `storage/logs/laravel*.log` grouped by fingerprint (count, first/last seen, latest stack trace). A new exception raises an alert; no app package needed.

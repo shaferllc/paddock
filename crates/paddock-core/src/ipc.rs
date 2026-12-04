@@ -204,6 +204,8 @@ pub enum Request {
     RestartFpm,
     /// Re-read the config from disk and reconcile backends.
     Reload,
+    /// Re-read `~/.paddock/mocks` and (re)start the mock servers.
+    ReloadMocks,
     /// Hard-reset all backends: stop + reap all php-fpm/Octane servers, rebuild.
     RepairBackends,
     /// Manage database/cache services and instances.

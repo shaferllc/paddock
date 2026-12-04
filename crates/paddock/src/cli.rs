@@ -246,6 +246,11 @@ pub enum Command {
     Paths,
     /// Check the local environment and report problems (`--json` for a report).
     Doctor,
+    /// Serve canned third-party APIs locally at `<name>.mock.test` (Stripe, etc.).
+    Mock {
+        #[command(subcommand)]
+        cmd: MockCmd,
+    },
     /// Security check of one project: committed .env, debug mode in production,
     /// blank APP_KEY, secrets in the web root (`--json` for a report).
     Audit {
@@ -1186,6 +1191,43 @@ pub struct FanArgs {
     /// Stop at the first site that fails (default: run them all, then report).
     #[arg(long)]
     pub fail_fast: bool,
+}
+
+/// Mock servers: `~/.paddock/mocks/<name>.toml`, served at `<name>.mock.test`.
+#[derive(Subcommand)]
+pub enum MockCmd {
+    /// List mocks and their routes.
+    List,
+    /// Add a route to a mock (creating the mock if needed).
+    Add {
+        name: String,
+        /// GET, POST, … or `*` for any.
+        method: String,
+        /// `/v1/charges/:id`, or a trailing `*` for the rest.
+        path: String,
+        #[arg(long, default_value_t = 200)]
+        status: u16,
+        /// Response body (inline text or JSON, 1 MB max).
+        #[arg(long)]
+        body: Option<String>,
+        /// Response header `Name: value` (repeatable).
+        #[arg(long = "header")]
+        headers: Vec<String>,
+        /// Latency for the whole mock, in ms (capped at 10000).
+        #[arg(long)]
+        delay_ms: Option<u64>,
+    },
+    /// Create a mock from an OpenAPI 3 JSON file: one route per path and method.
+    Import {
+        file: std::path::PathBuf,
+        /// Mock name (default: the file name).
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Delete a mock.
+    Rm { name: String },
+    /// Show the recent requests a mock served (needs the daemon).
+    Log { name: String },
 }
 
 /// Tag operations. Tags complement the detected framework/kind: those say what
