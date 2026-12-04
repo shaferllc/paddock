@@ -2,38 +2,43 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Redis</title>
+<!--paddock-ui-->
 <style>
-  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --bad:#d33; --ac:#4f46e5; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --bad:#ff6b6b; --ac:#8b85ff; } }
-  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
-  header { display:flex; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd); position:sticky; top:0; background:var(--bg) }
-  h1 { font-size:15px; margin:0 8px 0 0 } input,select,button { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
-  button { cursor:pointer } button.danger { color:var(--bad) }
-  small,.mut { color:var(--mut) } #stats { padding:8px 16px; border-bottom:1px solid var(--bd) }
-  main { display:grid; grid-template-columns:minmax(220px,1fr) 2fr; min-height:70vh }
-  #keys { border-right:1px solid var(--bd); overflow:auto } #keys div { padding:4px 16px; cursor:pointer; font:12px ui-monospace,Menlo,monospace; word-break:break-all }
-  #keys div:hover,#keys div.sel { background:color-mix(in srgb,var(--ac) 14%,transparent) }
-  #val { padding:10px 16px } .cls { font:12px ui-monospace,Menlo,monospace; color:var(--ac) }
-  pre { margin:8px 0 0; padding:10px; overflow:auto; font:12px/1.5 ui-monospace,Menlo,monospace; background:color-mix(in srgb,var(--fg) 6%,transparent); border-radius:6px; white-space:pre-wrap; word-break:break-all }
-  .err { color:var(--bad); padding:8px 16px }
+  #keys .row{gap:6px;padding:3px 12px;min-height:28px;font:12px var(--font-mono)}
+  #keys .row .caret{width:12px;color:var(--text-3);flex:none;text-align:center;font-size:9px}
+  #keys .row.dir{color:var(--text-2)}#keys .row .n{color:var(--text-3);font-size:11px;font-variant-numeric:tabular-nums}
+  #keys .row .p{font:12px var(--font-mono)}
+  .banner{padding:8px 16px;background:var(--bad-soft);color:var(--bad);border-bottom:1px solid var(--line);font-size:var(--fs-sm)}
+  .vhead{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--surface)}
+  .vhead .k{font:600 13px var(--font-mono);word-break:break-all;flex:1 1 220px}
+  .vmeta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px 18px}
+  .tbl td.v{font-family:var(--font-mono);font-size:12px;word-break:break-all}.tbl td.i{color:var(--text-3);width:3em;font-variant-numeric:tabular-nums}
+  .tbl th{position:static}
+  .skel{height:12px;margin:12px 16px;border-radius:4px;background:var(--surface-3);opacity:.6}
+  code.cmd{background:var(--surface-2);border:1px solid var(--line);border-radius:5px;padding:2px 7px;color:var(--text);font-size:12px}
+  @media(max-width:800px){.split{grid-template-columns:1fr;grid-template-rows:minmax(150px,42%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}input[type=search]{min-width:0;flex:1}}
 </style>
-<header>
-  <h1>Redis</h1><select id="inst" aria-label="Instance"></select>
-  <input id="q" placeholder="Match pattern, e.g. user:*" aria-label="Match pattern">
-  <button id="go">Scan</button><small id="stat"></small>
-</header>
-<div id="stats" class="mut"></div><div id="err" class="err" hidden></div>
-<div id="empty" class="mut" style="padding:24px 16px" hidden>No running Redis or Valkey instance. Create one with `paddock services`.</div>
-<main>
-  <div><div id="keys"></div><div style="padding:8px 16px"><button id="more" hidden>Load more</button></div></div>
-  <div id="val" class="mut">Pick a key.</div>
-</main>
+<div class="topbar">
+  <span class="tool-ico">R</span><h1>Redis</h1>
+  <select id="inst" aria-label="Instance"></select>
+  <span class="grow"></span>
+  <button class="btn" id="go" title="Rescan (r)">Rescan</button>
+</div>
+<div class="toolbar">
+  <input id="q" type="search" placeholder="Match pattern, e.g. user:*" aria-label="Match pattern" autocomplete="off">
+  <span class="seg" id="view" role="group" aria-label="Layout"><button data-v="tree" aria-pressed="true">Tree</button><button data-v="flat" aria-pressed="false">Flat</button></span>
+  <span class="grow"></span><span class="dimmer"><kbd>/</kbd> search &nbsp;<kbd>↑</kbd><kbd>↓</kbd> move &nbsp;<kbd>r</kbd> rescan</span>
+</div>
+<div id="err" class="banner" hidden></div>
+<div class="split" id="split">
+  <div class="pane"><div id="keys" class="list" aria-label="Keys"></div>
+    <div style="padding:10px 16px"><button class="btn" id="more" hidden>Load more</button></div></div>
+  <div class="pane" id="val"></div>
+</div>
+<div class="statusbar"><span id="live"><span class="ok">●</span> live</span><span id="count"></span><span class="grow"></span><span id="stats"></span></div>
 <script>
-const TOKEN = location.hash.slice(1);
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-const $ = id => document.getElementById(id);
-let cursor = '0', insts = [];
-const port = () => $('inst').value;
+let cursor = '0', insts = [], keys = [], view = 'tree', selKey = null, loading = false, scanned = false;
+const open = new Set(), port = () => $('inst').value;
 async function get(path, params) {
   const r = await fetch(path + '?' + new URLSearchParams(params));
   const j = await r.json();
@@ -41,65 +46,147 @@ async function get(path, params) {
   return j;
 }
 function fail(e) { $('err').hidden = !e; $('err').textContent = e ? String(e.message || e) : ''; }
-function ttl(ms) { return ms == null ? 'no expiry' : ms < 1000 ? ms + ' ms' : Math.round(ms / 1000) + ' s'; }
+const ttl = ms => ms == null ? 'no expiry' : ms < 1000 ? ms + ' ms' : ms < 90000 ? Math.round(ms / 1000) + ' s' : ms < 5400000 ? Math.round(ms / 60000) + ' min' : (ms / 3600000).toFixed(1) + ' h';
+const code = t => el('code', 'cmd', t);
+
 async function loadInstances() {
   try {
+    const prev = port();
     insts = await get('/redis/instances.json', {});
-    $('inst').replaceChildren(...insts.map(i => { const o = el('option', '', i.name + ' (' + i.engine + ' :' + i.port + ')'); o.value = i.port; return o; }));
-    $('empty').hidden = insts.length > 0;
-    showStats(); fail();
-  } catch (e) { fail(e); }
+    $('inst').replaceChildren(...insts.map(i => { const o = el('option', null, i.name + ' (' + i.engine + ' :' + i.port + ')'); o.value = i.port; return o; }));
+    if (prev && insts.some(i => String(i.port) === prev)) $('inst').value = prev;
+    showStats(); fail(); $('live').replaceChildren(el('span', 'ok', '●'), ' live');
+    if (!insts.length) { drawKeys(); drawVal(); }
+  } catch (e) { fail(e); $('live').replaceChildren(el('span', 'bad', '●'), ' offline'); }
 }
 function showStats() {
   const i = insts.find(i => String(i.port) === port()), s = i && i.stats;
   $('stats').textContent = !s ? '' : [
     s.version && 'v' + s.version,
-    s.hit_rate == null ? 'hit rate n/a' : 'hit rate ' + (s.hit_rate * 100).toFixed(1) + '% (' + s.hits + ' hits / ' + s.misses + ' misses)',
+    s.hit_rate == null ? 'hit rate n/a' : 'hit rate ' + (s.hit_rate * 100).toFixed(1) + '% (' + s.hits + '/' + (s.hits + s.misses) + ')',
     s.used_memory_human + ' used', s.connected_clients + ' clients',
     s.databases.map(d => d[0] + ': ' + d[1] + ' keys, ' + d[2] + ' expiring').join(' · '),
-  ].filter(Boolean).join('  |  ');
+  ].filter(Boolean).join('  ·  ');
 }
 async function scan(more) {
   if (!port()) return;
-  if (!more) { cursor = '0'; $('keys').replaceChildren(); }
+  if (!more) { cursor = '0'; keys = []; scanned = false; }
+  loading = true; drawKeys();
   try {
     const r = await get('/redis/keys.json', { port: port(), match: $('q').value, cursor });
-    cursor = r.cursor;
-    $('keys').append(...r.keys.map(k => { const d = el('div', '', k); d.onclick = () => show(k, d); return d; }));
-    $('more').hidden = cursor === '0';
-    $('stat').textContent = $('keys').children.length + ' keys' + (cursor === '0' ? '' : ' so far');
-    fail();
+    cursor = r.cursor; keys = keys.concat(r.keys); fail();
   } catch (e) { fail(e); }
+  loading = false; scanned = true; drawKeys();
 }
-async function show(key, row) {
-  for (const d of $('keys').children) d.classList.toggle('sel', d === row);
+// Group keys by ':' into a tree.
+function build() {
+  const root = { kids: new Map(), n: 0 };
+  for (const k of keys) {
+    let node = root; const parts = k.split(':');
+    parts.forEach((p, i) => {
+      node.n++;
+      if (i === parts.length - 1) node.kids.set('\0' + k, { leaf: k, label: p });
+      else { if (!node.kids.has(p)) node.kids.set(p, { kids: new Map(), n: 0, label: p }); node = node.kids.get(p); }
+    });
+  }
+  return root;
+}
+function leafRow(k, label, depth) {
+  const r = el('div', 'row' + (k === selKey ? ' sel' : ''), null, { 'data-key': k, title: k, role: 'option' });
+  r.style.paddingLeft = 12 + depth * 14 + 'px';
+  r.append(el('span', 'caret', '·'), el('span', 'p', label)); r.onclick = () => show(k); return r;
+}
+function walk(node, path, depth, out) {
+  const ents = [...node.kids.entries()].sort((a, b) => (!!a[1].leaf - !!b[1].leaf) || a[1].label.localeCompare(b[1].label));
+  for (const [, c] of ents) {
+    if (c.leaf) { out.push(leafRow(c.leaf, c.label, depth)); continue; }
+    const id = path + c.label + ':', isOpen = open.has(id) || !!$('q').value;
+    const r = el('div', 'row dir', null, { title: id });
+    r.style.paddingLeft = 12 + depth * 14 + 'px';
+    r.append(el('span', 'caret', isOpen ? '▼' : '▶'), el('span', 'p', c.label + ':'), el('span', 'n', String(c.n)));
+    r.onclick = () => { isOpen ? open.delete(id) : open.add(id); drawKeys(); };
+    out.push(r); if (isOpen) walk(c, id, depth + 1, out);
+  }
+}
+function emptyBox(title, text, cmd) {
+  const e = el('div', 'empty'); e.append(el('b', null, title), el('p', null, text)); if (cmd) e.append(code(cmd)); return e;
+}
+function drawKeys() {
+  const box = $('keys'); box.setAttribute('role', 'listbox');
+  if (!insts.length) { box.replaceChildren(emptyBox('No Redis or Valkey running', 'This browser reads the local instances Paddock manages. Start one and it shows up here on its own.', 'paddock services')); $('count').textContent = ''; $('more').hidden = true; return; }
+  if (loading && !keys.length) { box.replaceChildren(...[0, 1, 2, 3, 4].map(() => el('div', 'skel'))); return; }
+  if (scanned && !keys.length) {
+    box.replaceChildren($('q').value
+      ? emptyBox('No keys match', 'Nothing matches ' + $('q').value + '. Patterns are globs: user:* or *:session.')
+      : emptyBox('This instance is empty', 'Write a key from your app, or try one from a terminal:', 'redis-cli -p ' + port() + ' set hello world'));
+  } else if (view === 'flat') box.replaceChildren(...keys.map(k => leafRow(k, k, 0)));
+  else { const out = []; walk(build(), '', 0, out); box.replaceChildren(...out); }
+  $('more').hidden = cursor === '0';
+  $('count').textContent = keys.length + ' key' + (keys.length === 1 ? '' : 's') + (cursor === '0' ? '' : ' so far');
+}
+function drawVal(content) {
+  $('val').replaceChildren(content || emptyBox('Pick a key', 'Values render by type: JSON is pretty-printed, hashes and sorted sets become tables, lists keep their index.'));
+}
+const table = (heads, rows) => {
+  const t = el('table', 'tbl'), th = el('thead'), h = el('tr'); heads.forEach(x => h.append(el('th', null, x)));
+  th.append(h); t.append(th); const b = el('tbody');
+  rows.forEach(r => { const tr = el('tr'); r.forEach((c, i) => tr.append(el('td', i === 0 && heads[0] === '#' ? 'i' : 'v', c))); b.append(tr); });
+  t.append(b); return t;
+};
+function body(v) {
+  if (v.type === 'none') return emptyBox('Key is gone', 'It expired or was deleted after the scan.');
+  const a = v.value, pairs = () => { const r = []; for (let i = 0; i < a.length; i += 2) r.push([a[i], a[i + 1]]); return r; };
+  if (v.type === 'hash') return table(['field', 'value'], pairs());
+  if (v.type === 'zset') return table(['member', 'score'], pairs());
+  if (v.type === 'list') return table(['#', 'value'], a.map((x, i) => [String(i), x]));
+  if (v.type === 'set') return table(['member'], a.map(x => [x]));
+  const s = a.join('\n'); let pretty = s, isJson = false;
+  if (/^\s*[\[{]/.test(s)) { try { pretty = JSON.stringify(JSON.parse(s), null, 2); isJson = true; } catch {} }
+  const w = el('div', 'pad'); if (isJson) w.append(el('div', null, null), el('span', 'badge info', 'JSON'));
+  w.append(el('pre', 'code', pretty)); w.lastChild.style.marginTop = '8px'; return w;
+}
+async function show(key) {
+  selKey = key;
+  for (const d of $('keys').children) d.classList.toggle('sel', d.dataset.key === key);
   try {
     const v = await get('/redis/key.json', { port: port(), key });
-    const box = el('div');
-    box.append(el('div', 'cls', v.type + ' · ' + v.size + (v.type === 'string' ? ' bytes' : ' items') + ' · ' + ttl(v.ttl_ms)));
-    let text = v.value.join('\n');
-    if (v.type === 'hash' || v.type === 'zset') text = v.value.map((x, i) => i % 2 ? '  ' + x : x).join('\n').replace(/\n  /g, ' => ');
-    box.append(el('pre', '', v.type === 'none' ? '(key no longer exists)' : text));
-    if (v.truncated) box.append(el('small', 'mut', 'Truncated: only the first part is shown.'));
-    const del = el('button', 'danger', 'Delete key');
-    del.onclick = () => remove(key);
-    box.append(el('div'), del);
-    $('val').replaceChildren(box); fail();
+    const w = el('div'), h = el('div', 'vhead');
+    const del = el('button', 'btn danger sm', 'Delete'); del.onclick = () => remove(key);
+    const cp = el('button', 'btn sm', 'Copy key'); cp.onclick = () => copy(key, 'Key copied');
+    const cv = el('button', 'btn sm', 'Copy value'); cv.onclick = () => copy(v.value.join('\n'), 'Value copied');
+    h.append(el('span', 'k', key), cp, cv, del);
+    const m = el('div', 'vmeta');
+    m.append(el('span', 'badge acc', v.type), el('span', 'badge', v.size + (v.type === 'string' ? ' bytes' : ' items')), el('span', 'badge' + (v.ttl_ms == null ? '' : ' warn'), 'TTL: ' + ttl(v.ttl_ms)));
+    if (v.truncated) m.append(el('span', 'badge warn', 'truncated: first part only'));
+    w.append(h, m, body(v));
+    drawVal(w); fail();
   } catch (e) { fail(e); }
 }
 async function remove(key) {
-  if (!TOKEN) return fail('Open this page with `paddock redis open` — deleting needs the access token.');
+  if (!authed()) return fail('Open this page with `paddock redis open` — deleting needs the access token.');
   if (!confirm('Delete ' + key + '?')) return;
   try {
-    const r = await fetch('/redis/del', { method: 'POST', headers: { 'x-paddock-tinker': TOKEN, 'content-type': 'application/json' }, body: JSON.stringify({ port: Number(port()), key }) });
+    const r = await api('/redis/del', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ port: Number(port()), key }) });
     if (!r.ok) throw new Error(r.status === 403 ? 'Access token refused (stale? re-run `paddock redis open`).' : (await r.json()).error);
-    $('val').textContent = 'Deleted.'; scan(false); loadInstances();
+    selKey = null; drawVal(); toast('Deleted ' + key); scan(false); loadInstances();
   } catch (e) { fail(e); }
 }
 $('go').onclick = () => scan(false);
-$('q').onkeydown = e => { if (e.key === 'Enter') scan(false); };
+$('q').onkeydown = e => { if (e.key === 'Enter') scan(false); if (e.key === 'Escape') e.target.blur(); };
 $('more').onclick = () => scan(true);
-$('inst').onchange = () => { showStats(); scan(false); };
+$('inst').onchange = () => { showStats(); selKey = null; drawVal(); scan(false); };
+$('view').onclick = e => { const b = e.target.closest('button'); if (!b) return; view = b.dataset.v; for (const x of $('view').children) x.setAttribute('aria-pressed', x === b); drawKeys(); };
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input,select,textarea') || e.metaKey || e.ctrlKey) return;
+  if (e.key === '/') { e.preventDefault(); $('q').focus(); }
+  else if (e.key === 'r') scan(false);
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    const rows = [...$('keys').querySelectorAll('.row:not(.dir)')]; if (!rows.length) return; e.preventDefault();
+    const i = rows.findIndex(r => r.dataset.key === selKey), n = rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))];
+    n.scrollIntoView({ block: 'nearest' }); show(n.dataset.key);
+  }
+});
+drawVal(); drawKeys();
 loadInstances().then(() => scan(false));
 setInterval(loadInstances, 10000);
 </script>
