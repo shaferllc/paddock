@@ -2,32 +2,109 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Performance</title>
+<!--paddock-ui-->
 <style>
-  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --warn:#b45309; --bad:#d33; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --warn:#f0a43a; --bad:#ff6b6b; } }
-  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
-  header { padding:10px 16px; border-bottom:1px solid var(--bd) } h1 { font-size:15px; margin:0; display:inline } small { color:var(--mut); margin-left:12px }
-  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--mut); margin:16px 16px 6px }
-  table { width:100%; border-collapse:collapse } th,td { text-align:left; padding:4px 16px; border-bottom:1px solid var(--bd); vertical-align:top }
-  th { color:var(--mut); font-weight:500 } td.n { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums }
-  td.name { font:12px ui-monospace,Menlo,monospace; word-break:break-all } .warn { color:var(--warn) } .bad { color:var(--bad); font-weight:600 }
+  .tbl td.name{font:12px var(--font-mono);max-width:0;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tbl td.site{color:var(--text-2);white-space:nowrap}
+  .tbl th{cursor:pointer;user-select:none;white-space:nowrap}.tbl th:hover{color:var(--text)}.tbl th.on{color:var(--accent)}
+  .tbl th.num{text-align:right}.tbl td.num{white-space:nowrap}
+  .tbl tr:hover td.name{overflow:visible;white-space:normal;word-break:break-all}
+  .share{display:inline-block;vertical-align:middle;width:44px;height:5px;margin-left:8px;border-radius:3px;background:var(--surface-3);overflow:hidden}.share i{display:block;height:100%;background:var(--accent)}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:5px}.dot.err{background:var(--bad)}
+  .hint{display:flex;gap:12px;align-items:center}
+  @media(max-width:760px){.hint{display:none}input[type=search]{min-width:120px;flex:1}.tbl th:nth-child(n+5),.tbl td:nth-child(n+5){display:none}}
 </style>
-<header><h1>Performance</h1><small>since the daemon started · p50/p95 are bucket upper bounds</small></header>
-<h2>Routes (by p95)</h2><table id="routes"></table>
-<h2>Queries (by total time)</h2><table id="queries"></table>
+<div class="topbar">
+  <span class="tool-ico">&#9889;</span><h1>Performance</h1>
+  <span class="dimmer">since the daemon started · p50/p95 are bucket upper bounds</span>
+  <span class="grow"></span>
+  <button class="btn" id="refresh" title="Refresh now (r)">Refresh</button>
+</div>
+<div class="toolbar">
+  <div class="seg" id="tabs" role="group" aria-label="View"></div>
+  <div id="sitepick"></div>
+  <input id="q" type="search" placeholder="Search name" aria-label="Search">
+  <label class="switch"><input type="checkbox" id="slow"> Slow only (p95 &ge;300 ms)</label>
+</div>
+<div class="body"><div class="pane" id="pane" style="flex:1"></div></div>
+<div class="statusbar">
+  <span id="live"></span><span id="stat"></span><span class="grow"></span>
+  <span class="hint"><span><kbd>/</kbd> search</span><span><kbd>1</kbd> <kbd>2</kbd> routes / queries</span><span><kbd>r</kbd> refresh</span></span>
+</div>
 <script>
-const HEAD = ['Name', 'Site', 'Count', 'Avg', 'p50', 'p95', 'Max', 'Total'];
+const COLS = [['name', 'Name'], ['site', 'Site'], ['count', 'Count'], ['avg', 'Avg'], ['p50', 'p50'], ['p95', 'p95'], ['max', 'Max'], ['total', 'Total']];
 const ms = v => v >= 1000 ? (v / 1000).toFixed(2) + ' s' : v.toFixed(v < 10 ? 1 : 0) + ' ms';
-const cell = (text, cls) => { const td = document.createElement('td'); td.textContent = text; if (cls) td.className = cls; return td; };
-function table(id, rows) {
-  const t = document.getElementById(id), head = document.createElement('tr');
-  HEAD.forEach(h => { const th = document.createElement('th'); th.textContent = h; head.append(th); });
-  t.replaceChildren(head, ...rows.map(r => {
-    const tr = document.createElement('tr'), sev = r.p95 >= 1000 ? 'bad' : r.p95 >= 300 ? 'warn' : '';
-    tr.append(cell(r.name, 'name'), cell(r.site), cell(r.count, 'n'), cell(ms(r.avg), 'n'), cell(ms(r.p50), 'n'), cell(ms(r.p95), 'n ' + sev), cell(ms(r.max), 'n'), cell(ms(r.total), 'n'));
-    return tr;
+let data = { routes: [], queries: [] }, view = 'routes', down = false, loaded = false, fSites = new Set(), sortKey = { routes: 'p95', queries: 'total' }, sortDir = { routes: -1, queries: -1 }, updated = 0;
+const picker = sitePicker({ label: 'All sites', multi: true, onChange: s => { fSites = s; render(); } });
+$('sitepick').append(picker.el);
+
+const cell = (text, cls, title) => el('td', cls, text, title ? { title } : null);
+
+function drawTabs() {
+  $('tabs').replaceChildren(...[['routes', 'Routes'], ['queries', 'Queries']].map(([k, t]) => {
+    const b = el('button', null, t + ' (' + data[k].length + ')', { type: 'button', 'aria-pressed': String(view === k) });
+    b.onclick = () => { view = k; render(); }; return b;
   }));
 }
-async function load() { try { const j = await (await fetch('/performance.json')).json(); table('routes', j.routes); table('queries', j.queries); } catch {} }
-load(); setInterval(load, 4000);
+
+function empty() {
+  const d = el('div', 'empty');
+  if (!loaded) d.append(el('b', null, 'Loading…'));
+  else if (down) d.append(el('b', null, 'Could not reach the daemon'), el('p', null, 'Will keep retrying.'));
+  else if (!data[view].length && !data.routes.length && !data.queries.length) {
+    d.append(el('b', null, 'No timings yet'), el('p', null, 'Paddock times every proxied request per route and, for Laravel sites with query logging, every database query. Browse a site and the slowest routes show up here.'), el('pre', 'code', 'curl -sI https://<site>.test/'));
+  } else d.append(el('b', null, 'Nothing matches'), el('p', null, 'No ' + view + ' fit the current filters.'));
+  return d;
+}
+
+function render() {
+  drawTabs();
+  const q = $('q').value.toLowerCase(), slow = $('slow').checked, k = sortKey[view], dir = sortDir[view];
+  const all = data[view], rows = all.filter(r => (!fSites.size || fSites.has(r.site)) && (!slow || r.p95 >= 300) && (!q || r.name.toLowerCase().includes(q)))
+    .sort((a, b) => (typeof a[k] === 'string' ? a[k].localeCompare(b[k]) : a[k] - b[k]) * dir);
+  const pane = $('pane'), top = pane.scrollTop;
+  if (!rows.length) pane.replaceChildren(empty());
+  else {
+    const maxTotal = Math.max(...rows.map(r => r.total), 1);
+    const head = el('tr');
+    for (const [key, label] of COLS) {
+      const th = el('th', (key === 'name' || key === 'site' ? '' : 'num ') + (key === k ? 'on' : ''), label + (key === k ? (dir < 0 ? ' ↓' : ' ↑') : ''), { title: 'Sort by ' + label });
+      th.onclick = () => { if (sortKey[view] === key) sortDir[view] = -dir; else { sortKey[view] = key; sortDir[view] = key === 'name' || key === 'site' ? 1 : -1; } render(); };
+      head.append(th);
+    }
+    const t = el('table', 'tbl'); t.append(el('thead')); t.firstChild.append(head);
+    const tb = el('tbody');
+    for (const r of rows) {
+      const tr = el('tr'), sev = r.p95 >= 1000 ? 'bad' : r.p95 >= 300 ? 'warn' : '', tot = cell(ms(r.total), 'num'), bar = el('span', 'share'), i = el('i');
+      i.style.width = Math.max(2, Math.round(r.total / maxTotal * 100)) + '%'; bar.append(i); tot.append(bar);
+      const p95 = cell('', 'num'); p95.append(sev ? el('span', 'badge ' + sev, ms(r.p95)) : document.createTextNode(ms(r.p95)));
+      tr.append(cell(r.name, 'name', r.name), cell(r.site, 'site'), cell(r.count, 'num'), cell(ms(r.avg), 'num'), cell(ms(r.p50), 'num'), p95, cell(ms(r.max), 'num'), tot);
+      tb.append(tr);
+    }
+    t.append(tb); pane.replaceChildren(t);
+  }
+  pane.scrollTop = top;
+  $('stat').textContent = rows.length + ' of ' + all.length + ' ' + view + (updated ? ' · updated ' + new Date(updated).toLocaleTimeString() : '');
+  $('live').replaceChildren(el('span', 'dot' + (down ? ' err' : '')), document.createTextNode(down ? 'unreachable' : 'live · every 4s'));
+}
+
+async function load() {
+  try {
+    const r = await api('/performance.json');
+    if (!r.ok) throw 0;
+    data = await r.json(); down = false; updated = Date.now();
+    picker.set([...new Set([...data.routes, ...data.queries].map(r => r.site).filter(Boolean))]);
+  } catch { down = true; }
+  loaded = true; render();
+}
+
+$('q').oninput = $('slow').oninput = render;
+$('refresh').onclick = load;
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { if (e.key === 'Escape') e.target.blur(); return; }
+  if (e.key === '/') { e.preventDefault(); $('q').focus(); } else if (e.key === 'r') load();
+  else if (e.key === '1') { view = 'routes'; render(); } else if (e.key === '2') { view = 'queries'; render(); }
+});
+render(); load(); setInterval(() => { if (!document.hidden) load(); }, 4000);
 </script>
