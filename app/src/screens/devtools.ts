@@ -1,0 +1,40 @@
+import { h, btn, pill, card, heroHead, empty, toast } from "../lib/dom";
+import { icon } from "../lib/icons";
+import { openTool, toolCounts, friendly, getHealth, type ToolCounts } from "../lib/api";
+import { registerCommands, type Cmd } from "../lib/palette";
+import type { Screen } from "../lib/types";
+
+/** The daemon's browser tools. `id` is the name `open_tool` (Rust allow-list) accepts. */
+const TOOLS: { id: string; title: string; ico: string; desc: string; count?: keyof ToolCounts; unit?: string; keywords: string }[] = [
+  { id: "queries", title: "Query inspector", ico: "db", desc: "Every SQL query your sites run, with timings and N+1 findings.", keywords: "sql slow n+1 database eloquent" },
+  { id: "exceptions", title: "Exceptions", ico: "alert", desc: "Errors grouped by class and location, with stack traces.", count: "exceptions", unit: "groups", keywords: "errors stack trace laravel log" },
+  { id: "performance", title: "Performance", ico: "gauge", desc: "Slowest routes and how each one trends.", keywords: "slow routes latency speed" },
+  { id: "webhooks", title: "Webhooks", ico: "bolt", desc: "Capture Stripe, GitHub and others, then replay them to a site.", count: "webhooks", unit: "captured", keywords: "stripe github replay inbox" },
+  { id: "mocks", title: "API mocks", ico: "box", desc: "Canned third-party APIs and the requests they served.", count: "mocks", unit: "mocks", keywords: "stripe fake stub openapi" },
+  { id: "redis", title: "Redis", ico: "layers", desc: "Browse keys, TTLs and memory on your local Redis and Valkey.", count: "redis", unit: "instances", keywords: "cache valkey keys" },
+  { id: "tinker", title: "Web Tinker", ico: "php", desc: "A browser REPL that runs through the Tinker engine.", keywords: "repl php artisan" },
+];
+
+async function open(id: string) {
+  try { await openTool(id); } catch (e) { toast(friendly(e).message, "bad"); }
+}
+
+async function devtoolsScreen(): Promise<Node> {
+  const head = heroHead("bug", "Debug tools", "The daemon's inspectors, each in its own window.");
+  if (getHealth().state === "down") return h("div", {}, head, card(empty("alert", "Paddock isn't running", "These tools are served by the background service. Start it from the sidebar, then come back.")));
+  const counts = await toolCounts().catch(() => null);
+  return h("div", {}, head, h("div", { class: "grid cols-3" }, ...TOOLS.map((t) => {
+    const n = t.count ? counts?.[t.count] : null;
+    return h("section", { class: "card pad", "data-testid": `tool-${t.id}`, style: "display:grid;gap:10px;align-content:space-between" },
+      h("div", { style: "display:grid;gap:6px" },
+        h("div", { style: "display:flex;gap:8px;align-items:center" }, icon(t.ico, 18), h("b", { class: "grow" }, t.title), typeof n === "number" ? pill(`${n} ${t.unit}`, n > 0 && t.id === "exceptions" ? "bad" : "dim") : null),
+        h("p", { class: "dim", style: "margin:0" }, t.desc)),
+      h("div", {}, btn("Open", () => open(t.id), { icon: "external", small: true })));
+  })));
+}
+
+registerCommands((): Cmd[] => TOOLS.map((t) => ({ id: `tool-${t.id}`, label: `Open ${t.title}`, group: "Debug tools", icon: t.ico, keywords: `${t.keywords} debug tool window`, run: () => open(t.id) })));
+
+export const devtoolsScreens: Screen[] = [
+  { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions performance webhooks mocks redis tinker inspector", render: devtoolsScreen },
+];

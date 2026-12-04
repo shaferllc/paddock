@@ -11,9 +11,9 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Emitter, Manager, WindowEvent};
+use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 const DUMPS_ADDR: &str = "127.0.0.1:9912";
 
@@ -379,6 +379,133 @@ fn notify(title: &str, body: &str) {
         .status();
 }
 
+/* ---- daemon debug tools (served by paddockd as web pages) ------------------------------ */
+
+/// (name, window title, path, needs the Web Tinker token). The only tools `open_tool` will open.
+const TOOLS: &[(&str, &str, &str, bool)] = &[
+    ("queries", "Query inspector", "/queries", false),
+    ("exceptions", "Exceptions", "/exceptions", false),
+    ("performance", "Performance", "/performance", false),
+    ("webhooks", "Webhooks", "/webhooks", true),
+    ("mocks", "API mocks", "/mocks", false),
+    ("redis", "Redis", "/redis", true),
+    ("tinker", "Web Tinker", "/tinker", true),
+];
+
+/// Allow-list lookup plus URL building. The token rides in the fragment, which is never sent
+/// to the server or logged; anything but hex is refused so it can't alter the URL.
+fn tool_url(tool: &str, token: Option<&str>) -> Result<(&'static str, String), String> {
+    let &(_, title, path, secret) = TOOLS.iter().find(|t| t.0 == tool).ok_or_else(|| "Unknown tool".to_string())?;
+    let mut url = format!("http://{DUMPS_ADDR}{path}");
+    if secret {
+        let t = token.map(str::trim).filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_hexdigit()));
+        url.push('#');
+        url.push_str(t.ok_or("The access token isn't available yet. Restart paddockd and try again.")?);
+    }
+    Ok((title, url))
+}
+
+/// `$XDG_RUNTIME_DIR/paddock/tinker-token`, else `~/.paddock/run/tinker-token` (mirrors paddock-core).
+fn read_token() -> Option<String> {
+    let dir = match std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+        Some(x) => PathBuf::from(x).join("paddock"),
+        None => PathBuf::from(std::env::var_os("HOME").filter(|v| !v.is_empty())?).join(".paddock/run"),
+    };
+    std::fs::read_to_string(dir.join("tinker-token")).ok()
+}
+
+fn daemon_up() -> bool {
+    DUMPS_ADDR.to_socket_addrs().ok().and_then(|mut a| a.next()).is_some_and(|a| TcpStream::connect_timeout(&a, Duration::from_millis(500)).is_ok())
+}
+
+/// Open (or focus) the tool's own window. Shared by the command and the tray menu.
+fn open_tool_window(app: &tauri::AppHandle, tool: &str) -> Result<(), String> {
+    if !daemon_up() {
+        return Err("paddockd isn't running".into());
+    }
+    let (title, url) = tool_url(tool, read_token().as_deref())?;
+    let label = format!("tool-{tool}");
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.show();
+        let _ = w.unminimize();
+        return w.set_focus().map_err(|e| e.to_string());
+    }
+    let url = url.parse().map_err(|_| "bad tool url".to_string())?;
+    WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
+        .title(format!("Paddock · {title}"))
+        .inner_size(1000.0, 700.0)
+        .min_inner_size(640.0, 420.0)
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Async + blocking thread so the window is built off the main thread (sync commands can deadlock on Windows).
+#[tauri::command]
+async fn open_tool(app: tauri::AppHandle, tool: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || open_tool_window(&app, &tool)).await.map_err(|e| e.to_string())?
+}
+
+/// Item count of a JSON array body; anything else is `None`.
+fn count_json(body: &str) -> Option<usize> {
+    serde_json::from_str::<Value>(body.trim()).ok()?.as_array().map(Vec::len)
+}
+
+/// Body of a 200 response, de-chunked when needed.
+fn http_body(raw: &str) -> Option<String> {
+    let (head, body) = raw.split_once("\r\n\r\n")?;
+    if head.lines().next()?.split_whitespace().nth(1) != Some("200") {
+        return None;
+    }
+    if !head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+        return Some(body.to_string());
+    }
+    let (mut out, mut rest) = (String::new(), body);
+    loop {
+        let (size, tail) = rest.split_once("\r\n")?;
+        let n = usize::from_str_radix(size.split(';').next()?.trim(), 16).ok()?;
+        if n == 0 {
+            return Some(out);
+        }
+        out.push_str(tail.get(..n)?);
+        rest = tail.get(n..)?.strip_prefix("\r\n")?;
+    }
+}
+
+fn fetch_count(path: &str) -> Option<usize> {
+    let addr = DUMPS_ADDR.to_socket_addrs().ok()?.next()?;
+    let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(600)).ok()?;
+    s.set_read_timeout(Some(Duration::from_millis(600))).ok()?;
+    s.set_write_timeout(Some(Duration::from_millis(600))).ok()?;
+    s.write_all(format!("GET {path} HTTP/1.1\r\nHost: {DUMPS_ADDR}\r\nConnection: close\r\n\r\n").as_bytes()).ok()?;
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 8192];
+    while buf.len() < 4 * 1024 * 1024 {
+        match s.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        }
+    }
+    count_json(&http_body(&String::from_utf8_lossy(&buf))?)
+}
+
+/// Badge numbers for the Debug tools cards. A count the daemon can't give is null, never an error.
+#[tauri::command]
+async fn tool_counts() -> Value {
+    tauri::async_runtime::spawn_blocking(|| {
+        let (e, w, m, r) = std::thread::scope(|sc| {
+            let e = sc.spawn(|| fetch_count("/exceptions.json"));
+            let w = sc.spawn(|| fetch_count("/webhooks.json"));
+            let m = sc.spawn(|| fetch_count("/mocks.json"));
+            let r = fetch_count("/redis/instances.json");
+            (e.join().ok().flatten(), w.join().ok().flatten(), m.join().ok().flatten(), r)
+        });
+        serde_json::json!({"exceptions": e, "webhooks": w, "mocks": m, "redis": r})
+    })
+    .await
+    .unwrap_or(Value::Null)
+}
+
 fn show_main(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -390,14 +517,20 @@ fn show_main(app: &tauri::AppHandle) {
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            paddock_json, paddock_run, paddock_stream, paddock_cancel, pick_folder, open_path, run_fix, paddock_has, paddock_path, dumps_snapshot,
+            paddock_json, paddock_run, paddock_stream, paddock_cancel, pick_folder, open_path, run_fix, paddock_has, paddock_path, dumps_snapshot, open_tool, tool_counts,
             dpl_json, dpl_run, dpl_has, dpl_path
         ])
         .setup(|app| {
             spawn_alert_notifier();
             let show = MenuItem::with_id(app, "show", "Show Paddock", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &quit])?;
+            let items = TOOLS
+                .iter()
+                .map(|t| MenuItem::with_id(app, format!("tool:{}", t.0), t.1, true, None::<&str>))
+                .collect::<Result<Vec<_>, _>>()?;
+            let refs: Vec<&dyn tauri::menu::IsMenuItem<_>> = items.iter().map(|i| i as _).collect();
+            let tools = Submenu::with_items(app, "Debug tools", true, &refs)?;
+            let menu = Menu::with_items(app, &[&show, &tools, &quit])?;
             let mut tray = TrayIconBuilder::with_id("main")
                 .tooltip("Paddock")
                 .menu(&menu)
@@ -405,7 +538,17 @@ fn main() {
                 .on_menu_event(|app, e| match e.id.as_ref() {
                     "show" => show_main(app),
                     "quit" => app.exit(0),
-                    _ => {}
+                    id => {
+                        if let Some(tool) = id.strip_prefix("tool:") {
+                            // Off the menu's thread; there's no toast from the tray, so failures notify.
+                            let (app, tool) = (app.clone(), tool.to_string());
+                            std::thread::spawn(move || {
+                                if let Err(e) = open_tool_window(&app, &tool) {
+                                    notify("Paddock", &e);
+                                }
+                            });
+                        }
+                    }
                 })
                 .on_tray_icon_event(|tray, e| {
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
@@ -436,4 +579,41 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("error while running Paddock app");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_urls() {
+        assert_eq!(tool_url("queries", None).unwrap().1, "http://127.0.0.1:9912/queries");
+        // No token leaks into pages that don't need one.
+        assert_eq!(tool_url("exceptions", Some("abc")).unwrap().1, "http://127.0.0.1:9912/exceptions");
+        assert_eq!(tool_url("tinker", Some("  0aF9\n")).unwrap().1, "http://127.0.0.1:9912/tinker#0aF9");
+        assert!(tool_url("redis", Some("ab/../c")).is_err());
+        assert!(tool_url("webhooks", None).is_err());
+        assert!(tool_url("webhooks", Some("")).is_err());
+        assert!(tool_url("../etc", None).is_err());
+        assert!(tool_url("tool-queries", None).is_err());
+        assert!(TOOLS.iter().all(|t| t.2.starts_with('/') && tool_url(t.0, Some("ab")).is_ok()));
+    }
+
+    #[test]
+    fn counts() {
+        assert_eq!(count_json("[{\"a\":1},{}]"), Some(2));
+        assert_eq!(count_json(" [] "), Some(0));
+        for bad in ["", "null", "{\"a\":[1]}", "<html>", "[1,"] {
+            assert_eq!(count_json(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn bodies() {
+        assert_eq!(http_body("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]").as_deref(), Some("[]"));
+        assert_eq!(http_body("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n[1,\r\n2\r\n2]\r\n0\r\n\r\n").as_deref(), Some("[1,2]"));
+        assert_eq!(http_body("HTTP/1.1 403 Forbidden\r\n\r\nforbidden"), None);
+        assert_eq!(http_body("garbage"), None);
+        assert_eq!(http_body("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n"), None);
+    }
 }
