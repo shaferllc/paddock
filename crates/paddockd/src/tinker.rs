@@ -114,7 +114,7 @@ pub(crate) fn site_names() -> Vec<String> {
 
 /// Run `code` through the Paddock Tinker engine (drivers, project trust gate),
 /// the same path `paddock tinker run` takes, rendered as plain text.
-async fn run(site: &str, code: &str) -> Value {
+pub(crate) async fn run(site: &str, code: &str) -> Value {
     use paddock_core::tinker::{self, events::render_value, Event, Request};
     let fail = |m: String| json!({"ok": false, "error": m});
     if code.trim().is_empty() {

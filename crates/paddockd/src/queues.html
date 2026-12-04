@@ -1,0 +1,130 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Queues</title>
+<style>
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; --bad:#d33; --ok:#1a8f4c; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; --bad:#ff6b6b; --ok:#4cd98a; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
+  header { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:10px 16px; border-bottom:1px solid var(--bd) }
+  h1 { font-size:15px; margin:0 8px 0 0 } header small { margin-left:auto }
+  select,button { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
+  button { cursor:pointer } button:disabled { opacity:.5; cursor:default } button.danger { color:var(--bad) }
+  .mut { color:var(--mut) } .bad { color:var(--bad) } .ok { color:var(--ok) } .pad { padding:16px }
+  main { display:grid; grid-template-columns:minmax(300px,42%) 1fr; height:calc(100vh - 52px) }
+  #left { overflow:auto; border-right:1px solid var(--bd) } #right { overflow:auto; padding:12px 16px }
+  table { border-collapse:collapse; width:100% } th,td { padding:6px 10px; text-align:right; border-bottom:1px solid var(--bd) }
+  th:first-child,td:first-child { text-align:left } th { font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:var(--mut) }
+  td.c { cursor:pointer; font:12px ui-monospace,Menlo,monospace } td.c:hover { background:color-mix(in srgb,var(--ac) 10%,transparent) }
+  td.sel { background:color-mix(in srgb,var(--ac) 18%,transparent) } td.c.hot { color:var(--bad); font-weight:600 }
+  .job { padding:6px 0; border-bottom:1px solid var(--bd); cursor:pointer } .job.sel { background:color-mix(in srgb,var(--ac) 14%,transparent) }
+  .job b { font-weight:600 } .job div { color:var(--mut); font:11px ui-monospace,Menlo,monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--mut); margin:14px 0 6px }
+  pre { margin:0; padding:10px; overflow:auto; font:12px/1.5 ui-monospace,Menlo,monospace; background:color-mix(in srgb,var(--fg) 6%,transparent); border-radius:6px; white-space:pre-wrap; word-break:break-all; max-height:320px }
+  .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:8px 0 }
+</style>
+<header>
+  <h1>Queues</h1>
+  <select id="site" aria-label="Site"></select>
+  <button id="refresh">Refresh</button>
+  <button id="flush" class="danger">Flush failed…</button>
+  <small id="stat" class="mut"></small>
+</header>
+<main>
+  <div id="left"></div>
+  <div id="right"><div class="mut">Pick a count to list its jobs.</div></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const TOKEN = location.hash.slice(1);
+const H = { 'x-paddock-tinker': TOKEN, 'content-type': 'application/json' };
+const STATES = ['pending', 'processing', 'delayed', 'failed'];
+let sites = [], cur = null, sel = { queue: null, state: null, id: null };
+
+const q = o => '?' + Object.entries(o).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
+const get = async (path, o) => { const r = await fetch(path + q(o), { headers: H }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.statusText); return j; };
+const post = async (path, o) => { const r = await fetch(path, { method: 'POST', headers: H, body: JSON.stringify(o) }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.statusText); return j; };
+const note = (msg, bad) => { $('stat').className = bad ? 'bad' : 'mut'; $('stat').textContent = msg; };
+
+async function loadSites() {
+  sites = await (await fetch('/queues/sites.json')).json();
+  $('site').replaceChildren(...sites.map(s => { const o = el('option', '', s.site + (s.backend ? ' · ' + s.backend : '')); o.value = s.site; return o; }));
+  if (!sites.length) $('left').replaceChildren(el('div', 'pad mut', 'No sites yet.'));
+  else pick();
+}
+function pick() {
+  cur = sites.find(s => s.site === $('site').value);
+  sel = { queue: null, state: null, id: null };
+  $('right').replaceChildren(el('div', 'mut', 'Pick a count to list its jobs.'));
+  $('flush').disabled = !TOKEN || !cur || !cur.backend;
+  overview();
+}
+async function overview() {
+  if (!cur) return;
+  if (!cur.backend) { $('left').replaceChildren(el('div', 'pad mut', cur.note || 'No queue backend detected.')); note(''); return; }
+  let j;
+  try { j = await get('/queues/overview.json', { site: cur.site }); } catch (e) { $('left').replaceChildren(el('div', 'pad bad', e.message)); return; }
+  if (j.needs_token && !j.rows.length) { $('left').replaceChildren(el('div', 'pad mut', 'This site’s queue is read through the app, which needs the access token. Open this page from the Paddock app.')); return; }
+  const t = el('table'), hr = t.createTHead().insertRow();
+  ['Queue', ...STATES].forEach(h => hr.append(Object.assign(el('th', '', h))));
+  for (const r of j.rows) {
+    const tr = t.insertRow(); tr.insertCell().textContent = r.name;
+    for (const s of STATES) {
+      const c = tr.insertCell(), n = r[s]; c.className = 'c' + (s === 'failed' && n > 0 ? ' hot' : '');
+      c.textContent = n === null || n === undefined ? '–' : n;
+      if (sel.queue === r.name && sel.state === s) c.classList.add('sel');
+      c.onclick = () => { sel = { queue: r.name, state: s, id: null }; overview(); jobs(); };
+    }
+  }
+  const out = [t];
+  if (!j.rows.length) out.push(el('div', 'pad mut', 'No queues found yet. They appear once a job has been queued.'));
+  if (j.needs_token) out.push(el('div', 'pad mut', 'Failed counts need the access token.'));
+  $('left').replaceChildren(...out);
+  note(j.backend + ' · ' + new Date().toLocaleTimeString());
+}
+async function jobs() {
+  const box = el('div'); $('right').replaceChildren(el('h2', '', sel.queue + ' · ' + sel.state), box);
+  let list;
+  try { list = await get('/queues/jobs.json', { site: cur.site, queue: sel.queue, state: sel.state }); } catch (e) { box.append(el('div', 'bad', e.message)); return; }
+  if (!list.length) { box.append(el('div', 'mut', 'Nothing here.')); return; }
+  for (const j of list) {
+    const d = el('div', 'job'); d.append(el('b', '', j.label), el('div', '', (j.exception ? j.exception + ' · ' : '') + j.preview));
+    d.onclick = () => { sel.id = j.id; detail(); };
+    box.append(d);
+  }
+}
+async function detail() {
+  let j;
+  try { j = await get('/queues/job.json', { site: cur.site, queue: sel.queue, state: sel.state, id: sel.id }); } catch (e) { note(e.message, true); return; }
+  const bar = el('div', 'bar'), out = el('span', 'mut');
+  const act = async (path, label) => {
+    out.className = 'mut'; out.textContent = label + '…';
+    try { const r = await post(path, { site: cur.site, queue: sel.queue, state: sel.state, id: sel.id }); out.className = 'ok'; out.textContent = r.message; sel.id = null; overview(); setTimeout(jobs, 600); }
+    catch (e) { out.className = 'bad'; out.textContent = e.message; }
+  };
+  const rt = el('button', '', 'Retry'), dl = el('button', 'danger', 'Delete');
+  rt.disabled = dl.disabled = !TOKEN; rt.hidden = sel.state !== 'failed';
+  rt.title = dl.title = TOKEN ? '' : 'Open this page from the Paddock app (needs the access token)';
+  rt.onclick = () => act('/queues/retry', 'Retrying');
+  dl.onclick = () => { if (confirm('Delete this job?')) act('/queues/delete', 'Deleting'); };
+  bar.append(rt, dl, out);
+  const box = $('right');
+  box.querySelectorAll('.detail').forEach(n => n.remove());
+  const d = el('div', 'detail');
+  d.append(el('h2', '', 'Job ' + j.id), el('div', '', j.label), bar);
+  if (j.exception) d.append(el('h2', '', 'Exception'), el('pre', '', j.exception));
+  d.append(el('h2', '', 'Payload (secrets masked, truncated)'), el('pre', '', j.preview));
+  box.append(d);
+}
+$('flush').onclick = async () => {
+  if (!cur) return;
+  const what = cur.backend.startsWith('laravel') ? 'ALL failed jobs for this site' : sel.queue && cur.backend === 'bullmq' ? 'all failed jobs in ' + sel.queue : 'all failed jobs (retry and dead sets)';
+  if (cur.backend === 'bullmq' && !sel.queue) { note('Pick a queue first.', true); return; }
+  if (!confirm('Permanently delete ' + what + '? This cannot be undone.')) return;
+  try { const r = await post('/queues/flush', { site: cur.site, queue: sel.queue || '', confirm: true }); note(r.message); overview(); } catch (e) { note(e.message, true); }
+};
+$('site').onchange = pick;
+$('refresh').onclick = () => { overview(); if (sel.state) jobs(); };
+loadSites().catch(e => note(e.message, true));
+</script>
