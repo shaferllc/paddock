@@ -17,7 +17,9 @@ pub fn run(home: Option<&str>, cmd: MockCmd, json: bool) -> Result<()> {
     let dir = mock::mocks_dir(home)?;
     match cmd {
         MockCmd::List => list(home, &dir, json),
-        MockCmd::Add { name, method, path, status, body, headers, delay_ms } => {
+        MockCmd::Add {
+            name, method, path, status, body, headers, delay_ms, delay_max_ms, fail_pct, fail_mode, fail_status, template,
+        } => {
             if !mock::valid_name(&name) {
                 bail!("`{name}` is not a valid mock name (a-z, 0-9, `-`)");
             }
@@ -31,6 +33,7 @@ pub fn run(home: Option<&str>, cmd: MockCmd, json: bool) -> Result<()> {
                 path,
                 status,
                 body: body.map(Body::Text),
+                template,
                 ..Default::default()
             };
             for h in headers {
@@ -40,8 +43,21 @@ pub fn run(home: Option<&str>, cmd: MockCmd, json: bool) -> Result<()> {
             // Same method+path replaces the old route rather than shadowing it.
             m.routes.retain(|r| !(r.method == route.method && r.path == route.path && r.when == route.when));
             m.routes.push(route);
+            // Mock-wide settings change only when given.
             if delay_ms.is_some() {
                 m.delay_ms = delay_ms;
+            }
+            if delay_max_ms.is_some() {
+                m.delay_max_ms = delay_max_ms;
+            }
+            if fail_pct.is_some() {
+                m.fail_pct = fail_pct;
+            }
+            if fail_mode.is_some() {
+                m.fail_mode = fail_mode;
+            }
+            if fail_status.is_some() {
+                m.fail_status = fail_status;
             }
             save(home, &dir, &m)
         }
@@ -62,6 +78,17 @@ pub fn run(home: Option<&str>, cmd: MockCmd, json: bool) -> Result<()> {
             Ok(())
         }
         MockCmd::Log { name } => log(&name, json),
+        MockCmd::Open => {
+            // The token rides in the URL fragment, which the browser never sends anywhere.
+            let file = paddock_core::paths::runtime_dir(home)?.join("tinker-token");
+            let token = std::fs::read_to_string(&file)
+                .with_context(|| format!("no access token at {} — is the daemon running?", file.display()))?;
+            let port: u16 = paddock_core::env::var("PADDOCK_DUMPS_PORT").and_then(|s| s.parse().ok()).unwrap_or(9912);
+            let url = format!("http://127.0.0.1:{port}/mocks#{}", token.trim());
+            std::process::Command::new("open").arg(&url).status().context("opening the browser")?;
+            println!("Opened the mocks page.");
+            Ok(())
+        }
     }
 }
 

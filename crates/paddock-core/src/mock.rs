@@ -29,6 +29,19 @@ pub struct Mock {
     /// Latency added to every reply (clamped to [`MAX_DELAY_MS`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delay_ms: Option<u64>,
+    /// With `delay_ms`: a random latency in `delay_ms..=delay_max_ms` per reply.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delay_max_ms: Option<u64>,
+    /// Percent (0-100) of replies that fail instead of answering.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fail_pct: Option<u8>,
+    /// How a failure looks: `status` (default), `reset` (connection dropped) or
+    /// `timeout` (never answers).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fail_mode: Option<String>,
+    /// Status of a `status` failure (default 500).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fail_status: Option<u16>,
     #[serde(rename = "route", skip_serializing_if = "Vec::is_empty")]
     pub routes: Vec<Route>,
 }
@@ -47,6 +60,10 @@ pub struct Route {
     pub body: Option<Body>,
     #[serde(skip_serializing_if = "When::is_empty")]
     pub when: When,
+    /// Expand `{{path.id}}`, `{{query.x}}`, `{{header.x}}`, `{{now}}`, `{{uuid}}`,
+    /// `{{method}}` and `{{path}}` in the body and header values.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub template: bool,
 }
 
 impl Default for Route {
@@ -58,6 +75,7 @@ impl Default for Route {
             headers: BTreeMap::new(),
             body: None,
             when: When::default(),
+            template: false,
         }
     }
 }
@@ -96,6 +114,90 @@ pub struct Reply {
     pub delay: Duration,
     /// Index of the matched route; `None` for the 404 miss.
     pub matched: Option<usize>,
+    /// Injected connection-level failure: send nothing at all.
+    pub fault: Option<Fault>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    /// Drop the connection without answering.
+    Reset,
+    /// Hold the connection open and never answer.
+    Timeout,
+}
+
+/// Per-reply randomness and clock, injected so replies are testable.
+#[derive(Debug, Clone)]
+pub struct Env {
+    /// 0.0..1.0, position inside the latency range.
+    pub delay_roll: f64,
+    /// 0.0..1.0, compared with `fail_pct`.
+    pub fail_roll: f64,
+    pub now: String,
+    pub uuid: String,
+}
+
+impl Env {
+    pub fn fresh() -> Env {
+        let mut b = [0u8; 32];
+        let _ = getrandom::getrandom(&mut b);
+        let roll = |x: &[u8]| u64::from_le_bytes(x.try_into().unwrap_or([0; 8])) as f64 / (u64::MAX as f64 + 1.0);
+        let mut u: [u8; 16] = b[..16].try_into().unwrap_or([0; 16]);
+        u[6] = (u[6] & 0x0f) | 0x40;
+        u[8] = (u[8] & 0x3f) | 0x80;
+        let h: String = u.iter().map(|x| format!("{x:02x}")).collect();
+        Env {
+            delay_roll: roll(&b[16..24]),
+            fail_roll: roll(&b[24..32]),
+            now: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            uuid: format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]),
+        }
+    }
+}
+
+/// Expanded templates stop growing at this many bytes.
+const MAX_RENDERED: usize = 2 << 20;
+
+/// Expand `{{key}}` in `tpl` with `lookup` (unknown keys become empty). One
+/// pass, no logic and no re-expansion of substituted text, so a template can
+/// only ever read the request it answers. `json` escapes each value for use
+/// inside a JSON string. An unclosed `{{` is kept literally.
+pub fn render(tpl: &str, lookup: &dyn Fn(&str) -> Option<String>, json: bool) -> String {
+    let mut out = String::new();
+    let mut rest = tpl;
+    while let Some(i) = rest.find("{{") {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 2..];
+        let Some(j) = after.find("}}") else {
+            rest = &rest[i..]; // unclosed: keep the tail verbatim
+            break;
+        };
+        let v = lookup(after[..j].trim()).unwrap_or_default();
+        if json {
+            let q = serde_json::to_string(&v).unwrap_or_default();
+            out.push_str(q.get(1..q.len().saturating_sub(1)).unwrap_or(""));
+        } else {
+            out.push_str(&v);
+        }
+        rest = &after[j + 2..];
+        if out.len() > MAX_RENDERED {
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out.truncate(out.floor_char_boundary(MAX_RENDERED));
+    out
+}
+
+/// `(name, value)` for each `:name` segment of `pattern` as it matched `path`.
+pub fn path_params(pattern: &str, path: &str) -> Vec<(String, String)> {
+    pattern
+        .trim_matches('/')
+        .split('/')
+        .zip(path.trim_matches('/').split('/'))
+        .filter_map(|(p, g)| p.strip_prefix(':').filter(|n| !n.is_empty()).map(|n| (n.to_string(), g.to_string())))
+        .collect()
 }
 
 /// A mock name doubles as a hostname label (`<name>.mock.test`).
@@ -150,6 +252,15 @@ impl Mock {
         if self.routes.len() > MAX_ROUTES {
             return Err(format!("too many routes (max {MAX_ROUTES})"));
         }
+        if self.fail_pct.is_some_and(|p| p > 100) {
+            return Err("fail_pct must be 0-100".into());
+        }
+        if self.fail_mode.as_deref().is_some_and(|m| !matches!(m, "status" | "reset" | "timeout")) {
+            return Err("fail_mode must be `status`, `reset` or `timeout`".into());
+        }
+        if self.fail_status.is_some_and(|s| !(100..=599).contains(&s)) {
+            return Err("fail_status must be 100-599".into());
+        }
         for r in &self.routes {
             if !r.path.starts_with('/') {
                 return Err(format!("route path `{}` must start with `/`", r.path));
@@ -164,8 +275,16 @@ impl Mock {
         Ok(())
     }
 
+    /// The fixed latency, or the low end of the range.
     pub fn delay(&self) -> Duration {
         Duration::from_millis(self.delay_ms.unwrap_or(0).min(MAX_DELAY_MS))
+    }
+
+    /// Latency for one reply: `delay_ms`, or a point in `delay_ms..=delay_max_ms`.
+    pub fn delay_for(&self, roll: f64) -> Duration {
+        let lo = self.delay_ms.unwrap_or(0).min(MAX_DELAY_MS);
+        let hi = self.delay_max_ms.unwrap_or(lo).min(MAX_DELAY_MS).max(lo);
+        Duration::from_millis(lo + ((hi - lo) as f64 * roll.clamp(0.0, 1.0)) as u64)
     }
 
     /// The first route that fits. `query` and `headers` are decoded pairs.
@@ -193,20 +312,80 @@ impl Mock {
         query: &[(String, String)],
         headers: &[(String, String)],
     ) -> Reply {
-        let delay = self.delay();
-        match self.find(method, path, query, headers) {
+        self.respond_with(method, path, query, headers, &Env::fresh())
+    }
+
+    pub fn respond_with(
+        &self,
+        method: &str,
+        path: &str,
+        query: &[(String, String)],
+        headers: &[(String, String)],
+        env: &Env,
+    ) -> Reply {
+        let delay = self.delay_for(env.delay_roll);
+        let matched = self.find(method, path, query, headers);
+        if self.fail_pct.is_some_and(|p| env.fail_roll * 100.0 < f64::from(p)) {
+            let fault = match self.fail_mode.as_deref() {
+                Some("reset") => Some(Fault::Reset),
+                Some("timeout") => Some(Fault::Timeout),
+                _ => None,
+            };
+            return Reply {
+                status: self.fail_status.unwrap_or(500),
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: br#"{"error":"injected failure"}"#.to_vec(),
+                delay,
+                matched,
+                fault,
+            };
+        }
+        match matched {
             Some(i) => {
                 let r = &self.routes[i];
                 let mut h: Vec<(String, String)> =
                     r.headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+                let mut body = r.body_bytes();
+                if r.template {
+                    let params = path_params(&r.path, path);
+                    let find = |l: &[(String, String)], n: &str, ci: bool| {
+                        l.iter()
+                            .find(|(k, _)| if ci { k.eq_ignore_ascii_case(n) } else { k == n })
+                            .map(|x| x.1.clone())
+                    };
+                    let lookup = |k: &str| -> Option<String> {
+                        if let Some(n) = k.strip_prefix("path.") {
+                            return find(&params, n, false);
+                        }
+                        if let Some(n) = k.strip_prefix("query.") {
+                            return find(query, n, false);
+                        }
+                        if let Some(n) = k.strip_prefix("header.") {
+                            return find(headers, n, true);
+                        }
+                        match k {
+                            "now" => Some(env.now.clone()),
+                            "uuid" => Some(env.uuid.clone()),
+                            "method" => Some(method.to_string()),
+                            "path" => Some(path.to_string()),
+                            _ => None,
+                        }
+                    };
+                    let text = String::from_utf8_lossy(&body).into_owned();
+                    let json = matches!(r.body, Some(Body::Json(_)))
+                        || matches!(text.trim_start().as_bytes().first(), Some(b'{' | b'['));
+                    body = render(&text, &lookup, json).into_bytes();
+                    for (_, v) in h.iter_mut() {
+                        *v = render(v, &lookup, false).replace(['\r', '\n'], "");
+                    }
+                }
                 if !h.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
-                    let body = r.body_bytes();
                     let json = matches!(r.body, Some(Body::Json(_)))
                         || matches!(body.first(), Some(b'{' | b'['));
                     let ct = if json { "application/json" } else { "text/plain; charset=utf-8" };
                     h.push(("content-type".into(), ct.into()));
                 }
-                Reply { status: r.status, headers: h, body: r.body_bytes(), delay, matched: Some(i) }
+                Reply { status: r.status, headers: h, body, delay, matched, fault: None }
             }
             None => {
                 let routes: Vec<String> =
@@ -224,6 +403,7 @@ impl Mock {
                     body: serde_json::to_vec_pretty(&body).unwrap_or_default(),
                     delay,
                     matched: None,
+                    fault: None,
                 }
             }
         }
@@ -302,10 +482,11 @@ pub fn import_openapi(name: &str, doc: &str) -> Result<Mock, String> {
                 headers,
                 body,
                 when: When::default(),
+                template: false,
             });
         }
     }
-    let mock = Mock { name: name.to_string(), delay_ms: None, routes };
+    let mock = Mock { name: name.to_string(), routes, ..Default::default() };
     mock.validate()?;
     Ok(mock)
 }
@@ -511,6 +692,95 @@ Authorization = "Bearer sk_test"
         assert!(Mock::parse("a", "name = \"b\"\n").is_err());
         let many = "[[route]]\npath = \"/\"\n".repeat(MAX_ROUTES + 1);
         assert!(Mock::parse("a", &many).unwrap_err().contains("too many"));
+    }
+
+    fn env(delay_roll: f64, fail_roll: f64) -> Env {
+        Env { delay_roll, fail_roll, now: "2026-01-02T03:04:05Z".into(), uuid: "u-u-i-d".into() }
+    }
+
+    #[test]
+    fn latency_range_and_failure_injection() {
+        let mut m = Mock::parse("a", SAMPLE).unwrap();
+        m.delay_ms = Some(100);
+        m.delay_max_ms = Some(300);
+        assert_eq!(m.delay_for(0.0), Duration::from_millis(100));
+        assert_eq!(m.delay_for(0.5), Duration::from_millis(200));
+        assert_eq!(m.delay_for(1.0), Duration::from_millis(300));
+        m.delay_max_ms = Some(50); // below the floor: fixed
+        assert_eq!(m.delay_for(0.9), Duration::from_millis(100));
+        m.delay_max_ms = Some(999_999);
+        assert_eq!(m.delay_for(1.0), Duration::from_secs(10));
+
+        m.fail_pct = Some(30);
+        let r = m.respond_with("GET", "/v1/charges/1", &[], &[], &env(0.0, 0.29));
+        assert_eq!((r.status, r.fault, r.matched), (500, None, Some(1)));
+        assert_eq!(m.respond_with("GET", "/v1/charges/1", &[], &[], &env(0.0, 0.30)).status, 200);
+        m.fail_status = Some(503);
+        assert_eq!(m.respond_with("GET", "/x", &[], &[], &env(0.0, 0.0)).status, 503);
+        m.fail_mode = Some("reset".into());
+        assert_eq!(m.respond_with("GET", "/x", &[], &[], &env(0.0, 0.0)).fault, Some(Fault::Reset));
+        m.fail_mode = Some("timeout".into());
+        assert_eq!(m.respond_with("GET", "/x", &[], &[], &env(0.0, 0.0)).fault, Some(Fault::Timeout));
+        m.fail_pct = Some(0);
+        assert_eq!(m.respond_with("GET", "/v1/charges/1", &[], &[], &env(0.0, 0.0)).status, 200);
+        m.fail_pct = Some(101);
+        assert!(m.validate().is_err());
+        m.fail_pct = Some(5);
+        m.fail_mode = Some("boom".into());
+        assert!(m.validate().is_err());
+    }
+
+    #[test]
+    fn templates_expand_request_data_only() {
+        let lookup = |k: &str| match k {
+            "path.id" => Some("ch_9".to_string()),
+            "q" => Some("a\"b".to_string()),
+            "evil" => Some("{{path.id}}".to_string()),
+            _ => None,
+        };
+        assert_eq!(render("id={{path.id}}!", &lookup, false), "id=ch_9!");
+        assert_eq!(render("{{ path.id }}", &lookup, false), "ch_9");
+        assert_eq!(render("[{{nope}}]", &lookup, false), "[]");
+        assert_eq!(render("{{q}}", &lookup, true), "a\\\"b");
+        assert_eq!(render("{{q}}", &lookup, false), "a\"b");
+        assert_eq!(render("a {{ open", &lookup, false), "a {{ open");
+        assert_eq!(render("x{{q}} {{ open", &lookup, false), "xa\"b {{ open");
+        assert_eq!(render("{{evil}}", &lookup, false), "{{path.id}}"); // no re-expansion
+        assert_eq!(render("{ {x} } {", &lookup, false), "{ {x} } {");
+        assert!(render(&"{{evil}}".repeat(1 << 20), &lookup, false).len() <= MAX_RENDERED);
+        assert_eq!(
+            path_params("/v1/:kind/:id", "/v1/charges/ch_1"),
+            [("kind".to_string(), "charges".to_string()), ("id".to_string(), "ch_1".to_string())]
+        );
+    }
+
+    #[test]
+    fn template_routes_in_a_reply() {
+        let t = r#"
+[[route]]
+method = "GET"
+path = "/users/:id"
+template = true
+body = '{"id":"{{path.id}}","q":"{{query.x}}","ua":"{{header.User-Agent}}","at":"{{now}}","rid":"{{uuid}}"}'
+[route.headers]
+x-echo = "{{path.id}}"
+
+[[route]]
+method = "GET"
+path = "/raw"
+body = "{{path.id}}"
+"#;
+        let m = Mock::parse("a", t).unwrap();
+        let r = m.respond_with("GET", "/users/42", &q(&[("x", "he\"y")]), &q(&[("user-agent", "curl")]), &env(0.0, 0.99));
+        let v: Value = serde_json::from_slice(&r.body).unwrap();
+        assert_eq!(v, json!({"id":"42","q":"he\"y","ua":"curl","at":"2026-01-02T03:04:05Z","rid":"u-u-i-d"}));
+        assert!(r.headers.contains(&("x-echo".into(), "42".into())));
+        // Not opted in: served verbatim.
+        assert_eq!(m.respond_with("GET", "/raw", &[], &[], &env(0.0, 0.99)).body, b"{{path.id}}");
+        // The real environment produces a v4 uuid.
+        let e = Env::fresh();
+        assert_eq!((e.uuid.len(), &e.uuid[14..15]), (36, "4"));
+        assert_eq!(Mock::parse("a", &m.to_toml().unwrap()).unwrap(), m);
     }
 
     #[test]

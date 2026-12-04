@@ -3,79 +3,296 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Webhooks</title>
 <style>
-  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; --bad:#d33; --ok:#1a8f4c; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; --bad:#ff6b6b; --ok:#4cd98a; } }
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; --bad:#d33; --ok:#1a8f4c; --warn:#b36b00; --add:#1a8f4c24; --del:#d3333324; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; --bad:#ff6b6b; --ok:#4cd98a; --warn:#e0a040; } }
   body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
-  header { display:flex; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd) }
+  header { display:flex; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd); flex-wrap:wrap }
   h1 { font-size:15px; margin:0 8px 0 0 } header small { margin-left:auto }
-  select,input,button { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
-  button { cursor:pointer } button:disabled { opacity:.5; cursor:default }
-  .mut { color:var(--mut) } main { display:grid; grid-template-columns:minmax(260px,38%) 1fr; height:calc(100vh - 51px) }
+  select,input,button,textarea { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
+  textarea { width:100%; box-sizing:border-box; font:12px/1.5 ui-monospace,Menlo,monospace }
+  button { cursor:pointer } button:disabled { opacity:.5; cursor:default } button.on { border-color:var(--ac); color:var(--ac) }
+  .mut { color:var(--mut) } main { display:grid; grid-template-columns:minmax(260px,36%) 1fr; height:calc(100vh - 51px) }
   #list,#det { overflow:auto } #list { border-right:1px solid var(--bd) }
   .row { display:flex; gap:8px; padding:7px 14px; border-bottom:1px solid var(--bd); cursor:pointer; align-items:baseline }
-  .row.sel { background:color-mix(in srgb,var(--ac) 14%,transparent) }
+  .row.sel { background:color-mix(in srgb,var(--ac) 14%,transparent) } .row.pin { border-left:3px solid var(--warn); padding-left:11px }
   .m { font:600 11px ui-monospace,Menlo,monospace; color:var(--ac); min-width:3.6em } .p { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .badge { font:600 10px system-ui; border:1px solid var(--bd); border-radius:8px; padding:0 6px; color:var(--mut) }
   #det { padding:12px 16px } h2 { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--mut); margin:16px 0 6px }
   table { border-collapse:collapse; width:100% } td { padding:2px 8px 2px 0; vertical-align:top; word-break:break-all; font:12px ui-monospace,Menlo,monospace } td:first-child { color:var(--mut); white-space:nowrap }
   pre { margin:0; padding:10px; overflow:auto; font:12px/1.5 ui-monospace,Menlo,monospace; background:color-mix(in srgb,var(--fg) 6%,transparent); border-radius:6px; white-space:pre-wrap; word-break:break-all }
-  .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap } .ok { color:var(--ok) } .bad { color:var(--bad) } .pad { padding:24px 16px }
+  mark { background:#ffd54f; color:#000; border-radius:2px }
+  .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:4px 0 } .ok { color:var(--ok) } .bad { color:var(--bad) } .warn { color:var(--warn) } .pad { padding:24px 16px }
+  .diff { display:grid; grid-template-columns:1fr 1fr; gap:0 8px } .diff pre { border-radius:0; padding:1px 6px; min-height:1.5em } .diff .add { background:var(--add) } .diff .del { background:var(--del) } .diff .gap { opacity:.35 }
+  .edit { display:grid; gap:6px; margin-top:6px }
 </style>
-<header><h1>Webhooks</h1><select id="hook" aria-label="Filter by hook"><option value="">All hooks</option></select><small id="stat" class="mut"></small></header>
+<header>
+  <h1>Webhooks</h1>
+  <select id="hook" aria-label="Filter by hook"><option value="">All hooks</option></select>
+  <input id="q" type="search" placeholder="Search path, headers, body" size="26" aria-label="Search captures">
+  <button id="expall" title="Download every capture currently shown as JSON">Export shown</button>
+  <small id="stat" class="mut"></small>
+</header>
 <main><div id="list"></div><div id="det"><div class="mut">Select a request.</div></div></main>
 <script>
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const TOKEN = location.hash.slice(1);
 const H = { 'x-paddock-tinker': TOKEN, 'content-type': 'application/json' };
-let rows = [], sel = null, sites = [];
+let rows = [], sel = null, sites = [], hooks = new Set();
+const pinned = new Map();          // id -> full capture; page memory only
+let secret = '';                   // signing secret: this page's memory only, never stored or sent anywhere but verify/replay
 const when = ms => new Date(ms).toLocaleTimeString();
+const KEEP_OUT = new Set(['host','content-length','connection','transfer-encoding','keep-alive','upgrade','te','trailer','expect','accept-encoding','x-paddock-tinker']);
 
+// ---- body formatting -------------------------------------------------------------
+function prettyXml(s) {
+  let d = 0;
+  return s.replace(/>\s*</g, '>\n<').split('\n').map(l => {
+    if (/^<\//.test(l)) d = Math.max(0, d - 1);
+    const r = '  '.repeat(d) + l;
+    if (/^<[^!?\/][^>]*>$/.test(l) && !/\/>$/.test(l) && !/<\/[^>]+>$/.test(l)) d++;
+    return r;
+  }).join('\n');
+}
+// -> {kind:'json'|'xml'|'form'|'text', text, pairs?}
+function format(c) {
+  const ct = (c.headers.find(([k]) => k.toLowerCase() === 'content-type') || ['', ''])[1].toLowerCase(), b = c.body;
+  if (c.binary) return { kind: 'text', text: '(binary) ' + b };
+  try { return { kind: 'json', text: JSON.stringify(JSON.parse(b), null, 2) }; } catch {}
+  if (/^\s*</.test(b)) return { kind: 'xml', text: prettyXml(b.trim()) };
+  if (ct.includes('x-www-form-urlencoded') || /^[^\s=&]+=[^\s]*$/.test(b.trim())) {
+    try { return { kind: 'form', text: b, pairs: [...new URLSearchParams(b).entries()] }; } catch {}
+  }
+  return { kind: 'text', text: b };
+}
+// text with every match of q wrapped in <mark>; built from nodes, never innerHTML
+function highlight(text, q) {
+  const f = document.createDocumentFragment();
+  if (!q) { f.append(text); return [f, 0]; }
+  const lo = text.toLowerCase(), n = q.toLowerCase(); let i = 0, count = 0;
+  for (;;) {
+    const j = lo.indexOf(n, i);
+    if (j < 0 || count >= 2000) break;
+    f.append(text.slice(i, j)); const m = el('mark', '', text.slice(j, j + n.length)); f.append(m); i = j + n.length; count++;
+  }
+  f.append(text.slice(i)); return [f, count];
+}
+
+// ---- diff ------------------------------------------------------------------------
+// [{t:'same'|'del'|'add', s}] by LCS on lines; falls back to whole-block when too big.
+function lineDiff(a, b) {
+  if (a.length * b.length > 4e6) return [...a.map(s => ({ t: 'del', s })), ...b.map(s => ({ t: 'add', s }))];
+  const w = b.length + 1, L = new Uint32Array((a.length + 1) * w);
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--)
+    L[i * w + j] = a[i] === b[j] ? L[(i + 1) * w + j + 1] + 1 : Math.max(L[(i + 1) * w + j], L[i * w + j + 1]);
+  const out = []; let i = 0, j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { out.push({ t: 'same', s: a[i] }); i++; j++; }
+    else if (L[(i + 1) * w + j] >= L[i * w + j + 1]) out.push({ t: 'del', s: a[i++] });
+    else out.push({ t: 'add', s: b[j++] });
+  }
+  while (i < a.length) out.push({ t: 'del', s: a[i++] });
+  while (j < b.length) out.push({ t: 'add', s: b[j++] });
+  return out;
+}
+function diffTable(a, b) {
+  const g = el('div', 'diff'), ops = lineDiff(a, b); let k = 0, changed = 0;
+  const cell = (cls, s) => g.append(el('pre', cls, s === null ? '' : s));
+  while (k < ops.length) {
+    if (ops[k].t === 'same') { cell('', ops[k].s); cell('', ops[k].s); k++; continue; }
+    const dels = [], adds = [];
+    while (k < ops.length && ops[k].t !== 'same') { (ops[k].t === 'del' ? dels : adds).push(ops[k].s); k++; }
+    for (let i = 0; i < Math.max(dels.length, adds.length); i++) {
+      cell(i < dels.length ? 'del' : 'gap', i < dels.length ? dels[i] : null); cell(i < adds.length ? 'add' : 'gap', i < adds.length ? adds[i] : null); changed++;
+    }
+  }
+  return [g, changed];
+}
+const headerLines = c => c.headers.map(([k, v]) => k.toLowerCase() + ': ' + v).sort();
+const label = c => '#' + c.id + ' ' + c.method + ' /h/' + c.hook + (c.path === '/' ? '' : c.path);
+
+async function showDiff(a, bid) {
+  const r = await fetch('/webhooks.json?id=' + bid); const d = $('det');
+  if (!r.ok) { d.replaceChildren(el('div', 'mut', 'That capture is gone.')); return; }
+  const b = await r.json(), back = el('button', '', '← Back');
+  back.onclick = () => showDetail(a);
+  const [hg, hc] = diffTable(headerLines(a), headerLines(b));
+  const [bg, bc] = diffTable(format(a).text.split('\n'), format(b).text.split('\n'));
+  const head = el('div', 'diff'); head.append(el('strong', '', 'A ' + label(a)), el('strong', '', 'B ' + label(b)));
+  d.replaceChildren(back, el('h2', '', 'Diff'), head,
+    el('h2', '', 'Headers (' + (hc || 'identical') + (hc ? ' changed' : '') + ')'), hg,
+    el('h2', '', 'Body (' + (bc || 'identical') + (bc ? ' changed' : '') + ')'), bg);
+}
+
+// ---- export ----------------------------------------------------------------------
+const sq = s => "'" + s.replace(/'/g, "'\\''") + "'";
+function toCurl(c, base) {
+  let out = 'curl -X ' + c.method + ' ' + sq(base.replace(/\/$/, '') + c.path + (c.query ? '?' + c.query : ''));
+  for (const [k, v] of c.headers) if (!KEEP_OUT.has(k.toLowerCase()) && !k.toLowerCase().startsWith('proxy-')) out += ' \\\n  -H ' + sq(k + ': ' + v);
+  if (c.body && !c.binary) out += ' \\\n  --data-raw ' + sq(c.body);
+  return out;
+}
+function download(name, text) {
+  const a = el('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+// ---- list ------------------------------------------------------------------------
 function renderList() {
   const f = $('hook').value, vis = rows.filter(r => !f || r.hook === f);
-  const names = [...new Set(rows.map(r => r.hook))].sort();
-  const o = $('hook');
+  const names = [...hooks].sort(), o = $('hook');
   if (names.join() !== [...o.options].slice(1).map(x => x.value).join()) {
     o.replaceChildren(new Option('All hooks', ''), ...names.map(n => new Option(n, n))); o.value = names.includes(f) ? f : '';
   }
-  $('list').replaceChildren(...(vis.length ? vis.map(r => {
-    const d = el('div', 'row' + (r.id === sel ? ' sel' : ''));
-    d.append(el('span', 'm', r.method), el('span', 'p', '/h/' + r.hook + (r.path === '/' ? '' : r.path)), el('small', 'mut', when(r.received_at)));
+  const pins = [...pinned.values()].filter(p => (!f || p.hook === f)).sort((a, b) => b.id - a.id);
+  const mk = (r, isPin) => {
+    const d = el('div', 'row' + (r.id === sel ? ' sel' : '') + (isPin ? ' pin' : ''));
+    d.append(el('span', 'm', r.method), el('span', 'p', '/h/' + r.hook + (r.path === '/' ? '' : r.path)));
+    if (r.sig) d.append(el('span', 'badge', r.sig));
+    d.append(el('small', 'mut', (isPin ? '📌 ' : '') + when(r.received_at)));
     d.onclick = () => { sel = r.id; renderList(); show(r.id); };
     return d;
-  }) : [el('div', 'pad mut', 'No webhooks yet. Send one to the capture URL (paddock webhooks url).')]));
-  $('stat').textContent = vis.length + ' shown · ' + rows.length + ' kept';
+  };
+  const nodes = [...pins.map(p => mk(p, true)), ...vis.filter(r => !pinned.has(r.id)).map(r => mk(r, false))];
+  $('list').replaceChildren(...(nodes.length ? nodes : [el('div', 'pad mut', 'No webhooks yet. Send one to the capture URL (paddock webhooks url).')]));
+  $('stat').textContent = vis.length + ' shown · ' + rows.length + ' kept' + (pinned.size ? ' · ' + pinned.size + ' pinned' : '');
 }
 
+// ---- detail ----------------------------------------------------------------------
 async function show(id) {
+  if (pinned.has(id) && !rows.some(r => r.id === id)) { showDetail(pinned.get(id)); return; }
   const r = await fetch('/webhooks.json?id=' + id);
-  if (!r.ok) { $('det').replaceChildren(el('div', 'mut', 'That capture is gone.')); return; }
-  const c = await r.json(), d = $('det');
-  let body = c.body;
-  if (!c.binary) { try { body = JSON.stringify(JSON.parse(c.body), null, 2); } catch {} }
-  const t = el('table');
-  for (const [k, v] of c.headers) { const tr = el('tr'); tr.append(el('td', '', k), el('td', '', v)); t.append(tr); }
+  if (!r.ok) { if (pinned.has(id)) showDetail(pinned.get(id)); else $('det').replaceChildren(el('div', 'mut', 'That capture is gone.')); return; }
+  const c = await r.json(); if (pinned.has(id)) pinned.set(id, c);
+  showDetail(c);
+}
+
+function showDetail(c) {
+  const d = $('det'), f = format(c);
+  const out = [];
+  const title = el('div', 'bar');
+  title.append(el('strong', '', c.method + ' /h/' + c.hook + c.path + (c.query ? '?' + c.query : '')));
+  const pin = el('button', pinned.has(c.id) ? 'on' : '', pinned.has(c.id) ? 'Unpin' : 'Pin');
+  pin.onclick = () => { pinned.has(c.id) ? pinned.delete(c.id) : pinned.set(c.id, c); renderList(); showDetail(c); };
+  title.append(pin);
+  out.push(title, el('div', 'mut', new Date(c.received_at).toLocaleString() + ' · ' + c.body_len + ' bytes' + (c.truncated ? ' (truncated at 1 MB)' : '')));
+
+  // signature
+  out.push(el('h2', '', 'Signature'));
+  const sbar = el('div', 'bar'), sres = el('span');
+  const sec = el('input'); sec.type = 'password'; sec.autocomplete = 'off'; sec.placeholder = 'signing secret (kept in this page only)'; sec.size = 34; sec.value = secret;
+  sec.setAttribute('aria-label', 'Signing secret'); sec.oninput = () => { secret = sec.value; };
+  const sch = el('select'); sch.setAttribute('aria-label', 'Scheme');
+  sch.append(new Option('auto' + (c.sig ? ' (' + c.sig + ')' : ''), ''), new Option('Stripe', 'stripe'), new Option('GitHub', 'github'));
+  const vb = el('button', '', 'Verify'); vb.disabled = !TOKEN;
+  vb.onclick = async () => {
+    vb.disabled = true; sres.className = ''; sres.textContent = '…';
+    try {
+      const j = await (await fetch('/webhooks/verify', { method: 'POST', headers: H, body: JSON.stringify({ id: c.id, secret, scheme: sch.value || undefined }) })).json();
+      sres.className = !j.ok ? 'bad' : j.status === 'valid' ? 'ok' : j.status === 'stale' ? 'warn' : 'bad';
+      sres.textContent = !j.ok ? j.error : (j.status === 'valid' ? '✓ valid — ' : j.status === 'stale' ? '⚠ ' : '✗ invalid — ') + j.detail;
+    } catch { sres.className = 'bad'; sres.textContent = 'failed'; }
+    vb.disabled = !TOKEN;
+  };
+  sbar.append(sec, sch, vb, sres); out.push(sbar);
+  if (!TOKEN) out.push(el('div', 'mut', 'Open with `paddock webhooks open` to enable verify and replay.'));
+  else if (!c.sig) out.push(el('div', 'mut', 'No Stripe-Signature or X-Hub-Signature-256 header on this request.'));
+
+  // body with search
+  out.push(el('h2', '', 'Body (' + f.kind + ')'));
+  const bsearch = el('input'); bsearch.type = 'search'; bsearch.placeholder = 'Find in body'; bsearch.setAttribute('aria-label', 'Find in body');
+  const count = el('small', 'mut'), bodyBox = el('div');
+  const paint = () => {
+    const q = bsearch.value;
+    if (f.kind === 'form') {
+      const t = el('table'); let n = 0;
+      for (const [k, v] of f.pairs) {
+        if (q && !(k + '=' + v).toLowerCase().includes(q.toLowerCase())) continue;
+        const tr = el('tr'), a = el('td'), b = el('td'); a.append(highlight(k, q)[0]); b.append(highlight(v, q)[0]); tr.append(a, b); t.append(tr); n++;
+      }
+      count.textContent = q ? n + ' of ' + f.pairs.length + ' fields' : f.pairs.length + ' fields'; bodyBox.replaceChildren(t); return;
+    }
+    const [frag, n] = highlight(f.text, q), pre = el('pre'); pre.append(frag);
+    count.textContent = q ? n + ' match' + (n === 1 ? '' : 'es') : ''; bodyBox.replaceChildren(pre);
+  };
+  bsearch.oninput = paint;
+  const bbar = el('div', 'bar'); bbar.append(bsearch, count); out.push(bbar, bodyBox); paint();
+
+  // diff
+  out.push(el('h2', '', 'Compare'));
+  const dsel = el('select'); dsel.setAttribute('aria-label', 'Compare with');
+  dsel.append(new Option('Compare with…', ''), ...[...pinned.values(), ...rows.filter(r => !pinned.has(r.id))].filter(r => r.id !== c.id).map(r => new Option(label(r) + ' · ' + when(r.received_at), r.id)));
+  dsel.onchange = () => { if (dsel.value) showDiff(c, Number(dsel.value)); };
+  out.push(dsel);
+
+  // replay (+ edit)
+  out.push(el('h2', '', 'Replay to a local site'));
   const site = el('select'); site.setAttribute('aria-label', 'Site'); site.append(...sites.map(s => new Option(s, s)));
   const path = el('input'); path.placeholder = 'path override (optional)'; path.setAttribute('aria-label', 'Path override');
+  const edit = el('input'); edit.type = 'checkbox'; edit.id = 'editbox';
+  const editLbl = el('label', '', ' Edit first'); editLbl.prepend(edit);
   const btn = el('button', '', 'Replay'), res = el('span');
   btn.disabled = !TOKEN || !sites.length;
-  if (!TOKEN) res.textContent = 'Open with `paddock webhooks open` to enable replay.';
+  const panel = el('div', 'edit'); panel.hidden = true;
+  const em = el('input'); em.value = c.method; em.size = 8; em.setAttribute('aria-label', 'Method');
+  const eh = el('textarea'); eh.rows = 5; eh.setAttribute('aria-label', 'Headers, one Name: value per line');
+  eh.value = c.headers.filter(([k]) => !KEEP_OUT.has(k.toLowerCase())).map(([k, v]) => k + ': ' + v).join('\n');
+  const eb = el('textarea'); eb.rows = 10; eb.setAttribute('aria-label', 'Body'); eb.value = c.binary ? '' : c.body;
+  const rs = el('input'); rs.type = 'checkbox';
+  const rsLbl = el('label', 'mut', ' Re-sign with the secret above (Stripe/GitHub headers)'); rsLbl.prepend(rs);
+  panel.append(el('div', 'mut', 'Method'), em, el('div', 'mut', 'Headers'), eh, el('div', 'mut', 'Body'), eb, rsLbl);
+  if (c.binary) panel.prepend(el('div', 'warn', 'Binary body: editing replaces it with text.'));
+  edit.onchange = () => { panel.hidden = !edit.checked; };
   btn.onclick = async () => {
     btn.disabled = true; res.className = ''; res.textContent = '…';
+    const req = { id: c.id, site: site.value, path: path.value || undefined };
+    if (edit.checked) {
+      req.method = em.value.trim();
+      req.headers = eh.value.split('\n').filter(l => l.includes(':')).map(l => { const i = l.indexOf(':'); return [l.slice(0, i).trim(), l.slice(i + 1).trim()]; });
+      req.body = eb.value;
+      if (rs.checked) req.resign_secret = secret;
+    }
     try {
-      const j = await (await fetch('/webhooks/replay', { method: 'POST', headers: H, body: JSON.stringify({ id: c.id, site: site.value, path: path.value || undefined }) })).json();
-      res.className = j.ok ? 'ok' : 'bad'; res.textContent = j.ok ? 'HTTP ' + j.status + ' from ' + j.to : j.error;
+      const j = await (await fetch('/webhooks/replay', { method: 'POST', headers: H, body: JSON.stringify(req) })).json();
+      res.className = j.ok ? 'ok' : 'bad';
+      res.textContent = j.ok ? 'HTTP ' + j.status + ' from ' + j.to + (j.resigned ? ' (re-signed as ' + j.resigned + ')' : '') : j.error;
     } catch { res.className = 'bad'; res.textContent = 'failed'; }
     btn.disabled = false;
   };
-  const bar = el('div', 'bar'); bar.append(site, path, btn, res);
-  d.replaceChildren(
-    el('div', '', c.method + ' /h/' + c.hook + c.path + (c.query ? '?' + c.query : '')),
-    el('div', 'mut', new Date(c.received_at).toLocaleString() + ' · ' + c.body_len + ' bytes' + (c.truncated ? ' (truncated at 1 MB)' : '')),
-    el('h2', '', 'Replay to a local site'), bar, el('h2', '', 'Headers'), t, el('h2', '', 'Body'), el('pre', '', c.binary ? '(binary) ' + body : body));
+  const rbar = el('div', 'bar'); rbar.append(site, path, editLbl, btn, res); out.push(rbar, panel);
+
+  // export
+  out.push(el('h2', '', 'Export'));
+  const base = el('input'); base.value = 'http://localhost:8000'; base.size = 24; base.setAttribute('aria-label', 'Base URL for curl');
+  const cbtn = el('button', '', 'Show curl'), jbtn = el('button', '', 'Download JSON'), box = el('textarea'); box.readOnly = true; box.rows = 8; box.hidden = true;
+  cbtn.onclick = () => { box.value = toCurl(c, base.value); box.hidden = false; box.select(); try { navigator.clipboard.writeText(box.value); } catch {} };
+  jbtn.onclick = () => download('webhook-' + c.id + '.json', JSON.stringify(c, null, 2));
+  const xbar = el('div', 'bar'); xbar.append(base, cbtn, jbtn); out.push(xbar, box);
+
+  // headers
+  out.push(el('h2', '', 'Headers'));
+  const t = el('table');
+  for (const [k, v] of c.headers) { const tr = el('tr'); tr.append(el('td', '', k), el('td', '', v)); t.append(tr); }
+  out.push(t);
+  d.replaceChildren(...out);
 }
 
-async function load() { try { rows = await (await fetch('/webhooks.json')).json(); renderList(); } catch {} }
+// ---- loading ---------------------------------------------------------------------
+let qTimer = 0;
+async function load() {
+  try {
+    const q = $('q').value.trim();
+    rows = await (await fetch('/webhooks.json' + (q ? '?q=' + encodeURIComponent(q) : ''))).json();
+    rows.forEach(r => hooks.add(r.hook)); renderList();
+  } catch {}
+}
 $('hook').onchange = renderList;
+$('q').oninput = () => { clearTimeout(qTimer); qTimer = setTimeout(load, 250); };
+$('expall').onclick = async () => {
+  const q = $('q').value.trim(), h = $('hook').value, p = new URLSearchParams({ full: '1' });
+  if (q) p.set('q', q); if (h) p.set('hook', h);
+  try { download('webhooks.json', JSON.stringify(await (await fetch('/webhooks.json?' + p)).json(), null, 2)); } catch {}
+};
 if (TOKEN) fetch('/tinker/sites', { headers: H }).then(r => r.ok ? r.json() : []).then(s => { sites = s; }).catch(() => {});
 load(); setInterval(load, 3000);
 </script>

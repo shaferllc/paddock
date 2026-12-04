@@ -9,11 +9,17 @@
 //!   treated as hostile internet input and serves nothing else: no viewer, no
 //!   `/dumps/stream`. Memory is bounded (ring, byte budget, hook-name count,
 //!   per-field clamps, connection cap, timeouts).
-//! * **Viewer** — `GET /webhooks`, `GET /webhooks.json[?id=N]` and
-//!   `POST /webhooks/replay` on the dumps listener (9912), guarded like Web
-//!   Tinker: `Host`/`Origin` must be our own loopback page, and replay also
-//!   needs the daemon's secret token. Replay only ever connects to this
-//!   daemon's own proxy port, with `Host: <site>.<tld>` for a known site.
+//! * **Viewer** — `GET /webhooks`, `GET /webhooks.json[?id=N|hook=&q=&full=1]`,
+//!   `POST /webhooks/verify` and `POST /webhooks/replay` on the dumps listener
+//!   (9912), guarded like Web Tinker: `Host`/`Origin` must be our own loopback
+//!   page, and verify/replay also need the daemon's secret token. Replay only
+//!   ever connects to this daemon's own proxy port, with `Host: <site>.<tld>`
+//!   for a known site; it may carry an edited method/headers/body.
+//!
+//! Signature checks (Stripe `Stripe-Signature`, GitHub `X-Hub-Signature-256`)
+//! take the signing secret from the request that asks for them. The secret is
+//! never stored, logged, or echoed back; HMAC comparison is constant-time
+//! (`ring::hmac::verify`).
 
 use std::collections::{HashSet, VecDeque};
 use std::net::SocketAddr;
@@ -116,9 +122,15 @@ impl Store {
         self.ring.iter().find(|c| c.id == id).cloned()
     }
 
-    /// Newest first.
-    pub fn list(&self) -> Vec<Value> {
-        self.ring.iter().rev().map(summary).collect()
+    /// Newest first, optionally one hook and/or containing `q`; `full` gives
+    /// the whole capture (headers + body) instead of the summary.
+    pub fn list(&self, hook: Option<&str>, q: Option<&str>, full: bool) -> Vec<Value> {
+        self.ring
+            .iter()
+            .rev()
+            .filter(|c| hook.is_none_or(|h| c.hook == h) && q.is_none_or(|q| c.matches(q)))
+            .map(|c| if full { detail(c) } else { summary(c) })
+            .collect()
     }
 }
 
@@ -126,7 +138,27 @@ fn summary(c: &Capture) -> Value {
     json!({
         "id": c.id, "hook": c.hook, "method": c.method, "path": c.path, "query": c.query,
         "received_at": c.received_ms, "body_len": c.body.len(), "truncated": c.truncated,
+        "sig": detect_scheme(&c.headers),
     })
+}
+
+/// Case-insensitive substring test on bytes; `needle` must already be lowercase.
+fn contains_ci(hay: &[u8], needle: &[u8]) -> bool {
+    needle.is_empty()
+        || hay.windows(needle.len()).any(|w| w.iter().zip(needle).all(|(a, b)| a.to_ascii_lowercase() == *b))
+}
+
+impl Capture {
+    /// Does `q` (any case) appear in the hook, method, path, query, headers or body?
+    fn matches(&self, q: &str) -> bool {
+        let q = q.to_ascii_lowercase();
+        let q = q.as_bytes();
+        [self.hook.as_str(), &self.method, &self.path, &self.query]
+            .iter()
+            .any(|f| contains_ci(f.as_bytes(), q))
+            || self.headers.iter().any(|(k, v)| contains_ci(k.as_bytes(), q) || contains_ci(v.as_bytes(), q))
+            || contains_ci(&self.body, q)
+    }
 }
 
 fn detail(c: &Capture) -> Value {
@@ -157,7 +189,162 @@ pub fn set_http_port(p: u16) {
     HTTP_PORT.store(p, Ordering::Relaxed);
 }
 
+// ---- signatures ---------------------------------------------------------------------
+
+/// How far a Stripe timestamp may be from now before we call it stale (Stripe's default).
+const STRIPE_TOLERANCE: u64 = 300;
+const MAX_SECRET: usize = 512;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Valid,
+    /// Signature is right but the timestamp is outside the tolerance (seconds off).
+    Stale(i64),
+    Invalid(String),
+}
+
+impl Verdict {
+    fn json(&self) -> Value {
+        match self {
+            Verdict::Valid => json!({"status": "valid", "detail": "The signature matches this body."}),
+            Verdict::Stale(age) => json!({"status": "stale", "detail": format!(
+                "The signature matches, but its timestamp is {}s {} (Stripe rejects anything over {}s).",
+                age.abs(), if *age >= 0 { "old" } else { "in the future" }, STRIPE_TOLERANCE)}),
+            Verdict::Invalid(why) => json!({"status": "invalid", "detail": why}),
+        }
+    }
+}
+
+fn hmac_key(secret: &[u8]) -> ring::hmac::Key {
+    ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret)
+}
+
+fn to_hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn from_hex(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 || !s.is_ascii() {
+        return None;
+    }
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
+}
+
+/// Which provider signed this capture, going by its headers.
+fn detect_scheme(h: &[(String, String)]) -> Option<&'static str> {
+    let has = |n: &str| h.iter().any(|(k, _)| k.eq_ignore_ascii_case(n));
+    if has("stripe-signature") {
+        Some("stripe")
+    } else if has("x-hub-signature-256") {
+        Some("github")
+    } else {
+        None
+    }
+}
+
+fn header<'a>(h: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    h.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+}
+
+/// `sha256=<hex hmac of the body>`, the value of `X-Hub-Signature-256`.
+pub fn sign_github(secret: &[u8], body: &[u8]) -> String {
+    format!("sha256={}", to_hex(ring::hmac::sign(&hmac_key(secret), body).as_ref()))
+}
+
+pub fn verify_github(secret: &[u8], body: &[u8], header: &str) -> Verdict {
+    let Some(hex) = header.trim().strip_prefix("sha256=") else {
+        return Verdict::Invalid("the header isn't `sha256=<hex>`".into());
+    };
+    let Some(sig) = from_hex(hex.trim()) else {
+        return Verdict::Invalid("the signature isn't valid hex".into());
+    };
+    match ring::hmac::verify(&hmac_key(secret), body, &sig) {
+        Ok(()) => Verdict::Valid,
+        Err(_) => Verdict::Invalid("no match: wrong secret, or the body was changed".into()),
+    }
+}
+
+/// `t=<unix>,v1=<hex hmac of "<t>.<body>">`, the value of `Stripe-Signature`.
+pub fn sign_stripe(secret: &[u8], body: &[u8], t: u64) -> String {
+    let mut msg = format!("{t}.").into_bytes();
+    msg.extend_from_slice(body);
+    format!("t={t},v1={}", to_hex(ring::hmac::sign(&hmac_key(secret), &msg).as_ref()))
+}
+
+pub fn verify_stripe(secret: &[u8], body: &[u8], header: &str, now: u64) -> Verdict {
+    let (mut t, mut sigs) = (None, Vec::new());
+    for part in header.split(',') {
+        match part.trim().split_once('=') {
+            Some(("t", v)) => t = v.trim().parse::<u64>().ok(),
+            Some(("v1", v)) => sigs.extend(from_hex(v.trim())),
+            _ => {}
+        }
+    }
+    let Some(t) = t else { return Verdict::Invalid("the header has no `t=` timestamp".into()) };
+    if sigs.is_empty() {
+        return Verdict::Invalid("the header has no usable `v1=` signature".into());
+    }
+    let mut msg = format!("{t}.").into_bytes();
+    msg.extend_from_slice(body);
+    let key = hmac_key(secret);
+    if !sigs.iter().any(|s| ring::hmac::verify(&key, &msg, s).is_ok()) {
+        return Verdict::Invalid("no match: wrong secret, or the body was changed".into());
+    }
+    let age = now as i64 - t as i64;
+    if age.unsigned_abs() > STRIPE_TOLERANCE { Verdict::Stale(age) } else { Verdict::Valid }
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Check capture `c` against `secret`. `scheme` forces a provider; `None` goes by the headers.
+fn verify(c: &Capture, secret: &str, scheme: Option<&str>) -> Value {
+    let fail = |m: &str| json!({"ok": false, "error": m});
+    if secret.is_empty() || secret.len() > MAX_SECRET {
+        return fail("paste the signing secret first");
+    }
+    if c.truncated {
+        return fail("the body was truncated at capture, so its signature can't be checked");
+    }
+    let Some(scheme) = scheme.or_else(|| detect_scheme(&c.headers)) else {
+        return fail("no Stripe-Signature or X-Hub-Signature-256 header on this request");
+    };
+    let (name, check): (&str, fn(&[u8], &[u8], &str, u64) -> Verdict) = match scheme {
+        "stripe" => ("Stripe-Signature", verify_stripe),
+        "github" => ("X-Hub-Signature-256", |s, b, h, _| verify_github(s, b, h)),
+        _ => return fail("unknown scheme"),
+    };
+    let Some(h) = header(&c.headers, name) else { return fail(&format!("no {name} header on this request")) };
+    let mut v = check(secret.as_bytes(), &c.body, h, unix_now()).json();
+    v["ok"] = json!(true);
+    v["scheme"] = json!(scheme);
+    v
+}
+
+/// Replace the signature header(s) in `h` with a fresh signature of `body`.
+/// Returns the scheme that was re-signed, `None` if the request wasn't signed.
+fn resign(h: &mut [(String, String)], body: &[u8], secret: &[u8], now: u64) -> Option<&'static str> {
+    let scheme = detect_scheme(h)?;
+    for (k, v) in h.iter_mut() {
+        if scheme == "stripe" && k.eq_ignore_ascii_case("stripe-signature") {
+            *v = sign_stripe(secret, body, now);
+        } else if scheme == "github" && k.eq_ignore_ascii_case("x-hub-signature-256") {
+            *v = sign_github(secret, body);
+        }
+    }
+    Some(scheme)
+}
+
 // ---- pure helpers ----------------------------------------------------------------
+
+/// Value of `key` in a raw query string, percent-decoded.
+fn query_param(q: &str, key: &str) -> Option<String> {
+    q.split('&').find_map(|p| {
+        let (k, v) = p.split_once('=')?;
+        (k == key).then(|| percent_encoding::percent_decode_str(&v.replace('+', " ")).decode_utf8_lossy().into_owned())
+    })
+}
 
 /// 1..=64 chars of `[A-Za-z0-9_-]`.
 pub fn valid_name(n: &str) -> bool {
@@ -330,7 +517,7 @@ fn plain(status: StatusCode, msg: &'static str) -> Response<DumpsBody> {
 // ---- viewer + replay (served on the dumps listener) ---------------------------------
 
 pub fn handles(path: &str) -> bool {
-    path == "/webhooks" || path == "/webhooks.json" || path == "/webhooks/replay"
+    matches!(path, "/webhooks" | "/webhooks.json" | "/webhooks/replay" | "/webhooks/verify")
 }
 
 pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
@@ -348,35 +535,39 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
             crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", PAGE)
         }
         (&Method::GET, "/webhooks.json") => {
-            let id = req
-                .uri()
-                .query()
-                .and_then(|q| q.split('&').find_map(|p| p.strip_prefix("id=")))
-                .and_then(|v| v.parse::<u64>().ok());
+            let query = req.uri().query().unwrap_or("");
+            let id = query_param(query, "id").and_then(|v| v.parse::<u64>().ok());
+            let hook = query_param(query, "hook").filter(|h| !h.is_empty());
+            let q = query_param(query, "q").filter(|q| !q.is_empty()).map(|q| clamp(&q, 200));
+            let full = query_param(query, "full").is_some_and(|v| v == "1");
             let s = store().lock().unwrap();
             let body = match id {
                 Some(id) => match s.get(id) {
                     Some(c) => detail(&c),
                     None => return plain(StatusCode::NOT_FOUND, "not found"),
                 },
-                None => Value::Array(s.list()),
+                None => Value::Array(s.list(hook.as_deref(), q.as_deref(), full)),
             };
             crate::tinker::reply(StatusCode::OK, "application/json", &body.to_string())
         }
-        (&Method::POST, "/webhooks/replay") => {
+        (&Method::POST, "/webhooks/replay" | "/webhooks/verify") => {
             if !crate::tinker::token_ok(hdr("x-paddock-tinker").as_deref()) {
                 return plain(StatusCode::FORBIDDEN, "forbidden");
             }
-            let Ok(raw) = Limited::new(req.into_body(), 8192).collect().await.map(|c| c.to_bytes())
+            // An edited body rides inside JSON, so allow for its escaping.
+            let Ok(raw) = Limited::new(req.into_body(), 4 * MAX_BODY).collect().await.map(|c| c.to_bytes())
             else {
                 return jreply(json!({"ok": false, "error": "bad body"}));
             };
             let v: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
-            let (id, site, path) = (v["id"].as_u64(), v["site"].as_str().unwrap_or(""), v["path"].as_str());
-            jreply(match id {
-                Some(id) => replay(id, site, path).await,
-                None => json!({"ok": false, "error": "missing id"}),
-            })
+            let Some(id) = v["id"].as_u64() else { return jreply(json!({"ok": false, "error": "missing id"})) };
+            if path == "/webhooks/verify" {
+                let Some(c) = store().lock().unwrap().get(id) else {
+                    return jreply(json!({"ok": false, "error": "that capture is gone"}));
+                };
+                return jreply(verify(&c, v["secret"].as_str().unwrap_or(""), v["scheme"].as_str()));
+            }
+            jreply(replay(id, v["site"].as_str().unwrap_or(""), v["path"].as_str(), Edit::from_json(&v)).await)
         }
         _ => plain(StatusCode::NOT_FOUND, "not found"),
     }
@@ -386,8 +577,34 @@ fn jreply(v: Value) -> Response<DumpsBody> {
     crate::tinker::reply(StatusCode::OK, "application/json", &v.to_string())
 }
 
-/// Forward capture `id` to the local site `site`; never to any other target.
-async fn replay(id: u64, site: &str, path: Option<&str>) -> Value {
+/// What the user changed before replaying. Everything optional.
+#[derive(Default)]
+struct Edit {
+    method: Option<String>,
+    headers: Option<Vec<(String, String)>>,
+    body: Option<Vec<u8>>,
+    /// Signing secret: recompute the signature header for the final body.
+    resign: Option<String>,
+}
+
+impl Edit {
+    fn from_json(v: &Value) -> Edit {
+        Edit {
+            method: v["method"].as_str().map(str::to_string),
+            headers: v["headers"].as_array().map(|a| {
+                a.iter()
+                    .take(MAX_HEADERS)
+                    .filter_map(|p| Some((clamp(p[0].as_str()?, MAX_HEADER_NAME), clamp(p[1].as_str()?, MAX_HEADER_VALUE))))
+                    .collect()
+            }),
+            body: v["body"].as_str().map(|b| b.as_bytes().to_vec()),
+            resign: v["resign_secret"].as_str().filter(|s| !s.is_empty()).map(str::to_string),
+        }
+    }
+}
+
+/// Forward capture `id` (with `edit` applied) to the local site `site`; never to any other target.
+async fn replay(id: u64, site: &str, path: Option<&str>, edit: Edit) -> Value {
     let fail = |m: String| json!({"ok": false, "error": m});
     let Some(c) = store().lock().unwrap().get(id) else {
         return fail("that capture is gone".into());
@@ -406,11 +623,24 @@ async fn replay(id: u64, site: &str, path: Option<&str>) -> Value {
         None if c.query.is_empty() => c.path.clone(),
         None => format!("{}?{}", c.path, c.query),
     };
-    let (Ok(method), true) = (Method::from_bytes(c.method.as_bytes()), valid_replay_path(&target)) else {
+    let method_name = edit.method.as_deref().unwrap_or(&c.method).to_ascii_uppercase();
+    if edit.method.is_some() && !["GET", "POST", "PUT", "PATCH", "DELETE"].contains(&method_name.as_str()) {
+        return fail("method must be GET, POST, PUT, PATCH or DELETE".into());
+    }
+    let (Ok(method), true) = (Method::from_bytes(method_name.as_bytes()), valid_replay_path(&target)) else {
         return fail("capture has an unreplayable method or path".into());
     };
+    let body = edit.body.unwrap_or_else(|| c.body.clone());
+    if body.len() > MAX_BODY {
+        return fail("the edited body is over 1 MB".into());
+    }
+    let mut headers = replay_headers(edit.headers.as_deref().unwrap_or(&c.headers));
+    let mut resigned = None;
+    if let Some(secret) = edit.resign.as_deref().filter(|s| s.len() <= MAX_SECRET) {
+        resigned = resign(&mut headers, &body, secret.as_bytes(), unix_now());
+    }
     let mut rb = Request::builder().method(method).uri(&target).header("host", &host);
-    for (k, v) in replay_headers(&c.headers) {
+    for (k, v) in headers {
         if let (Ok(k), Ok(v)) = (
             hyper::header::HeaderName::from_bytes(k.as_bytes()),
             hyper::header::HeaderValue::from_str(&v),
@@ -418,7 +648,7 @@ async fn replay(id: u64, site: &str, path: Option<&str>) -> Value {
             rb = rb.header(k, v);
         }
     }
-    let Ok(req) = rb.body(Full::new(Bytes::from(c.body.clone()))) else {
+    let Ok(req) = rb.body(Full::new(Bytes::from(body))) else {
         return fail("couldn't build the request".into());
     };
     // The one and only destination: this daemon's own proxy.
@@ -443,7 +673,7 @@ async fn replay(id: u64, site: &str, path: Option<&str>) -> Value {
     match tokio::time::timeout(REPLAY_TIMEOUT, run).await {
         Err(_) => fail("timed out".into()),
         Ok(Err(e)) => fail(format!("{e}")),
-        Ok(Ok((status, body))) => json!({"ok": true, "status": status, "body": body, "to": format!("{host}{target}")}),
+        Ok(Ok((status, body))) => json!({"ok": true, "status": status, "body": body, "to": format!("{host}{target}"), "resigned": resigned}),
     }
 }
 
@@ -483,7 +713,7 @@ mod tests {
         for _ in 0..250 {
             s.insert(cap("a", 10)).unwrap();
         }
-        let l = s.list();
+        let l = s.list(None, None, false);
         assert_eq!(l.len(), RING_CAP);
         assert_eq!(l[0]["id"], 250); // newest first
         assert!(s.get(50).is_none() && s.get(51).is_some());
@@ -555,5 +785,105 @@ mod tests {
         assert_eq!(detail(&c)["binary"], true);
         c.body = b"{}".to_vec();
         assert_eq!(detail(&c)["binary"], false);
+    }
+
+    // ---- signatures: known vectors ----
+
+    #[test]
+    fn hmac_matches_rfc_4231_case_2() {
+        let sig = ring::hmac::sign(&hmac_key(b"Jefe"), b"what do ya want for nothing?");
+        assert_eq!(to_hex(sig.as_ref()), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+    }
+
+    // The documented example for X-Hub-Signature-256.
+    const GH_SECRET: &[u8] = b"It's a Secret to Everybody";
+    const GH_BODY: &[u8] = b"Hello, World!";
+    const GH_SIG: &str = "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17";
+
+    #[test]
+    fn github_signatures() {
+        assert_eq!(sign_github(GH_SECRET, GH_BODY), GH_SIG);
+        assert_eq!(verify_github(GH_SECRET, GH_BODY, GH_SIG), Verdict::Valid);
+        assert!(matches!(verify_github(b"wrong", GH_BODY, GH_SIG), Verdict::Invalid(_)));
+        assert!(matches!(verify_github(GH_SECRET, b"Hello, World?", GH_SIG), Verdict::Invalid(_)));
+        for bad in ["", "sha256=", "sha256=zz", "sha1=757107ea", GH_SIG.trim_start_matches("sha256=")] {
+            assert!(matches!(verify_github(GH_SECRET, GH_BODY, bad), Verdict::Invalid(_)), "{bad:?}");
+        }
+        // A truncated signature must not pass.
+        assert!(matches!(verify_github(GH_SECRET, GH_BODY, &GH_SIG[..GH_SIG.len() - 2]), Verdict::Invalid(_)));
+    }
+
+    // Computed independently:
+    //   printf '1700000000.{"id":"evt_1"}' | openssl dgst -sha256 -hmac 'whsec_test_secret'
+    const ST_SECRET: &[u8] = b"whsec_test_secret";
+    const ST_BODY: &[u8] = br#"{"id":"evt_1"}"#;
+    const ST_T: u64 = 1_700_000_000;
+    const ST_V1: &str = "248a374f50f943a28b0f6ab50faf9a7e7e29b710fa26df9fb1618b9bf8ea9c9a";
+
+    #[test]
+    fn stripe_signatures() {
+        let header = format!("t={ST_T},v1={ST_V1}");
+        assert_eq!(sign_stripe(ST_SECRET, ST_BODY, ST_T), header);
+        assert_eq!(verify_stripe(ST_SECRET, ST_BODY, &header, ST_T + 10), Verdict::Valid);
+        // Other schemes are ignored and any v1 may match.
+        let multi = format!("t={ST_T},v0=abcd,v1=00,v1={ST_V1}");
+        assert_eq!(verify_stripe(ST_SECRET, ST_BODY, &multi, ST_T), Verdict::Valid);
+        assert_eq!(verify_stripe(ST_SECRET, ST_BODY, &header, ST_T + 301), Verdict::Stale(301));
+        assert_eq!(verify_stripe(ST_SECRET, ST_BODY, &header, ST_T - 400), Verdict::Stale(-400));
+        assert!(matches!(verify_stripe(b"whsec_other", ST_BODY, &header, ST_T), Verdict::Invalid(_)));
+        assert!(matches!(verify_stripe(ST_SECRET, b"{}", &header, ST_T), Verdict::Invalid(_)));
+        // The timestamp is part of what is signed.
+        let moved = format!("t={},v1={ST_V1}", ST_T + 1);
+        assert!(matches!(verify_stripe(ST_SECRET, ST_BODY, &moved, ST_T), Verdict::Invalid(_)));
+        let only_v1 = format!("v1={ST_V1}");
+        for bad in ["", "v1=00", only_v1.as_str(), "t=abc,v1=00", "t=1700000000", "t=1700000000,v1=xyz"] {
+            assert!(matches!(verify_stripe(ST_SECRET, ST_BODY, bad, ST_T), Verdict::Invalid(_)), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn verify_uses_headers_and_hides_the_secret() {
+        let h = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let mut c = build("hook", "POST", "/", "", vec![h("X-Hub-Signature-256", GH_SIG)], GH_BODY.to_vec(), false);
+        let v = verify(&c, "It's a Secret to Everybody", None);
+        assert_eq!((v["ok"].clone(), v["status"].clone(), v["scheme"].clone()), (json!(true), json!("valid"), json!("github")));
+        let bad = verify(&c, "nope", None);
+        assert_eq!(bad["status"], "invalid");
+        assert!(!bad.to_string().contains("nope"));
+        assert_eq!(verify(&c, "", None)["ok"], false);
+        assert_eq!(verify(&c, "x", Some("stripe"))["ok"], false); // no Stripe-Signature header
+        c.truncated = true;
+        assert_eq!(verify(&c, "x", None)["ok"], false);
+        assert_eq!(detect_scheme(&[h("stripe-signature", "t=1")]), Some("stripe"));
+        assert_eq!(detect_scheme(&[h("content-type", "x")]), None);
+    }
+
+    #[test]
+    fn resigning_follows_an_edited_body() {
+        let h = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let mut hs = vec![h("Content-Type", "application/json"), h("Stripe-Signature", "t=1,v1=00")];
+        assert_eq!(resign(&mut hs, b"{\"edited\":1}", ST_SECRET, ST_T), Some("stripe"));
+        assert_eq!(verify_stripe(ST_SECRET, b"{\"edited\":1}", &hs[1].1, ST_T), Verdict::Valid);
+        let mut gh = vec![h("x-hub-signature-256", "sha256=00")];
+        assert_eq!(resign(&mut gh, GH_BODY, GH_SECRET, 0), Some("github"));
+        assert_eq!(gh[0].1, GH_SIG);
+        assert_eq!(resign(&mut [h("a", "b")], b"", b"s", 0), None);
+    }
+
+    #[test]
+    fn search_and_filters() {
+        let h = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let mut s = Store::default();
+        s.insert(build("stripe", "POST", "/a", "x=1", vec![h("X-Thing", "Hello")], br#"{"type":"charge.SUCCEEDED"}"#.to_vec(), false)).unwrap();
+        s.insert(build("other", "POST", "/b", "", vec![], b"push".to_vec(), false)).unwrap();
+        assert_eq!(s.list(None, None, false).len(), 2);
+        assert_eq!(s.list(Some("other"), None, false).len(), 1);
+        assert_eq!(s.list(None, Some("charge.succeeded"), false).len(), 1); // body, any case
+        assert_eq!(s.list(None, Some("HELLO"), false).len(), 1); // header value
+        assert_eq!(s.list(None, Some("/b"), false).len(), 1); // path
+        assert_eq!(s.list(None, Some("nothing"), false).len(), 0);
+        assert!(s.list(Some("stripe"), Some("charge"), true)[0]["body"].is_string());
+        assert_eq!(query_param("a=1&q=he%20llo+x&full=1", "q").as_deref(), Some("he llo x"));
+        assert_eq!(query_param("a=1", "q"), None);
     }
 }

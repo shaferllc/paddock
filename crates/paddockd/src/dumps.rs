@@ -177,6 +177,7 @@ pub async fn serve(dumps: Arc<Dumps>) -> Result<()> {
 fn is_viewer_path(path: &str, method: &Method) -> bool {
     crate::tinker::handles(path)
         || crate::webhooks::handles(path)
+        || crate::mocks::handles(path)
         || crate::redis::handles(path)
         || crate::exceptions::handles(path)
         || crate::logs::handles(path)
@@ -238,6 +239,9 @@ async fn handle(
 
     if crate::webhooks::handles(&path) {
         return Ok(crate::webhooks::handle(req).await);
+    }
+    if crate::mocks::handles(&path) {
+        return Ok(crate::mocks::handle(req).await);
     }
     if crate::redis::handles(&path) {
         return Ok(crate::redis::handle(req).await);
@@ -535,6 +539,10 @@ mod viewer_guard_tests {
             assert_eq!(gate(p, &get, h, false, Some("same-origin")), None, "{p}");
         }
         assert_eq!(gate("/tinker/run", &post, h, true, Some("same-origin")), None);
+        for p in ["/mocks/record", "/webhooks/verify", "/webhooks/replay"] {
+            assert_eq!(gate(p, &post, h, true, Some("same-origin")), None, "{p}");
+            assert!(gate(p, &post, h, true, Some("cross-site")).is_some(), "{p}");
+        }
         // A cross-site page, or a rebound hostname, is refused even on viewer paths.
         assert!(gate("/exceptions.json", &get, h, false, Some("cross-site")).is_some());
         assert!(gate("/queries", &get, "evil.example:9912", false, Some("same-origin")).is_some());

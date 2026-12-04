@@ -3,34 +3,94 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Mocks</title>
 <style>
-  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --bad:#d33; --ok:#1a8f4c; --ac:#4f46e5; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --bad:#ff6b6b; --ok:#4cc38a; --ac:#8b85ff; } }
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --bad:#d33; --ok:#1a8f4c; --ac:#4f46e5; --warn:#b36b00; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --bad:#ff6b6b; --ok:#4cc38a; --ac:#8b85ff; --warn:#e0a040; } }
   body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
-  header { display:flex; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd); position:sticky; top:0; background:var(--bg) }
-  h1 { font-size:15px; margin:0 } h2 { font-size:13px; margin:0; padding:12px 16px 4px }
+  header { display:flex; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd); position:sticky; top:0; background:var(--bg); z-index:1 }
+  h1 { font-size:15px; margin:0 } h2 { font-size:13px; margin:0; padding:14px 16px 2px }
+  select,input,button { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
+  button { cursor:pointer } button:disabled { opacity:.5; cursor:default }
   .mut { color:var(--mut) } .row { display:flex; gap:12px; padding:3px 16px; font:12px ui-monospace,Menlo,monospace }
   .m { min-width:4em; color:var(--ac) } .s { min-width:2.5em } .s.ok { color:var(--ok) } .s.bad { color:var(--bad) } .p { flex:1; word-break:break-all }
-  #empty { padding:24px 16px }
+  .sub { padding:0 16px 4px; display:flex; gap:14px; flex-wrap:wrap } .warn { color:var(--warn) } .bad { color:var(--bad) } .ok { color:var(--ok) }
+  details { margin:4px 16px } summary { cursor:pointer; color:var(--mut) }
+  pre { margin:4px 0; padding:8px; font:12px/1.5 ui-monospace,Menlo,monospace; background:color-mix(in srgb,var(--fg) 6%,transparent); border-radius:6px; white-space:pre-wrap; word-break:break-all; max-height:240px; overflow:auto }
+  #rec { padding:10px 16px; border-bottom:1px solid var(--bd) } #rec .bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center }
+  #rec input.u { flex:1; min-width:260px } #empty { padding:24px 16px }
 </style>
 <header><h1>Mocks</h1><span class="mut">served at &lt;name&gt;.mock.test</span></header>
+<details id="rec" open><summary>Record a real response as a mock</summary>
+  <div class="bar" style="margin-top:8px">
+    <input id="rname" placeholder="mock name" size="14" aria-label="Mock name">
+    <select id="rmethod" aria-label="Method"><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option></select>
+    <input id="rurl" class="u" placeholder="https://api.example.com/v1/charges/ch_1" aria-label="URL to record">
+    <input id="rpath" placeholder="store as path (optional, e.g. /v1/charges/:id)" size="30" aria-label="Path to store it under">
+    <button id="rgo">Record</button><span id="rres"></span>
+  </div>
+  <div class="mut" style="margin-top:6px">Makes one request from this machine to exactly that URL and saves the answer as a route. Redirects are not followed; responses over 1 MB or not text are refused. Open this page with <code>paddock mock open</code> to enable it.</div>
+</details>
 <div id="list"></div><div id="empty" class="mut" hidden>No mocks. Add one: paddock mock add stripe GET /v1/charges --body '{}'</div>
 <script>
+const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const TOKEN = location.hash.slice(1);
+const when = ms => new Date(ms).toLocaleTimeString();
+const open = new Set();
+
+function settings(m) {
+  const bits = [];
+  if (m.delay_ms != null) bits.push('latency ' + m.delay_ms + (m.delay_max_ms > m.delay_ms ? '–' + m.delay_max_ms : '') + ' ms');
+  if (m.fail_pct) bits.push(m.fail_pct + '% ' + (m.fail_mode || 'status') + (!m.fail_mode || m.fail_mode === 'status' ? ' ' + (m.fail_status || 500) : ''));
+  return bits;
+}
+
+function lastView(m) {
+  const l = m.last;
+  if (!l) return el('div', 'sub mut', 'no requests yet');
+  const d = el('details'); d.open = open.has(m.name);
+  d.ontoggle = () => d.open ? open.add(m.name) : open.delete(m.name);
+  d.append(el('summary', '', 'Last request: ' + l.method + ' ' + l.path + ' → ' + l.status + ' at ' + when(l.at)));
+  const hs = l.headers.map(([k, v]) => k + ': ' + v).join('\n');
+  d.append(el('pre', '', hs || '(no headers)'), el('pre', '', l.body || '(no body)'));
+  return d;
+}
+
 function render(rows) {
-  const list = document.getElementById('list'), out = [];
+  const list = $('list'), out = [];
   for (const m of rows) {
     out.push(el('h2', '', m.name + '.mock  ·  ' + m.routes + ' route(s)  ·  port ' + m.port));
+    const sub = el('div', 'sub');
+    sub.append(el('span', '', m.count + ' request(s)'));
+    const miss = el('span', m.misses ? 'warn' : 'mut', m.misses + ' unmatched'); sub.append(miss);
+    if (m.faults) sub.append(el('span', 'bad', m.faults + ' injected fault(s)'));
+    for (const b of settings(m)) sub.append(el('span', 'mut', b));
+    out.push(sub, lastView(m));
     if (!m.log.length) out.push(el('div', 'row mut', 'no requests yet'));
     for (const r of m.log) {
       const row = el('div', 'row');
-      row.append(el('span', 'mut', new Date(r.at).toLocaleTimeString()), el('span', 'm', r.method),
-        el('span', 's ' + (r.matched === null ? 'bad' : 'ok'), String(r.status)), el('span', 'p', r.path), el('span', 'mut', r.ms + ' ms'));
+      row.append(el('span', 'mut', when(r.at)), el('span', 'm', r.method),
+        el('span', 's ' + (r.matched === null ? 'bad' : 'ok'), String(r.status)), el('span', 'p', r.path + (r.fault ? '  (' + r.fault + ')' : '')), el('span', 'mut', r.ms + ' ms'));
       out.push(row);
     }
   }
   list.replaceChildren(...out);
-  document.getElementById('empty').hidden = rows.length > 0;
+  $('empty').hidden = rows.length > 0;
 }
 async function load() { try { render(await (await fetch('/mocks.json')).json()); } catch {} }
+
+$('rgo').disabled = !TOKEN;
+if (!TOKEN) $('rres').textContent = 'Run `paddock mock open` to enable recording.';
+$('rgo').onclick = async () => {
+  const b = $('rgo'), res = $('rres');
+  b.disabled = true; res.className = ''; res.textContent = '…';
+  try {
+    const j = await (await fetch('/mocks/record', { method: 'POST', headers: { 'x-paddock-tinker': TOKEN, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: $('rname').value.trim(), url: $('rurl').value.trim(), method: $('rmethod').value, path: $('rpath').value.trim() || undefined }) })).json();
+    res.className = j.ok ? 'ok' : 'bad';
+    res.textContent = j.ok ? 'Saved ' + j.method + ' ' + j.path + ' → ' + j.status + ' (' + j.bytes + ' bytes) to ' + j.name + '.mock' : j.error;
+    if (j.ok) setTimeout(load, 800);
+  } catch { res.className = 'bad'; res.textContent = 'failed'; }
+  b.disabled = !TOKEN;
+};
 load(); setInterval(load, 2000);
 </script>

@@ -221,6 +221,16 @@ fn main() -> anyhow::Result<()> {
         let serving = registry.reconcile();
         tracing::info!(sites = serving, "initial reconcile complete");
         let registry = Arc::new(Mutex::new(registry));
+        // A recorded mock (web viewer) wrote a file: start/refresh its server.
+        {
+            let registry = registry.clone();
+            tokio::spawn(async move {
+                loop {
+                    mocks::RELOAD.notified().await;
+                    let _ = registry.lock().await.reload_mocks();
+                }
+            });
+        }
 
         // HTTP server.
         let proxy_task = {
