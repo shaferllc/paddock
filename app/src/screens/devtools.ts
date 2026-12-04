@@ -18,6 +18,7 @@ const TOOLS: { id: string; title: string; ico: string; desc: string; count?: key
   { id: "frontend", title: "Frontend", ico: "box", desc: "Vite dev server status, parsed build errors, and production bundle sizes.", keywords: "vite webpack esbuild hmr bundle size gzip npm dev" },
   { id: "loadtest", title: "Load test", ico: "gauge", desc: "Hit a local site with up to 64 connections: latency graph, percentiles, errors, run-vs-run.", keywords: "benchmark load stress ab wrk rps latency p95" },
   { id: "flags", title: "Feature flags", ico: "layers", desc: "Per-site, per-branch toggles injected as PADDOCK_FLAG_* env vars. Never touches .env.", keywords: "feature flags toggle env branch" },
+  { id: "snapshots", title: "Snapshots", ico: "db", desc: "Database and uncommitted-file snapshots per site: list, restore, delete.", keywords: "backup restore clone database dump" },
   { id: "redis", title: "Redis", ico: "layers", desc: "Browse keys, TTLs and memory on your local Redis and Valkey.", count: "redis", unit: "instances", keywords: "cache valkey keys" },
   { id: "tinker", title: "Web Tinker", ico: "php", desc: "A browser REPL that runs through the Tinker engine.", keywords: "repl php artisan" },
 ];
@@ -48,4 +49,5 @@ export const devtoolsScreens: Screen[] = [
   { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions performance webhooks mocks requests http frontend vite redis tinker inspector", render: devtoolsScreen },
   { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions performance webhooks mocks requests http loadtest redis tinker inspector", render: devtoolsScreen },
   { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions performance webhooks mocks requests http flags redis tinker inspector", render: devtoolsScreen },
+  { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions performance webhooks mocks requests http snapshots backup redis tinker inspector", render: devtoolsScreen },
 ];

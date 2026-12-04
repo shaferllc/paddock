@@ -1,6 +1,7 @@
 {
   "snapshots": [
     {
+      "branch": "master",
       "compression": "gzip",
       "created": "<TIMESTAMP>",
       "entries": [
@@ -23,6 +24,7 @@
           "size": 0
         }
       ],
+      "head": null,
       "id": "<TIMESTAMP>Z-before-migrate",
       "label": "before-migrate",
       "notes": [],

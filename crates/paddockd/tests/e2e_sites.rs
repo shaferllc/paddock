@@ -589,6 +589,8 @@ fn pre_drop_hook_snapshot_never_reads_dotenv() {
             label: Some("pre-drop-wt_feature"),
             include_storage: false,
             include_env: false,
+            include_files: false,
+            max_bytes: 0,
             now_unix: snapshot::now_unix(),
         },
         &Ops,

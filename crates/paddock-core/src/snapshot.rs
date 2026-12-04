@@ -369,6 +369,8 @@ pub enum EntryKind {
     Database,
     Env,
     StorageListing,
+    /// Uncommitted files (modified + untracked, `.gitignore` honored) as a tar.
+    Files,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -406,6 +408,11 @@ pub struct Manifest {
     /// `gzip` or `none`.
     pub compression: String,
     pub entries: Vec<Entry>,
+    /// Git branch and HEAD commit of the project when taken, if it is a repo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
 }
@@ -521,6 +528,8 @@ impl Builder {
                 versions,
                 compression: compression.into(),
                 entries: Vec::new(),
+                branch: None,
+                head: None,
                 notes: Vec::new(),
             },
             done: false,
@@ -941,6 +950,10 @@ pub struct CreateOpts<'a> {
     /// Read the project's `.env` into the snapshot. Off for hooks that have no
     /// real project directory (never point `project` at a guessable path).
     pub include_env: bool,
+    /// Also tar the project's uncommitted files (never `.env`: that has its own entry).
+    pub include_files: bool,
+    /// Disk cap in bytes for the raw dump and for the files tar (0 = none).
+    pub max_bytes: u64,
     pub now_unix: i64,
 }
 
@@ -962,6 +975,15 @@ pub fn create(root: &Path, site: &Site, opts: &CreateOpts, ops: &dyn DbOps) -> R
         } else {
             ops.dump(t, &raw)
                 .map_err(|e| format!("dumping `{}`: {e}", t.name))?;
+            let size = std::fs::metadata(&raw).map(|m| m.len()).unwrap_or(0);
+            if opts.max_bytes > 0 && size > opts.max_bytes {
+                return Err(format!(
+                    "dump of `{}` is {} MB, over the {} MB cap; nothing was stored",
+                    t.name,
+                    size >> 20,
+                    opts.max_bytes >> 20
+                ));
+            }
         }
         let name = if t.engine == "sqlite" {
             "database.sqlite"
@@ -979,6 +1001,17 @@ pub fn create(root: &Path, site: &Site, opts: &CreateOpts, ops: &dyn DbOps) -> R
         let env = site.project.join(".env");
         if env.is_file() {
             b.add_file(EntryKind::Env, "dotenv", &env)?;
+        }
+    }
+
+    (b.manifest.branch, b.manifest.head) = git_state(site.project);
+    if opts.include_files {
+        match files_tar(site.project, &tmp.join("files.tar"), opts.max_bytes)? {
+            Some(n) => {
+                b.add_file(EntryKind::Files, "files.tar", &tmp.join("files.tar"))?;
+                b.note(format!("{n} uncommitted file(s)"));
+            }
+            None => b.note("no uncommitted files to save"),
         }
     }
 
@@ -1025,6 +1058,7 @@ fn sqlite_copy(src: &Path, dst: &Path, b: &mut Builder) -> Res<()> {
 pub struct RestoreOpts {
     pub restore_db: bool,
     pub restore_env: bool,
+    pub restore_files: bool,
     /// Continue even if the pre-restore snapshot can't be taken.
     pub force: bool,
     pub now_unix: i64,
@@ -1065,7 +1099,11 @@ pub fn restore(
         .entries
         .iter()
         .find(|e| e.kind == EntryKind::Env && opts.restore_env);
-    if db_entries.is_empty() && env_entry.is_none() {
+    let files_entry = m
+        .entries
+        .iter()
+        .find(|e| e.kind == EntryKind::Files && opts.restore_files);
+    if db_entries.is_empty() && env_entry.is_none() && files_entry.is_none() {
         return Err("snapshot has nothing matching what was asked to restore".into());
     }
 
@@ -1091,6 +1129,8 @@ pub fn restore(
         label: Some("pre-restore"),
         include_storage: false,
         include_env: true,
+        include_files: opts.restore_files,
+        max_bytes: 0,
         now_unix: opts.now_unix,
     };
     match create(root, &pre_site, &co, ops) {
@@ -1142,6 +1182,12 @@ pub fn restore(
             }
             let _ = std::fs::remove_file(&raw);
         }
+        if let Some(e) = files_entry {
+            let raw = tmp.join("files.restore.tar");
+            gunzip_file(&dir.join(&e.file), &raw, m.compressed())?;
+            let n = untar_into(&raw, site.project)?;
+            out.messages.push(format!("restored {n} uncommitted file(s)"));
+        }
         if let Some(e) = env_entry {
             let raw = tmp.join("dotenv.restore");
             gunzip_file(&dir.join(&e.file), &raw, m.compressed())?;
@@ -1168,6 +1214,206 @@ fn resolve_db(project: &Path, e: &Entry) -> String {
     } else {
         db
     }
+}
+
+// ------------------------------------------------- uncommitted files + clone
+
+fn git_out(project: &Path, args: &[&str]) -> Option<String> {
+    let o = Command::new("git")
+        .arg("-C")
+        .arg(project)
+        .args(args)
+        .output()
+        .ok()?;
+    let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    (o.status.success() && !t.is_empty()).then_some(t)
+}
+
+/// (branch, HEAD commit) of the project's repo; `None`s outside git (branch also when detached).
+pub fn git_state(project: &Path) -> (Option<String>, Option<String>) {
+    (
+        git_out(project, &["symbolic-ref", "--short", "-q", "HEAD"]),
+        git_out(project, &["rev-parse", "HEAD"]),
+    )
+}
+
+/// Tar the project's modified and untracked files (git's own ignore rules, so
+/// `.env`, `vendor/` and friends stay out) into `out`. `Ok(None)` when there are
+/// none. Fails before writing when their total size is over `max_bytes` (0 = no cap).
+pub fn files_tar(project: &Path, out: &Path, max_bytes: u64) -> Res<Option<usize>> {
+    let o = Command::new("git")
+        .arg("-C")
+        .arg(project)
+        .args(["ls-files", "-z", "-m", "-o", "--exclude-standard"])
+        .output()
+        .map_err(|e| format!("running git: {e}"))?;
+    if !o.status.success() {
+        return Err("not a git repository, so uncommitted files can't be listed".into());
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let (mut list, mut total) = (Vec::new(), 0u64);
+    for name in o.stdout.split(|b| *b == 0).filter(|n| !n.is_empty()) {
+        let rel = String::from_utf8_lossy(name).into_owned();
+        // `-m` also lists deleted files; keep only what exists (files and symlinks).
+        let Ok(md) = std::fs::symlink_metadata(project.join(&rel)) else {
+            continue;
+        };
+        if md.is_dir() || rel == ".env" || !seen.insert(rel) {
+            continue;
+        }
+        total += md.len();
+        list.extend_from_slice(name);
+        list.push(0);
+    }
+    if seen.is_empty() {
+        return Ok(None);
+    }
+    if max_bytes > 0 && total > max_bytes {
+        return Err(format!(
+            "uncommitted files are {} MB, over the {} MB cap (commit or ignore some, or raise the cap)",
+            total >> 20,
+            max_bytes >> 20
+        ));
+    }
+    let listf = out.with_extension("list");
+    std::fs::write(&listf, &list).map_err(|e| io_err(&listf, e))?;
+    let st = Command::new("tar")
+        .arg("-cf")
+        .arg(out)
+        .arg("-C")
+        .arg(project)
+        .args(["--null", "-T"])
+        .arg(&listf)
+        .stderr(Stdio::null())
+        .status();
+    let _ = std::fs::remove_file(&listf);
+    match st {
+        Ok(s) if s.success() => Ok(Some(seen.len())),
+        _ => Err("tar failed while saving uncommitted files".into()),
+    }
+}
+
+/// Reject archive entry names that could land outside the project.
+fn tar_name_ok(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('/')
+        && !name.chars().any(|c| c.is_control())
+        && !name.split('/').any(|c| c == "..")
+}
+
+/// Extract a [`files_tar`] archive into `project`; every entry is checked first
+/// (relative, no `..`, no symlinked parent directory). Returns the entry count.
+pub fn untar_into(tar: &Path, project: &Path) -> Res<usize> {
+    let l = Command::new("tar")
+        .arg("-tf")
+        .arg(tar)
+        .output()
+        .map_err(|e| format!("running tar: {e}"))?;
+    if !l.status.success() {
+        return Err("tar could not read the files archive".into());
+    }
+    let text = String::from_utf8_lossy(&l.stdout);
+    let names: Vec<&str> = text.lines().filter(|n| !n.ends_with('/')).collect();
+    for n in &names {
+        if !tar_name_ok(n) {
+            return Err(format!(
+                "files archive has an unsafe path `{n}`; nothing restored"
+            ));
+        }
+        check_dest_in_project(project, &project.join(n))?;
+    }
+    let st = Command::new("tar")
+        .arg("-xf")
+        .arg(tar)
+        .arg("-C")
+        .arg(project)
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| format!("running tar: {e}"))?;
+    if st.success() {
+        Ok(names.len())
+    } else {
+        Err("tar failed while restoring uncommitted files".into())
+    }
+}
+
+pub struct CloneOpts<'a> {
+    /// The new site's project directory (already checked out).
+    pub dest_project: &'a Path,
+    /// Database name for the copy (Postgres/MySQL snapshots); must not exist yet.
+    pub new_db: Option<&'a str>,
+    /// Applied to the snapshot's `.env` (APP_URL, DB_DATABASE ...).
+    pub env_edits: &'a [crate::worktree::EnvEdit],
+}
+
+/// Materialise snapshot `id` of `site` into a *different* project and database:
+/// files, database, `.env`. The source site and its database are never touched.
+pub fn clone_into(
+    root: &Path,
+    site: &str,
+    id: &str,
+    o: &CloneOpts,
+    ops: &dyn DbOps,
+) -> Res<Vec<String>> {
+    let m = load(root, site, id)?;
+    let problems = verify(root, &m);
+    if !problems.is_empty() {
+        return Err(format!(
+            "snapshot {id} failed verification: {}",
+            problems.join("; ")
+        ));
+    }
+    let dir = site_dir(root, site).join(&m.id);
+    let tmp = make_staging(&site_dir(root, site))?;
+    let mut msgs = Vec::new();
+    let r = (|| -> Res<()> {
+        for e in &m.entries {
+            let raw = tmp.join(format!("{:?}.clone", e.kind));
+            match e.kind {
+                EntryKind::Files => {
+                    gunzip_file(&dir.join(&e.file), &raw, m.compressed())?;
+                    let n = untar_into(&raw, o.dest_project)?;
+                    msgs.push(format!("restored {n} uncommitted file(s)"));
+                }
+                EntryKind::Database if e.engine.as_deref() == Some("sqlite") => {
+                    gunzip_file(&dir.join(&e.file), &raw, m.compressed())?;
+                    let target = PathBuf::from(resolve_db(o.dest_project, e));
+                    check_dest_in_project(o.dest_project, &target)?;
+                    if let Some(p) = target.parent() {
+                        std::fs::create_dir_all(p).map_err(|er| io_err(p, er))?;
+                    }
+                    copy_into_new(&raw, &target)?;
+                    msgs.push(format!("restored sqlite database {}", target.display()));
+                }
+                EntryKind::Database => {
+                    let name = o.new_db.ok_or("a new database name is required")?;
+                    gunzip_file(&dir.join(&e.file), &raw, m.compressed())?;
+                    let t = DbTarget {
+                        engine: e.engine.clone().unwrap_or_default(),
+                        name: name.to_string(),
+                        port: e.port,
+                    };
+                    msgs.push(ops.restore(&t, &raw)?);
+                }
+                EntryKind::Env => {
+                    gunzip_file(&dir.join(&e.file), &raw, m.compressed())?;
+                    let text = std::fs::read_to_string(&raw).map_err(|er| io_err(&raw, er))?;
+                    let new = crate::worktree::rewrite_env(&text, o.env_edits);
+                    write_in_project(
+                        o.dest_project,
+                        &o.dest_project.join(".env"),
+                        new.as_bytes(),
+                    )?;
+                    msgs.push("wrote .env (mode 0600)".into());
+                }
+                EntryKind::StorageListing => {}
+            }
+            let _ = std::fs::remove_file(&raw);
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    r.map(|_| msgs)
 }
 
 // ------------------------------------------------------------------- tests
@@ -1334,6 +1580,8 @@ mod tests {
                 label: None,
                 include_storage: false,
                 include_env: false,
+                include_files: false,
+                max_bytes: 0,
                 now_unix: 1_700_000_000,
             },
             &Fake::default(),
@@ -1366,6 +1614,8 @@ mod tests {
                 label: Some("First One"),
                 include_storage: false,
                 include_env: true,
+                include_files: false,
+                max_bytes: 0,
                 now_unix: 1_700_000_000,
             },
             &ops,
@@ -1401,6 +1651,7 @@ mod tests {
             &RestoreOpts {
                 restore_db: true,
                 restore_env: true,
+                restore_files: false,
                 force: false,
                 now_unix: 1_700_000_100,
             },
@@ -1426,6 +1677,7 @@ mod tests {
             &RestoreOpts {
                 restore_db: true,
                 restore_env: true,
+                restore_files: false,
                 force: false,
                 now_unix: 1_700_000_200,
             },
@@ -1477,6 +1729,8 @@ mod tests {
                 label: None,
                 include_storage: false,
                 include_env: true,
+                include_files: false,
+                max_bytes: 0,
                 now_unix: 5,
             },
             &bad,
@@ -1511,6 +1765,8 @@ mod tests {
                 label: None,
                 include_storage: true,
                 include_env: true,
+                include_files: false,
+                max_bytes: 0,
                 now_unix: 10,
             },
             &ops,
@@ -1530,6 +1786,7 @@ mod tests {
             &RestoreOpts {
                 restore_db: true,
                 restore_env: false,
+                restore_files: false,
                 force: false,
                 now_unix: 20,
             },
@@ -1567,6 +1824,8 @@ mod tests {
                 label: None,
                 include_storage: false,
                 include_env: true,
+                include_files: false,
+                max_bytes: 0,
                 now_unix: 10,
             },
             &ops,
@@ -1575,6 +1834,7 @@ mod tests {
         let ro = RestoreOpts {
             restore_db: true,
             restore_env: true,
+            restore_files: false,
             force: false,
             now_unix: 20,
         };
@@ -1674,5 +1934,99 @@ mod tests {
         assert!(s.auto_for("x") && !s.auto_for("y") && s.scheduled());
         assert!(schedule_due(0, 100_000) && !schedule_due(100_000, 100_100));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn files_and_clone_round_trip() {
+        let root = tmp();
+        let proj = tmp();
+        let sh = |a: &[&str]| {
+            assert!(Command::new("git")
+                .arg("-C")
+                .arg(&proj)
+                .args(a)
+                .output()
+                .unwrap()
+                .status
+                .success())
+        };
+        sh(&["init", "-q"]);
+        sh(&["config", "user.email", "t@t"]);
+        sh(&["config", "user.name", "t"]);
+        std::fs::write(proj.join(".gitignore"), "vendor/\n.env\n").unwrap();
+        std::fs::write(proj.join("a.php"), "one").unwrap();
+        sh(&["add", "."]);
+        sh(&["commit", "-qm", "init"]);
+        std::fs::write(proj.join("a.php"), "two").unwrap(); // modified
+        std::fs::write(proj.join("new.txt"), "n").unwrap(); // untracked
+        std::fs::create_dir_all(proj.join("vendor")).unwrap();
+        std::fs::write(proj.join("vendor/x"), "ignored").unwrap();
+        std::fs::write(proj.join(".env"), "APP_URL=http://old\nSECRET=s3\n").unwrap();
+
+        let fake = Fake::default();
+        let site = Site {
+            name: "s",
+            project: &proj,
+            db: None,
+        };
+        let mut co = CreateOpts {
+            label: None,
+            include_storage: false,
+            include_env: true,
+            include_files: true,
+            max_bytes: 0,
+            now_unix: 1_700_000_000,
+        };
+        let m = create(&root, &site, &co, &fake).unwrap();
+        assert!(m.head.is_some() && m.branch.is_some());
+        assert!(m.entries.iter().any(|e| e.kind == EntryKind::Files));
+        assert!(m.notes.iter().any(|n| n.contains("2 uncommitted")));
+
+        // The cap is enforced before anything is stored.
+        co.now_unix += 1;
+        co.max_bytes = 1;
+        assert!(create(&root, &site, &co, &fake)
+            .unwrap_err()
+            .contains("over the"));
+
+        // Clone into a fresh directory: files + rewritten .env, source untouched.
+        let dest = tmp();
+        let edits = [crate::worktree::EnvEdit {
+            key: "APP_URL",
+            value: "http://new".into(),
+            append: true,
+        }];
+        let o = CloneOpts {
+            dest_project: &dest,
+            new_db: None,
+            env_edits: &edits,
+        };
+        let msgs = clone_into(&root, "s", &m.id, &o, &fake).unwrap();
+        assert!(msgs.iter().any(|x| x.contains("2 uncommitted")));
+        assert_eq!(std::fs::read_to_string(dest.join("a.php")).unwrap(), "two");
+        assert!(!dest.join("vendor").exists());
+        let env = std::fs::read_to_string(dest.join(".env")).unwrap();
+        assert!(env.contains("APP_URL=http://new") && env.contains("SECRET=s3"));
+        assert!(std::fs::read_to_string(proj.join(".env"))
+            .unwrap()
+            .contains("http://old"));
+
+        // Restoring files puts the modified file back.
+        std::fs::write(proj.join("a.php"), "three").unwrap();
+        let ro = RestoreOpts {
+            restore_db: false,
+            restore_env: false,
+            restore_files: true,
+            force: false,
+            now_unix: 1_700_000_100,
+        };
+        restore(&root, &site, &m.id, &ro, &fake).unwrap();
+        assert_eq!(std::fs::read_to_string(proj.join("a.php")).unwrap(), "two");
+
+        assert!(tar_name_ok("a/b.txt"));
+        assert!(!tar_name_ok("../x") && !tar_name_ok("/etc/x") && !tar_name_ok("a/../b"));
+        for d in [root, proj, dest] {
+            let _ = std::fs::remove_dir_all(d);
+        }
     }
 }

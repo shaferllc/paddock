@@ -34,7 +34,7 @@ struct Parent {
     http_port: u16,
 }
 
-fn fetch_sites(home: Option<&str>) -> Result<(Vec<SiteInfo>, u16, String)> {
+pub(crate) fn fetch_sites(home: Option<&str>) -> Result<(Vec<SiteInfo>, u16, String)> {
     match daemon::call(Request::ListSites, home)? {
         Response::Sites {
             sites,
@@ -46,7 +46,7 @@ fn fetch_sites(home: Option<&str>) -> Result<(Vec<SiteInfo>, u16, String)> {
     }
 }
 
-fn git(dir: &Path, args: &[&str]) -> Result<String> {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let out = Command::new("git")
         .arg("-C")
         .arg(dir)

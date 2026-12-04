@@ -2429,6 +2429,12 @@ pub enum SnapshotCmd {
         /// Also record a listing (names and sizes only) of storage/app.
         #[arg(long)]
         storage: bool,
+        /// Also save uncommitted files (modified + untracked, .gitignore honored; never .env).
+        #[arg(long)]
+        files: bool,
+        /// Refuse a dump or files archive over this many MB (default: the snapshot settings' cap).
+        #[arg(long)]
+        max_mb: Option<u64>,
     },
     /// List snapshots (all sites, or one).
     List { site: Option<String> },
@@ -2446,6 +2452,22 @@ pub enum SnapshotCmd {
         /// Go ahead even if the pre-restore snapshot can't be taken.
         #[arg(long)]
         force: bool,
+        /// Also restore the saved uncommitted files (overwrites files with the same path).
+        #[arg(long)]
+        files: bool,
+        /// Skip the confirmation prompt.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Clone a snapshot into a NEW linked site: a git worktree at the snapshot's commit,
+    /// its uncommitted files, a copy of the database, and a rewritten .env.
+    Clone {
+        site: String,
+        /// Snapshot id, an unambiguous prefix, or `latest`.
+        id: Option<String>,
+        /// Name of the new site (becomes <name>.<tld>).
+        #[arg(long = "as")]
+        name: String,
     },
     /// Delete one snapshot.
     Delete { site: String, id: String },
