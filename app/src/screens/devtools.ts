@@ -20,6 +20,8 @@ const TOOLS: { id: string; title: string; ico: string; desc: string; count?: key
   { id: "frontend", title: "Frontend", ico: "box", desc: "Vite dev server status, parsed build errors, and production bundle sizes.", keywords: "vite webpack esbuild hmr bundle size gzip npm dev" },
   { id: "loadtest", title: "Load test", ico: "gauge", desc: "Hit a local site with up to 64 connections: latency graph, percentiles, errors, run-vs-run.", keywords: "benchmark load stress ab wrk rps latency p95" },
   { id: "traces", title: "Traces", ico: "layers", desc: "OTLP traces as a waterfall plus Sentry-SDK errors and transactions, received on a local port.", keywords: "otel opentelemetry otlp sentry spans tracing errors dsn" },
+  { id: "pulse", title: "Pulse", ico: "gauge", desc: "Performance over time: slowest routes, request rate and p95 per site, error rates, trends.", keywords: "metrics history trend slow routes p95 error rate hourly" },
+  { id: "lighthouse", title: "Page speed", ico: "gauge", desc: "A light page-speed audit of a local site, with history and run-vs-run diffs. Optional full Lighthouse.", keywords: "lighthouse audit seo ttfb score web vitals page speed" },
   { id: "flags", title: "Feature flags", ico: "layers", desc: "Per-site, per-branch toggles injected as PADDOCK_FLAG_* env vars. Never touches .env.", keywords: "feature flags toggle env branch" },
   { id: "snapshots", title: "Snapshots", ico: "db", desc: "Database and uncommitted-file snapshots per site: list, restore, delete.", keywords: "backup restore clone database dump" },
   { id: "database", title: "Database", ico: "db", desc: "Browse tables, rows and indexes of local MySQL, MariaDB and Postgres; run read-only SQL.", keywords: "sql mysql postgres mariadb tables query tableplus adminer" },
@@ -49,4 +51,5 @@ registerCommands((): Cmd[] => TOOLS.map((t) => ({ id: `tool-${t.id}`, label: `Op
 
 export const devtoolsScreens: Screen[] = [
   { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions logs performance webhooks mocks requests http queues jobs mail email dumps frontend vite loadtest traces otel sentry flags snapshots backup redis tinker inspector", render: devtoolsScreen },
+  { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions logs performance webhooks mocks requests http queues jobs mail email dumps frontend vite loadtest pulse lighthouse page speed flags snapshots backup redis tinker inspector", render: devtoolsScreen },
 ];

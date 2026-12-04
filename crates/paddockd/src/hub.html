@@ -36,6 +36,7 @@ const GROUPS = [
     ['/exceptions', '!', 'Exceptions', "Errors from your sites' Laravel logs, grouped.", 'exc'],
     ['/logs', '≣', 'Live logs', 'Tail Laravel and php-fpm logs with level filter and search. Read-only.'],
     ['/performance', '∿', 'Performance', 'Route latency percentiles and the costliest queries.'],
+    ['/pulse', '♥', 'Pulse', 'Performance over time: slowest routes, request rate and p95 per site, error rates and hour-on-hour trends for 7 days.'],
     ['/dumps-view', 'D', 'Dumps', 'Colored, labeled dumps with search, timers, screens and a real pause that holds the request.'],
     ['/tinker', '>_', 'Web Tinker', 'Run PHP in a site. Open it with `paddock tinker --web` (needs the access token).'],
   ]],
@@ -56,6 +57,7 @@ const GROUPS = [
   ['Build and load', [
     ['/frontend', '⚙', 'Frontend', 'Dev server status, parsed Vite/webpack/esbuild errors, and production bundle sizes.', 'fe'],
     ['/traces', '≋', 'Traces', 'OTLP traces and Sentry events from your apps, as a waterfall. Local ingest on port 4318, no code change for Sentry SDKs.'],
+    ['/lighthouse', '☀', 'Page speed', 'A light page-speed audit of a local site (TTFB, assets, headers, SEO basics) with run history. Running it needs the token.'],
     ['/loadtest', '↑', 'Load test', 'Hammer a local site through the proxy (up to 60 s, 64 connections): latency graph, percentiles, run compare.', 'lt'],
   ]],
 ];

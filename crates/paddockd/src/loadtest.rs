@@ -162,7 +162,7 @@ impl Run {
 
 /// Check the user's knobs against the hard caps; returns the normalised path.
 /// Rejects rather than clamps, so a typo can't silently run something else.
-fn validate(path: &str, secs: u64, conc: u64) -> Result<String, String> {
+pub(crate) fn validate(path: &str, secs: u64, conc: u64) -> Result<String, String> {
     if !(1..=MAX_SECS).contains(&secs) {
         return Err(format!("duration must be 1-{MAX_SECS} seconds"));
     }
@@ -179,13 +179,13 @@ fn validate(path: &str, secs: u64, conc: u64) -> Result<String, String> {
 
 // ---- client ---------------------------------------------------------------------------
 
-type Sender = hyper::client::conn::http1::SendRequest<Empty<Bytes>>;
+pub(crate) type Sender = hyper::client::conn::http1::SendRequest<Empty<Bytes>>;
 
-struct Target {
-    addr: SocketAddr,
-    host: String,
-    path: String,
-    tls: Option<(tokio_rustls::TlsConnector, rustls::pki_types::ServerName<'static>)>,
+pub(crate) struct Target {
+    pub(crate) addr: SocketAddr,
+    pub(crate) host: String,
+    pub(crate) path: String,
+    pub(crate) tls: Option<(tokio_rustls::TlsConnector, rustls::pki_types::ServerName<'static>)>,
 }
 
 async fn handshake<IO>(io: IO) -> anyhow::Result<Sender>
@@ -197,7 +197,7 @@ where
     Ok(tx)
 }
 
-async fn connect(t: &Target) -> anyhow::Result<Sender> {
+pub(crate) async fn connect(t: &Target) -> anyhow::Result<Sender> {
     let tcp = TcpStream::connect(t.addr).await?;
     tcp.set_nodelay(true)?;
     match &t.tls {
@@ -253,7 +253,7 @@ async fn worker(t: Arc<Target>, run: Arc<Mutex<Run>>, t0: Instant, deadline: Ins
 }
 
 /// A rustls client that trusts only the daemon's local CA.
-fn tls_connector() -> anyhow::Result<tokio_rustls::TlsConnector> {
+pub(crate) fn tls_connector() -> anyhow::Result<tokio_rustls::TlsConnector> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let pem = std::fs::read(paddock_core::paths::certs_dir(None)?.join("ca.pem"))?;
     let mut roots = rustls::RootCertStore::empty();
@@ -332,7 +332,7 @@ pub async fn start(site: &str, path: &str, secs: u64, conc: u64) -> Result<u64, 
 }
 
 /// Probe the site once over plain http; if the proxy bounces it to https, run over TLS.
-async fn prepare(host: &str, path: &str) -> Result<(Target, bool), String> {
+pub(crate) async fn prepare(host: &str, path: &str) -> Result<(Target, bool), String> {
     let mut t = Target {
         addr: SocketAddr::from(([127, 0, 0, 1], crate::webhooks::http_port())),
         host: host.into(),

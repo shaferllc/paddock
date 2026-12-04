@@ -397,6 +397,8 @@ const TOOLS: &[(&str, &str, &str, bool)] = &[
     ("frontend", "Frontend", "/frontend", true),
     ("loadtest", "Load test", "/loadtest", true),
     ("traces", "Traces", "/traces", true),
+    ("pulse", "Pulse", "/pulse", false),
+    ("lighthouse", "Page speed", "/lighthouse", true),
     ("flags", "Feature flags", "/flags", true),
     ("snapshots", "Snapshots", "/snapshots", true),
     ("database", "Database", "/database", true),
