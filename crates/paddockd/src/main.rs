@@ -44,6 +44,7 @@ mod perf;
 mod proc;
 mod proxy;
 mod queue;
+mod queues;
 mod redis;
 mod registry;
 mod requests;
