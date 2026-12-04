@@ -321,6 +321,12 @@ pub enum Command {
         #[command(subcommand)]
         cmd: Option<WebhooksCmd>,
     },
+    /// Receive OpenTelemetry traces and Sentry SDK events locally (viewer at
+    /// http://127.0.0.1:9912/traces).
+    Traces {
+        #[command(subcommand)]
+        cmd: TracesCmd,
+    },
     /// Give a site a permanent public URL through a Jetty tunnel.
     Share {
         #[command(subcommand)]
@@ -1356,6 +1362,14 @@ pub enum TagsCmd {
 /// Sharing is opt-in per site. Every provider has the same verbs: `on`, `off`,
 /// `restart`, `status`, `logs`. Add `--auth` to put a password in front of the
 /// site, and `--expires 2h` to have it switch itself off.
+#[derive(Subcommand)]
+pub enum TracesCmd {
+    /// Print the OTLP/HTTP (JSON) endpoint and the Sentry DSN to point an app at.
+    Url,
+    /// Open the traces page in the browser (carries the access token for Clear).
+    Open,
+}
+
 #[derive(Subcommand)]
 pub enum WebhooksCmd {
     /// List captured webhooks, newest first (the default).

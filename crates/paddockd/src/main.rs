@@ -62,6 +62,7 @@ mod sms;
 mod snapshots;
 mod tinker;
 mod tls;
+mod traces;
 mod webhook_samples;
 mod webhooks;
 #[cfg(windows)]
@@ -289,6 +290,13 @@ fn main() -> anyhow::Result<()> {
         tokio::spawn(async {
             if let Err(e) = webhooks::serve().await {
                 tracing::warn!(error = %e, "webhook capture not started");
+            }
+        });
+
+        // OTLP/Sentry trace ingest: loopback only, skipped if its port is taken.
+        tokio::spawn(async {
+            if let Err(e) = traces::serve().await {
+                tracing::warn!(error = %e, "trace ingest not started");
             }
         });
 

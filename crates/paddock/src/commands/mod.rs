@@ -44,6 +44,7 @@ pub mod reverb;
 pub mod schedule;
 pub mod domains;
 pub mod share;
+pub mod traces;
 pub mod webhooks;
 pub mod site_types;
 pub mod sms;

@@ -1,0 +1,147 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Traces</title>
+<!--paddock-ui-->
+<style>
+  .acts{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+  .sub{color:var(--text-3);font-size:var(--fs-xs)}
+  .row .d{min-width:5em;text-align:right;color:var(--text-3);font-size:var(--fs-xs);font-variant-numeric:tabular-nums}
+  .row.err .p{color:var(--bad)}
+  .wf{border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden;margin-bottom:12px}
+  .wr{display:grid;grid-template-columns:minmax(120px,32%) 1fr;align-items:center;gap:8px;padding:3px 10px;cursor:pointer;border-bottom:1px solid var(--line);font-size:12px}
+  .wr:last-child{border-bottom:0}.wr:hover{background:var(--hover)}.wr.sel{background:var(--accent-soft)}
+  .wl{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-family:var(--font-mono)}
+  .wl i{font-style:normal;color:var(--text-3);margin-right:4px}
+  .lane{position:relative;height:16px;background:var(--surface)}
+  .bar{position:absolute;top:2px;height:12px;min-width:2px;border-radius:3px;background:var(--accent);opacity:.85}
+  .bar.bad{background:var(--bad);opacity:1}
+  .bar.s1{background:var(--ok)}.bar.s2{background:var(--warn)}.bar.s3{background:var(--info,#4a8fd8)}
+  .bar span{position:absolute;left:100%;margin-left:4px;color:var(--text-3);font-size:11px;white-space:nowrap}
+  .key{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;font-size:var(--fs-xs)}
+  .key b{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:-1px;background:var(--accent)}
+  .key b.s1{background:var(--ok)}.key b.s2{background:var(--warn)}.key b.s3{background:var(--info,#4a8fd8)}
+  .tbl td:first-child{color:var(--text-3);white-space:nowrap;font-family:var(--font-mono);font-size:12px;width:1%}.tbl td:last-child{font-family:var(--font-mono);font-size:12px;word-break:break-all}
+  .fr{font:12px var(--font-mono);padding:2px 0;word-break:break-all}.fr.lib{color:var(--text-3)}.fr b{font-weight:600}
+  .exc{font:600 13px var(--font-mono);margin:6px 0 2px;word-break:break-all}
+  .url{font:13px var(--font-mono);word-break:break-all;margin:8px 0 10px}
+  .setup{display:grid;gap:6px;margin:10px 0}
+  @media(max-width:760px){.split{grid-template-columns:1fr;grid-template-rows:minmax(160px,42%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}}
+</style>
+<div class="topbar">
+  <span class="tool-ico">&#8779;</span><h1>Traces</h1>
+  <div class="seg" id="mode" role="group" aria-label="View"></div>
+  <span class="grow"></span>
+  <button class="btn" id="eps" title="Show where to send data">Endpoints</button>
+  <button class="btn danger" id="clear">Clear</button>
+</div>
+<div class="split">
+  <div class="pane list" id="list"></div>
+  <div class="pane pad" id="det"></div>
+</div>
+<div class="statusbar"><span id="stat"></span><span class="grow"></span><span><kbd>j</kbd> <kbd>k</kbd> move</span><span><kbd>t</kbd> switch view</span></div>
+<script>
+let D = { traces: [], events: [], otlp: '', dsn: '', ring: 500 }, mode = 'traces', sel = null, seq = 0, spanSel = null, down = false;
+const ro = !authed();
+const when = ms => new Date(ms).toLocaleTimeString();
+const codeBox = text => { const w = el('div', 'stack'), p = el('pre', 'code', text), b = el('button', 'btn sm', 'Copy', { type: 'button' }); b.onclick = () => copy(text); w.append(p, b); return w; };
+const hue = s => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 4; };
+const cls = s => hue(s) ? ' s' + hue(s) : '';
+
+function setupBox() {
+  const d = el('div', 'setup');
+  d.append(el('div', 'sec', 'OTLP/HTTP (JSON)'), codeBox(D.otlp), el('div', 'sub', 'OTEL_EXPORTER_OTLP_PROTOCOL=http/json  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=' + D.otlp + '. Protobuf is not supported.'),
+    el('div', 'sec', 'Sentry DSN (any SDK)'), codeBox(D.dsn), el('div', 'sub', 'Errors, breadcrumbs and transactions. Disable SDK compression if it is on.'));
+  return d;
+}
+function emptyState() {
+  const d = el('div', 'empty'); d.append(el('b', null, mode === 'traces' ? 'No traces yet' : 'No events yet'), el('p', null, 'Point an OTLP exporter or a Sentry DSN at this machine:'), setupBox()); return d;
+}
+
+function renderMode() {
+  $('mode').replaceChildren(...[['traces', 'Traces (' + D.traces.length + ')'], ['events', 'Events (' + D.events.length + ')']].map(([k, label]) => {
+    const b = el('button', null, label, { type: 'button', 'aria-pressed': String(mode === k) }); b.onclick = () => { mode = k; sel = null; renderList(); show(); renderMode(); }; return b;
+  }));
+}
+const items = () => mode === 'traces' ? D.traces : D.events;
+const key = r => mode === 'traces' ? r.trace_id : r.id;
+
+function renderList() {
+  const rows = items();
+  $('list').replaceChildren(...(rows.length ? rows.map(r => {
+    const d = el('div', 'row' + (key(r) === sel ? ' sel' : '') + ((mode === 'traces' ? r.errors : r.kind === 'error') ? ' err' : ''));
+    if (mode === 'traces') d.append(el('span', 'badge acc', r.services.length + ' svc'), el('span', 'p', r.name, { title: r.name }), r.errors ? el('span', 'badge bad', r.errors + ' err') : el('span'), el('span', 'd', fmtMs(r.duration_ms)), el('span', 't', when(r.start_ms)));
+    else d.append(el('span', 'badge ' + (r.kind === 'transaction' ? 'info' : r.level === 'warning' ? 'warn' : 'bad'), r.kind === 'transaction' ? 'tx' : r.level), el('span', 'p', r.title || r.message || '(no message)', { title: r.title }), r.duration_ms != null ? el('span', 'd', fmtMs(r.duration_ms)) : el('span'), el('span', 't', when(r.received_ms)));
+    d.onclick = () => pick(key(r)); d._k = key(r); return d;
+  }) : [emptyState()]));
+  $('stat').textContent = (down ? 'daemon unreachable · ' : '') + D.traces.length + ' traces · ' + D.events.length + ' events · up to ' + D.ring + ' kept each' + (ro ? ' · read-only' : '');
+}
+
+function pick(k) { sel = k; spanSel = null; renderList(); show(); }
+function table(pairs) { if (!pairs.length) return el('div', 'dimmer', 'None.'); const t = el('table', 'tbl'); for (const [k, v] of pairs) { const tr = el('tr'); tr.append(el('td', null, k), el('td', null, v)); t.append(tr); } return t; }
+function placeholder(t, p) { const d = el('div', 'empty'); d.append(el('b', null, t)); if (p) d.append(el('p', null, p)); return d; }
+
+async function show() {
+  const d = $('det'), s = ++seq;
+  if (sel === null) { d.replaceChildren(mode === 'traces' && !D.traces.length ? setupBox() : placeholder('Select a ' + (mode === 'traces' ? 'trace' : 'event'), 'Use j / k to move.')); return; }
+  try {
+    const res = await api('/traces.json?' + (mode === 'traces' ? 'trace=' : 'event=') + encodeURIComponent(sel)); if (s !== seq) return;
+    if (!res.ok) { d.replaceChildren(placeholder('That item has aged out')); return; }
+    const j = await res.json(); if (s !== seq) return;
+    d.replaceChildren(...(mode === 'traces' ? traceView(j.spans) : eventView(j)));
+  } catch { if (s === seq) d.replaceChildren(placeholder('Could not load')); }
+}
+
+function traceView(spans) {
+  if (!spans.length) return [placeholder('Trace aged out')];
+  const t0 = Math.min(...spans.map(x => x.start_ns)), t1 = Math.max(...spans.map(x => x.end_ns)), total = Math.max(1, t1 - t0);
+  const ids = new Set(spans.map(x => x.span_id)), kids = {};
+  for (const x of spans) { const p = ids.has(x.parent) ? x.parent : ''; (kids[p] = kids[p] || []).push(x); }
+  const order = [], walk = (p, depth) => { for (const x of kids[p] || []) { order.push([x, depth]); walk(x.span_id, depth + 1); } }; walk('', 0);
+  const services = [...new Set(spans.map(x => x.service))];
+  const head = el('div', 'acts'); head.append(el('span', 'badge acc', spans.length + ' spans'), el('span', 'dim', fmtMs(total / 1e6)), spans.some(x => x.error) ? el('span', 'badge bad', 'errors') : el('span'), el('span', 'dimmer', sel));
+  const keyRow = el('div', 'key'); for (const sv of services) { const k = el('span'); k.append(el('b', 'sw' + cls(sv)), document.createTextNode(sv)); keyRow.append(k); }
+  const wf = el('div', 'wf'), panel = el('div');
+  const showSpan = x => { panel.replaceChildren(el('div', 'sec', x.name), table([['service', x.service], ['duration', fmtMs((x.end_ns - x.start_ns) / 1e6)], ['offset', fmtMs((x.start_ns - t0) / 1e6)], ['span id', x.span_id], ['parent', x.parent || '(root)'], ...(x.error ? [['status', x.status || 'error']] : []), ...x.attrs])); };
+  for (const [x, depth] of order) {
+    const r = el('div', 'wr' + (x === spanSel ? ' sel' : '')), l = el('div', 'wl', null, { title: x.service + ' · ' + x.name });
+    l.style.paddingLeft = Math.min(depth, 12) * 10 + 'px'; l.append(el('i', null, x.service), document.createTextNode(x.name));
+    const lane = el('div', 'lane'), bar = el('div', 'bar' + (x.error ? ' bad' : cls(x.service)));
+    bar.style.left = ((x.start_ns - t0) / total * 100) + '%'; bar.style.width = Math.max(0.3, (x.end_ns - x.start_ns) / total * 100) + '%';
+    bar.append(el('span', null, fmtMs((x.end_ns - x.start_ns) / 1e6))); lane.append(bar); r.append(l, lane);
+    r.onclick = () => { spanSel = x; wf.querySelectorAll('.wr').forEach(n => n.classList.remove('sel')); r.classList.add('sel'); showSpan(x); }; wf.append(r);
+  }
+  panel.append(el('div', 'dimmer', 'Click a span to see its attributes.'));
+  return [head, keyRow, wf, panel];
+}
+
+function eventView(e) {
+  const out = [], head = el('div', 'acts');
+  head.append(el('span', 'badge ' + (e.kind === 'transaction' ? 'info' : 'bad'), e.kind === 'transaction' ? 'transaction' : e.level), e.duration_ms != null ? el('span', 'dim', fmtMs(e.duration_ms)) : el('span'), el('span', 'dimmer', when(e.received_ms)));
+  out.push(head, el('div', 'url', e.title || e.message || '(no message)'));
+  const meta = [['environment', e.environment], ['release', e.release], ['platform', e.platform], ['server', e.server_name], ['transaction', e.transaction], ['trace id', e.trace_id], ['event id', e.event_id]].filter(p => p[1]);
+  out.push(table(meta));
+  if (e.trace_id && e.kind === 'transaction') { const b = el('button', 'btn', 'Open trace', { type: 'button' }); b.onclick = () => { mode = 'traces'; renderMode(); poll().then(() => pick(e.trace_id)); }; out.push(b); }
+  for (const x of e.exceptions || []) {
+    out.push(el('div', 'sec', 'Exception'), el('div', 'exc', x.type + (x.value ? ': ' + x.value : '')));
+    for (const f of x.frames) { const r = el('div', 'fr' + (f.in_app ? '' : ' lib')); r.append(el('b', null, f.file + (f.line ? ':' + f.line : '')), document.createTextNode(f.func ? '  in ' + f.func : '')); out.push(r); }
+  }
+  if ((e.breadcrumbs || []).length) { out.push(el('div', 'sec', 'Breadcrumbs (newest first)')); out.push(table(e.breadcrumbs.map(b => [when(b.ts_ms) + ' ' + (b.category || b.type), (b.level ? '[' + b.level + '] ' : '') + b.message]))); }
+  if ((e.tags || []).length) out.push(el('div', 'sec', 'Tags'), table(e.tags));
+  return out;
+}
+
+async function poll() {
+  try { const r = await api('/traces.json'); if (!r.ok) throw 0; D = await r.json(); down = false; } catch { down = true; }
+  renderMode(); renderList(); if (sel === null) show();
+}
+$('eps').onclick = () => { sel = null; $('det').replaceChildren(setupBox()); renderList(); };
+$('clear').disabled = ro; $('clear').title = ro ? 'Open this page from the Paddock app (needs the access token)' : '';
+$('clear').onclick = async () => { try { const r = await api('/traces/clear', { method: 'POST' }); if (!r.ok) throw 0; } catch { toast('Clear failed'); } sel = null; await poll(); show(); };
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  if (e.key === 'j' || e.key === 'k') { const rows = items(); if (!rows.length) return; const i = rows.findIndex(r => key(r) === sel); pick(key(rows[Math.min(rows.length - 1, Math.max(0, i + (e.key === 'j' ? 1 : -1)))])); }
+  else if (e.key === 't') { mode = mode === 'traces' ? 'events' : 'traces'; sel = null; renderMode(); renderList(); show(); }
+});
+poll(); setInterval(poll, 2500);
+</script>

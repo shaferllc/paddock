@@ -58,6 +58,7 @@ Commands:
   setup         One-time privileged setup: trust the CA, route .test, claim :80/:443
   runtime       Set a linked site's runtime (fpm or an already-installed Octane server)
   webhooks      Webhook inbox: capture Stripe/GitHub/... webhooks locally, inspect and replay them (viewer at http://127.0.0.1:9912/webhooks)
+  traces        Receive OpenTelemetry traces and Sentry SDK events locally (viewer at http://127.0.0.1:9912/traces)
   share         Give a site a permanent public URL through a Jetty tunnel
   mcp           Run an MCP server for AI assistants, or wire it into their configs
   snapshot      Per-site backups: database + .env snapshots you can list, restore and prune
@@ -82,6 +83,7 @@ Commands:
   device        Test on a phone: LAN URL, QR code, and the CA certificate. Off by default. `paddock device [site]` shows status; `on [site]` starts the LAN helper (auto-off after 15 minutes); `off` stops it; `url <site>` prints a site's LAN URL
   flags         Local feature flags per site and git branch, injected into the site's PHP requests as `PADDOCK_FLAG_<NAME>` (stored in ~/.paddock, never in the project's .env)
   requests      Capture, inspect and replay a site's proxied requests (off until enabled per site; secrets redacted unless `--raw`)
+  loadtest      Load-test a local site through the proxy (capped at 60 s and 64 connections)
   queries       Query diagnostics from the daemon's recent query events
   xdebug        Control Xdebug per site: step debugging, profiling, tracing
   resolution    Choose how .test resolves: `hosts` (Private-Relay-safe) or `resolver`
@@ -2125,11 +2127,12 @@ Webhook inbox: capture Stripe/GitHub/... webhooks locally, inspect and replay th
 Usage: paddock webhooks [OPTIONS] [COMMAND]
 
 Commands:
-  list   List captured webhooks, newest first (the default)
-  url    Print the local capture URL to give a webhook sender
-  open   Open the inbox in the browser (carries the access token needed to replay)
-  share  Expose ONLY the webhook capture port through a public tunnel, in the foreground. Cloudflare quick tunnel by default (random URL); `--label` uses a Jetty subdomain you have reserved. Append `/h/<name>` to the URL
-  help   Print this message or the help of the given subcommand(s)
+  list     List captured webhooks, newest first (the default)
+  url      Print the local capture URL to give a webhook sender
+  open     Open the inbox in the browser (carries the access token needed to replay)
+  trigger  Send a realistic, signed sample event (Stripe, GitHub, Shopify) to a local site, like `stripe trigger`. Events: stripe payment_intent.succeeded, charge.refunded, checkout.session.completed, invoice.paid, customer.subscription.updated; github push, pull_request, issues; shopify orders/create, products/update
+  share    Expose ONLY the webhook capture port through a public tunnel, in the foreground. Cloudflare quick tunnel by default (random URL); `--label` uses a Jetty subdomain you have reserved. Append `/h/<name>` to the URL
+  help     Print this message or the help of the given subcommand(s)
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
@@ -2183,6 +2186,27 @@ Options:
   -h, --help                     Print help
 ```
 
+#### `paddock webhooks trigger`
+
+```text
+Send a realistic, signed sample event (Stripe, GitHub, Shopify) to a local site, like `stripe trigger`. Events: stripe payment_intent.succeeded, charge.refunded, checkout.session.completed, invoice.paid, customer.subscription.updated; github push, pull_request, issues; shopify orders/create, products/update
+
+Usage: paddock webhooks trigger [OPTIONS] <SITE> <PROVIDER> <EVENT>
+
+Arguments:
+  <SITE>      Linked site name (the request goes to it through the local proxy)
+  <PROVIDER>  stripe | github | shopify
+  <EVENT>     Event name, e.g. payment_intent.succeeded
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --secret <SECRET>          Signing secret (whsec_..., the GitHub secret, the Shopify secret). Used for this request only and never stored. Omit to send unsigned
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --path <PATH>              Path on the site to POST to [default: /webhook]
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
 #### `paddock webhooks share`
 
 ```text
@@ -2196,6 +2220,53 @@ Arguments:
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
       --label <LABEL>            Jetty label to publish at (default: a Cloudflare quick tunnel)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock traces`
+
+```text
+Receive OpenTelemetry traces and Sentry SDK events locally (viewer at http://127.0.0.1:9912/traces)
+
+Usage: paddock traces [OPTIONS] <COMMAND>
+
+Commands:
+  url   Print the OTLP/HTTP (JSON) endpoint and the Sentry DSN to point an app at
+  open  Open the traces page in the browser (carries the access token for Clear)
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock traces url`
+
+```text
+Print the OTLP/HTTP (JSON) endpoint and the Sentry DSN to point an app at
+
+Usage: paddock traces url [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock traces open`
+
+```text
+Open the traces page in the browser (carries the access token for Clear)
+
+Usage: paddock traces open [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help
@@ -2629,6 +2700,7 @@ Commands:
   create    Snapshot a site's database and .env (site defaults to the current directory's)
   list      List snapshots (all sites, or one)
   restore   Restore a snapshot (default: the latest). Takes a `pre-restore` snapshot first
+  clone     Clone a snapshot into a NEW linked site: a git worktree at the snapshot's commit, its uncommitted files, a copy of the database, and a rewritten .env
   delete    Delete one snapshot
   prune     Keep the newest N snapshots and stay under a total size cap
   auto      Snapshot automatically before destructive worktree operations
@@ -2658,6 +2730,8 @@ Options:
       --json                     Emit raw JSON instead of tables (dply commands)
       --storage                  Also record a listing (names and sizes only) of storage/app
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --files                    Also save uncommitted files (modified + untracked, .gitignore honored; never .env)
+      --max-mb <MAX_MB>          Refuse a dump or files archive over this many MB (default: the snapshot settings' cap)
   -h, --help                     Print help
 ```
 
@@ -2696,6 +2770,27 @@ Options:
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
       --force                    Go ahead even if the pre-restore snapshot can't be taken
+      --files                    Also restore the saved uncommitted files (overwrites files with the same path)
+  -y, --yes                      Skip the confirmation prompt
+  -h, --help                     Print help
+```
+
+#### `paddock snapshot clone`
+
+```text
+Clone a snapshot into a NEW linked site: a git worktree at the snapshot's commit, its uncommitted files, a copy of the database, and a rewritten .env
+
+Usage: paddock snapshot clone [OPTIONS] --as <NAME> <SITE> [ID]
+
+Arguments:
+  <SITE>
+  [ID]    Snapshot id, an unambiguous prefix, or `latest`
+
+Options:
+      --as <NAME>                Name of the new site (becomes <name>.<tld>)
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help
 ```
 
@@ -4712,6 +4807,26 @@ Options:
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help
+```
+
+### `paddock loadtest`
+
+```text
+Load-test a local site through the proxy (capped at 60 s and 64 connections)
+
+Usage: paddock loadtest [OPTIONS] <SITE> [PATH]
+
+Arguments:
+  <SITE>  A site from `paddock sites`
+  [PATH]  Path (and query) to request [default: /]
+
+Options:
+      --duration <DURATION>        Seconds to run, 1-60 [default: 10]
+      --host <HOST>                Target a specific dply host for this invocation (else the stored default)
+      --concurrency <CONCURRENCY>  Parallel connections, 1-64 [default: 8]
+      --json                       Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>    Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                       Print help
 ```
 
 ### `paddock queries`
