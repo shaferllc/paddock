@@ -464,9 +464,16 @@ pub fn import_openapi(name: &str, doc: &str) -> Result<Mock, String> {
         for m in METHODS {
             let Some(op) = item.get(m) else { continue };
             let (status, resp) = first_2xx(op).unwrap_or((200, &Value::Null));
+            // A response may be a `$ref` into components/responses (or Swagger 2 `responses`).
+            let resp = resp
+                .get("$ref")
+                .and_then(Value::as_str)
+                .and_then(|r| r.strip_prefix('#').and_then(|p| root.pointer(p)))
+                .unwrap_or(resp);
             let body = resp
                 .pointer("/content/application~1json")
-                .and_then(|c| media_example(c, &root));
+                .and_then(|c| media_example(c, &root))
+                .or_else(|| resp.get("schema").map(|s| example_of(s, &root, 0)));
             let mut headers = BTreeMap::new();
             let body = match body {
                 Some(v) if status != 204 => {
@@ -526,7 +533,7 @@ fn media_example(media: &Value, root: &Value) -> Option<Value> {
 }
 
 /// A minimal value for a schema. Depth-limited so a recursive `$ref` ends.
-fn example_of(schema: &Value, root: &Value, depth: u8) -> Value {
+pub fn example_of(schema: &Value, root: &Value, depth: u8) -> Value {
     if depth > 6 {
         return Value::Null;
     }
