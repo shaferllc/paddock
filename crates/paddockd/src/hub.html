@@ -53,6 +53,7 @@ const GROUPS = [
     ['/flags', '⚑', 'Feature flags', 'Per-site, per-branch toggles injected as `PADDOCK_FLAG_*` env vars into PHP requests.'],
     ['/database', 'D', 'Database', 'Tables, rows and indexes of local MySQL/MariaDB/Postgres, plus a read-only SQL runner (needs the token).'],
     ['/storage', 'S', 'Storage', 'Buckets and objects on local MinIO/RustFS, read-only, with prefix navigation. Download needs the token.'],
+    ['/outbound', '⇗', 'Outbound', 'What your apps send to Stripe, Mailgun and friends, by host. Switching sites on needs `paddock outbound open`.', 'ob'],
     ['/redis', 'R', 'Redis', 'Keys, TTLs and hit rate. Deleting needs `paddock redis open`.'],
   ]],
   ['Build and load', [
@@ -101,6 +102,7 @@ function hint() {
     j('/mail.json', d => set('mail', cnt(d.total || 0, 'message', 'acc'))),
     j('/requests.json?after=0', d => { const on = (d.sites || []).filter(s => s.on).length; set('req', on ? ['capturing ' + on, 'ok'] : ['capture off']); }),
     j('/frontend.json', d => { const dev = (d.sites || []).filter(s => s.dev); const bad = dev.filter(s => !s.dev.running || (s.dev.errors || []).length).length; set('fe', dev.length ? (bad ? [bad + ' need attention', 'bad'] : [dev.length + ' running', 'ok']) : null); }),
+    j('/outbound.json', d => set('ob', cnt(d.captured || 0, 'call', 'acc'))),
     j('/loadtest.json', d => set('lt', d.running ? ['running', 'warn'] : cnt((d.runs || []).length, 'run', 'acc'))),
   ]).then(draw);
 }

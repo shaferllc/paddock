@@ -73,7 +73,7 @@ fn headers_of(h: &hyper::HeaderMap) -> reqlog::Headers {
 }
 
 /// Only text-ish bodies are worth keeping (json, xml, forms, plain, js).
-fn is_text(h: &hyper::HeaderMap) -> bool {
+pub(crate) fn is_text(h: &hyper::HeaderMap) -> bool {
     let ct = h
         .get(hyper::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())

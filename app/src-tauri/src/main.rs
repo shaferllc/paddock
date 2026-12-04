@@ -403,6 +403,7 @@ const TOOLS: &[(&str, &str, &str, bool)] = &[
     ("snapshots", "Snapshots", "/snapshots", true),
     ("database", "Database", "/database", true),
     ("storage", "Storage", "/storage", true),
+    ("outbound", "Outbound", "/outbound", true),
     ("redis", "Redis", "/redis", true),
     ("tinker", "Web Tinker", "/tinker", true),
 ];

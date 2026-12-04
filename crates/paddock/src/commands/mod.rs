@@ -39,6 +39,7 @@ pub mod profile;
 pub mod queue;
 pub mod queries;
 pub mod loadtest;
+pub mod outbound;
 pub mod flags;
 pub mod requests;
 pub mod reverb;

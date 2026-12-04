@@ -346,6 +346,13 @@ pub enum Request {
         #[serde(default)]
         conc: Option<u64>,
     },
+    /// `paddock outbound`: `action` is `status`, `on` or `off` (the latter two need
+    /// `site`). Replies `Message` carrying a JSON document.
+    Outbound {
+        action: String,
+        #[serde(default)]
+        site: Option<String>,
+    },
     /// Queue worker / Horizon state for every site, plus scheduler state.
     WorkersStatus,
     /// `action` ∈ on|off|restart|retry|flush. `args` are job ids for `retry`

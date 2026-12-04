@@ -521,6 +521,11 @@ pub enum Command {
         #[arg(long, default_value_t = 8)]
         concurrency: u64,
     },
+    /// See what your local apps send to third parties (Stripe, Mailgun, ...).
+    Outbound {
+        #[command(subcommand)]
+        cmd: OutboundCmd,
+    },
     /// Query diagnostics from the daemon's recent query events.
     Queries {
         #[command(subcommand)]
@@ -2391,6 +2396,21 @@ pub enum FlagsCmd {
         #[arg(long)]
         branch: Option<String>,
     },
+}
+
+/// `paddock outbound` subcommands.
+#[derive(Subcommand)]
+pub enum OutboundCmd {
+    /// Print the proxy URL (HTTP_PROXY / HTTPS_PROXY for anything you run yourself).
+    Url,
+    /// Route a site's outbound calls through the proxy (in memory; a daemon restart turns it off).
+    On { site: String },
+    /// Stop routing a site through the proxy.
+    Off { site: String },
+    /// Which sites are on and which hosts are inspected.
+    Status,
+    /// Open the Outbound page (needs the access token to change anything).
+    Open,
 }
 
 /// `paddock requests` subcommands.
