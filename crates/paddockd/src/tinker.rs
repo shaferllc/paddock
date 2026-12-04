@@ -219,3 +219,68 @@ mod tests {
         assert!(!same_origin(None, None, 9912));
     }
 }
+
+#[cfg(test)]
+mod ui_pages_tests {
+    //! Every viewer page must parse as JS (with the shared ui.js prepended when it opts in),
+    //! never hand-roll innerHTML, and have no unexpanded marker after `reply`.
+    use super::*;
+
+    fn pages() -> Vec<(String, String)> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut v: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().is_some_and(|x| x == "html"))
+            .map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(e.path()).unwrap()))
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn scripts(html: &str) -> String {
+        let (mut out, mut rest) = (String::new(), html);
+        while let Some(i) = rest.find("<script") {
+            let body = &rest[i..];
+            let start = body.find('>').unwrap() + 1;
+            let end = body.find("</script>").unwrap();
+            out.push_str(&body[start..end]);
+            out.push('\n');
+            rest = &body[end + 9..];
+        }
+        out
+    }
+
+    #[test]
+    fn every_page_script_parses_with_the_shared_helpers() {
+        if std::process::Command::new("node").arg("--version").output().is_err() {
+            eprintln!("node missing; skipping");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("paddock-ui-check-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ui = include_str!("ui.js");
+        for (name, html) in pages() {
+            let js = scripts(&html);
+            let src = if html.contains(UI_MARK) { format!("{ui}\n{js}") } else { js };
+            let f = dir.join(format!("{name}.js"));
+            std::fs::write(&f, src).unwrap();
+            let out = std::process::Command::new("node").arg("--check").arg(&f).output().unwrap();
+            assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn pages_build_dom_safely_and_expand_the_design_system() {
+        for (name, html) in pages() {
+            let js = scripts(&html);
+            for bad in [".innerHTML", ".outerHTML", "insertAdjacentHTML", "document.write("] {
+                assert!(!js.contains(bad), "{name} uses {bad}");
+            }
+            if html.contains(UI_MARK) {
+                assert!(!expand_ui(&html).contains(UI_MARK), "{name}: marker left in place");
+            }
+        }
+    }
+}
