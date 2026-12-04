@@ -229,6 +229,8 @@ const importPlan = (tool: string): Row => {
     ? { tool, installed: true, root: "/Users/tom/Library/Application Support/Herd", tld: "test", parked: ["/Users/tom/Herd"], links: [{ name: "invoices", path: "/Users/tom/Code/invoices", exists: true }, { name: "portfolio", path: "/Users/tom/Code/portfolio", exists: true }, { name: "old-blog", path: "/Users/tom/Code/old-blog", exists: false }], settings: [{ name: "invoices", php: "8.3", secure: true }, { name: "portfolio", php: "8.4", secure: false }], notes: [] }
     : { tool, installed: false, root: null, tld: null, parked: [], links: [], settings: [], notes: [] };
 };
+export async function mockOpenTool(): Promise<void> { throw new DplError("The debug tools open in the Paddock desktop app, not in a browser tab.", false); }
+export async function mockToolCounts() { return daemonUp ? { exceptions: 3, webhooks: 0, mocks: 2, redis: 1 } : { exceptions: null, webhooks: null, mocks: null, redis: null }; }
 export async function mockDumps() { if (!daemonUp) throw DOWN(); return dumps; }
 
 export async function mockJson(args: string[]): Promise<any> {

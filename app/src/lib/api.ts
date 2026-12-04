@@ -89,6 +89,14 @@ export async function dpl_path(): Promise<string> {
 export async function dumpsSnapshot(): Promise<Row[]> {
   return call("dumps_snapshot", {}, (m) => m.mockDumps());
 }
+/** Open one of the daemon's browser tools (queries, exceptions, ...) in its own window. */
+export async function openTool(tool: string): Promise<void> {
+  return call("open_tool", { tool }, (m) => m.mockOpenTool());
+}
+export type ToolCounts = Record<"exceptions" | "webhooks" | "mocks" | "redis", number | null>;
+export async function toolCounts(): Promise<ToolCounts> {
+  return call("tool_counts", {}, (m) => m.mockToolCounts());
+}
 export async function runFix(command: string, sudo: boolean, placeholder: boolean) {
   return call<string>("run_fix", { command, sudo, placeholder }, (m) => m.mockRun(command.split(/\s+/).slice(1)));
 }
