@@ -3,61 +3,220 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Query Inspector</title>
 <style>
-  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; --warn:#b45309; --bad:#d33; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; --warn:#f0a43a; --bad:#ff6b6b; } }
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; --warn:#b45309; --bad:#d33; --bar:#6c8cf0; --sel:#eef0ff; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; --warn:#f0a43a; --bad:#ff6b6b; --bar:#6c8cf0; --sel:#22223a; } }
   body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
-  header { display:flex; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd); position:sticky; top:0; background:var(--bg) }
-  h1 { font-size:15px; margin:0 8px 0 0 } input,button { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
-  button { cursor:pointer } small { color:var(--mut); margin-left:auto }
-  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--mut); margin:16px 16px 6px }
-  table { width:100%; border-collapse:collapse } th,td { text-align:left; padding:4px 16px; border-bottom:1px solid var(--bd); vertical-align:top }
-  td.sql { font:12px ui-monospace,Menlo,monospace; word-break:break-all } td.n { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums }
-  .slow td.n.ms { color:var(--warn); font-weight:600 } .n1 td { background:color-mix(in srgb,var(--bad) 12%,transparent) }
-  a { color:var(--ac); cursor:pointer; text-decoration:underline }
+  header { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd); position:sticky; top:0; background:var(--bg); z-index:2 }
+  h1 { font-size:15px; margin:0 8px 0 0 } input,button,select { font:inherit; padding:4px 9px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
+  button { cursor:pointer } button.on { border-color:var(--ac); color:var(--ac) } button.mini { padding:1px 6px; font-size:11px }
+  #stat { color:var(--mut); margin-left:auto } label { color:var(--mut) }
+  .mono { font:12px ui-monospace,Menlo,monospace; word-break:break-all; white-space:pre-wrap }
+  .row { border-bottom:1px solid var(--bd); padding:5px 16px; cursor:pointer } .row.sel { background:var(--sel); outline:1px solid var(--ac); outline-offset:-1px }
+  .row .top { display:flex; gap:12px; align-items:baseline } .n { white-space:nowrap; font-variant-numeric:tabular-nums; min-width:70px; text-align:right }
+  .slow .ms { color:var(--warn); font-weight:600 } .dup .cnt { color:var(--bad); font-weight:600 } .mut { color:var(--mut) }
+  .sql { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:12px ui-monospace,Menlo,monospace } .open .sql { white-space:pre-wrap; word-break:break-all }
+  .detail { padding:6px 0 6px 82px } .acts { margin-top:6px; display:flex; gap:6px; align-items:center }
+  .wf { position:relative; height:14px; margin:3px 0; background:color-mix(in srgb,var(--bd) 35%,transparent); border-radius:3px }
+  .wf i { position:absolute; top:2px; bottom:2px; background:var(--bar); border-radius:2px; min-width:2px } .wf i.slow { background:var(--warn) } .wf i.dup { background:var(--bad) }
+  .wfrow { display:flex; gap:8px; align-items:center } .wfrow .wf { flex:1 } .wfrow span { width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:11px ui-monospace,Menlo,monospace }
+  #empty { padding:24px 16px; color:var(--mut) } #help { color:var(--mut); padding:10px 16px; font-size:11px }
 </style>
 <header>
   <h1>Query Inspector</h1>
-  <input id="q" placeholder="Filter SQL / site" aria-label="Filter">
-  <span id="req"></span>
-  <button id="clear">Clear</button>
-  <small id="stat"></small>
+  <input id="q" placeholder="Filter SQL / site / route / file  ( / )" aria-label="Filter" size="30">
+  <select id="site" aria-label="Site"><option value="">All sites</option></select>
+  <select id="route" aria-label="Route"><option value="">All routes</option></select>
+  <label><input type="checkbox" id="slow"> slow only (s)</label>
+  <span id="views"></span>
+  <button id="pause" title="p">Pause</button>
+  <button id="clear" title="c">Clear</button>
+  <button id="export" title="e">Export JSON</button>
+  <span id="stat"></span>
 </header>
-<h2>Repeated queries <span style="text-transform:none">(same SQL, run ≥ 3×)</span></h2>
-<table id="rep"></table>
-<h2>Queries</h2>
-<table id="all"></table>
+<div id="list"></div>
+<div id="help">/ filter · s slow · 1 requests · 2 queries · 3 duplicates · j/k move · Enter expand · y copy SQL · a copy for AI · p pause · c clear · e export · Esc leave filter. Clear empties the daemon's whole dump buffer. No EXPLAIN: the daemon holds no site DB credentials.</div>
 <script>
-const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])), num = v => Number(v) || 0;
-let rows = [], onlyReq = null;
-const norm = r => (r.sql || '').replace(/\s+/g, ' ').trim();
-function render() {
-  const f = $('q').value.toLowerCase();
-  const vis = rows.filter(r => (!onlyReq || r.request === onlyReq) && (!f || (norm(r) + ' ' + (r.site || '')).toLowerCase().includes(f)));
-  const q = vis.filter(r => r.type === 'query');
-  const groups = new Map();
-  for (const r of q) { const g = groups.get(norm(r)) || { n: 0, ms: 0, site: r.site }; g.n++; g.ms += num(r.time_ms); groups.set(norm(r), g); }
-  const rep = [...groups].filter(([, g]) => g.n >= 3).sort((a, b) => b[1].n - a[1].n).slice(0, 30);
-  $('rep').innerHTML = rep.map(([s, g]) => `<tr><td class="n">${g.n}×</td><td class="n ms">${g.ms.toFixed(1)} ms</td><td class="sql">${esc(s)}</td><td>${esc(g.site)}</td></tr>`).join('') || '<tr><td>None yet.</td></tr>';
-  $('all').innerHTML = vis.filter(r => r.type === 'query' || r.type === 'n1').slice(-300).reverse().map(r => {
-    const loc = r.file ? esc(r.file.split('/').pop()) + ':' + esc(r.line) : '';
-    return `<tr class="${r.type === 'n1' ? 'n1' : r.slow ? 'slow' : ''}"><td class="n ms">${r.type === 'n1' ? 'N+1 ×' + num(r.count) : num(r.time_ms).toFixed(1) + ' ms'}</td><td class="sql">${esc(r.raw_sql || r.sql)}</td><td>${esc(r.site)}<br><small>${loc}</small></td><td>${r.request ? `<a data-r="${esc(r.request)}">request</a>` : ''}</td></tr>`;
-  }).join('');
-  const total = q.reduce((a, r) => a + num(r.time_ms), 0);
-  $('stat').textContent = `${q.length} queries · ${total.toFixed(0)} ms`;
-  $('req').innerHTML = onlyReq ? `<a id="all-req">show all requests</a>` : '';
+const $ = id => document.getElementById(id), num = v => Number(v) || 0, CAP = 3000;
+// <pure>
+function lit(b) {
+  if (b === null || b === undefined) return 'NULL';
+  if (typeof b === 'boolean') return b ? 'TRUE' : 'FALSE';
+  if (typeof b === 'number') return Number.isFinite(b) ? String(b) : 'NULL';
+  const s = typeof b === 'string' ? b : JSON.stringify(b);
+  return "'" + s.replace(/\0/g, '').replace(/'/g, "''") + "'";
 }
-$('q').oninput = render;
-$('clear').onclick = () => { fetch('/dumps/clear', { method: 'POST' }); rows = []; render(); };
-document.addEventListener('click', e => { const r = e.target.dataset?.r; if (r) { onlyReq = r; render(); } if (e.target.id === 'all-req') { onlyReq = null; render(); } });
+// Replace `?` outside quoted spans with the bindings, in order. For pasting into a client; never executed here.
+function inlineSql(sql, bindings) {
+  sql = String(sql || ''); bindings = Array.isArray(bindings) ? bindings : [];
+  let out = '', q = '', bi = 0;
+  for (let i = 0; i < sql.length; i++) {
+    const c = sql[i];
+    if (q) { out += c; if (c === q) q = ''; continue; }
+    if (c === "'" || c === '"' || c === '`') { q = c; out += c; continue; }
+    out += c === '?' && bi < bindings.length ? lit(bindings[bi++]) : c;
+  }
+  return out;
+}
+const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
+// </pure>
+let rows = [], pending = [], reqInfo = new Map(), paused = false, view = '1', sel = 0, open = new Set(), flat = [];
+const sqlOf = r => r.sql || r.raw_sql || '';
+const full = r => inlineSql(sqlOf(r), r.bindings);
+const shapeOf = r => r.shape || norm(sqlOf(r));
+const reqOf = r => r.request == null || r.request === '' ? '' : String(r.request);
+const startOf = r => num(r.received_at) - num(r.time_ms);
+const fmt = v => v >= 1000 ? (v / 1000).toFixed(2) + ' s' : v.toFixed(v < 10 ? 1 : 0) + ' ms';
+const loc = r => r.file ? String(r.file).split('/').pop() + ':' + r.line : '';
+function routeOf(id, r) { const i = reqInfo.get(id); const s = i ? [i.method, i.route || i.url].filter(Boolean).join(' ') : ''; return s || (r && (r.route || r.url)) || ''; }
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function btn(label, fn) { const b = el('button', 'mini', label); b.onclick = e => { e.stopPropagation(); fn(); }; return b; }
+function toast(m) { $('stat').textContent = m; setTimeout(render, 1500); }
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); } catch {
+    const t = el('textarea'); t.value = text; document.body.append(t); t.select(); document.execCommand('copy'); t.remove();
+  }
+  toast('copied');
+}
+function aiQuery(r, dupN) {
+  const route = routeOf(reqOf(r), r);
+  return ['Please review this SQL query from a local dev app and suggest an index or rewrite.',
+    `Site: ${r.site || '?'}${route ? ' · Route: ' + route : ''}${loc(r) ? ' · Called from: ' + loc(r) : ''}`,
+    `Time: ${num(r.time_ms).toFixed(1)} ms${r.connection ? ' · Connection: ' + r.connection : ''}${dupN > 1 ? ` · Run ${dupN}× in this request (possible N+1)` : ''}`,
+    '', full(r)].join('\n');
+}
+function aiGroup(g) {
+  const dups = dupGroups(g.qs).filter(d => d.n > 1).slice(0, 5), slowest = [...g.qs].sort((a, b) => num(b.time_ms) - num(a.time_ms)).slice(0, 5);
+  return ['Please analyze the database usage of one request in a local dev app.', `Site: ${g.site || '?'} · Request: ${g.label}`,
+    `${g.qs.length} queries, ${fmt(g.ms)} total.`, '',
+    dups.length ? 'Repeated queries:\n' + dups.map(d => `- ${d.n}× (${fmt(d.ms)}) ${d.key}`).join('\n') : 'No repeated queries.', '',
+    'Slowest queries:\n' + slowest.map(r => `- ${fmt(num(r.time_ms))} ${full(r)}`).join('\n')].join('\n');
+}
+function dupGroups(qs) {
+  const m = new Map();
+  for (const r of qs) {
+    const k = shapeOf(r), g = m.get(k) || { key: k, n: 0, ms: 0, max: 0, qs: [], reqs: new Set(), site: r.site };
+    g.n++; g.ms += num(r.time_ms); g.max = Math.max(g.max, num(r.time_ms)); g.qs.push(r); g.reqs.add(reqOf(r)); m.set(k, g);
+  }
+  return [...m.values()].sort((a, b) => b.ms - a.ms);
+}
+function visible() {
+  const f = $('q').value.toLowerCase(), site = $('site').value, route = $('route').value, slow = $('slow').checked;
+  return rows.filter(r => (!site || r.site === site) && (!slow || r.slow) && (!route || routeOf(reqOf(r), r) === route)
+    && (!f || (norm(sqlOf(r)) + ' ' + (r.site || '') + ' ' + routeOf(reqOf(r), r) + ' ' + loc(r)).toLowerCase().includes(f)));
+}
+function track(id, node) { node.onclick = () => { open.has(id) ? open.delete(id) : open.add(id); sel = flat.indexOf(node); render(); }; flat.push(node); return node; }
+function waterfall(g) {
+  const qs = [...g.qs].sort((a, b) => startOf(a) - startOf(b)), t0 = startOf(qs[0]), counts = new Map();
+  const span = Math.max(1, ...qs.map(r => startOf(r) + num(r.time_ms) - t0));
+  qs.forEach(r => counts.set(shapeOf(r), (counts.get(shapeOf(r)) || 0) + 1));
+  const box = el('div');
+  for (const r of qs.slice(0, 200)) {
+    const w = el('div', 'wfrow'), t = el('div', 'wf'), b = el('i', counts.get(shapeOf(r)) > 1 ? 'dup' : r.slow ? 'slow' : '');
+    b.style.left = ((startOf(r) - t0) / span * 100).toFixed(2) + '%'; b.style.width = Math.max(0.4, num(r.time_ms) / span * 100).toFixed(2) + '%';
+    b.title = fmt(num(r.time_ms)) + ' — ' + norm(sqlOf(r)); t.append(b);
+    w.append(el('span', '', fmt(num(r.time_ms)) + '  ' + norm(sqlOf(r))), t); box.append(w);
+  }
+  return box;
+}
+function queryRow(r, dupN) {
+  const id = 'q' + r.id, o = open.has(id), d = el('div', 'row' + (r.slow ? ' slow' : '') + (dupN > 1 ? ' dup' : '') + (o ? ' open' : '')), top = el('div', 'top');
+  top.append(el('span', 'n ms', fmt(num(r.time_ms))), el('span', 'sql', o ? full(r) : norm(sqlOf(r))), el('span', 'mut', (r.site || '') + (loc(r) ? ' · ' + loc(r) : '')));
+  d.append(top);
+  if (o) { const x = el('div', 'detail acts'); x.append(btn('Copy as SQL', () => copy(full(r))), btn('Copy for AI', () => copy(aiQuery(r, dupN))), el('span', 'mut', (r.connection || '') + (Array.isArray(r.bindings) ? ` · ${r.bindings.length} bindings` : ''))); d.append(x); }
+  d.rowQ = r; d.dupN = dupN; return track(id, d);
+}
+function renderRequests(vis) {
+  const m = new Map();
+  for (const r of vis) { const id = reqOf(r) || '(no request) ' + (r.site || ''), g = m.get(id) || { id, site: r.site, qs: [], ms: 0, last: 0 }; g.qs.push(r); g.ms += num(r.time_ms); g.last = Math.max(g.last, num(r.received_at)); m.set(id, g); }
+  return [...m.values()].sort((a, b) => b.last - a.last).slice(0, 200).map(g => {
+    g.label = routeOf(g.id, g.qs[0]) || (g.id.startsWith('(') ? g.id : 'request ' + g.id);
+    const dups = dupGroups(g.qs).filter(x => x.n > 1), id = 'g' + g.id, o = open.has(id);
+    const d = el('div', 'row' + (dups.length ? ' dup' : '') + (o ? ' open' : '')), top = el('div', 'top');
+    top.append(el('span', 'n ms', fmt(g.ms)), el('span', 'sql', g.label), el('span', 'n cnt', g.qs.length + ' queries' + (dups.length ? ` · ${dups.reduce((a, x) => a + x.n, 0)} dup` : '')), el('span', 'mut', g.site || ''));
+    d.append(top);
+    if (o) { const x = el('div', 'detail'), a = el('div', 'acts'); a.append(btn('Copy for AI', () => copy(aiGroup(g)))); x.append(waterfall(g), a); d.append(x); }
+    d.aiFn = () => copy(aiGroup(g)); return track(id, d);
+  });
+}
+function renderDups(vis) {
+  return dupGroups(vis).slice(0, 200).map(g => {
+    const id = 'd' + g.key, o = open.has(id), d = el('div', 'row' + (g.n > 1 ? ' dup' : '') + (o ? ' open' : '')), top = el('div', 'top'), last = g.qs[g.qs.length - 1];
+    top.append(el('span', 'n cnt', g.n + '×'), el('span', 'n ms', fmt(g.ms)), el('span', 'sql', g.key), el('span', 'mut', `max ${fmt(g.max)} · ${g.reqs.size} req · ${g.site || ''}`));
+    d.append(top);
+    if (o) {
+      const x = el('div', 'detail'), a = el('div', 'acts');
+      [...new Set(g.qs.map(loc).filter(Boolean))].slice(0, 8).forEach(l => x.append(el('div', 'mut mono', 'at ' + l)));
+      a.append(btn('Copy as SQL', () => copy(full(last))), btn('Copy for AI', () => copy(aiQuery(last, g.n)))); x.append(a); d.append(x);
+    }
+    d.rowQ = last; d.dupN = g.n; return track(id, d);
+  });
+}
+function render() {
+  const qs = visible(), counts = new Map();
+  flat = [];
+  const sites = [...new Set(rows.map(r => r.site).filter(Boolean))].sort(), routes = [...new Set(rows.map(r => routeOf(reqOf(r), r)).filter(Boolean))].sort().slice(0, 200);
+  for (const [id, list] of [['site', sites], ['route', routes]]) {
+    const s = $(id), cur = s.value;
+    if (s.options.length - 1 !== list.length) { s.replaceChildren(new Option('All ' + id + 's', ''), ...list.map(v => new Option(v, v))); s.value = cur; }
+  }
+  let nodes;
+  if (view === '1') nodes = renderRequests(qs);
+  else if (view === '2') {
+    const key = r => reqOf(r) + '|' + shapeOf(r);
+    qs.forEach(r => counts.set(key(r), (counts.get(key(r)) || 0) + 1));
+    nodes = qs.slice(-300).reverse().map(r => queryRow(r, counts.get(key(r))));
+  } else nodes = renderDups(qs);
+  $('list').replaceChildren(...(nodes.length ? nodes : [Object.assign(el('div', '', rows.length ? 'Nothing matches the filters.' : 'No queries yet.'), { id: 'empty' })]));
+  sel = Math.min(sel, Math.max(0, flat.length - 1)); flat[sel]?.classList.add('sel');
+  $('stat').textContent = `${qs.length} queries · ${fmt(qs.reduce((a, r) => a + num(r.time_ms), 0))}${paused ? ` · paused (+${pending.length})` : ''}`;
+  $('pause').classList.toggle('on', paused); $('pause').textContent = paused ? 'Resume' : 'Pause';
+  [...$('views').children].forEach(b => b.classList.toggle('on', b.dataset.v === view));
+}
+for (const [v, t] of [['1', 'Requests'], ['2', 'Queries'], ['3', 'Duplicates']]) { const b = el('button', '', t); b.dataset.v = v; b.onclick = () => { view = v; sel = 0; render(); }; $('views').append(b); }
+const setPause = p => { paused = p; if (!p) { rows = rows.concat(pending).slice(-CAP); pending = []; } render(); };
+function exportJson() {
+  const out = visible().map(r => ({ ...r, inlined_sql: full(r), route: routeOf(reqOf(r), r) || undefined }));
+  const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' })); a.download = 'paddock-queries.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function clearAll() { fetch('/dumps/clear', { method: 'POST' }); rows = []; pending = []; reqInfo.clear(); open.clear(); render(); }
+$('pause').onclick = () => setPause(!paused); $('clear').onclick = clearAll; $('export').onclick = exportJson;
+['q', 'site', 'route', 'slow'].forEach(i => $(i).oninput = $(i).onchange = render);
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target === $('q') || e.target.tagName === 'SELECT') { if (e.key === 'Escape') e.target.blur(); return; }
+  const n = flat[sel], k = e.key;
+  if (k === '/') { e.preventDefault(); $('q').focus(); }
+  else if (k === 's') { $('slow').checked = !$('slow').checked; render(); }
+  else if ('123'.includes(k) && k.length === 1) { view = k; sel = 0; render(); }
+  else if (k === 'j' || k === 'k') { n?.classList.remove('sel'); sel = Math.max(0, Math.min(flat.length - 1, sel + (k === 'j' ? 1 : -1))); flat[sel]?.classList.add('sel'); flat[sel]?.scrollIntoView({ block: 'nearest' }); }
+  else if (k === 'Enter') n?.click();
+  else if (k === 'y' && n?.rowQ) copy(full(n.rowQ));
+  else if (k === 'a') { if (n?.rowQ) copy(aiQuery(n.rowQ, n.dupN)); else n?.aiFn?.(); }
+  else if (k === 'p') setPause(!paused);
+  else if (k === 'c') clearAll();
+  else if (k === 'e') exportJson();
+});
+let t = 0; const later = () => { clearTimeout(t); t = setTimeout(render, 100); };
+function ingest(r) {
+  if (r.type === 'request') { const id = reqOf(r); if (id) { reqInfo.set(id, r); if (reqInfo.size > 1000) reqInfo.delete(reqInfo.keys().next().value); } return; }
+  if (r.type !== 'query') return;
+  if (paused) { pending.push(r); if (pending.length > CAP) pending.shift(); } else { rows.push(r); if (rows.length > CAP) rows = rows.slice(-CAP); }
+}
 (async () => {
-  const res = await fetch('/dumps/stream'), rd = res.body.getReader(), dec = new TextDecoder(); let buf = '', t = 0;
   for (;;) {
-    const { done, value } = await rd.read(); if (done) break;
-    buf += dec.decode(value, { stream: true });
-    const lines = buf.split('\n'); buf = lines.pop();
-    for (const l of lines) { try { const r = JSON.parse(l); if (r.type === 'query' || r.type === 'n1') rows.push(r); } catch {} }
-    if (rows.length > 2000) rows = rows.slice(-2000);
-    clearTimeout(t); t = setTimeout(render, 100);
+    try {
+      const res = await fetch('/dumps/stream'), rd = res.body.getReader(), dec = new TextDecoder(); let buf = '';
+      rows = []; pending = []; // the stream backfills the ring on every (re)connect
+      for (;;) {
+        const { done, value } = await rd.read(); if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split('\n'); buf = lines.pop();
+        for (const l of lines) { try { ingest(JSON.parse(l)); } catch {} }
+        later();
+      }
+    } catch {}
+    await new Promise(r => setTimeout(r, 2000));
   }
 })();
+render();
 </script>

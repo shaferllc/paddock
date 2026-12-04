@@ -113,6 +113,12 @@ impl Dumps {
         if let Value::Object(map) = &mut payload {
             map.insert("id".into(), Value::from(id));
             map.insert("received_at".into(), Value::from(now));
+            // The Query inspector groups duplicates by the same shape the N+1 detector uses.
+            if map.get("type").and_then(Value::as_str) == Some("query") {
+                let sql = ["sql", "raw_sql"].iter().find_map(|k| map.get(*k)?.as_str()).unwrap_or("");
+                let shape = paddock_core::querydetect::shape(sql);
+                map.insert("shape".into(), Value::from(shape));
+            }
         }
         {
             let mut ring = self.ring.lock().unwrap();
@@ -538,5 +544,23 @@ mod viewer_guard_tests {
         // Ingest and everything non-viewer keep refusing browser requests.
         assert!(gate("/dumps/clear", &post, h, true, Some("same-origin")).is_some());
         assert!(gate("/", &post, h, true, Some("cross-site")).is_some());
+    }
+
+    /// The Query inspector's "copy as SQL" inliner, run under node when it is installed.
+    #[test]
+    fn query_page_inlines_bindings_safely() {
+        let html = include_str!("queries.html");
+        let (a, b) = (html.find("// <pure>").unwrap(), html.find("// </pure>").unwrap());
+        let js = format!(
+            "{}\nconst eq=(a,b)=>{{if(a!==b)throw new Error(a+' != '+b)}};\n\
+             eq(inlineSql('select * from t where a = ? and b = ? and c = ?',[1,\"o'brien\",null]),\"select * from t where a = 1 and b = 'o''brien' and c = NULL\");\n\
+             eq(inlineSql(\"select '?' , ? \",[true]),\"select '?' , TRUE \");\n\
+             eq(inlineSql('select ?, ?',[7]),'select 7, ?');",
+            &html[a..b]
+        );
+        match std::process::Command::new("node").args(["-e", &js]).output() {
+            Ok(o) => assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr)),
+            Err(_) => eprintln!("node not installed; skipped"),
+        }
     }
 }
