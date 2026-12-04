@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Exceptions</title>
+<style>
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --bad:#d33; --ac:#4f46e5; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --bad:#ff6b6b; --ac:#8b85ff; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
+  header { display:flex; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd); position:sticky; top:0; background:var(--bg) }
+  h1 { font-size:15px; margin:0 8px 0 0 } input { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
+  small,.mut { color:var(--mut) } header small { margin-left:auto }
+  details { border-bottom:1px solid var(--bd); padding:8px 16px } summary { cursor:pointer; display:flex; gap:12px; align-items:baseline }
+  .n { min-width:3.5em; text-align:right; font-weight:600; color:var(--bad); font-variant-numeric:tabular-nums }
+  .cls { font:12px ui-monospace,Menlo,monospace; color:var(--ac) } .msg { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  pre { margin:8px 0 0; padding:10px; overflow:auto; font:12px/1.5 ui-monospace,Menlo,monospace; background:color-mix(in srgb,var(--fg) 6%,transparent); border-radius:6px; white-space:pre-wrap; word-break:break-all }
+  #empty { padding:24px 16px }
+</style>
+<header><h1>Exceptions</h1><input id="q" placeholder="Filter" aria-label="Filter"><small id="stat"></small></header>
+<div id="list"></div><div id="empty" class="mut" hidden>No errors in your sites' logs. 🎉</div>
+<script>
+let rows = [];
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+function render() {
+  const f = document.getElementById('q').value.toLowerCase(), list = document.getElementById('list');
+  const open = new Set([...list.querySelectorAll('details[open]')].map(d => d.dataset.k));
+  const vis = rows.filter(r => !f || (r.site + r.class + r.message + r.location).toLowerCase().includes(f));
+  list.replaceChildren(...vis.map(r => {
+    const d = el('details'), k = r.site + r.class + r.location + r.message; d.dataset.k = k; d.open = open.has(k);
+    const s = el('summary');
+    s.append(el('span', 'n', r.count + '×'), el('span', 'cls', r.class), el('span', 'msg', r.message), el('small', 'mut', r.site + ' · ' + r.last));
+    d.append(s, el('div', 'mut', r.location || ''), el('pre', '', r.trace));
+    return d;
+  }));
+  document.getElementById('empty').hidden = vis.length > 0;
+  document.getElementById('stat').textContent = vis.length + ' distinct · ' + vis.reduce((a, r) => a + r.count, 0) + ' total';
+}
+async function load() { try { rows = await (await fetch('/exceptions.json')).json(); render(); } catch {} }
+document.getElementById('q').oninput = render;
+load(); setInterval(load, 4000);
+</script>

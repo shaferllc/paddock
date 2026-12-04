@@ -90,6 +90,11 @@ impl Dumps {
 
     /// Stamp a payload with a monotonic id + receive time, buffer it (evicting
     /// the oldest past the cap), and broadcast it to live viewers.
+    /// A daemon-raised alert (the ingest path refuses clients' `type:"alert"`).
+    pub(crate) fn push_alert(&self, alert: Value) {
+        self.push(alert);
+    }
+
     fn push(&self, mut payload: Value) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let now = SystemTime::now()
@@ -205,6 +210,16 @@ async fn handle(
                 crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", include_str!("queries.html"))
             } else {
                 text(StatusCode::FORBIDDEN, "forbidden")
+            }
+        }
+        (&Method::GET, "/exceptions") | (&Method::GET, "/exceptions.json") => {
+            let host = req.headers().get("host").and_then(|v| v.to_str().ok());
+            if !crate::tinker::same_origin(host, None, port()) {
+                text(StatusCode::FORBIDDEN, "forbidden")
+            } else if path == "/exceptions" {
+                crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", crate::exceptions::PAGE)
+            } else {
+                crate::tinker::reply(StatusCode::OK, "application/json", &crate::exceptions::json())
             }
         }
         (&Method::GET, "/dumps/stream") => stream_response(dumps),

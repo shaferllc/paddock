@@ -28,6 +28,7 @@ mod devserver;
 mod dns;
 mod dumps;
 mod events;
+mod exceptions;
 mod fastcgi;
 mod fpm;
 mod interim;
@@ -258,6 +259,7 @@ fn main() -> anyhow::Result<()> {
 
         // Dumps receiver (LaraDumps-style debugger).
         let dumps_buf = dumps::Dumps::new();
+        let exceptions_task = tokio::spawn(exceptions::watch(dumps_buf.clone()));
         let dumps_task = {
             let dumps_buf = dumps_buf.clone();
             tokio::spawn(async move {
@@ -338,6 +340,7 @@ fn main() -> anyhow::Result<()> {
         mail_task.abort();
         sms_task.abort();
         dumps_task.abort();
+        exceptions_task.abort();
         branchdb_task.abort();
         devserver_task.abort();
         appserver_task.abort();
