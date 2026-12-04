@@ -30,9 +30,11 @@ across machines, and `PGGSSENCMODE` becomes belt-and-braces instead of load-bear
 
 ### 4. Notifications engine
 Native push for worker failures, N+1 query bursts, slow routes, and long-running
-service ops finishing. This is the hard one — it's not a panel, it's detection:
-per-route response-time baselining, a query-shape watcher that flags the same
-query run in a loop, and a delivery layer. Highest signal, most work.
+service ops finishing. Detection is built: failed jobs, per-route baselines and a
+pure query-shape detector (`paddock-core::querydetect`, thresholds in the
+`[detector]` config table, `paddock queries findings`) feed `type:"alert"` events
+that the app posts as macOS notifications. Left: slow-query and long-running
+service-op alerts, per-site thresholds, and live config reload.
 
 ### 5. Web Tinker & query inspector
 A browser REPL into a site (`artisan tinker`) plus a live query inspector, served

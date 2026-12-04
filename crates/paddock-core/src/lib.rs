@@ -44,6 +44,7 @@ pub mod php;
 pub mod platform;
 pub mod probe;
 pub mod redis;
+pub mod querydetect;
 pub mod reqlog;
 pub mod reverb;
 pub mod runtimes;

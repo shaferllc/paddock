@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 
+use paddock_core::querydetect::shape;
 use serde_json::{json, Value};
 
 const MAX_ROUTES: usize = 1000;
@@ -53,60 +54,6 @@ impl Stat {
 pub struct Perf {
     routes: HashMap<(String, String), Stat>,
     queries: HashMap<(String, String), Stat>,
-}
-
-/// Collapse a query to its shape: whitespace squeezed, literals and digit runs
-/// replaced by `?`, so the same statement with different values is one row.
-fn shape(sql: &str) -> String {
-    let mut out = String::new();
-    let mut chars = sql.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\'' | '"' => {
-                for d in chars.by_ref() {
-                    if d == c {
-                        break;
-                    }
-                }
-                out.push('?');
-            }
-            c if c.is_ascii_digit() => {
-                if out.ends_with(|p: char| p.is_alphanumeric() || p == '_') {
-                    out.push(c); // part of an identifier like `t1`
-                } else {
-                    // A numeric literal: digits, and a `.` only when digits follow.
-                    loop {
-                        match chars.peek() {
-                            Some(d) if d.is_ascii_digit() => {
-                                chars.next();
-                            }
-                            Some('.') => {
-                                let mut ahead = chars.clone();
-                                ahead.next();
-                                if ahead.peek().is_some_and(|d| d.is_ascii_digit()) {
-                                    chars.next();
-                                } else {
-                                    break;
-                                }
-                            }
-                            _ => break,
-                        }
-                    }
-                    out.push('?');
-                }
-            }
-            c if c.is_whitespace() => {
-                if !out.ends_with(' ') && !out.is_empty() {
-                    out.push(' ');
-                }
-            }
-            c => out.push(c),
-        }
-        if out.chars().count() >= MAX_KEY {
-            break;
-        }
-    }
-    out.trim_end().to_string()
 }
 
 fn bump(map: &mut HashMap<(String, String), Stat>, cap: usize, key: (String, String), ms: f64) {
@@ -167,15 +114,6 @@ pub const PAGE: &str = include_str!("performance.html");
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn query_shapes_ignore_literals_and_whitespace() {
-        assert_eq!(
-            shape("select  * from users where id = 42 and name = 'bob' and t1.x > 3.5"),
-            "select * from users where id = ? and name = ? and t1.x > ?"
-        );
-        assert_eq!(shape("select * from users where id = 7"), shape("select *  from users where id = 99"));
-    }
 
     #[test]
     fn percentiles_come_from_the_histogram() {

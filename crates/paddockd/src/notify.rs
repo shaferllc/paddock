@@ -11,14 +11,11 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use paddock_core::querydetect::{shape, Finding, QueryDetector, Thresholds};
 use serde_json::{json, Value};
 
 /// Samples a route needs before its baseline is trusted.
 const MIN_SAMPLES: u32 = 10;
-/// A request is slow when it takes this many times its baseline…
-const SLOW_FACTOR: f64 = 3.0;
-/// …and at least this long, so a 2ms route going to 8ms stays quiet.
-const SLOW_FLOOR_MS: f64 = 500.0;
 /// Weight of the newest sample in the moving average.
 const EWMA: f64 = 0.1;
 /// The same alert for the same thing is shown at most this often.
@@ -34,10 +31,23 @@ fn clip(s: &str) -> String {
     s.chars().take(MAX_KEY_PART).collect()
 }
 
-#[derive(Default)]
+/// N+1 alerts are keyed by query *shape*, so the same N+1 reported by the
+/// pure detector and by the app package (`type:"n1"`) shares one cooldown.
+fn n1_key(site: &str, sql: &str) -> String {
+    format!("n1:{site}:{}", shape(sql).chars().take(120).collect::<String>())
+}
+
 pub struct Detector {
+    th: Thresholds,
+    queries: QueryDetector,
     routes: HashMap<(String, String), Route>,
     last_alert: HashMap<String, Instant>,
+}
+
+impl Default for Detector {
+    fn default() -> Self {
+        Self::new(Thresholds::default())
+    }
 }
 
 #[derive(Default)]
@@ -47,6 +57,10 @@ struct Route {
 }
 
 impl Detector {
+    pub fn new(th: Thresholds) -> Self {
+        Detector { th, queries: QueryDetector::new(th), routes: HashMap::new(), last_alert: HashMap::new() }
+    }
+
     /// Look at one received payload; return the alerts it triggers (usually none).
     pub fn observe(&mut self, p: &Value, now: Instant) -> Vec<Value> {
         let str_of = |k: &str| clip(p[k].as_str().unwrap_or(""));
@@ -75,7 +89,14 @@ impl Detector {
             "n1" => {
                 let sql: String = str_of("sql").chars().take(120).collect();
                 let n = p["count"].as_u64().unwrap_or(0);
-                alert(self, format!("n1:{site}:{sql}"), "n1", format!("N+1 query · {site}"), format!("{n}× {sql}"));
+                alert(self, n1_key(&site, &sql), "n1", format!("N+1 query · {site}"), format!("{n}× {sql}"));
+            }
+            "query" => {
+                for f in self.queries.observe_event(p) {
+                    if let Finding::N1 { shape, count, .. } = f {
+                        alert(self, n1_key(&site, &shape), "n1", format!("N+1 query · {site}"), format!("{count}× {shape}"));
+                    }
+                }
             }
             "request" => {
                 let ms = ["time_ms", "duration_ms", "duration"].iter().find_map(|k| p[*k].as_f64());
@@ -88,7 +109,7 @@ impl Detector {
                     let (mean, trusted) = (r.mean_ms, r.samples >= MIN_SAMPLES);
                     r.mean_ms = if r.samples == 0 { ms } else { mean + EWMA * (ms - mean) };
                     r.samples += 1;
-                    if trusted && ms >= SLOW_FLOOR_MS && ms > mean * SLOW_FACTOR {
+                    if trusted && ms >= self.th.slow_route_floor_ms && ms > mean * self.th.slow_route_factor {
                         // Alert *before* the slow sample drags the baseline up
                         // far enough to hide the next one — it moved only by EWMA.
                         alert(self, format!("slow:{site}:{route}"), "slow-route", format!("Slow route · {site}"),
@@ -141,6 +162,37 @@ mod tests {
         assert!(d.observe(&json!({"type": "job", "status": "processed"}), t).is_empty());
         let n1 = json!({"type": "n1", "site": "app", "sql": "select * from users where id = ?", "count": 40});
         assert_eq!(d.observe(&n1, t).len(), 1);
+    }
+
+    fn q(i: u32, req: &str) -> Value {
+        json!({"type": "query", "site": "app", "request": req, "sql": format!("select * from users where id = {i}"), "time_ms": 1.0})
+    }
+
+    #[test]
+    fn repeated_queries_raise_one_n1_alert_deduped_against_the_package() {
+        let (mut d, t) = (Detector::default(), Instant::now());
+        let alerts: Vec<_> = (0..30).flat_map(|i| d.observe(&q(i, "r1"), t)).collect();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0]["kind"], "n1");
+        assert!(alerts[0]["body"].as_str().unwrap().starts_with("10× select * from users where id = ?"));
+        // The package reporting the same N+1 (raw SQL, different literals) stays quiet.
+        let pkg = json!({"type": "n1", "site": "app", "sql": "select * from users where id = 5", "count": 30});
+        assert!(d.observe(&pkg, t).is_empty());
+        // And the other order: package first, then the detector.
+        let mut d = Detector::default();
+        assert_eq!(d.observe(&pkg, t).len(), 1);
+        assert!((0..30).all(|i| d.observe(&q(i, "r1"), t).is_empty()));
+    }
+
+    #[test]
+    fn thresholds_come_from_config() {
+        let th = Thresholds { n1_min_repeats: 3, slow_route_floor_ms: 50.0, slow_route_factor: 2.0, ..Default::default() };
+        let (mut d, t) = (Detector::new(th), Instant::now());
+        assert_eq!((0..3).flat_map(|i| d.observe(&q(i, "r"), t)).count(), 1);
+        for _ in 0..12 {
+            d.observe(&req(10.0), t);
+        }
+        assert_eq!(d.observe(&req(60.0), t).len(), 1);
     }
 
     #[test]

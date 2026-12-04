@@ -156,6 +156,44 @@ pub struct LocalConfig {
     /// User-defined services (`[[services.custom]]`). See [`crate::custom`].
     #[serde(skip_serializing_if = "crate::custom::ServicesSection::is_empty")]
     pub services: crate::custom::ServicesSection,
+    /// N+1 / slow query / slow route thresholds (`[detector]`).
+    #[serde(skip_serializing_if = "DetectorConfig::is_default")]
+    pub detector: DetectorConfig,
+}
+
+/// `[detector]` in the config file. Every key is optional; out-of-range values
+/// are clamped (and NaN/inf ignored) by [`DetectorConfig::thresholds`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DetectorConfig {
+    /// Same query shape this many times in one request is an N+1 (default 10, 2..=1000).
+    pub n1_min_repeats: Option<u32>,
+    /// A single query this slow is flagged (default 100 ms, 1..=600000).
+    pub slow_query_ms: Option<f64>,
+    /// A route is only "slow" above this many ms (default 500, 1..=600000).
+    pub slow_route_floor_ms: Option<f64>,
+    /// …and this many times its own baseline (default 3, 1.1..=100).
+    pub slow_route_factor: Option<f64>,
+}
+
+impl DetectorConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn thresholds(&self) -> crate::querydetect::Thresholds {
+        let d = crate::querydetect::Thresholds::default();
+        let f = |v: Option<f64>, def: f64, lo: f64, hi: f64| match v {
+            Some(v) if v.is_finite() => v.clamp(lo, hi),
+            _ => def,
+        };
+        crate::querydetect::Thresholds {
+            n1_min_repeats: self.n1_min_repeats.unwrap_or(d.n1_min_repeats).clamp(2, 1000),
+            slow_query_ms: f(self.slow_query_ms, d.slow_query_ms, 1.0, 600_000.0),
+            slow_route_floor_ms: f(self.slow_route_floor_ms, d.slow_route_floor_ms, 1.0, 600_000.0),
+            slow_route_factor: f(self.slow_route_factor, d.slow_route_factor, 1.1, 100.0),
+        }
+    }
 }
 
 /// `[update]` in the config file.
@@ -498,5 +536,21 @@ mod service_instance_tests {
         assert!(!text.contains("external"));
         let back: ServicesConfig = toml::from_str(&text).unwrap();
         assert!(!back.instances[0].autostart);
+    }
+
+    #[test]
+    fn detector_thresholds_default_clamp_and_ignore_junk() {
+        let none: LocalConfig = toml::from_str("").unwrap();
+        assert_eq!(none.detector.thresholds(), crate::querydetect::Thresholds::default());
+        assert!(!toml::to_string_pretty(&none).unwrap().contains("detector"));
+        let c: LocalConfig = toml::from_str(
+            "[detector]\nn1_min_repeats = 0\nslow_query_ms = -3.0\nslow_route_floor_ms = 1e12\nslow_route_factor = nan\n",
+        )
+        .unwrap();
+        let t = c.detector.thresholds();
+        assert_eq!((t.n1_min_repeats, t.slow_query_ms, t.slow_route_floor_ms), (2, 1.0, 600_000.0));
+        assert_eq!(t.slow_route_factor, 3.0);
+        let c: LocalConfig = toml::from_str("[detector]\nn1_min_repeats = 5\nslow_route_factor = 0.5\n").unwrap();
+        assert_eq!((c.detector.thresholds().n1_min_repeats, c.detector.thresholds().slow_route_factor), (5, 1.1));
     }
 }

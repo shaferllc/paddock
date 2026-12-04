@@ -62,12 +62,18 @@ pub struct Dumps {
 impl Dumps {
     pub fn new() -> Arc<Self> {
         let (tx, _) = broadcast::channel(512);
+        // Thresholds are read once at start; edit `[detector]` then restart the daemon.
+        let th = paddock_core::paths::local_config(None)
+            .ok()
+            .and_then(|p| paddock_core::config::LocalConfig::load(&p).ok())
+            .map(|c| c.detector.thresholds())
+            .unwrap_or_default();
         Arc::new(Dumps {
             ring: Mutex::new(VecDeque::with_capacity(RING_CAP)),
             tx,
             next_id: AtomicU64::new(1),
             pending: Mutex::new(HashMap::new()),
-            detector: Mutex::new(Default::default()),
+            detector: Mutex::new(crate::notify::Detector::new(th)),
             perf: Mutex::new(Default::default()),
         })
     }

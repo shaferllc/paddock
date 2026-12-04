@@ -485,6 +485,11 @@ pub enum Command {
         #[command(subcommand)]
         command: RequestsCmd,
     },
+    /// Query diagnostics from the daemon's recent query events.
+    Queries {
+        #[command(subcommand)]
+        command: QueriesCmd,
+    },
     /// Control Xdebug per site: step debugging, profiling, tracing.
     Xdebug {
         #[command(subcommand)]
@@ -2209,6 +2214,19 @@ pub enum DeviceCmd {
     /// Print the phone-reachable URL of a site (needs `device on <site>`).
     Url {
         /// Site (default: current directory).
+        site: Option<String>,
+    },
+}
+
+/// `paddock queries` subcommands.
+#[derive(Subcommand)]
+pub enum QueriesCmd {
+    /// N+1 runs (one query shape repeated within a request) and slow queries
+    /// among the daemon's recent query events. Thresholds: `[detector]` in
+    /// ~/.paddock/config.toml.
+    Findings {
+        /// Only this site.
+        #[arg(long)]
         site: Option<String>,
     },
 }
