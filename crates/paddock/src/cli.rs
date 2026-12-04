@@ -1263,6 +1263,22 @@ pub enum MockCmd {
         /// Latency for the whole mock, in ms (capped at 10000).
         #[arg(long)]
         delay_ms: Option<u64>,
+        /// With --delay-ms: a random latency between the two, per reply.
+        #[arg(long)]
+        delay_max_ms: Option<u64>,
+        /// Fail this percentage (0-100) of replies, for the whole mock.
+        #[arg(long)]
+        fail_pct: Option<u8>,
+        /// How a failure looks: status (default), reset or timeout.
+        #[arg(long, value_parser = ["status", "reset", "timeout"])]
+        fail_mode: Option<String>,
+        /// Status code of a `status` failure (default 500).
+        #[arg(long)]
+        fail_status: Option<u16>,
+        /// Expand {{path.id}} {{query.x}} {{header.x}} {{now}} {{uuid}} {{method}}
+        /// {{path}} in this route's body and header values.
+        #[arg(long)]
+        template: bool,
     },
     /// Create a mock from an OpenAPI 3 JSON file: one route per path and method.
     Import {
@@ -1275,6 +1291,8 @@ pub enum MockCmd {
     Rm { name: String },
     /// Show the recent requests a mock served (needs the daemon).
     Log { name: String },
+    /// Open the mocks page in the browser, with recording enabled.
+    Open,
 }
 
 /// Tag operations. Tags complement the detected framework/kind: those say what
