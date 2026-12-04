@@ -132,7 +132,10 @@ async function walkthroughScreen(): Promise<Node> {
     const setup: string[] = [];
     if (seed) {
       const done = new Set<string>();
-      for (const step of STEPS) for (const a of step.actions) {
+      // The load test floods the daemon's bounded event buffers, so it goes first; later seeds then survive to be checked.
+      const acts = STEPS.flatMap((st) => st.actions);
+      acts.sort((x, y) => Number(y.id === "loadtest_run") - Number(x.id === "loadtest_run"));
+      for (const a of acts) {
         const key = `${a.id}:${a.arg ?? ""}`;
         if (a.id === "flags_off" || done.has(key)) continue;
         done.add(key);
