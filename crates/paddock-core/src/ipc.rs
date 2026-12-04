@@ -332,6 +332,20 @@ pub enum Request {
         #[serde(default)]
         persist: bool,
     },
+    /// `paddock loadtest`: `action` is `start` (needs `site`; `path`, `secs`,
+    /// `conc` default to `/`, 10, 8 and are capped by the daemon) or `status`.
+    /// Replies `Message` carrying a JSON document.
+    Loadtest {
+        action: String,
+        #[serde(default)]
+        site: Option<String>,
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        secs: Option<u64>,
+        #[serde(default)]
+        conc: Option<u64>,
+    },
     /// Queue worker / Horizon state for every site, plus scheduler state.
     WorkersStatus,
     /// `action` ∈ on|off|restart|retry|flush. `args` are job ids for `retry`

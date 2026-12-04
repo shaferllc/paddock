@@ -12,6 +12,7 @@ const TOOLS: { id: string; title: string; ico: string; desc: string; count?: key
   { id: "webhooks", title: "Webhooks", ico: "bolt", desc: "Capture Stripe, GitHub and others, then replay them to a site.", count: "webhooks", unit: "captured", keywords: "stripe github replay inbox" },
   { id: "mocks", title: "API mocks", ico: "box", desc: "Canned third-party APIs and the requests they served.", count: "mocks", unit: "mocks", keywords: "stripe fake stub openapi" },
   { id: "requests", title: "Requests", ico: "layers", desc: "Every HTTP request your sites serve: headers, timing, copy as curl, replay.", keywords: "http inspector network headers curl replay proxy" },
+  { id: "loadtest", title: "Load test", ico: "gauge", desc: "Hit a local site with up to 64 connections: latency graph, percentiles, errors, run-vs-run.", keywords: "benchmark load stress ab wrk rps latency p95" },
   { id: "redis", title: "Redis", ico: "layers", desc: "Browse keys, TTLs and memory on your local Redis and Valkey.", count: "redis", unit: "instances", keywords: "cache valkey keys" },
   { id: "tinker", title: "Web Tinker", ico: "php", desc: "A browser REPL that runs through the Tinker engine.", keywords: "repl php artisan" },
 ];
@@ -37,5 +38,5 @@ async function devtoolsScreen(): Promise<Node> {
 registerCommands((): Cmd[] => TOOLS.map((t) => ({ id: `tool-${t.id}`, label: `Open ${t.title}`, group: "Debug tools", icon: t.ico, keywords: `${t.keywords} debug tool window`, run: () => open(t.id) })));
 
 export const devtoolsScreens: Screen[] = [
-  { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions performance webhooks mocks requests http redis tinker inspector", render: devtoolsScreen },
+  { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions performance webhooks mocks requests http loadtest redis tinker inspector", render: devtoolsScreen },
 ];

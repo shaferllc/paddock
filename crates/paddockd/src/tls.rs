@@ -47,6 +47,13 @@ impl ResolvesServerCert for CertResolver {
     }
 }
 
+static HTTPS_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
+/// The port the https listener bound (0 until it has).
+pub fn https_port() -> u16 {
+    HTTPS_PORT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub async fn serve(registry: Arc<Mutex<Registry>>) -> Result<()> {
     // Install a process-wide crypto provider (idempotent).
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -62,6 +69,7 @@ pub async fn serve(registry: Arc<Mutex<Registry>>) -> Result<()> {
     let acceptor = TlsAcceptor::from(Arc::new(config));
 
     let (listener, port) = bind_preferred().await?;
+    HTTPS_PORT.store(port, std::sync::atomic::Ordering::Relaxed);
     tracing::info!(port, "https server listening");
 
     loop {

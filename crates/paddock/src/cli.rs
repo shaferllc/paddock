@@ -490,6 +490,20 @@ pub enum Command {
         #[command(subcommand)]
         command: RequestsCmd,
     },
+    /// Load-test a local site through the proxy (capped at 60 s and 64 connections).
+    Loadtest {
+        /// A site from `paddock sites`.
+        site: String,
+        /// Path (and query) to request.
+        #[arg(default_value = "/")]
+        path: String,
+        /// Seconds to run, 1-60.
+        #[arg(long, default_value_t = 10)]
+        duration: u64,
+        /// Parallel connections, 1-64.
+        #[arg(long, default_value_t = 8)]
+        concurrency: u64,
+    },
     /// Query diagnostics from the daemon's recent query events.
     Queries {
         #[command(subcommand)]

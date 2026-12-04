@@ -1,0 +1,135 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Load test</title>
+<style>
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; --bad:#d33; --ok:#1a8f4c; --warn:#b7791f; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; --bad:#ff6b6b; --ok:#4cd98a; --warn:#e0b050; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
+  header { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:10px 16px; border-bottom:1px solid var(--bd) }
+  h1 { font-size:15px; margin:0 8px 0 0 }
+  select,input,button { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
+  input[type=number] { width:5em } #path { width:16em }
+  button { cursor:pointer } button:disabled { opacity:.5; cursor:default }
+  main { padding:12px 16px; max-width:1100px } .mut { color:var(--mut) } .bad { color:var(--bad) } .ok { color:var(--ok) }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--mut); margin:18px 0 6px }
+  #tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); gap:8px }
+  .tile { border:1px solid var(--bd); border-radius:8px; padding:8px 10px } .tile b { display:block; font:600 18px ui-monospace,Menlo,monospace } .tile span { color:var(--mut); font-size:11px }
+  svg { width:100%; height:180px; border:1px solid var(--bd); border-radius:8px; display:block }
+  svg text { fill:var(--mut); font:10px ui-monospace,Menlo,monospace } svg .grid { stroke:var(--bd); stroke-width:1 }
+  .l { fill:none; stroke-width:2; vector-effect:non-scaling-stroke } .a50 { stroke:var(--ac) } .a95 { stroke:var(--warn) } .e { stroke:var(--bad) }
+  .b50 { stroke:var(--ac); stroke-dasharray:4 3; opacity:.6 } .b95 { stroke:var(--warn); stroke-dasharray:4 3; opacity:.6 } .rb { fill:var(--ac); opacity:.6 }
+  .key { display:flex; gap:12px; font-size:11px; color:var(--mut); margin:4px 0 } .key i { display:inline-block; width:14px; border-top:2px solid; vertical-align:middle; margin-right:4px }
+  table { border-collapse:collapse; width:100% } td,th { padding:3px 10px 3px 0; text-align:left; font:12px ui-monospace,Menlo,monospace } th { color:var(--mut); font-weight:400 }
+  tr.run { cursor:pointer } tr.sel td { background:color-mix(in srgb,var(--ac) 14%,transparent) }
+  .hb { display:flex; gap:8px; align-items:center; margin:2px 0 } .hb span { min-width:3em; font:600 12px ui-monospace,Menlo,monospace } .hb i { display:block; height:10px; background:var(--ac); border-radius:2px } .hb .s5 i, .hb .s0 i { background:var(--bad) } .hb .s4 i { background:var(--warn) } .hb .s2 i { background:var(--ok) }
+</style>
+<header>
+  <h1>Load test</h1>
+  <select id="site" aria-label="Site"></select>
+  <input id="path" value="/" aria-label="Path" placeholder="/path?query">
+  <label>Seconds <input id="dur" type="number" min="1" max="60" value="10"></label>
+  <label>Connections <input id="conc" type="number" min="1" max="64" value="8"></label>
+  <button id="go">Start</button>
+  <span id="msg" class="mut"></span>
+</header>
+<main>
+  <div id="tiles"></div>
+  <h2>Latency per second (ms)</h2>
+  <svg id="lat" viewBox="0 0 600 180" preserveAspectRatio="none" role="img" aria-label="Latency graph"></svg>
+  <div class="key" id="key"></div>
+  <h2>Requests per second</h2>
+  <svg id="rps" viewBox="0 0 600 180" preserveAspectRatio="none" role="img" aria-label="Throughput graph"></svg>
+  <h2>Status codes</h2><div id="hist"></div>
+  <h2>Runs <span class="mut">(last <span id="keep">8</span>; pick one to view, tick another with Compare)</span></h2>
+  <table id="runs"></table>
+  <div id="cmp"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const NS = 'http://www.w3.org/2000/svg';
+const sv = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; return e; };
+const TOKEN = location.hash.slice(1);
+const H = { 'x-paddock-tinker': TOKEN, 'content-type': 'application/json' };
+let data = { runs: [], running: null, sites: [] }, pick = null, base = null;
+const fmt = (n, d = 1) => Number(n).toFixed(d);
+const all = () => (data.running ? [data.running] : []).concat(data.runs);
+const shown = () => all().find(r => r.id === pick) || all()[0];
+
+function chart(svg, lines, bars) {
+  const W = 600, Hh = 180, P = 28, n = Math.max(1, ...lines.concat(bars || []).map(l => l.v.length));
+  const max = Math.max(1e-9, ...lines.concat(bars || []).flatMap(l => l.v)) * 1.1;
+  const x = i => P + (n > 1 ? i * (W - P - 6) / (n - 1) : 0), y = v => Hh - 16 - v / max * (Hh - 28);
+  const kids = [];
+  for (let g = 0; g <= 2; g++) { const v = max * g / 2; kids.push(sv('line', { x1: P, x2: W, y1: y(v), y2: y(v), class: 'grid' }), sv('text', { x: 2, y: y(v) + 3 }, fmt(v, v < 10 ? 1 : 0))); }
+  kids.push(sv('text', { x: P, y: Hh - 3 }, '0s'), sv('text', { x: W - 30, y: Hh - 3 }, (n - 1) + 's'));
+  for (const b of bars || []) b.v.forEach((v, i) => kids.push(sv('rect', { x: x(i) - 3, y: y(v), width: 6, height: Math.max(0, Hh - 16 - y(v)), class: b.cls })));
+  for (const l of lines) if (l.v.length) kids.push(sv('polyline', { points: l.v.map((v, i) => x(i) + ',' + y(v)).join(' '), class: 'l ' + l.cls }));
+  svg.replaceChildren(...kids);
+}
+
+function render() {
+  const r = shown(), cmp = all().find(x => x.id === base && r && x.id !== r.id);
+  $('keep').textContent = data.keep || 8;
+  const t = $('tiles');
+  if (!r) { t.replaceChildren(el('div', 'mut', 'No runs yet. Pick a site and press Start' + (TOKEN ? '.' : ' (needs the Paddock app, or run: paddock loadtest <site>).'))); }
+  else {
+    const tile = (k, v, cls) => { const d = el('div', 'tile'); d.append(el('b', cls || '', v), el('span', '', k)); return d; };
+    t.replaceChildren(tile('requests/s', fmt(r.rps)), tile('p50 ms', fmt(r.p50)), tile('p95 ms', fmt(r.p95)), tile('p99 ms', fmt(r.p99)), tile('max ms', fmt(r.max)),
+      tile('requests', r.requests), tile('errors', r.errors, r.errors ? 'bad' : 'ok'), tile(r.done ? 'finished' : 'running', fmt(r.elapsed_ms / 1000) + ' / ' + r.duration + ' s'));
+  }
+  const s = r ? r.series : [], sc = cmp ? cmp.series : [];
+  chart($('lat'), [{ v: s.map(p => p.p50), cls: 'a50' }, { v: s.map(p => p.p95), cls: 'a95' }].concat(cmp ? [{ v: sc.map(p => p.p50), cls: 'b50' }, { v: sc.map(p => p.p95), cls: 'b95' }] : []));
+  chart($('rps'), cmp ? [{ v: sc.map(p => p.rps), cls: 'b50' }] : [], [{ v: s.map(p => p.rps), cls: 'rb' }]);
+  const key = [['a50', 'p50'], ['a95', 'p95']].concat(cmp ? [['b50', 'p50 #' + cmp.id], ['b95', 'p95 #' + cmp.id]] : []);
+  $('key').replaceChildren(...key.map(([c, n]) => { const k = el('span'), i = el('i'); i.style.color = c[0] === 'a' ? (c === 'a50' ? 'var(--ac)' : 'var(--warn)') : (c === 'b50' ? 'var(--ac)' : 'var(--warn)'); if (c[0] === 'b') i.style.borderTopStyle = 'dashed'; k.append(i, document.createTextNode(n)); return k; }));
+  const st = r ? Object.entries(r.status) : [], mx = Math.max(1, ...st.map(e => e[1]));
+  const rows = st.map(([c, n]) => { const d = el('div', 'hb s' + c[0]), b = el('i'); b.style.width = Math.max(2, n / mx * 300) + 'px'; d.append(el('span', '', c), b, el('small', 'mut', String(n))); return d; });
+  if (r && r.transport_errors) { const d = el('div', 'hb s0'), b = el('i'); b.style.width = Math.max(2, r.transport_errors / mx * 300) + 'px'; d.append(el('span', '', 'conn'), b, el('small', 'mut', r.transport_errors + ' refused / reset / timed out')); rows.push(d); }
+  $('hist').replaceChildren(...(rows.length ? rows : [el('div', 'mut', 'No responses yet.')]));
+  const tb = $('runs'), head = el('tr');
+  for (const h of ['#', 'site', 'path', 'conn', 'rps', 'p50', 'p95', 'p99', 'errors', 'Compare']) head.append(el('th', '', h));
+  tb.replaceChildren(head, ...all().map(x => {
+    const tr = el('tr', 'run' + (r && x.id === r.id ? ' sel' : ''));
+    for (const v of [x.id + (x.done ? '' : ' (live)'), x.site, x.path + (x.tls ? ' https' : ''), x.concurrency, fmt(x.rps), fmt(x.p50), fmt(x.p95), fmt(x.p99), x.errors]) tr.append(el('td', '', String(v)));
+    const c = el('input'); c.type = 'checkbox'; c.checked = x.id === base; c.disabled = !r || x.id === r.id; c.onclick = e => { e.stopPropagation(); base = c.checked ? x.id : null; render(); };
+    const td = el('td'); td.append(c); tr.append(td);
+    tr.onclick = () => { pick = x.id; if (base === x.id) base = null; render(); };
+    return tr;
+  }));
+  const cm = $('cmp');
+  if (!r || !cmp) { cm.replaceChildren(); return; }
+  const t2 = el('table'), h2 = el('tr');
+  for (const h of ['', 'run #' + r.id, 'run #' + cmp.id, 'change']) h2.append(el('th', '', h));
+  t2.append(h2);
+  for (const [k, key2, lowerBetter] of [['requests/s', 'rps', false], ['p50 ms', 'p50', true], ['p95 ms', 'p95', true], ['p99 ms', 'p99', true], ['max ms', 'max', true], ['errors', 'errors', true]]) {
+    const a = r[key2], b = cmp[key2], pct = b ? (a - b) / b * 100 : 0, good = lowerBetter ? pct < 0 : pct > 0, tr = el('tr');
+    tr.append(el('td', '', k), el('td', '', fmt(a)), el('td', '', fmt(b)), el('td', Math.abs(pct) < 3 ? 'mut' : good ? 'ok' : 'bad', b ? (pct > 0 ? '+' : '') + fmt(pct) + '%' : '-'));
+    t2.append(tr);
+  }
+  cm.replaceChildren(el('h2', '', 'Compare #' + r.id + ' with #' + cmp.id), t2);
+}
+
+async function poll() {
+  try { data = await (await fetch('/loadtest.json')).json(); } catch { return; }
+  const sel = $('site'), cur = sel.value;
+  if (sel.options.length !== data.sites.length) { sel.replaceChildren(...data.sites.map(n => new Option(n, n))); sel.value = data.sites.includes(cur) ? cur : (data.sites[0] || ''); }
+  $('go').disabled = !TOKEN || !!data.running || !data.sites.length;
+  $('go').title = TOKEN ? '' : 'Open this page from the Paddock app (needs the access token), or use paddock loadtest';
+  if (data.running && pick === null) pick = data.running.id;
+  render();
+}
+
+$('go').onclick = async () => {
+  $('go').disabled = true; $('msg').className = 'mut'; $('msg').textContent = 'Starting…';
+  try {
+    const j = await (await fetch('/loadtest/start', { method: 'POST', headers: H, body: JSON.stringify({ site: $('site').value, path: $('path').value, duration: +$('dur').value, concurrency: +$('conc').value }) })).json();
+    $('msg').className = j.ok ? 'ok' : 'bad'; $('msg').textContent = j.ok ? 'Running…' : j.error;
+    if (j.ok) pick = j.id;
+  } catch { $('msg').className = 'bad'; $('msg').textContent = 'Could not start'; }
+  poll();
+};
+poll();
+setInterval(() => { if (!document.hidden) poll(); }, 1000);
+</script>
