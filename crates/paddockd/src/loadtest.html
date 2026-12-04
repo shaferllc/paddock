@@ -2,134 +2,211 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Load test</title>
+<!--paddock-ui-->
 <style>
-  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; --bad:#d33; --ok:#1a8f4c; --warn:#b7791f; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; --bad:#ff6b6b; --ok:#4cd98a; --warn:#e0b050; } }
-  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
-  header { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:10px 16px; border-bottom:1px solid var(--bd) }
-  h1 { font-size:15px; margin:0 8px 0 0 }
-  select,input,button { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
-  input[type=number] { width:5em } #path { width:16em }
-  button { cursor:pointer } button:disabled { opacity:.5; cursor:default }
-  main { padding:12px 16px; max-width:1100px } .mut { color:var(--mut) } .bad { color:var(--bad) } .ok { color:var(--ok) }
-  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--mut); margin:18px 0 6px }
-  #tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); gap:8px }
-  .tile { border:1px solid var(--bd); border-radius:8px; padding:8px 10px } .tile b { display:block; font:600 18px ui-monospace,Menlo,monospace } .tile span { color:var(--mut); font-size:11px }
-  svg { width:100%; height:180px; border:1px solid var(--bd); border-radius:8px; display:block }
-  svg text { fill:var(--mut); font:10px ui-monospace,Menlo,monospace } svg .grid { stroke:var(--bd); stroke-width:1 }
-  .l { fill:none; stroke-width:2; vector-effect:non-scaling-stroke } .a50 { stroke:var(--ac) } .a95 { stroke:var(--warn) } .e { stroke:var(--bad) }
-  .b50 { stroke:var(--ac); stroke-dasharray:4 3; opacity:.6 } .b95 { stroke:var(--warn); stroke-dasharray:4 3; opacity:.6 } .rb { fill:var(--ac); opacity:.6 }
-  .key { display:flex; gap:12px; font-size:11px; color:var(--mut); margin:4px 0 } .key i { display:inline-block; width:14px; border-top:2px solid; vertical-align:middle; margin-right:4px }
-  table { border-collapse:collapse; width:100% } td,th { padding:3px 10px 3px 0; text-align:left; font:12px ui-monospace,Menlo,monospace } th { color:var(--mut); font-weight:400 }
-  tr.run { cursor:pointer } tr.sel td { background:color-mix(in srgb,var(--ac) 14%,transparent) }
-  .hb { display:flex; gap:8px; align-items:center; margin:2px 0 } .hb span { min-width:3em; font:600 12px ui-monospace,Menlo,monospace } .hb i { display:block; height:10px; background:var(--ac); border-radius:2px } .hb .s5 i, .hb .s0 i { background:var(--bad) } .hb .s4 i { background:var(--warn) } .hb .s2 i { background:var(--ok) }
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);display:inline-block}.dot.off{background:var(--text-3)}.dot.err{background:var(--bad)}.dot.run{background:var(--warn)}
+  .live{display:inline-flex;align-items:center;gap:6px}
+  .toolbar label.f{display:inline-flex;align-items:center;gap:6px;color:var(--text-3);font-size:var(--fs-xs)}
+  #path{width:15em;font-family:var(--font-mono)}input[type=number]{width:5.2em}
+  .row .p b{font-weight:600}.row .p small{color:var(--text-3);margin-left:6px;font-size:var(--fs-xs)}.row .n{min-width:4.4em;text-align:right;font:12px var(--font-mono);font-variant-numeric:tabular-nums;color:var(--text-2)}
+  .row .cmpb{flex:none}.row .cmpb[aria-pressed=true]{background:var(--info-soft);color:var(--info);border-color:var(--info)}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px}
+  .tile{border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);padding:8px 11px}.tile b{display:block;white-space:nowrap;font:600 18px var(--font-mono);font-variant-numeric:tabular-nums}.tile span{color:var(--text-3);font-size:var(--fs-xs)}
+  .head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}.head h2{font-size:var(--fs-lg);font-weight:600}
+  .prog{height:4px;border-radius:2px;background:var(--surface-3);overflow:hidden;margin:-4px 0 12px}.prog i{display:block;height:100%;background:var(--accent)}
+  .chart{position:relative;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);padding:8px 8px 4px}
+  .chart svg{display:block;width:100%;height:auto;overflow:visible}
+  svg text{fill:var(--text-3);font:10.5px var(--font-mono)}svg .grid{stroke:var(--line);stroke-width:1}svg .axis{stroke:var(--line-2);stroke-width:1}
+  svg .l{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}svg .a50{stroke:var(--accent)}svg .a95{stroke:var(--warn)}
+  svg .b{stroke-dasharray:5 4;opacity:.65}svg .rb{fill:var(--accent);opacity:.7}svg .rc{fill:var(--info);opacity:.38}svg .pt50{fill:var(--accent)}svg .pt95{fill:var(--warn)}svg .xh{stroke:var(--text-3);stroke-dasharray:2 3}svg .errm{fill:var(--bad)}
+  .tip{position:absolute;pointer-events:none;z-index:5;background:var(--surface-3);border:1px solid var(--line-2);border-radius:var(--r-sm);padding:5px 9px;font:11.5px var(--font-mono);box-shadow:var(--shadow);white-space:nowrap;font-variant-numeric:tabular-nums}
+  .key{display:flex;gap:14px;flex-wrap:wrap;font-size:var(--fs-xs);color:var(--text-2);margin:6px 2px 0}.key i{display:inline-block;width:16px;border-top:2px solid;vertical-align:middle;margin-right:5px}.key i.d{border-top-style:dashed}
+  .hb{display:flex;gap:10px;align-items:center;margin:4px 0}.hb .bar{height:10px;border-radius:3px;min-width:2px}.hb .bar.s2{background:var(--ok)}.hb .bar.s3{background:var(--info)}.hb .bar.s4{background:var(--warn)}.hb .bar.s5,.hb .bar.s0{background:var(--bad)}
+  .hb .badge{min-width:3.2em;justify-content:center;font-family:var(--font-mono)}
+  .tbl td:not(:first-child),.tbl th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
+  .hint{display:flex;gap:12px}
+  @media(max-width:760px){.split{grid-template-columns:1fr;grid-template-rows:minmax(130px,34%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}.hint{display:none}#path{width:100%}}
 </style>
-<header>
-  <h1>Load test</h1>
-  <select id="site" aria-label="Site"></select>
-  <input id="path" value="/" aria-label="Path" placeholder="/path?query">
-  <label>Seconds <input id="dur" type="number" min="1" max="60" value="10"></label>
-  <label>Connections <input id="conc" type="number" min="1" max="64" value="8"></label>
-  <button id="go">Start</button>
-  <span id="msg" class="mut"></span>
-</header>
-<main>
-  <div id="tiles"></div>
-  <h2>Latency per second (ms)</h2>
-  <svg id="lat" viewBox="0 0 600 180" preserveAspectRatio="none" role="img" aria-label="Latency graph"></svg>
-  <div class="key" id="key"></div>
-  <h2>Requests per second</h2>
-  <svg id="rps" viewBox="0 0 600 180" preserveAspectRatio="none" role="img" aria-label="Throughput graph"></svg>
-  <h2>Status codes</h2><div id="hist"></div>
-  <h2>Runs <span class="mut">(last <span id="keep">8</span>; pick one to view, tick another with Compare)</span></h2>
-  <table id="runs"></table>
-  <div id="cmp"></div>
-</main>
+<div class="topbar">
+  <span class="tool-ico">&#8593;</span><h1>Load test</h1><span class="dimmer">Up to 60 s, 64 connections, through the local proxy</span>
+  <span class="grow"></span>
+  <span id="msg" class="dim"></span>
+  <button class="btn primary" id="go" title="Start a run (Enter in a field)">Start run</button>
+</div>
+<div class="toolbar">
+  <label class="f">Site <select id="site" aria-label="Site"></select></label>
+  <label class="f">Path <input id="path" type="text" value="/" placeholder="/path?query" aria-label="Path" spellcheck="false"></label>
+  <label class="f">Seconds <input id="dur" type="number" min="1" max="60" value="10"></label>
+  <label class="f">Connections <input id="conc" type="number" min="1" max="64" value="8"></label>
+</div>
+<div class="split">
+  <div class="pane" id="runs"></div>
+  <div class="pane pad stack" id="det"></div>
+</div>
+<div class="statusbar">
+  <span id="live" class="live"></span><span id="stat"></span><span class="grow"></span>
+  <span class="hint"><span><kbd>j</kbd> <kbd>k</kbd> runs</span><span><kbd>Enter</kbd> start</span><span><kbd>Esc</kbd> clear compare</span></span>
+</div>
 <script>
-const $ = id => document.getElementById(id);
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const NS = 'http://www.w3.org/2000/svg';
 const sv = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; return e; };
-const TOKEN = location.hash.slice(1);
-const H = { 'x-paddock-tinker': TOKEN, 'content-type': 'application/json' };
-let data = { runs: [], running: null, sites: [] }, pick = null, base = null;
+const ro = !authed(), NEED = 'Open this page from the Paddock app (needs the access token), or use paddock loadtest <site>';
+let lastTxt = '', data = { runs: [], running: null, sites: [] }, pick = null, base = null, loaded = false, down = false;
 const fmt = (n, d = 1) => Number(n).toFixed(d);
 const all = () => (data.running ? [data.running] : []).concat(data.runs);
 const shown = () => all().find(r => r.id === pick) || all()[0];
+const jpost = body => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
-function chart(svg, lines, bars) {
-  const W = 600, Hh = 180, P = 28, n = Math.max(1, ...lines.concat(bars || []).map(l => l.v.length));
-  const max = Math.max(1e-9, ...lines.concat(bars || []).flatMap(l => l.v)) * 1.1;
-  const x = i => P + (n > 1 ? i * (W - P - 6) / (n - 1) : 0), y = v => Hh - 16 - v / max * (Hh - 28);
-  const kids = [];
-  for (let g = 0; g <= 2; g++) { const v = max * g / 2; kids.push(sv('line', { x1: P, x2: W, y1: y(v), y2: y(v), class: 'grid' }), sv('text', { x: 2, y: y(v) + 3 }, fmt(v, v < 10 ? 1 : 0))); }
-  kids.push(sv('text', { x: P, y: Hh - 3 }, '0s'), sv('text', { x: W - 30, y: Hh - 3 }, (n - 1) + 's'));
-  for (const b of bars || []) b.v.forEach((v, i) => kids.push(sv('rect', { x: x(i) - 3, y: y(v), width: 6, height: Math.max(0, Hh - 16 - y(v)), class: b.cls })));
-  for (const l of lines) if (l.v.length) kids.push(sv('polyline', { points: l.v.map((v, i) => x(i) + ',' + y(v)).join(' '), class: 'l ' + l.cls }));
-  svg.replaceChildren(...kids);
+// A "nice" axis ceiling and step for 0..max in about 4 steps.
+function niceAxis(max) {
+  const raw = Math.max(max, 1e-9) / 4, p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p, step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+  return { step, top: Math.ceil(max / step - 1e-9) * step || step };
+}
+const tick = v => v >= 1000 ? fmt(v / 1000, v % 1000 ? 1 : 0) + 'k' : v < 10 && v % 1 ? fmt(v, 1) : fmt(v, 0);
+
+// Line (+ optional bar) chart with real axes, grid, hover crosshair and tooltip.
+// lines: [{v:[], cls, dashed, name}]; bars: [{v:[], cls}]; unit labels the y axis.
+function chart(host, { lines, bars = [], unit, errs = [] }) {
+  const W = 640, Hh = 210, L = 44, R = 12, T = 10, B = 30, pw = W - L - R, ph = Hh - T - B;
+  const n = Math.max(1, ...lines.concat(bars).map(l => l.v.length));
+  const { step, top } = niceAxis(Math.max(0, ...lines.concat(bars).flatMap(l => l.v)));
+  const x = i => L + (n > 1 ? i * pw / (n - 1) : pw / 2), y = v => T + ph - v / top * ph, bw = Math.max(3, Math.min(26, pw / n * .66));
+  const kids = [], svg = sv('svg', { viewBox: `0 0 ${W} ${Hh}`, role: 'img', 'aria-label': unit + ' per second' });
+  for (let v = 0; v <= top + 1e-9; v += step) kids.push(sv('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: v === 0 ? 'axis' : 'grid' }), sv('text', { x: L - 6, y: y(v) + 3.5, 'text-anchor': 'end' }, tick(v)));
+  const every = Math.max(1, Math.ceil(n / 10));
+  for (let i = 0; i < n; i += every) kids.push(sv('line', { x1: x(i), x2: x(i), y1: T + ph, y2: T + ph + 4, class: 'axis' }), sv('text', { x: x(i), y: Hh - 14, 'text-anchor': 'middle' }, String(i + 1)));
+  kids.push(sv('text', { x: L + pw / 2, y: Hh - 1, 'text-anchor': 'middle' }, 'seconds into the run'), sv('text', { x: 4, y: 8 }, unit));
+  for (const b of bars) b.v.forEach((v, i) => kids.push(sv('rect', { x: x(i) - bw / 2, y: y(v), width: bw, height: Math.max(0, T + ph - y(v)), class: b.cls, rx: 1.5 })));
+  for (const l of lines) if (l.v.length) {
+    kids.push(sv('polyline', { points: l.v.map((v, i) => x(i) + ',' + y(v)).join(' '), class: 'l ' + l.cls + (l.dashed ? ' b' : '') }));
+    if (!l.dashed && l.v.length <= 30) l.v.forEach((v, i) => kids.push(sv('circle', { cx: x(i), cy: y(v), r: 2.4, class: l.dot })));
+  }
+  errs.forEach((e, i) => { if (e) kids.push(sv('rect', { x: x(i) - 3, y: T + ph - 4, width: 6, height: 4, class: 'errm' })); });
+  const xh = sv('line', { y1: T, y2: T + ph, class: 'xh', visibility: 'hidden' }); kids.push(xh);
+  svg.append(...kids);
+  const tip = el('div', 'tip'); tip.hidden = true;
+  const move = e => {
+    const rc = svg.getBoundingClientRect(), px = (e.clientX - rc.left) / rc.width * W;
+    const i = Math.max(0, Math.min(n - 1, Math.round((px - L) / pw * (n - 1 || 1)))); if (!lines.concat(bars).some(l => i < l.v.length)) return;
+    xh.setAttribute('x1', x(i)); xh.setAttribute('x2', x(i)); xh.setAttribute('visibility', 'visible');
+    tip.replaceChildren(el('div', 'dim', 'second ' + (i + 1)), ...lines.concat(bars).filter(l => i < l.v.length && l.name).map(l => el('div', null, l.name + '  ' + fmt(l.v[i], l.v[i] < 10 ? 2 : 1))));
+    tip.hidden = false; const tx = x(i) / W * rc.width; tip.style.left = Math.min(Math.max(0, tx + 12), rc.width - 130) + 'px'; tip.style.top = '10px';
+  };
+  svg.onmousemove = move; svg.onmouseleave = () => { tip.hidden = true; xh.setAttribute('visibility', 'hidden'); };
+  host.replaceChildren(svg, tip);
+}
+
+function legend(items) {
+  const k = el('div', 'key');
+  for (const [name, color, dashed] of items) { const s = el('span'), i = el('i', dashed ? 'd' : ''); i.style.color = color; k.append(s); s.append(i, document.createTextNode(name)); }
+  return k;
+}
+
+function codeBox(text) { const w = el('div', 'stack'), b = el('button', 'btn sm', 'Copy', { type: 'button' }); b.onclick = () => copy(text); w.append(el('pre', 'code', text), b); return w; }
+
+function renderRuns() {
+  const r = shown(), list = all(), host = $('runs');
+  host.className = 'pane' + (list.length ? ' list' : '');
+  host.replaceChildren(...(!loaded ? [el('div', 'empty', 'Loading…')] : list.length ? list.map(x => {
+    const d = el('div', 'row' + (r && x.id === r.id ? ' sel' : '')), p = el('span', 'p', null, { title: x.site + x.path });
+    p.append(el('b', null, '#' + x.id), el('small', null, x.site + x.path + (x.tls ? ' https' : '')));
+    const cb = el('button', 'btn sm cmpb', 'vs', { type: 'button', 'aria-pressed': String(x.id === base), title: r && x.id === r.id ? 'This run is selected' : 'Compare the selected run against this one' });
+    cb.disabled = !r || x.id === r.id; cb.onclick = e => { e.stopPropagation(); base = x.id === base ? null : x.id; render(); };
+    d.append(p, el('span', 'n', fmt(x.rps) + ' rps'), el('span', 'n', 'p95 ' + fmt(x.p95)), x.done ? (x.errors ? el('span', 'badge bad', x.errors + ' err') : el('span', 'badge ok', 'ok')) : el('span', 'badge warn', 'live'), cb);
+    d._r = x; d.onclick = () => { pick = x.id; if (base === x.id) base = null; render(); }; return d;
+  }) : [runEmpty()]));
+}
+
+function runEmpty() {
+  const d = el('div', 'empty');
+  d.append(el('b', null, 'No runs yet'), el('p', null, ro ? 'Pick a site and path above. Starting a run needs the access token, so open this page from the Paddock app, or from a terminal:' : 'Pick a site and a path above and press Start run. Or from a terminal:'), codeBox('paddock loadtest ' + (data.sites[0] || '<site>') + ' --seconds 10'));
+  return d;
+}
+
+function renderDet() {
+  const r = shown(), cmp = all().find(x => x.id === base && r && x.id !== r.id), d = $('det');
+  if (!loaded) { d.replaceChildren(el('div', 'empty', 'Loading…')); return; }
+  if (!r) { const e = el('div', 'empty'); e.append(el('b', null, 'Run a test to see the graph'), el('p', null, 'You get latency percentiles per second, throughput, the status-code split and a run-versus-run comparison here. Runs are kept in memory only (last ' + (data.keep || 8) + ').')); d.replaceChildren(e); return; }
+  const head = el('div', 'head'); head.append(el('h2', null, 'Run #' + r.id), el('span', 'badge acc', r.site + r.path + (r.tls ? ' (https)' : '')), el('span', 'dim', r.concurrency + ' connections'), r.done ? el('span', 'badge ok', 'finished') : el('span', 'badge warn', 'running'));
+  const prog = el('div', 'prog'), pi = el('i'); pi.style.width = Math.min(100, r.elapsed_ms / (r.duration * 1000) * 100) + '%'; prog.append(pi);
+  const tiles = el('div', 'tiles'), tile = (k, v, cls) => { const t = el('div', 'tile'); t.append(el('b', cls || '', v), el('span', null, k)); tiles.append(t); };
+  tile('requests/s', fmt(r.rps)); tile('p50 ms', fmt(r.p50)); tile('p95 ms', fmt(r.p95)); tile('p99 ms', fmt(r.p99)); tile('max ms', fmt(r.max)); tile('requests', String(r.requests));
+  tile('errors', String(r.errors), r.errors ? 'bad' : 'ok'); tile(r.done ? 'duration' : 'elapsed', fmt(r.elapsed_ms / 1000) + ' / ' + r.duration + ' s');
+  const s = r.series, sc = cmp ? cmp.series : [];
+  const lat = el('div', 'chart'), rps = el('div', 'chart');
+  chart(lat, { unit: 'ms', errs: s.map(p => p.errors), lines: [
+    { v: s.map(p => p.p50), cls: 'a50', dot: 'pt50', name: 'p50 ms' }, { v: s.map(p => p.p95), cls: 'a95', dot: 'pt95', name: 'p95 ms' },
+    ...(cmp ? [{ v: sc.map(p => p.p50), cls: 'a50', dashed: 1, name: 'p50 #' + cmp.id }, { v: sc.map(p => p.p95), cls: 'a95', dashed: 1, name: 'p95 #' + cmp.id }] : [])] });
+  chart(rps, { unit: 'req/s', bars: [{ v: s.map(p => p.rps), cls: 'rb', name: 'req/s' }, ...(cmp ? [{ v: sc.map(p => p.rps), cls: 'rc', name: 'req/s #' + cmp.id }] : [])], lines: [] });
+  const out = [head, ...(r.done ? [] : [prog]), tiles, el('div', 'sec', 'Latency per second'), lat,
+    legend([['p50', 'var(--accent)'], ['p95', 'var(--warn)'], ...(cmp ? [['p50 #' + cmp.id, 'var(--accent)', 1], ['p95 #' + cmp.id, 'var(--warn)', 1]] : [])]),
+    ...(s.some(p => p.errors) ? [el('div', 'dimmer', 'Red ticks on the axis mark seconds with transport failures.')] : []),
+    el('div', 'sec', 'Requests per second'), rps];
+  out.push(el('div', 'sec', 'Status codes'));
+  const st = Object.entries(r.status), mx = Math.max(1, ...st.map(e => e[1]), r.transport_errors || 0);
+  const hb = (code, n, label, cls) => { const h = el('div', 'hb'), b = el('i', 'bar ' + cls); b.style.width = Math.max(2, n / mx * 55) + '%'; h.append(el('span', 'badge ' + (cls === 's2' ? 'ok' : cls === 's3' ? 'info' : cls === 's4' ? 'warn' : 'bad'), code), b, el('span', 'dim', label || String(n))); return h; };
+  const rows = st.map(([c, n]) => hb(c, n, String(n), 's' + c[0]));
+  if (r.transport_errors) rows.push(hb('conn', r.transport_errors, r.transport_errors + ' refused, reset or timed out', 's0'));
+  out.push(...(rows.length ? rows : [el('div', 'dimmer', 'No responses yet.')]));
+  if (cmp) {
+    out.push(el('div', 'sec', 'Compare #' + r.id + ' with #' + cmp.id));
+    const t = el('table', 'tbl'), h2 = el('tr');
+    for (const h of ['', 'run #' + r.id, 'run #' + cmp.id, 'change']) h2.append(el('th', null, h));
+    t.append(h2);
+    for (const [k, key, lowerBetter] of [['requests/s', 'rps', false], ['p50 ms', 'p50', true], ['p95 ms', 'p95', true], ['p99 ms', 'p99', true], ['max ms', 'max', true], ['errors', 'errors', true]]) {
+      const a = r[key], b = cmp[key], pct = b ? (a - b) / b * 100 : 0, good = lowerBetter ? pct < 0 : pct > 0, tr = el('tr'), neutral = Math.abs(pct) < 3;
+      const td = el('td'); td.append(b ? el('span', 'badge ' + (neutral ? '' : good ? 'ok' : 'bad'), (pct > 0 ? '+' : '') + fmt(pct) + '%') : document.createTextNode('-'));
+      tr.append(el('td', 'dim', k), el('td', null, fmt(a)), el('td', null, fmt(b)), td); t.append(tr);
+    }
+    out.push(t);
+  } else if (all().length > 1) out.push(el('div', 'dimmer', 'Tip: press “vs” on another run in the list to overlay and compare it.'));
+  d.replaceChildren(...out);
 }
 
 function render() {
-  const r = shown(), cmp = all().find(x => x.id === base && r && x.id !== r.id);
-  $('keep').textContent = data.keep || 8;
-  const t = $('tiles');
-  if (!r) { t.replaceChildren(el('div', 'mut', 'No runs yet. Pick a site and press Start' + (TOKEN ? '.' : ' (needs the Paddock app, or run: paddock loadtest <site>).'))); }
-  else {
-    const tile = (k, v, cls) => { const d = el('div', 'tile'); d.append(el('b', cls || '', v), el('span', '', k)); return d; };
-    t.replaceChildren(tile('requests/s', fmt(r.rps)), tile('p50 ms', fmt(r.p50)), tile('p95 ms', fmt(r.p95)), tile('p99 ms', fmt(r.p99)), tile('max ms', fmt(r.max)),
-      tile('requests', r.requests), tile('errors', r.errors, r.errors ? 'bad' : 'ok'), tile(r.done ? 'finished' : 'running', fmt(r.elapsed_ms / 1000) + ' / ' + r.duration + ' s'));
-  }
-  const s = r ? r.series : [], sc = cmp ? cmp.series : [];
-  chart($('lat'), [{ v: s.map(p => p.p50), cls: 'a50' }, { v: s.map(p => p.p95), cls: 'a95' }].concat(cmp ? [{ v: sc.map(p => p.p50), cls: 'b50' }, { v: sc.map(p => p.p95), cls: 'b95' }] : []));
-  chart($('rps'), cmp ? [{ v: sc.map(p => p.rps), cls: 'b50' }] : [], [{ v: s.map(p => p.rps), cls: 'rb' }]);
-  const key = [['a50', 'p50'], ['a95', 'p95']].concat(cmp ? [['b50', 'p50 #' + cmp.id], ['b95', 'p95 #' + cmp.id]] : []);
-  $('key').replaceChildren(...key.map(([c, n]) => { const k = el('span'), i = el('i'); i.style.color = c[0] === 'a' ? (c === 'a50' ? 'var(--ac)' : 'var(--warn)') : (c === 'b50' ? 'var(--ac)' : 'var(--warn)'); if (c[0] === 'b') i.style.borderTopStyle = 'dashed'; k.append(i, document.createTextNode(n)); return k; }));
-  const st = r ? Object.entries(r.status) : [], mx = Math.max(1, ...st.map(e => e[1]));
-  const rows = st.map(([c, n]) => { const d = el('div', 'hb s' + c[0]), b = el('i'); b.style.width = Math.max(2, n / mx * 300) + 'px'; d.append(el('span', '', c), b, el('small', 'mut', String(n))); return d; });
-  if (r && r.transport_errors) { const d = el('div', 'hb s0'), b = el('i'); b.style.width = Math.max(2, r.transport_errors / mx * 300) + 'px'; d.append(el('span', '', 'conn'), b, el('small', 'mut', r.transport_errors + ' refused / reset / timed out')); rows.push(d); }
-  $('hist').replaceChildren(...(rows.length ? rows : [el('div', 'mut', 'No responses yet.')]));
-  const tb = $('runs'), head = el('tr');
-  for (const h of ['#', 'site', 'path', 'conn', 'rps', 'p50', 'p95', 'p99', 'errors', 'Compare']) head.append(el('th', '', h));
-  tb.replaceChildren(head, ...all().map(x => {
-    const tr = el('tr', 'run' + (r && x.id === r.id ? ' sel' : ''));
-    for (const v of [x.id + (x.done ? '' : ' (live)'), x.site, x.path + (x.tls ? ' https' : ''), x.concurrency, fmt(x.rps), fmt(x.p50), fmt(x.p95), fmt(x.p99), x.errors]) tr.append(el('td', '', String(v)));
-    const c = el('input'); c.type = 'checkbox'; c.checked = x.id === base; c.disabled = !r || x.id === r.id; c.onclick = e => { e.stopPropagation(); base = c.checked ? x.id : null; render(); };
-    const td = el('td'); td.append(c); tr.append(td);
-    tr.onclick = () => { pick = x.id; if (base === x.id) base = null; render(); };
-    return tr;
-  }));
-  const cm = $('cmp');
-  if (!r || !cmp) { cm.replaceChildren(); return; }
-  const t2 = el('table'), h2 = el('tr');
-  for (const h of ['', 'run #' + r.id, 'run #' + cmp.id, 'change']) h2.append(el('th', '', h));
-  t2.append(h2);
-  for (const [k, key2, lowerBetter] of [['requests/s', 'rps', false], ['p50 ms', 'p50', true], ['p95 ms', 'p95', true], ['p99 ms', 'p99', true], ['max ms', 'max', true], ['errors', 'errors', true]]) {
-    const a = r[key2], b = cmp[key2], pct = b ? (a - b) / b * 100 : 0, good = lowerBetter ? pct < 0 : pct > 0, tr = el('tr');
-    tr.append(el('td', '', k), el('td', '', fmt(a)), el('td', '', fmt(b)), el('td', Math.abs(pct) < 3 ? 'mut' : good ? 'ok' : 'bad', b ? (pct > 0 ? '+' : '') + fmt(pct) + '%' : '-'));
-    t2.append(tr);
-  }
-  cm.replaceChildren(el('h2', '', 'Compare #' + r.id + ' with #' + cmp.id), t2);
+  renderRuns(); renderDet();
+  const r = data.running;
+  $('live').replaceChildren(el('span', 'dot' + (down ? ' err' : r ? ' run' : '')), document.createTextNode(down ? 'daemon unreachable' : r ? 'running #' + r.id : 'idle'));
+  $('stat').textContent = all().length + ' run' + (all().length === 1 ? '' : 's') + ' kept (last ' + (data.keep || 8) + ')' + (ro ? ' · read-only' : '');
+  $('go').disabled = ro || !!r || !data.sites.length; $('go').title = ro ? NEED : r ? 'A run is already in progress' : 'Start a run';
 }
 
 async function poll() {
-  try { data = await (await fetch('/loadtest.json')).json(); } catch { return; }
+  try {
+    const res = await fetch('/loadtest.json'); if (!res.ok) throw 0;
+    const txt = await res.text(); down = false;
+    // Idle and unchanged: skip the rebuild so hover tooltips aren't wiped every second.
+    if (txt === lastTxt && loaded && !data.running) return;
+    lastTxt = txt; data = JSON.parse(txt);
+  } catch { down = true; loaded = true; render(); return; }
+  loaded = true;
   const sel = $('site'), cur = sel.value;
   if (sel.options.length !== data.sites.length) { sel.replaceChildren(...data.sites.map(n => new Option(n, n))); sel.value = data.sites.includes(cur) ? cur : (data.sites[0] || ''); }
-  $('go').disabled = !TOKEN || !!data.running || !data.sites.length;
-  $('go').title = TOKEN ? '' : 'Open this page from the Paddock app (needs the access token), or use paddock loadtest';
   if (data.running && pick === null) pick = data.running.id;
   render();
 }
 
-$('go').onclick = async () => {
-  $('go').disabled = true; $('msg').className = 'mut'; $('msg').textContent = 'Starting…';
+async function start() {
+  if ($('go').disabled) return;
+  $('go').disabled = true; $('msg').className = 'dim'; $('msg').textContent = 'Starting…';
   try {
-    const j = await (await fetch('/loadtest/start', { method: 'POST', headers: H, body: JSON.stringify({ site: $('site').value, path: $('path').value, duration: +$('dur').value, concurrency: +$('conc').value }) })).json();
+    const j = await (await api('/loadtest/start', jpost({ site: $('site').value, path: $('path').value, duration: +$('dur').value, concurrency: +$('conc').value }))).json();
     $('msg').className = j.ok ? 'ok' : 'bad'; $('msg').textContent = j.ok ? 'Running…' : j.error;
-    if (j.ok) pick = j.id;
+    if (j.ok) { pick = j.id; base = null; }
   } catch { $('msg').className = 'bad'; $('msg').textContent = 'Could not start'; }
   poll();
-};
-poll();
+}
+$('go').onclick = start;
+function move(n) {
+  const l = all(); if (!l.length) return; const r = shown(), i = l.findIndex(x => x.id === r.id);
+  pick = l[Math.min(l.length - 1, Math.max(0, i + n))].id; if (base === pick) base = null; render();
+  const e = [...$('runs').children].find(x => x._r && x._r.id === pick); if (e) e.scrollIntoView({ block: 'nearest' });
+}
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { if (e.key === 'Enter' && e.target.tagName === 'INPUT') start(); else if (e.key === 'Escape') e.target.blur(); return; }
+  if (e.key === 'j') move(1); else if (e.key === 'k') move(-1); else if (e.key === 'Enter') start(); else if (e.key === 'Escape') { base = null; render(); }
+});
+render(); poll();
 setInterval(() => { if (!document.hidden) poll(); }, 1000);
 </script>

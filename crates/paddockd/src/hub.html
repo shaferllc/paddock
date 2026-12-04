@@ -2,15 +2,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Paddock tools</title>
+<!--paddock-ui-->
 <style>
-  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --ac:#4f46e5; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --ac:#8b85ff; } }
-  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui,sans-serif }
-  main { max-width:760px; margin:40px auto; padding:0 16px } h1 { font-size:20px; margin:0 0 4px } p.s { color:var(--mut); margin:0 0 20px }
-  ul { list-style:none; padding:0; margin:0; display:grid; gap:10px } li { border:1px solid var(--bd); border-radius:10px }
-  a.t { display:block; padding:12px 16px; color:inherit; text-decoration:none } a.t:hover { border-color:var(--ac) } a.t b { color:var(--ac) }
-  a.t span { display:block; color:var(--mut); font-size:13px } code { font:12px ui-monospace,Menlo,monospace }
-  .k { margin-top:20px; color:var(--mut); font-size:13px }
+  .wrap{max-width:1040px;margin:0 auto;padding:18px 18px 40px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:10px}
+  a.tool{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);color:inherit;text-decoration:none;position:relative;transition:border-color .11s,background .11s}
+  a.tool:hover,a.tool:focus-visible{border-color:var(--accent-line);background:var(--hover)}
+  a.tool.hit{border-color:var(--accent);box-shadow:inset 2px 0 var(--accent)}
+  .ico{flex:none;width:34px;height:34px;border-radius:9px;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;font:700 15px var(--font-mono)}
+  .tb{min-width:0;flex:1}
+  .tb b{display:flex;align-items:center;gap:8px;font-size:var(--fs-md);font-weight:600}
+  .tb p{color:var(--text-3);font-size:var(--fs-sm);margin-top:2px}
+  .tb code{font-size:11.5px;color:var(--text-2)}
+  .go{position:absolute;right:12px;top:12px;color:var(--text-3);font-size:14px;transition:transform .11s,color .11s}
+  a.tool:hover .go,a.tool:focus-visible .go{color:var(--accent);transform:translateX(2px)}
+  .hintb{margin-left:auto;margin-right:18px}
+  .scroll{flex:1;min-height:0;overflow:auto}
+  .note{margin-top:22px;color:var(--text-3);font-size:var(--fs-sm)}
+  @media(max-width:700px){input[type=search]{flex:1}.hide-s{display:none}}
 </style>
 <main>
   <h1>Paddock tools</h1>
@@ -35,3 +44,84 @@
   </ul>
   <p class="k">Tools that run code or delete things need a secret token, so open those from the CLI or the Paddock app.</p>
 </main>
+<div class="topbar">
+  <span class="tool-ico">&#9638;</span><h1>Paddock tools</h1><span class="dimmer hide-s">Everything the daemon serves on this port. Local only.</span>
+  <span class="grow"></span>
+  <input id="q" type="search" placeholder="Find a tool" aria-label="Find a tool"><kbd class="hide-s">/</kbd>
+</div>
+<div class="scroll"><div class="wrap" id="wrap"></div></div>
+<div class="statusbar"><span id="stat"></span><span class="grow"></span><span><kbd>/</kbd> search</span><span><kbd>Enter</kbd> open first match</span></div>
+<script>
+// [href, glyph, name, description, hint-key]
+const GROUPS = [
+  ['Debug your app', [
+    ['/queries', 'Q', 'Query inspector', 'Live queries, slow and N+1 flags, repeated shapes.'],
+    ['/exceptions', '!', 'Exceptions', "Errors from your sites' Laravel logs, grouped.", 'exc'],
+    ['/logs', '≣', 'Live logs', 'Tail Laravel and php-fpm logs with level filter and search. Read-only.'],
+    ['/performance', '∿', 'Performance', 'Route latency percentiles and the costliest queries.'],
+    ['/dumps-view', 'D', 'Dumps', 'Colored, labeled dumps with search, timers, screens and a real pause that holds the request.'],
+    ['/tinker', '>_', 'Web Tinker', 'Run PHP in a site. Open it with `paddock tinker --web` (needs the access token).'],
+  ]],
+  ['Traffic and integrations', [
+    ['/requests', '⇄', 'Requests', 'Every request your sites serve: headers, status, timing, copy as curl, replay. Secrets are masked.', 'req'],
+    ['/webhooks', '⇣', 'Webhooks', 'Captured webhooks, with replay to a local site. Replay needs `paddock webhooks open`.', 'wh'],
+    ['/mocks', 'M', 'Mocks', 'Canned APIs served at <name>.mock.test, and their request log.', 'mock'],
+    ['/mail', '@', 'Mail', 'Mail your sites send to the local SMTP sink: HTML preview, headers, attachments, checks.', 'mail'],
+  ]],
+  ['Workers and data', [
+    ['/queues', '☰', 'Queues', 'Laravel, Sidekiq and BullMQ jobs per site: counts, failed-job detail. Retry and flush need the token.'],
+    ['/redis', 'R', 'Redis', 'Keys, TTLs and hit rate. Deleting needs `paddock redis open`.'],
+  ]],
+  ['Build and load', [
+    ['/frontend', '⚙', 'Frontend', 'Dev server status, parsed Vite/webpack/esbuild errors, and production bundle sizes.', 'fe'],
+    ['/loadtest', '↑', 'Load test', 'Hammer a local site through the proxy (up to 60 s, 64 connections): latency graph, percentiles, run compare.', 'lt'],
+  ]],
+];
+const hints = {};
+// Render `text` with `code` for the backtick-quoted bits, never innerHTML.
+function rich(text) { const p = el('p'); text.split('`').forEach((s, i) => p.append(i % 2 ? el('code', null, s) : document.createTextNode(s))); return p; }
+
+function draw() {
+  const q = $('q').value.trim().toLowerCase(); let n = 0, first = null; const out = [];
+  for (const [title, tools] of GROUPS) {
+    const vis = tools.filter(t => !q || (t[2] + ' ' + t[3] + ' ' + t[0]).toLowerCase().includes(q));
+    if (!vis.length) continue;
+    out.push(el('div', 'sec', title));
+    const g = el('div', 'grid');
+    for (const [href, glyph, name, desc, key] of vis) {
+      const a = el('a', 'tool', null, { href }), tb = el('div', 'tb'), b = el('b', null, name);
+      if (key && hints[key]) b.append(el('span', 'badge hintb ' + (hints[key][1] || ''), hints[key][0]));
+      tb.append(b, rich(desc)); a.append(el('span', 'ico', glyph), tb, el('span', 'go', '→', { 'aria-hidden': 'true' }));
+      if (!first) { first = a; if (q) a.classList.add('hit'); }
+      g.append(a); n++;
+    }
+    out.push(g);
+  }
+  if (!n) { const d = el('div', 'empty'); d.append(el('b', null, 'No tool matches'), el('p', null, 'Try a shorter word, like "mail" or "log".')); out.push(d); }
+  else out.push(el('p', 'note', 'Tools that run code or delete things need a secret token, so open those from the CLI or the Paddock app.'));
+  $('wrap').replaceChildren(...out);
+  $('stat').textContent = n + ' tool' + (n === 1 ? '' : 's') + (q ? ' match' : '');
+  return first;
+}
+
+// Cheap, read-only status hints. Each fails silently: the hub works without any of them.
+const j = (u, f) => fetch(u).then(r => r.ok ? r.json() : Promise.reject()).then(f).catch(() => {});
+const cnt = (n, one, tone) => n ? [n + ' ' + one + (n === 1 ? '' : 's'), tone] : null;
+function hint() {
+  const set = (k, v) => { if (v) hints[k] = v; else delete hints[k]; };
+  Promise.all([
+    j('/exceptions.json', d => set('exc', cnt(Array.isArray(d) ? d.filter(x => !x.status || x.status === 'open').length : 0, 'open group', 'bad'))),
+    j('/webhooks.json', d => set('wh', cnt(Array.isArray(d) ? d.length : 0, 'capture', 'acc'))),
+    j('/mocks.json', d => set('mock', cnt(Array.isArray(d) ? d.length : 0, 'mock', 'acc'))),
+    j('/mail.json', d => set('mail', cnt(d.total || 0, 'message', 'acc'))),
+    j('/requests.json?after=0', d => { const on = (d.sites || []).filter(s => s.on).length; set('req', on ? ['capturing ' + on, 'ok'] : ['capture off']); }),
+    j('/frontend.json', d => { const dev = (d.sites || []).filter(s => s.dev); const bad = dev.filter(s => !s.dev.running || (s.dev.errors || []).length).length; set('fe', dev.length ? (bad ? [bad + ' need attention', 'bad'] : [dev.length + ' running', 'ok']) : null); }),
+    j('/loadtest.json', d => set('lt', d.running ? ['running', 'warn'] : cnt((d.runs || []).length, 'run', 'acc'))),
+  ]).then(draw);
+}
+
+$('q').oninput = draw;
+$('q').onkeydown = e => { if (e.key === 'Enter') { const a = document.querySelector('a.tool'); if (a) location.href = a.href; } else if (e.key === 'Escape') { $('q').value = ''; $('q').blur(); draw(); } };
+document.addEventListener('keydown', e => { if (e.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !e.metaKey && !e.ctrlKey) { e.preventDefault(); $('q').focus(); } });
+draw(); hint();
+</script>
