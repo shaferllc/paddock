@@ -156,7 +156,21 @@ async fn run(site: &str, code: &str) -> Value {
     }
 }
 
+/// Pages put `<!--paddock-ui-->` in their <head>; it expands to the shared design system
+/// (ui.css + ui.js) inline, since the CSP forbids external loads.
+const UI_MARK: &str = "<!--paddock-ui-->";
+
 pub(crate) fn reply(status: StatusCode, ctype: &str, body: &str) -> Response<DumpsBody> {
+    let expanded;
+    let body = if ctype.starts_with("text/html") && body.contains(UI_MARK) {
+        expanded = body.replace(
+            UI_MARK,
+            &format!("<style>{}</style><script>{}</script>", include_str!("ui.css"), include_str!("ui.js")),
+        );
+        expanded.as_str()
+    } else {
+        body
+    };
     Response::builder()
         .status(status)
         .header("content-type", ctype)
