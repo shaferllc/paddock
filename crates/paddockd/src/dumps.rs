@@ -191,6 +191,7 @@ fn is_viewer_path(path: &str, method: &Method) -> bool {
         || crate::loadtest::handles(path)
         || crate::flags::handles(path)
         || crate::snapshots::handles(path)
+        || crate::traces::handles(path)
         || (method == Method::GET
             && matches!(
                 path,
@@ -284,6 +285,9 @@ async fn handle(
     }
     if crate::snapshots::handles(&path) {
         return Ok(crate::snapshots::handle(req).await);
+    }
+    if crate::traces::handles(&path) {
+        return Ok(crate::traces::handle(req).await);
     }
 
     // Pause/resume carry a token in the path.
@@ -569,11 +573,11 @@ mod viewer_guard_tests {
     #[test]
     fn viewer_pages_work_in_a_browser_but_nothing_else_does() {
         let (get, post, h) = (Method::GET, Method::POST, "127.0.0.1:9912");
-        for p in ["/queries", "/exceptions.json", "/performance.json", "/dumps/stream", "/tinker/sites", "/webhooks.json", "/redis/keys.json", "/mocks", "/mocks.json", "/requests", "/requests.json", "/queues", "/queues/overview.json", "/dumps-view", "/dumps-view/holds", "/mail", "/mail.json", "/mail/html", "/frontend", "/frontend.json", "/frontend/bundle.json", "/loadtest", "/loadtest.json", "/flags", "/flags.json", "/snapshots", "/snapshots.json"] {
+        for p in ["/queries", "/exceptions.json", "/performance.json", "/dumps/stream", "/tinker/sites", "/webhooks.json", "/redis/keys.json", "/mocks", "/mocks.json", "/requests", "/requests.json", "/queues", "/queues/overview.json", "/dumps-view", "/dumps-view/holds", "/mail", "/mail.json", "/mail/html", "/frontend", "/frontend.json", "/frontend/bundle.json", "/loadtest", "/loadtest.json", "/flags", "/flags.json", "/snapshots", "/snapshots.json", "/traces", "/traces.json"] {
             assert_eq!(gate(p, &get, h, false, Some("same-origin")), None, "{p}");
         }
         assert_eq!(gate("/tinker/run", &post, h, true, Some("same-origin")), None);
-        for p in ["/dumps-view/continue", "/mocks/record", "/webhooks/verify", "/webhooks/replay", "/webhooks/trigger"] {
+        for p in ["/dumps-view/continue", "/mocks/record", "/webhooks/verify", "/webhooks/replay", "/webhooks/trigger", "/traces/clear"] {
             assert_eq!(gate(p, &post, h, true, Some("same-origin")), None, "{p}");
             assert!(gate(p, &post, h, true, Some("cross-site")).is_some(), "{p}");
         }
