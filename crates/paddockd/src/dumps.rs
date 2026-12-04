@@ -555,7 +555,8 @@ mod viewer_guard_tests {
             "{}\nconst eq=(a,b)=>{{if(a!==b)throw new Error(a+' != '+b)}};\n\
              eq(inlineSql('select * from t where a = ? and b = ? and c = ?',[1,\"o'brien\",null]),\"select * from t where a = 1 and b = 'o''brien' and c = NULL\");\n\
              eq(inlineSql(\"select '?' , ? \",[true]),\"select '?' , TRUE \");\n\
-             eq(inlineSql('select ?, ?',[7]),'select 7, ?');",
+             eq(inlineSql('select ?, ?',[7]),'select 7, ?');\n\
+             eq(inlineSql('select ?',['a\\\\\\'||x']),\"select 'a\\\\\\\\''||x'\");",
             &html[a..b]
         );
         match std::process::Command::new("node").args(["-e", &js]).output() {

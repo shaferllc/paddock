@@ -43,7 +43,8 @@ function lit(b) {
   if (typeof b === 'boolean') return b ? 'TRUE' : 'FALSE';
   if (typeof b === 'number') return Number.isFinite(b) ? String(b) : 'NULL';
   const s = typeof b === 'string' ? b : JSON.stringify(b);
-  return "'" + s.replace(/\0/g, '').replace(/'/g, "''") + "'";
+  // Backslashes doubled so MySQL's `\'` can't end the literal early (Postgres then shows them doubled: safe, if not byte-exact).
+  return "'" + s.replace(/\0/g, '').replace(/\\/g, '\\\\').replace(/'/g, "''") + "'";
 }
 // Replace `?` outside quoted spans with the bindings, in order. For pasting into a client; never executed here.
 function inlineSql(sql, bindings) {
