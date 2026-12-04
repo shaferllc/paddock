@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Performance</title>
+<style>
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --warn:#b45309; --bad:#d33; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --warn:#f0a43a; --bad:#ff6b6b; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
+  header { padding:10px 16px; border-bottom:1px solid var(--bd) } h1 { font-size:15px; margin:0; display:inline } small { color:var(--mut); margin-left:12px }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--mut); margin:16px 16px 6px }
+  table { width:100%; border-collapse:collapse } th,td { text-align:left; padding:4px 16px; border-bottom:1px solid var(--bd); vertical-align:top }
+  th { color:var(--mut); font-weight:500 } td.n { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums }
+  td.name { font:12px ui-monospace,Menlo,monospace; word-break:break-all } .warn { color:var(--warn) } .bad { color:var(--bad); font-weight:600 }
+</style>
+<header><h1>Performance</h1><small>since the daemon started · p50/p95 are bucket upper bounds</small></header>
+<h2>Routes (by p95)</h2><table id="routes"></table>
+<h2>Queries (by total time)</h2><table id="queries"></table>
+<script>
+const HEAD = ['Name', 'Site', 'Count', 'Avg', 'p50', 'p95', 'Max', 'Total'];
+const ms = v => v >= 1000 ? (v / 1000).toFixed(2) + ' s' : v.toFixed(v < 10 ? 1 : 0) + ' ms';
+const cell = (text, cls) => { const td = document.createElement('td'); td.textContent = text; if (cls) td.className = cls; return td; };
+function table(id, rows) {
+  const t = document.getElementById(id), head = document.createElement('tr');
+  HEAD.forEach(h => { const th = document.createElement('th'); th.textContent = h; head.append(th); });
+  t.replaceChildren(head, ...rows.map(r => {
+    const tr = document.createElement('tr'), sev = r.p95 >= 1000 ? 'bad' : r.p95 >= 300 ? 'warn' : '';
+    tr.append(cell(r.name, 'name'), cell(r.site), cell(r.count, 'n'), cell(ms(r.avg), 'n'), cell(ms(r.p50), 'n'), cell(ms(r.p95), 'n ' + sev), cell(ms(r.max), 'n'), cell(ms(r.total), 'n'));
+    return tr;
+  }));
+}
+async function load() { try { const j = await (await fetch('/performance.json')).json(); table('routes', j.routes); table('queries', j.queries); } catch {} }
+load(); setInterval(load, 4000);
+</script>

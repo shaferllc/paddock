@@ -55,6 +55,8 @@ pub struct Dumps {
     pending: Mutex<HashMap<String, oneshot::Sender<String>>>,
     /// Turns the stream into alerts (see [`crate::notify`]).
     detector: Mutex<crate::notify::Detector>,
+    /// Route and query rollups (see [`crate::perf`]).
+    pub(crate) perf: Mutex<crate::perf::Perf>,
 }
 
 impl Dumps {
@@ -66,6 +68,7 @@ impl Dumps {
             next_id: AtomicU64::new(1),
             pending: Mutex::new(HashMap::new()),
             detector: Mutex::new(Default::default()),
+            perf: Mutex::new(Default::default()),
         })
     }
 
@@ -116,6 +119,7 @@ impl Dumps {
 
         // Alerts are stored and broadcast like any payload; they never re-enter
         // the detector (it ignores `type:"alert"`).
+        self.perf.lock().unwrap().observe(&payload);
         let alerts = self.detector.lock().unwrap().observe(&payload, std::time::Instant::now());
         for alert in alerts {
             self.push(alert);
@@ -220,6 +224,17 @@ async fn handle(
                 crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", crate::exceptions::PAGE)
             } else {
                 crate::tinker::reply(StatusCode::OK, "application/json", &crate::exceptions::json())
+            }
+        }
+        (&Method::GET, "/performance") | (&Method::GET, "/performance.json") => {
+            let host = req.headers().get("host").and_then(|v| v.to_str().ok());
+            if !crate::tinker::same_origin(host, None, port()) {
+                text(StatusCode::FORBIDDEN, "forbidden")
+            } else if path == "/performance" {
+                crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", crate::perf::PAGE)
+            } else {
+                let body = dumps.perf.lock().unwrap().json().to_string();
+                crate::tinker::reply(StatusCode::OK, "application/json", &body)
             }
         }
         (&Method::GET, "/dumps/stream") => stream_response(dumps),

@@ -36,6 +36,7 @@ mod jetty;
 mod launchd;
 mod mail;
 mod notify;
+mod perf;
 mod proc;
 mod proxy;
 mod queue;
