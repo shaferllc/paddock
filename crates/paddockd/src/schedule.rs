@@ -174,6 +174,7 @@ async fn run_once(
     project: PathBuf,
     timeout: Duration,
     dirs: Dirs,
+    manual: bool,
 ) {
     let at = now_unix();
     let started = Instant::now();
@@ -260,6 +261,7 @@ async fn run_once(
         }
     }
     let _ = std::fs::remove_file(&out_path);
+    crate::cron::record_scheduler(&site, &rec, manual);
     lock(m).finish(&site, rec);
 }
 
@@ -282,7 +284,7 @@ fn launch(m: &'static Mutex<Manager>, t: &Target, manual: bool) -> Result<bool, 
     let Some((timeout, php, project)) = begin else {
         return Ok(false);
     };
-    tokio::spawn(run_once(m, t.name.clone(), php, project, timeout, dirs));
+    tokio::spawn(run_once(m, t.name.clone(), php, project, timeout, dirs, manual));
     Ok(true)
 }
 
@@ -304,6 +306,7 @@ pub fn infos(targets: &[Target]) -> Vec<ScheduleInfo> {
 
 /// The daemon's loop: tick on each wall-clock minute.
 pub async fn watch(state: crate::server::DaemonState) {
+    tokio::spawn(feed(state.clone()));
     // Start "already ticked" for the current minute: a daemon started at :30
     // waits for :00 rather than running immediately.
     let mut last = Some(minute_of(chrono::Utc::now()));
@@ -388,23 +391,8 @@ async fn target(state: &crate::server::DaemonState, site: &str) -> anyhow::Resul
         .ok_or_else(|| anyhow::anyhow!("no site named `{site}`."))
 }
 
-/// `Request::ScheduleDetail`: the record plus a fresh `schedule:list`.
-pub async fn detail(state: &crate::server::DaemonState, site: &str) -> paddock_core::ipc::Response {
-    use paddock_core::ipc::Response;
-    let site = site.to_lowercase();
-    let t = match target(state, &site).await {
-        Ok(t) => t,
-        Err(e) => {
-            return Response::Error {
-                message: format!("{e:#}"),
-            }
-        }
-    };
-    let Some(info) = lock(global()).info(&t) else {
-        return Response::Error {
-            message: format!("`{site}` has no `artisan` scheduler Paddock can run."),
-        };
-    };
+/// A fresh `schedule:list` for `t`: its tasks, or why they could not be listed.
+async fn list_tasks(t: &Target) -> (Vec<paddock_core::workers::ScheduleTask>, Option<String>) {
     let timeout = Duration::from_secs(30);
     let mut list = crate::queue::artisan(
         &t.php_bin,
@@ -422,7 +410,7 @@ pub async fn detail(state: &crate::server::DaemonState, site: &str) -> paddock_c
         )
         .await;
     }
-    let (tasks, list_error) = match list {
+    match list {
         Ok((0, out)) => (parse_schedule_list(&out), None),
         Ok((code, out)) => (
             Vec::new(),
@@ -436,7 +424,69 @@ pub async fn detail(state: &crate::server::DaemonState, site: &str) -> paddock_c
             )),
         ),
         Err(e) => (Vec::new(), Some(format!("{e:#}"))),
+    }
+}
+
+/// Feeds the cron monitor (`/cron`): publishes every site's scheduler state, does
+/// the page's token-gated run-now / refresh-tasks requests, and keeps each enabled
+/// site's `schedule:list` fresh (on first sight, then every ten minutes).
+async fn feed(state: crate::server::DaemonState) {
+    let mut listed: BTreeMap<String, Instant> = BTreeMap::new();
+    loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let targets: Vec<Target> = state
+            .registry
+            .lock()
+            .await
+            .worker_targets()
+            .into_iter()
+            .map(Target::from)
+            .collect();
+        let infos = infos(&targets);
+        crate::cron::publish(infos.clone());
+        let mut refresh: Vec<String> = Vec::new();
+        for (site, run) in crate::cron::take_requests() {
+            let Some(t) = targets.iter().find(|t| t.name == site) else { continue };
+            if run {
+                match launch(global(), t, true) {
+                    Ok(_) => crate::cron::note(&site, "run started".into()),
+                    Err(e) => crate::cron::note(&site, e),
+                }
+            }
+            refresh.push(site);
+        }
+        // One slow `schedule:list` per pass, so a big site list never stalls the feed.
+        let stale = |site: &str| listed.get(site).is_none_or(|at| at.elapsed() > Duration::from_secs(600));
+        let due = refresh
+            .into_iter()
+            .next()
+            .or_else(|| infos.iter().find(|i| i.enabled && stale(&i.site)).map(|i| i.site.clone()));
+        if let Some(t) = due.and_then(|s| targets.iter().find(|t| t.name == s)) {
+            listed.insert(t.name.clone(), Instant::now());
+            let (tasks, err) = list_tasks(t).await;
+            crate::cron::publish_tasks(&t.name, tasks, err);
+        }
+    }
+}
+
+/// `Request::ScheduleDetail`: the record plus a fresh `schedule:list`.
+pub async fn detail(state: &crate::server::DaemonState, site: &str) -> paddock_core::ipc::Response {
+    use paddock_core::ipc::Response;
+    let site = site.to_lowercase();
+    let t = match target(state, &site).await {
+        Ok(t) => t,
+        Err(e) => {
+            return Response::Error {
+                message: format!("{e:#}"),
+            }
+        }
     };
+    let Some(info) = lock(global()).info(&t) else {
+        return Response::Error {
+            message: format!("`{site}` has no `artisan` scheduler Paddock can run."),
+        };
+    };
+    let (tasks, list_error) = list_tasks(&t).await;
     Response::ScheduleDetail {
         info,
         tasks,

@@ -34,8 +34,9 @@ const GROUPS = [
   ['Debug your app', [
     ['/queries', 'Q', 'Query inspector', 'Live queries, slow and N+1 flags, repeated shapes.'],
     ['/exceptions', '!', 'Exceptions', "Errors from your sites' Laravel logs, grouped.", 'exc'],
-    ['/logs', '≣', 'Live logs', 'Tail Laravel and php-fpm logs with level filter and search. Read-only.'],
+    ['/logs', '≣', 'Live logs', 'Tail Laravel, php-fpm, dev-server, worker, app and daemon logs, JSON-lines aware, with a time-merged view. Read-only.'],
     ['/performance', '∿', 'Performance', 'Route latency percentiles and the costliest queries.'],
+    ['/cron', '⏱', 'Cron monitor', "Each site's scheduler and ping-fed jobs: last run, next run, missed runs, failures and a 50-run history. Run now needs the token."],
     ['/pulse', '♥', 'Pulse', 'Performance over time: slowest routes, request rate and p95 per site, error rates and hour-on-hour trends for 7 days.'],
     ['/dumps-view', 'D', 'Dumps', 'Colored, labeled dumps with search, timers, screens and a real pause that holds the request.'],
     ['/tinker', '>_', 'Web Tinker', 'Run PHP in a site. Open it with `paddock tinker --web` (needs the access token).'],

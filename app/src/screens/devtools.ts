@@ -8,7 +8,7 @@ import type { Screen } from "../lib/types";
 const TOOLS: { id: string; title: string; ico: string; desc: string; count?: keyof ToolCounts; unit?: string; keywords: string }[] = [
   { id: "queries", title: "Query inspector", ico: "db", desc: "Every SQL query your sites run, with timings and N+1 findings.", keywords: "sql slow n+1 database eloquent" },
   { id: "exceptions", title: "Exceptions", ico: "alert", desc: "Errors grouped by class and location, with stack traces.", count: "exceptions", unit: "groups", keywords: "errors stack trace laravel log" },
-  { id: "logs", title: "Live logs", ico: "terminal", desc: "Tail Laravel and php-fpm logs with level filter and search.", keywords: "log tail laravel fpm" },
+  { id: "logs", title: "Live logs", ico: "terminal", desc: "Tail Laravel, php-fpm, dev-server, worker, app and daemon logs; JSON lines aware; merge sources by time.", keywords: "log tail laravel fpm json node python ruby daemon worker" },
   { id: "performance", title: "Performance", ico: "gauge", desc: "Slowest routes and how each one trends.", keywords: "slow routes latency speed" },
   { id: "webhooks", title: "Webhooks", ico: "bolt", desc: "Capture Stripe, GitHub and others, then replay them to a site.", count: "webhooks", unit: "captured", keywords: "stripe github replay inbox" },
   { id: "mocks", title: "API mocks", ico: "box", desc: "Canned third-party APIs and the requests they served.", count: "mocks", unit: "mocks", keywords: "stripe fake stub openapi" },
@@ -20,6 +20,7 @@ const TOOLS: { id: string; title: string; ico: string; desc: string; count?: key
   { id: "frontend", title: "Frontend", ico: "box", desc: "Vite dev server status, parsed build errors, and production bundle sizes.", keywords: "vite webpack esbuild hmr bundle size gzip npm dev" },
   { id: "loadtest", title: "Load test", ico: "gauge", desc: "Hit a local site with up to 64 connections: latency graph, percentiles, errors, run-vs-run.", keywords: "benchmark load stress ab wrk rps latency p95" },
   { id: "traces", title: "Traces", ico: "layers", desc: "OTLP traces as a waterfall plus Sentry-SDK errors and transactions, received on a local port.", keywords: "otel opentelemetry otlp sentry spans tracing errors dsn" },
+  { id: "cron", title: "Cron monitor", ico: "clock", desc: "Scheduled jobs per site: last run, next run, missed runs, failures, run history, run now, and ping URLs for scripts.", keywords: "cron schedule scheduler healthchecks ping missed heartbeat artisan schedule:run" },
   { id: "pulse", title: "Pulse", ico: "gauge", desc: "Performance over time: slowest routes, request rate and p95 per site, error rates, trends.", keywords: "metrics history trend slow routes p95 error rate hourly" },
   { id: "api", title: "API client", ico: "box", desc: "Saved requests with environments and secret variables, sent to your local sites, plus an OpenAPI browser that can mock the spec.", keywords: "rest http postman insomnia hoppscotch bruno openapi swagger collection curl" },
   { id: "lighthouse", title: "Page speed", ico: "gauge", desc: "A light page-speed audit of a local site, with history and run-vs-run diffs. Optional full Lighthouse.", keywords: "lighthouse audit seo ttfb score web vitals page speed" },
@@ -54,4 +55,5 @@ registerCommands((): Cmd[] => TOOLS.map((t) => ({ id: `tool-${t.id}`, label: `Op
 
 export const devtoolsScreens: Screen[] = [
   { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions logs performance webhooks mocks requests http queues jobs mail email dumps frontend vite loadtest flags snapshots backup timeline traces sentry database pulse lighthouse storage s3 minio redis tinker inspector", render: devtoolsScreen },
+  { id: "devtools", title: "Debug tools", home: "debug", tab: "Tools", icon: "bug", keywords: "queries exceptions logs performance webhooks mocks requests http queues jobs mail email dumps frontend vite loadtest cron schedule flags snapshots backup timeline traces sentry database pulse lighthouse redis tinker inspector", render: devtoolsScreen },
 ];

@@ -1,0 +1,187 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cron monitor</title>
+<!--paddock-ui-->
+<style>
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--text-3);display:inline-block;flex:none}.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}.dot.warn{background:var(--warn)}.dot.run{background:var(--info)}
+  .list>.row.fail{box-shadow:inset 3px 0 var(--bad)}.list>.row.miss{box-shadow:inset 3px 0 var(--warn)}.list>.row.sel{box-shadow:inset 3px 0 var(--accent)}
+  .row .p b{font-weight:600}.row .p small{display:block;color:var(--text-3);font-size:var(--fs-xs)}
+  .row .t{min-width:5em;text-align:right;color:var(--text-3);font-size:var(--fs-xs)}
+  .acts{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:8px 0 12px}
+  h2{font-size:var(--fs-lg);font-weight:600;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .alert{border:1px solid var(--bad);background:var(--bad-soft);color:var(--bad);border-radius:var(--r-md);padding:8px 12px;margin:10px 0;font-size:var(--fs-sm)}.alert.warn{border-color:var(--warn);background:var(--warn-soft);color:var(--warn)}
+  .url{display:flex;gap:6px;align-items:center;margin:3px 0}.url code{font:12px var(--font-mono);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  pre.out{font:12px/1.5 var(--font-mono);background:var(--surface-3);border-radius:var(--r-sm);padding:8px 10px;margin:4px 0 8px;white-space:pre-wrap;word-break:break-all;max-height:280px;overflow:auto}
+  .tbl td{font-size:12px}.tbl tr.f td:first-child{box-shadow:inset 3px 0 var(--bad)}.tbl tr.go{cursor:pointer}
+  .num{white-space:nowrap}
+  @media(max-width:760px){.split{grid-template-columns:1fr;grid-template-rows:minmax(160px,42%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}input[type=search]{min-width:120px;flex:1}}
+</style>
+<div class="topbar">
+  <span class="tool-ico">&#9201;</span><h1>Cron monitor</h1>
+  <span class="dimmer">Scheduled jobs and ping-fed jobs, last 50 runs each</span>
+  <span class="grow"></span>
+  <button class="btn" id="refresh" title="Refresh now (r)">Refresh</button>
+</div>
+<div class="toolbar">
+  <input id="q" type="search" placeholder="Filter jobs" aria-label="Filter jobs">
+  <label class="switch"><input type="checkbox" id="bad"> Problems only</label>
+</div>
+<div class="split">
+  <div class="pane list" id="list"></div>
+  <div class="pane pad" id="det"></div>
+</div>
+<div class="statusbar"><span id="live"></span><span id="stat"></span><span class="grow"></span><span><kbd>j</kbd> <kbd>k</kbd> move</span><span><kbd>/</kbd> filter</span><span><kbd>r</kbd> refresh</span></div>
+<script>
+let jobs = [], sel = null, runs = [], expanded = new Set(), down = false, loaded = false, now = 0;
+const ro = !authed();
+const jpost = body => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const at = s => new Date(s * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+const rel = s => { const d = Math.round(s - now); if (d < 0) return ago(s * 1000) + ' ago'; return 'in ' + (d < 60 ? d + 's' : d < 3600 ? Math.floor(d / 60) + 'm' : d < 86400 ? Math.floor(d / 3600) + 'h' : Math.floor(d / 86400) + 'd'); };
+const state = j => j.streak > 0 ? 'bad' : j.missed ? 'warn' : j.running ? 'run' : !j.last ? '' : !j.enabled ? '' : 'ok';
+const base = location.origin + '/cron/ping/';
+const find = id => jobs.find(j => j.id === id);
+
+function row(j) {
+  const r = el('div', 'row' + (j.streak > 0 ? ' fail' : j.missed ? ' miss' : '') + (j.id === sel ? ' sel' : ''));
+  const p = el('div', 'p'), name = el('b', null, j.label), sub = el('small', null, j.last ? j.last.status + ' · ' + fmtMs(j.last.duration_ms ?? 0) + (j.last.exit != null ? ' · exit ' + j.last.exit : '') : 'no runs yet');
+  p.append(name, sub);
+  r.append(el('span', 'dot ' + state(j)), p);
+  if (j.ping_fed) r.append(el('span', 'badge info', 'ping', { title: 'Fed by ping URLs from a script' }));
+  if (j.streak > 0) r.append(el('span', 'badge bad', j.streak > 1 ? j.streak + ' failing' : 'failed'));
+  if (j.missed) r.append(el('span', 'badge warn', 'missed' + (j.missed.count > 1 ? ' ×' + j.missed.count : '')));
+  if (j.kind === 'scheduler' && !j.enabled) r.append(el('span', 'badge', 'off'));
+  r.append(el('span', 't', j.last ? ago(j.last.at * 1000) + ' ago' : '–'));
+  r.onclick = () => select(j.id);
+  return r;
+}
+
+function visible() {
+  const q = $('q').value.toLowerCase();
+  return jobs.filter(j => (!q || j.label.toLowerCase().includes(q)) && (!$('bad').checked || j.streak > 0 || j.missed));
+}
+
+function drawList() {
+  const v = visible();
+  $('list').replaceChildren(...(v.length ? v.map(row) : [empty()]));
+  const bad = jobs.filter(j => j.streak > 0).length, miss = jobs.filter(j => j.missed).length;
+  $('stat').textContent = jobs.length + ' jobs' + (bad ? ' · ' + bad + ' failing' : '') + (miss ? ' · ' + miss + ' missed' : '');
+  $('live').replaceChildren(el('span', 'dot ' + (down ? 'bad' : 'ok')), document.createTextNode(down ? ' unreachable' : ' live'));
+}
+
+function empty() {
+  const d = el('div', 'empty');
+  if (!loaded) { d.append(el('b', null, 'Loading…')); return d; }
+  if (jobs.length) { d.append(el('b', null, 'Nothing matches'), el('p', null, 'The filter hides every job.')); return d; }
+  d.append(el('b', null, 'No scheduled jobs yet'), el('p', null, 'A Laravel site shows up here once its scheduler is on:'), el('pre', 'code', 'paddock schedule on <site>'),
+    el('p', null, 'Anything else (a backup script, a cron entry) can report in with a ping URL:'), el('pre', 'code', 'curl ' + base + 'nightly-backup'));
+  return d;
+}
+
+function copyUrl(label, url) {
+  const d = el('div', 'url'), c = el('button', 'btn sm', 'Copy'); c.onclick = () => copy('curl -fsS ' + url, 'Copied curl command');
+  d.append(el('span', 'dimmer', label), el('code', null, url), c); return d;
+}
+
+function detail() {
+  const d = $('det'), j = find(sel);
+  if (!j) { d.replaceChildren(el('div', 'empty', null)); d.firstChild.append(el('b', null, 'Select a job'), el('p', null, 'Its last 50 runs, tasks and ping URLs show here.')); return; }
+  const h = el('h2', null, j.label);
+  if (j.streak > 0) h.append(el('span', 'badge bad', j.streak + ' failing'));
+  if (j.missed) h.append(el('span', 'badge warn', 'missed'));
+  if (j.running) h.append(el('span', 'badge info', 'running'));
+  const nodes = [h];
+  if (j.missed) nodes.push(el('div', 'alert warn', 'Expected run at ' + at(j.missed.slot) + ' did not happen' + (j.missed.count > 1 ? ' (' + j.missed.count + ' runs missed since)' : '') + '. Asleep, daemon down, or the job is stuck.'));
+  if (j.last && j.last.status !== 'ok' && j.streak > 0) nodes.push(el('div', 'alert', 'Last run ' + j.last.status + (j.last.exit != null ? ' (exit ' + j.last.exit + ')' : '') + ' ' + ago(j.last.at * 1000) + ' ago.'));
+  if (j.note) nodes.push(el('div', 'dimmer', j.note));
+  const acts = el('div', 'acts');
+  if (j.kind === 'scheduler') {
+    const run = el('button', 'btn primary', 'Run now', { type: 'button', title: ro ? 'Open this page from the Paddock app (needs the access token)' : 'Run php artisan schedule:run once, now' });
+    run.disabled = ro; run.onclick = () => act('/cron/run', { site: j.site }, 'Run requested');
+    const tk = el('button', 'btn', 'Refresh tasks', { type: 'button' }); tk.disabled = ro; tk.onclick = () => act('/cron/run', { site: j.site, what: 'tasks' }, 'Reloading the task list');
+    acts.append(run, tk);
+    if (!j.enabled) acts.append(el('span', 'dimmer', 'Scheduler is off: paddock schedule on ' + j.site));
+  } else {
+    const f = el('button', 'btn danger', 'Forget job', { type: 'button' }); f.disabled = ro;
+    f.onclick = () => { if (confirm('Forget ' + j.label + ' and its history?')) act('/cron/forget', { job: j.id }, 'Forgotten').then(() => { sel = null; refresh(); }); };
+    acts.append(f);
+  }
+  nodes.push(acts);
+  const kv = el('dl', 'kv'), add = (k, v) => kv.append(el('dt', null, k), el('dd', null, v));
+  add('Last run', j.last ? at(j.last.at) + ' (' + j.last.status + ', ' + (j.last.duration_ms != null ? fmtMs(j.last.duration_ms) : 'no duration') + (j.last.exit != null ? ', exit ' + j.last.exit : '') + ')' : 'never');
+  add('Expected', j.expr ? j.expr + (j.kind === 'scheduler' ? ' (on the minute)' : '') : 'not watched (set a cadence below to detect missed runs)');
+  add('Next run', j.next_run ? at(j.next_run) + ' (' + rel(j.next_run) + ')' : '–');
+  add('Runs', j.total + ' total, ' + j.failed + ' failed');
+  if (j.kind === 'scheduler') { add('Timeout', j.timeout_secs + ' s'); add('Skipped overlaps', String(j.skipped)); }
+  if (j.running && j.started_ms) add('Started', ago(j.started_ms) + ' ago, still running');
+  nodes.push(kv);
+  if (j.ping_fed) {
+    nodes.push(el('div', 'sec', 'Expected cadence'));
+    const f = el('form', 'acts'), i = el('input', null, null, { type: 'text', placeholder: '*/5 * * * *   or   @daily', 'aria-label': 'Cron expression', value: j.expr || '' }), b = el('button', 'btn', 'Save', { type: 'submit' });
+    i.disabled = b.disabled = ro; i.style.minWidth = '220px';
+    f.onsubmit = async e => { e.preventDefault(); const r = await act('/cron/expect', { job: j.id, expr: i.value }, i.value ? 'Watching ' + i.value : 'No longer watched'); if (r && !r.ok) toast(r.error); };
+    f.append(i, b); nodes.push(f);
+    nodes.push(el('div', 'sec', 'Ping URLs (loopback only, no token needed)'));
+    const slug = j.id.slice(5);
+    nodes.push(copyUrl('success', base + slug), copyUrl('start', base + slug + '/start'), copyUrl('fail', base + slug + '/fail'));
+    nodes.push(el('p', 'dimmer', 'GET or POST. A POST body (8 KB max, secret-looking values masked) becomes the run output. /start then success or /fail records a duration.'));
+  }
+  if (j.tasks && j.tasks.length) {
+    nodes.push(el('div', 'sec', 'Scheduled tasks (' + j.tasks.length + ')'));
+    const t = el('table', 'tbl'), body = el('tbody');
+    t.append(el('thead')); t.firstChild.append(...['Cron', 'Command', 'Next due'].map(x => el('th', null, x)));
+    for (const k of j.tasks) { const tr = el('tr'); tr.append(el('td', null, k.expression), el('td', null, k.command), el('td', null, k.next_run ? rel(k.next_run) : k.next_due || '–')); body.append(tr); }
+    t.append(body); nodes.push(t);
+  } else if (j.kind === 'scheduler') nodes.push(el('div', 'sec', 'Scheduled tasks'), el('p', 'dimmer', j.tasks_error || (j.enabled ? 'Loading the task list…' : 'Turn the scheduler on to list tasks.')));
+  nodes.push(el('div', 'sec', 'History (' + runs.length + ' of last ' + 50 + ')'));
+  if (!runs.length) nodes.push(el('p', 'dimmer', 'No runs recorded yet.'));
+  else {
+    const t = el('table', 'tbl'), body = el('tbody');
+    t.append(el('thead')); t.firstChild.append(...['When', 'Status', 'Duration', 'Source'].map(x => el('th', null, x)));
+    for (const r of runs) {
+      const tr = el('tr', 'go' + (r.status !== 'ok' ? ' f' : '')), badge = el('span', 'badge ' + (r.status === 'ok' ? 'ok' : 'bad'), r.status + (r.exit != null ? ' · ' + r.exit : ''));
+      const st = el('td'); st.append(badge);
+      tr.append(el('td', null, at(r.at)), st, el('td', 'num', r.duration_ms != null ? fmtMs(r.duration_ms) : '–'), el('td', null, r.source));
+      const key = r.at + ':' + r.source; tr.onclick = () => { expanded.has(key) ? expanded.delete(key) : expanded.add(key); detail(); };
+      body.append(tr);
+      if (expanded.has(key)) { const x = el('tr'), td = el('td', null, null, { colspan: '4' }); td.append(el('pre', 'out', r.tail || '(no output)')); x.append(td); body.append(x); }
+    }
+    t.append(body); nodes.push(t);
+  }
+  d.replaceChildren(...nodes);
+}
+
+async function act(path, body, msg) {
+  if (ro) { toast('Open this page from the Paddock app (needs the access token)'); return null; }
+  try {
+    const r = await api(path, jpost(body)); if (!r.ok) throw 0;
+    const j = await r.json(); if (j.ok) toast(msg); else toast(j.error || 'Failed'); setTimeout(refresh, 2200); return j;
+  } catch { toast('Request failed'); return null; }
+}
+
+async function select(id) { sel = id; expanded.clear(); runs = []; drawList(); detail(); await loadRuns(); }
+async function loadRuns() {
+  if (!sel) return;
+  try { const j = await (await api('/cron/runs.json?job=' + encodeURIComponent(sel))).json(); if (j.job === sel) { runs = j.runs; detail(); } } catch {}
+}
+
+async function refresh() {
+  try {
+    const r = await api('/cron.json'); if (!r.ok) throw 0;
+    const j = await r.json(); jobs = j.jobs; now = j.now; down = false; loaded = true;
+    if (!sel && jobs.length) sel = jobs[0].id;
+    if (sel && !find(sel)) sel = jobs.length ? jobs[0].id : null;
+  } catch { down = true; loaded = true; }
+  drawList(); detail(); loadRuns();
+}
+
+$('q').oninput = drawList; $('bad').onchange = drawList; $('refresh').onclick = refresh;
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { if (e.key === 'Escape') e.target.blur(); return; }
+  const v = visible(), i = v.findIndex(j => j.id === sel);
+  if (e.key === '/') { e.preventDefault(); $('q').focus(); } else if (e.key === 'r') refresh();
+  else if (e.key === 'j' && v.length) select(v[Math.min(v.length - 1, i + 1)].id); else if (e.key === 'k' && v.length) select(v[Math.max(0, i - 1)].id);
+});
+refresh(); setInterval(refresh, 3000);
+</script>
