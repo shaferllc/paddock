@@ -2,63 +2,91 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Feature flags</title>
+<!--paddock-ui-->
 <style>
-  :root { color-scheme: light dark; --bg:#fff; --fg:#1b1b1f; --mut:#6b6b76; --bd:#d8d8e0; --bad:#d33; --ac:#4f46e5; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#ececf1; --mut:#9a9aa6; --bd:#33333c; --bad:#ff6b6b; --ac:#8b85ff; } }
-  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif }
-  header { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--bd) }
-  h1 { font-size:15px; margin:0 8px 0 0 } input,button { font:inherit; padding:5px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--bg); color:var(--fg) }
-  button { cursor:pointer } button.danger { color:var(--bad) } .mut { color:var(--mut) }
-  table { border-collapse:collapse; width:100% } td,th { text-align:left; padding:6px 16px; border-bottom:1px solid var(--bd) }
-  code { font:12px ui-monospace,Menlo,monospace } .err { color:var(--bad); padding:8px 16px } .on { color:var(--ac); font-weight:600 }
+  .grp{margin:0 0 18px}.grp h2{display:flex;align-items:center;gap:8px;padding:8px 16px;font-size:var(--fs-md);font-weight:600;background:var(--surface);border-block:1px solid var(--line)}
+  .tbl .nm{font-family:var(--font-mono);font-size:12px;word-break:break-all}.tbl td{vertical-align:middle}.tbl td.act{width:1%;white-space:nowrap;text-align:right}
+  .tbl tr.add td{background:var(--surface-2)}.tbl tr.add input{width:100%;min-width:90px}
+  .err{margin:10px 16px;padding:8px 12px;border:1px solid color-mix(in srgb,var(--bad) 40%,transparent);border-radius:var(--r-sm);background:var(--bad-soft);color:var(--bad)}
+  .note{padding:10px 16px;color:var(--text-3);font-size:var(--fs-sm)}
 </style>
-<header>
-  <h1>Feature flags</h1>
-  <input id="site" placeholder="site" aria-label="Site" size="14">
-  <input id="branch" placeholder="branch (optional)" aria-label="Branch" size="18">
+<div class="topbar">
+  <span class="tool-ico">&#9873;</span><h1>Feature flags</h1><span class="grow"></span>
+  <span class="dimmer" id="ro"></span>
+</div>
+<div class="toolbar">
+  <input id="site" list="sites" placeholder="site" aria-label="Site" size="14"><datalist id="sites"></datalist>
+  <input id="branch" placeholder="branch (optional)" aria-label="Branch" size="16">
   <input id="name" placeholder="NAME" aria-label="Flag name" size="16">
   <input id="value" placeholder="on, off or text" aria-label="Value" size="14">
-  <button id="add">Set</button>
-</header>
-<div id="err" class="err" hidden></div>
-<p class="mut" style="padding:0 16px">Injected as <code>PADDOCK_FLAG_&lt;NAME&gt;</code> on the site's next PHP request. Never written to the project's .env. A branch flag wins over the site's while that branch is checked out. Changing flags needs the access token, so open this page from the Paddock app.</p>
-<table><thead><tr><th>Site</th><th>Branch</th><th>Flag</th><th>Value</th><th></th></tr></thead><tbody id="rows"></tbody></table>
-<div id="empty" class="mut" style="padding:16px" hidden>No flags yet.</div>
+  <button class="btn primary" id="add" type="button">Set flag</button>
+  <span class="grow"></span>
+  <input id="q" type="search" placeholder="Filter site or flag" aria-label="Filter">
+</div>
+<div class="pane" id="out"></div>
+<div class="statusbar"><span id="stat"></span><span class="grow"></span><span><kbd>/</kbd> filter</span></div>
 <script>
-const TOKEN = location.hash.slice(1);
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-const $ = id => document.getElementById(id);
-function fail(e) { $('err').hidden = !e; $('err').textContent = e ? String(e.message || e) : ''; }
+let flags = null;
+const ro = !authed();
+function fail(e) { const o = $('out'); o.querySelector('.err')?.remove(); if (e) o.prepend(el('div', 'err', String(e.message || e))); }
 async function call(path, body) {
-  const r = await fetch(path, body ? { method: 'POST', headers: { 'x-paddock-tinker': TOKEN, 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
+  const r = await api(path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || (r.status === 403 ? 'changing flags needs the access token (open from the Paddock app)' : r.status));
+  if (!r.ok) throw new Error(j.error || (r.status === 403 ? 'changing flags needs the access token (open from the Paddock app)' : 'HTTP ' + r.status));
   return j.flags;
 }
-const act = (path, b) => call(path, b).then(draw, fail);
-function draw(flags) {
-  fail();
-  const rows = [];
-  for (const [site, scopes] of Object.entries(flags))
-    for (const [branch, m] of Object.entries(scopes))
-      for (const [name, value] of Object.entries(m)) rows.push({ site, branch, name, value });
-  $('empty').hidden = rows.length > 0;
-  $('rows').replaceChildren(...rows.map(r => {
-    const tr = el('tr');
-    const base = { site: r.site, branch: r.branch, name: r.name };
-    const val = el('td');
-    if (typeof r.value === 'boolean') {
-      const b = el('button', r.value ? 'on' : '', r.value ? 'on' : 'off');
-      b.onclick = () => act('/flags/set', { ...base, value: !r.value });
-      val.append(b);
-    } else val.append(el('code', '', r.value));
-    const del = el('button', 'danger', 'Remove');
-    del.onclick = () => act('/flags/unset', base);
-    const d = el('td'); d.append(del);
-    tr.append(el('td', '', r.site), el('td', 'mut', r.branch || 'all branches'), el('td', '', 'PADDOCK_FLAG_' + r.name), val, d);
-    return tr;
-  }));
+const act = (path, b) => call(path, b).then(f => { flags = f; draw(); }, fail);
+const setFlag = (site, branch, name, value) => act('/flags/set', { site, branch, name, value: value || 'on' });
+
+function addRow(site) {
+  const tr = el('tr', 'add'), b = el('input', null, null, { placeholder: 'branch (all)', 'aria-label': 'Branch' }), n = el('input', null, null, { placeholder: 'NAME', 'aria-label': 'Flag name' }), v = el('input', null, null, { placeholder: 'on, off or text', 'aria-label': 'Value' });
+  const go = el('button', 'btn sm', 'Add', { type: 'button' }); go.disabled = ro;
+  go.onclick = () => n.value.trim() ? setFlag(site, b.value, n.value, v.value) : n.focus();
+  const cell = x => { const t = el('td'); t.append(x); return t; };
+  const a = cell(go); a.className = 'act';
+  tr.append(cell(n), cell(b), cell(v), a); return tr;
 }
-$('add').onclick = () => act('/flags/set', { site: $('site').value, branch: $('branch').value, name: $('name').value, value: $('value').value || 'on' });
-call('/flags.json').then(draw, fail);
+
+function draw() {
+  const q = $('q').value.toLowerCase(), bySite = {}; let n = 0;
+  for (const [site, scopes] of Object.entries(flags || {}))
+    for (const [branch, m] of Object.entries(scopes))
+      for (const [name, value] of Object.entries(m)) { if (!q || (site + ' ' + name).toLowerCase().includes(q)) { (bySite[site] ||= []).push({ site, branch, name, value }); n++; } }
+  $('sites').replaceChildren(...Object.keys(flags || {}).sort().map(s => new Option(s)));
+  const ns = Object.keys(bySite).length;
+  $('stat').textContent = n + ' flag' + (n === 1 ? '' : 's') + ' · ' + ns + ' site' + (ns === 1 ? '' : 's') + (ro ? ' · read-only' : '');
+  $('ro').textContent = ro ? 'Read-only: open from the Paddock app to change flags' : '';
+  const out = [];
+  if (!n) {
+    const e = el('div', 'empty');
+    e.append(el('b', null, q ? 'No flags match' : 'No flags yet'), el('p', null, 'Flags are injected as PADDOCK_FLAG_<NAME> on a site\'s next PHP request and never written to .env. Set one above, or from a terminal:'), el('pre', 'code', 'paddock flags set <site> NAME on'));
+    out.push(e);
+  }
+  for (const site of Object.keys(bySite).sort()) {
+    const g = el('section', 'grp'), h = el('h2', null, site), t = el('table', 'tbl'), tb = el('tbody'), th = el('thead');
+    h.append(el('span', 'badge', String(bySite[site].length)));
+    th.append(...['Flag', 'Branch', 'Value', ''].map(x => el('th', null, x))); t.append(th);
+    for (const r of bySite[site]) {
+      const base = { site: r.site, branch: r.branch, name: r.name }, tr = el('tr'), val = el('td');
+      if (typeof r.value === 'boolean') {
+        const lab = el('label', 'switch'), c = el('input', null, null, { type: 'checkbox', 'aria-label': r.name }); c.checked = r.value; c.disabled = ro;
+        c.onchange = () => act('/flags/set', { ...base, value: !r.value });
+        lab.append(c, el('span', r.value ? 'ok' : 'dim', r.value ? 'on' : 'off')); val.append(lab);
+      } else val.append(el('code', null, r.value));
+      const br = el('td'); br.append(r.branch ? el('span', 'badge info', r.branch, { title: 'Applies only while this branch is checked out' }) : el('span', 'dimmer', 'all branches'));
+      const del = el('button', 'btn sm danger', 'Delete', { type: 'button' }); del.disabled = ro; del.onclick = () => act('/flags/unset', base);
+      const d = el('td', 'act'); d.append(del);
+      tr.append(el('td', 'nm', 'PADDOCK_FLAG_' + r.name, { title: 'PADDOCK_FLAG_' + r.name }), br, val, d); tb.append(tr);
+    }
+    tb.append(addRow(site)); t.append(tb); g.append(h, t); out.push(g);
+  }
+  out.push(el('div', 'note', 'A branch flag wins over the site\'s while that branch is checked out.'));
+  $('out').replaceChildren(...out);
+}
+$('add').disabled = ro; $('add').title = ro ? 'Open this page from the Paddock app (needs the access token)' : '';
+$('add').onclick = () => $('site').value.trim() && $('name').value.trim() ? setFlag($('site').value, $('branch').value, $('name').value, $('value').value) : fail('Enter a site and a flag name');
+$('q').oninput = () => flags && draw();
+document.addEventListener('keydown', e => { if (e.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $('q').focus(); } });
+$('out').replaceChildren(el('div', 'empty', 'Loading…'));
+call('/flags.json').then(f => { flags = f; draw(); }, e => { flags = {}; draw(); fail(e); });
 </script>
