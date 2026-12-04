@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Debug tool pages Webhooks, Frontend and Load test move to the shared viewer design, and the tools hub becomes a searchable launchpad with status hints.
 - Mail inbox at `http://127.0.0.1:9912/mail`: search and mailbox filter, sandboxed HTML preview (no scripts, remote images blocked unless toggled), text, headers, source, attachment download and delete/clear (token), a local-only link check and basic HTML checks (missing alt, no plain-text part).
 - Frontend page at `http://127.0.0.1:9912/frontend`: per-site dev-server status (port, uptime, restarts), recent output with HMR/compile lines highlighted and Vite/esbuild/webpack/tsc errors parsed to file:line, token-gated restart, and a read-only production bundle report (largest assets first, estimated gzip, diff against a baseline saved in `~/.paddock/state`).
 - Webhook test events: `paddock webhooks trigger <site> <provider> <event> [--secret ...] [--path /webhook]` and a "Test events" panel on the Webhooks page send realistic sample payloads (Stripe payment_intent.succeeded, charge.refunded, checkout.session.completed, invoice.paid, customer.subscription.updated; GitHub push, pull_request, issues; Shopify orders/create, products/update), correctly signed with a secret you supply (never stored), to a local site through the proxy.
