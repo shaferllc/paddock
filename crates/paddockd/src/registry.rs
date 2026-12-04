@@ -259,6 +259,9 @@ impl Registry {
     /// If `host` (already lowercased, port-stripped) ends with a configured
     /// TLD, return the left-most label as the site name.
     pub fn site_for_host(&self, host: &str) -> Option<String> {
+        if let Some(site) = paddock_core::domains::site_for_alias(host, &self.config.aliases, &self.tlds) {
+            return Some(site);
+        }
         for tld in &self.tlds {
             let suffix = format!(".{tld}");
             if let Some(prefix) = host.strip_suffix(&suffix) {
@@ -267,6 +270,15 @@ impl Registry {
                     // match on the whole prefix wins over the left-most label.
                     let known =
                         |n: &str| self.routes.contains_key(n) || self.config.links.contains_key(n);
+                    // `a.blog.test` -> `blog`, when `blog` has wildcards on
+                    // (and `a.blog` isn't itself a worktree site).
+                    if !known(prefix) {
+                        if let Some(parent) = paddock_core::domains::wildcard_parent(prefix, |n| {
+                            self.config.wildcards.contains(n)
+                        }) {
+                            return Some(parent.to_string());
+                        }
+                    }
                     return Some(
                         paddock_core::worktree::route_for_prefix(prefix, known).to_string(),
                     );
@@ -1159,18 +1171,12 @@ impl Registry {
     /// missing, we just skip it.
     fn sync_hosts_file(&self, sites: &[ResolvedSite]) {
         let Some(helper) = helper_path() else { return };
-        let mut hosts: Vec<String> = Vec::new();
         let names = sites
             .iter()
             .map(|s| s.name.clone())
             .chain(self.config.proxies.keys().cloned());
-        for name in names {
-            for tld in &self.tlds {
-                hosts.push(format!("{name}.{tld}"));
-            }
-        }
-        hosts.sort();
-        hosts.dedup();
+        let hosts =
+            paddock_core::domains::hosts_file_entries(names, &self.tlds, &self.config.aliases);
 
         let mut args: Vec<String> = vec![
             "-n".into(),
@@ -1844,6 +1850,100 @@ impl Registry {
                 Ok(format!("`{site}` dev server off."))
             }
         }
+    }
+
+    /// `paddock domains` listing: one `site<TAB>hosts` line per site with extras.
+    pub fn domains_list(&self, site: Option<&str>) -> Vec<String> {
+        let site = site.map(str::to_lowercase);
+        let mut names: std::collections::BTreeSet<&String> = self.config.aliases.keys().collect();
+        names.extend(self.config.wildcards.iter());
+        names
+            .into_iter()
+            .filter(|n| site.as_ref().is_none_or(|s| s == *n))
+            .map(|n| {
+                let mut hosts: Vec<String> = self
+                    .config
+                    .aliases
+                    .get(n)
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|a| paddock_core::domains::alias_hosts(a, &self.tlds))
+                    .collect();
+                if self.config.wildcards.contains(n) {
+                    hosts.extend(self.tlds.iter().map(|t| format!("*.{n}.{t}")));
+                }
+                format!("{n}\t{}", hosts.join(" "))
+            })
+            .collect()
+    }
+
+    /// `paddock domains add|remove|wildcard`.
+    pub fn domains_edit(
+        &mut self,
+        action: &str,
+        site: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<String> {
+        let (Some(site), Some(name)) = (site, name) else {
+            anyhow::bail!("usage: paddock domains {action} <site> <name>");
+        };
+        let site = site.to_lowercase();
+        let names: std::collections::BTreeSet<String> = sites::resolve(&self.config)
+            .into_iter()
+            .map(|s| s.name)
+            .chain(self.config.proxies.keys().cloned())
+            .collect();
+        if !names.contains(&site) {
+            anyhow::bail!("no local site named `{site}`. See `paddock sites`.");
+        }
+        let msg = match action {
+            "add" => {
+                let a = paddock_core::domains::vet_alias(
+                    &site,
+                    name,
+                    &self.config.aliases,
+                    &names,
+                    &self.tlds,
+                )
+                .map_err(anyhow::Error::msg)?;
+                let list = self.config.aliases.entry(site.clone()).or_default();
+                if list.contains(&a) {
+                    anyhow::bail!("`{site}` already answers on {a}.");
+                }
+                list.push(a.clone());
+                list.sort();
+                format!("`{site}` now also answers on {a}.")
+            }
+            "remove" => {
+                let a =
+                    paddock_core::domains::normalize_alias(name).map_err(anyhow::Error::msg)?;
+                let list = self.config.aliases.entry(site.clone()).or_default();
+                let before = list.len();
+                list.retain(|x| *x != a);
+                if list.len() == before {
+                    self.config.aliases.retain(|_, l| !l.is_empty());
+                    anyhow::bail!("`{site}` has no extra domain `{a}`.");
+                }
+                self.config.aliases.retain(|_, l| !l.is_empty());
+                format!("Removed {a} from `{site}`.")
+            }
+            "wildcard" => match name {
+                "on" => {
+                    self.config.wildcards.insert(site.clone());
+                    format!("`{site}` now answers on every subdomain.")
+                }
+                "off" => {
+                    self.config.wildcards.remove(&site);
+                    format!("`{site}` no longer answers on subdomains.")
+                }
+                _ => anyhow::bail!("usage: paddock domains wildcard <site> on|off"),
+            },
+            other => anyhow::bail!("unknown domains action: {other}"),
+        };
+        self.save()?;
+        // Reconcile: hosts mode needs /etc/hosts rewritten for the new names.
+        self.reconcile();
+        Ok(msg)
     }
 
     /// Replace a linked site's tags. Tags are normalised here, at the one place

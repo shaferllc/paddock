@@ -73,6 +73,7 @@ Commands:
   shims         Manage the terminal shims in `~/.paddock/bin` (`paddock shims` lists them)
   node          Per-project Node version, via fnm/nvm. `paddock node` shows each site's pinned version; `use` writes its `.nvmrc`; `install` installs a version; `deps` and `run` fan a package-manager command out across every site
   tags          Free-form tags on linked sites, for grouping a large fleet by whatever detection can't see — client, status, ownership. `paddock tags` lists them
+  domains       Extra domains for a site: aliases (`shop`, `shop.test`, `*.shop`) and wildcard subdomains. `paddock domains` lists them
   dev           Supervised Node dev servers per site (`npm run dev` and friends). The daemon runs the script, restarts it if it dies, and reports where it's listening — so it outlives the terminal you started it from. `paddock dev` with no subcommand lists them
   reverb        Laravel Reverb (websockets) per site. The daemon supervises `reverb:start` on the site's PHP, routes `/app` and `/apps` to it, and writes the REVERB_* settings to `.env`. With no subcommand: status
   device        Test on a phone: LAN URL, QR code, and the CA certificate. Off by default. `paddock device [site]` shows status; `on [site]` starts the LAN helper (auto-off after 15 minutes); `off` stops it; `url <site>` prints a site's LAN URL
@@ -3698,6 +3699,98 @@ Usage: paddock tags delete [OPTIONS] <TAG>
 
 Arguments:
   <TAG>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock domains`
+
+```text
+Extra domains for a site: aliases (`shop`, `shop.test`, `*.shop`) and wildcard subdomains. `paddock domains` lists them
+
+Usage: paddock domains [OPTIONS] [COMMAND]
+
+Commands:
+  list      List sites with extra domains (the default); pass a site to narrow
+  add       Make a site also answer on another name. `*.name` covers its subdomains
+  rm        Stop a site answering on an extra name
+  wildcard  Turn `*.<site>.<suffix>` on or off for a site
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock domains list`
+
+```text
+List sites with extra domains (the default); pass a site to narrow
+
+Usage: paddock domains list [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock domains add`
+
+```text
+Make a site also answer on another name. `*.name` covers its subdomains
+
+Usage: paddock domains add [OPTIONS] <SITE> <NAME>
+
+Arguments:
+  <SITE>
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock domains rm`
+
+```text
+Stop a site answering on an extra name
+
+Usage: paddock domains rm [OPTIONS] <SITE> <NAME>
+
+Arguments:
+  <SITE>
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock domains wildcard`
+
+```text
+Turn `*.<site>.<suffix>` on or off for a site
+
+Usage: paddock domains wildcard [OPTIONS] <SITE> <STATE>
+
+Arguments:
+  <SITE>
+  <STATE>  [possible values: on, off]
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)

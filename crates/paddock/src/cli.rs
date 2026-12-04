@@ -437,6 +437,12 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<TagsCmd>,
     },
+    /// Extra domains for a site: aliases (`shop`, `shop.test`, `*.shop`) and
+    /// wildcard subdomains. `paddock domains` lists them.
+    Domains {
+        #[command(subcommand)]
+        command: Option<DomainsCmd>,
+    },
     /// Supervised Node dev servers per site (`npm run dev` and friends). The
     /// daemon runs the script, restarts it if it dies, and reports where it's
     /// listening — so it outlives the terminal you started it from. `paddock dev`
@@ -1186,6 +1192,31 @@ pub struct FanArgs {
     /// Stop at the first site that fails (default: run them all, then report).
     #[arg(long)]
     pub fail_fast: bool,
+}
+
+/// Extra-domain operations. A name without a suffix (`shop`) answers on every
+/// configured suffix; one with a suffix (`shop.myapp.test`) answers on just that.
+#[derive(Subcommand)]
+pub enum DomainsCmd {
+    /// List sites with extra domains (the default); pass a site to narrow.
+    List { site: Option<String> },
+    /// Make a site also answer on another name. `*.name` covers its subdomains.
+    Add { site: String, name: String },
+    /// Stop a site answering on an extra name.
+    Rm { site: String, name: String },
+    /// Turn `*.<site>.<suffix>` on or off for a site.
+    Wildcard {
+        site: String,
+        #[arg(value_enum)]
+        state: OnOff,
+    },
+}
+
+/// `on` / `off`.
+#[derive(Clone, Copy, clap::ValueEnum, Debug, PartialEq, Eq)]
+pub enum OnOff {
+    On,
+    Off,
 }
 
 /// Tag operations. Tags complement the detected framework/kind: those say what

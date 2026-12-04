@@ -37,6 +37,7 @@ pub mod queue;
 pub mod requests;
 pub mod reverb;
 pub mod schedule;
+pub mod domains;
 pub mod share;
 pub mod site_types;
 pub mod sms;

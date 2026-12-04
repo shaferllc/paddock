@@ -468,6 +468,9 @@ fn run() -> Result<()> {
                 commands::preload::set(home.as_deref(), site, None)
             }
         },
+        Command::Domains { command } => {
+            commands::domains::run(home.as_deref(), command, args.json)
+        }
         Command::Tags { command } => match command {
             None | Some(cli::TagsCmd::List) => commands::tags::list(home.as_deref(), args.json),
             Some(cli::TagsCmd::Show { site }) => commands::tags::show(home.as_deref(), site),
