@@ -361,6 +361,26 @@ fn is_ignored(site: &str, e: &Entry) -> bool {
     marks().lock().unwrap().get(&id).is_some_and(|(s, _)| s == "ignored")
 }
 
+/// Read-only feed for the request timeline: every remembered occurrence at or after
+/// `since_ms` (epoch ms, second resolution from the log's local clock), oldest first.
+pub(crate) fn hits_since(since_ms: u64) -> Vec<crate::timeline::ExcHit> {
+    use chrono::TimeZone;
+    let floor = (since_ms / 1000) as i64 - 86_400; // log times are local-as-UTC; skip anything a full day older
+    let mut out = Vec::new();
+    for g in store().lock().unwrap().values() {
+        for &t in g.times.iter().filter(|t| **t >= floor) {
+            let Some(naive) = chrono::DateTime::from_timestamp(t, 0).map(|d| d.naive_utc()) else { continue };
+            let Some(local) = chrono::Local.from_local_datetime(&naive).earliest() else { continue };
+            let at_ms = local.timestamp_millis().max(0) as u64;
+            if at_ms >= since_ms {
+                out.push(crate::timeline::ExcHit { site: g.site.clone(), id: g.id.clone(), class: g.class.clone(), message: g.message.clone(), at_ms });
+            }
+        }
+    }
+    out.sort_by_key(|h| h.at_ms);
+    out
+}
+
 /// The grouped exceptions, newest first, as JSON for the page.
 pub fn json() -> String {
     let mut v: Vec<Group> = store().lock().unwrap().values().cloned().collect();

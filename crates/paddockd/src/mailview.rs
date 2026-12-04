@@ -82,6 +82,23 @@ fn ids(dir: &Path) -> Vec<String> {
     v
 }
 
+/// Read-only feed for the request timeline: up to `cap` messages captured at or after
+/// `since_ms` (the file name is the capture time), with mailbox and subject from the head.
+pub(crate) fn since(since_ms: u64, cap: usize) -> Vec<crate::timeline::MailHit> {
+    let Some(dir) = dir() else { return Vec::new() };
+    let mut out = Vec::new();
+    for id in ids(&dir).into_iter().take(cap * 3) {
+        let at_ms = id.split('-').next().and_then(|m| m.parse::<u64>().ok()).unwrap_or(0);
+        if at_ms < since_ms || out.len() >= cap {
+            break; // newest first
+        }
+        let Some(raw) = read_capped(&dir.join(format!("{id}.eml")), HEAD_READ) else { continue };
+        let subject = MessageParser::default().parse(&raw).and_then(|m| m.subject().map(str::to_string)).unwrap_or_default();
+        out.push(crate::timeline::MailHit { mailbox: mailbox_of(&raw), subject, id, at_ms });
+    }
+    out
+}
+
 /// Mailbox from the `X-Paddock-Mailbox` header, read from the raw head.
 fn mailbox_of(raw: &[u8]) -> String {
     let head = String::from_utf8_lossy(&raw[..raw.len().min(HEAD_READ)]);

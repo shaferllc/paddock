@@ -140,7 +140,7 @@ impl Dumps {
         id
     }
 
-    fn snapshot(&self) -> Vec<Value> {
+    pub(crate) fn snapshot(&self) -> Vec<Value> {
         self.ring.lock().unwrap().iter().cloned().collect()
     }
 
@@ -189,6 +189,7 @@ fn is_viewer_path(path: &str, method: &Method) -> bool {
         || crate::mailview::handles(path)
         || crate::frontend::handles(path)
         || crate::loadtest::handles(path)
+        || crate::timeline::handles(path)
         || crate::flags::handles(path)
         || crate::snapshots::handles(path)
         || (method == Method::GET
@@ -281,6 +282,9 @@ async fn handle(
     }
     if crate::loadtest::handles(&path) {
         return Ok(crate::loadtest::handle(req).await);
+    }
+    if crate::timeline::handles(&path) {
+        return Ok(crate::timeline::handle(req, &dumps).await);
     }
     if crate::snapshots::handles(&path) {
         return Ok(crate::snapshots::handle(req).await);
@@ -569,7 +573,7 @@ mod viewer_guard_tests {
     #[test]
     fn viewer_pages_work_in_a_browser_but_nothing_else_does() {
         let (get, post, h) = (Method::GET, Method::POST, "127.0.0.1:9912");
-        for p in ["/queries", "/exceptions.json", "/performance.json", "/dumps/stream", "/tinker/sites", "/webhooks.json", "/redis/keys.json", "/mocks", "/mocks.json", "/requests", "/requests.json", "/queues", "/queues/overview.json", "/dumps-view", "/dumps-view/holds", "/mail", "/mail.json", "/mail/html", "/frontend", "/frontend.json", "/frontend/bundle.json", "/loadtest", "/loadtest.json", "/flags", "/flags.json", "/snapshots", "/snapshots.json"] {
+        for p in ["/queries", "/exceptions.json", "/performance.json", "/dumps/stream", "/tinker/sites", "/webhooks.json", "/redis/keys.json", "/mocks", "/mocks.json", "/requests", "/requests.json", "/queues", "/queues/overview.json", "/dumps-view", "/dumps-view/holds", "/mail", "/mail.json", "/mail/html", "/frontend", "/frontend.json", "/frontend/bundle.json", "/loadtest", "/loadtest.json", "/flags", "/flags.json", "/snapshots", "/snapshots.json", "/timeline", "/timeline.json"] {
             assert_eq!(gate(p, &get, h, false, Some("same-origin")), None, "{p}");
         }
         assert_eq!(gate("/tinker/run", &post, h, true, Some("same-origin")), None);

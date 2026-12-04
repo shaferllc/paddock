@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Feature flags and Snapshots pages move to the shared viewer design: flags grouped by site with inline add rows and on/off switches, snapshots with badges and inline restore/delete confirmation instead of browser dialogs.
+- Request timeline at `http://127.0.0.1:9912/timeline`: pick a request and see its queries (with duplicates flagged), exceptions, mail, queued jobs, dumps and timers on one waterfall, stitched from data Paddock already holds (by request id, else by time window), with deep links into each tool and a Copy for AI export that leaves out bindings and secrets.
 - Debug tool pages Webhooks, Frontend and Load test move to the shared viewer design, and the tools hub becomes a searchable launchpad with status hints.
 - Mail inbox at `http://127.0.0.1:9912/mail`: search and mailbox filter, sandboxed HTML preview (no scripts, remote images blocked unless toggled), text, headers, source, attachment download and delete/clear (token), a local-only link check and basic HTML checks (missing alt, no plain-text part).
 - Frontend page at `http://127.0.0.1:9912/frontend`: per-site dev-server status (port, uptime, restarts), recent output with HMR/compile lines highlighted and Vite/esbuild/webpack/tsc errors parsed to file:line, token-gated restart, and a read-only production bundle report (largest assets first, estimated gzip, diff against a baseline saved in `~/.paddock/state`).

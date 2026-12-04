@@ -13,6 +13,7 @@ const TOOLS: { id: string; title: string; ico: string; desc: string; count?: key
   { id: "webhooks", title: "Webhooks", ico: "bolt", desc: "Capture Stripe, GitHub and others, then replay them to a site.", count: "webhooks", unit: "captured", keywords: "stripe github replay inbox" },
   { id: "mocks", title: "API mocks", ico: "box", desc: "Canned third-party APIs and the requests they served.", count: "mocks", unit: "mocks", keywords: "stripe fake stub openapi" },
   { id: "requests", title: "Requests", ico: "layers", desc: "Every HTTP request your sites serve: headers, timing, copy as curl, replay.", keywords: "http inspector network headers curl replay proxy" },
+  { id: "timeline", title: "Request timeline", ico: "layers", desc: "One request end to end: its queries, exceptions, mail, jobs, dumps and timers on a single waterfall.", keywords: "telescope profiler trace waterfall n+1 request lifecycle" },
   { id: "queues", title: "Queues", ico: "layers", desc: "Laravel, Sidekiq and BullMQ jobs per site: counts, failed detail, retry and delete.", keywords: "jobs horizon sidekiq bullmq failed retry worker" },
   { id: "dumps-view", title: "Dumps", ico: "bug", desc: "Colored, labeled dumps with search, timers, screens and a pause that holds the request.", keywords: "dump ray laradumps debug measure pause" },
   { id: "mail", title: "Mail", ico: "mail", desc: "Captured outgoing email: HTML preview, headers, attachments, link and HTML checks.", keywords: "email smtp inbox mailpit message" },
