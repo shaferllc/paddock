@@ -38,7 +38,9 @@ pub fn is_test_db(name: &str) -> bool {
 /// Letters, digits and `_`, at most 63 bytes: what the daemon accepts as a
 /// database name and what Postgres accepts as an identifier.
 pub fn valid_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 63 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    !name.is_empty()
+        && name.len() <= 63
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 /// The test database for `base`: `<base>_test`, or `<base>_test_<token>` for a
@@ -46,7 +48,9 @@ pub fn valid_name(name: &str) -> bool {
 /// (`TEST_TOKEN` in paratest / pest, the worker index elsewhere).
 pub fn test_db_name(base: &str, token: Option<&str>) -> Result<String, String> {
     if is_test_db(base) {
-        return Err(format!("`{base}` is already a test database; point the site at its real database"));
+        return Err(format!(
+            "`{base}` is already a test database; point the site at its real database"
+        ));
     }
     if !valid_name(base) {
         return Err(format!(
@@ -55,11 +59,19 @@ pub fn test_db_name(base: &str, token: Option<&str>) -> Result<String, String> {
     }
     let name = match token.map(str::trim).filter(|t| !t.is_empty()) {
         None => format!("{base}_test"),
-        Some(t) if t.len() <= 6 && t.bytes().all(|b| b.is_ascii_digit()) => format!("{base}_test_{t}"),
-        Some(t) => return Err(format!("worker token must be digits (1, 2, ...), got `{t}`")),
+        Some(t) if t.len() <= 6 && t.bytes().all(|b| b.is_ascii_digit()) => {
+            format!("{base}_test_{t}")
+        }
+        Some(t) => {
+            return Err(format!(
+                "worker token must be digits (1, 2, ...), got `{t}`"
+            ))
+        }
     };
     if !is_test_db(&name) {
-        return Err(format!("`{name}` is too long for a database name (63 bytes)"));
+        return Err(format!(
+            "`{name}` is too long for a database name (63 bytes)"
+        ));
     }
     Ok(name)
 }
@@ -69,7 +81,9 @@ pub fn worker_names(base: &str, n: u32) -> Result<Vec<String>, String> {
     if n == 0 || n > 64 {
         return Err("--workers takes 1 to 64".into());
     }
-    (1..=n).map(|i| test_db_name(base, Some(&i.to_string()))).collect()
+    (1..=n)
+        .map(|i| test_db_name(base, Some(&i.to_string())))
+        .collect()
 }
 
 /// The refusal every destructive test operation passes through first.
@@ -101,20 +115,37 @@ pub fn test_snippets(def: &ServiceDef, port: u16, db: &str) -> Vec<(&'static str
     let url = c.url.clone();
     let (host, user) = (&c.host, &c.username);
     let laravel = dbtools::env_snippet(&c.env);
-    let phpunit = ["DB_CONNECTION", "DB_HOST", "DB_PORT", "DB_DATABASE", "DB_USERNAME", "DB_PASSWORD"]
-        .iter()
-        .filter_map(|k| c.env.get(*k).map(|v| format!("<env name=\"{k}\" value=\"{v}\" force=\"true\"/>")))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let phpunit = [
+        "DB_CONNECTION",
+        "DB_HOST",
+        "DB_PORT",
+        "DB_DATABASE",
+        "DB_USERNAME",
+        "DB_PASSWORD",
+    ]
+    .iter()
+    .filter_map(|k| {
+        c.env
+            .get(*k)
+            .map(|v| format!("<env name=\"{k}\" value=\"{v}\" force=\"true\"/>"))
+    })
+    .collect::<Vec<_>>()
+    .join("\n");
     let go = if pg {
         format!("DATABASE_URL={url}   # pgx / lib/pq")
     } else {
         format!("DATABASE_URL={user}@tcp({host}:{port})/{db}   # go-sql-driver/mysql DSN")
     };
     let py = if pg {
-        format!("DATABASE_URL={}", url.replacen("postgresql://", "postgresql+psycopg://", 1))
+        format!(
+            "DATABASE_URL={}",
+            url.replacen("postgresql://", "postgresql+psycopg://", 1)
+        )
     } else {
-        format!("DATABASE_URL={}", url.replacen("mysql://", "mysql+pymysql://", 1))
+        format!(
+            "DATABASE_URL={}",
+            url.replacen("mysql://", "mysql+pymysql://", 1)
+        )
     };
     vec![
         ("Laravel .env.testing", laravel),
@@ -143,7 +174,12 @@ pub fn redact_kind(column: &str) -> Option<Redact> {
     if SECRET.iter().any(|w| c.contains(w)) {
         return Some(Redact::Hash);
     }
-    if c == "email" || c == "emails" || c == "email_address" || c.ends_with("_email") || c == "e_mail" {
+    if c == "email"
+        || c == "emails"
+        || c == "email_address"
+        || c.ends_with("_email")
+        || c == "e_mail"
+    {
         return Some(Redact::FakeEmail);
     }
     None
@@ -184,14 +220,23 @@ pub fn redact_update(sql: Sql, col: &Col) -> Option<String> {
     let (expr, natural) = match (sql, kind) {
         (Sql::Postgres, Redact::Hash) => (format!("md5({c})"), 32),
         (Sql::Mysql, Redact::Hash) => (format!("SHA2({c}, 256)"), 64),
-        (Sql::Postgres, Redact::FakeEmail) => (format!("'user_' || left(md5({c}), 12) || '@example.test'"), 30),
-        (Sql::Mysql, Redact::FakeEmail) => (format!("CONCAT('user_', LEFT(MD5({c}), 12), '@example.test')"), 30),
+        (Sql::Postgres, Redact::FakeEmail) => (
+            format!("'user_' || left(md5({c}), 12) || '@example.test'"),
+            30,
+        ),
+        (Sql::Mysql, Redact::FakeEmail) => (
+            format!("CONCAT('user_', LEFT(MD5({c}), 12), '@example.test')"),
+            30,
+        ),
     };
     let expr = match col.max_len {
         Some(n) if n < natural => format!("LEFT({expr}, {n})"),
         _ => expr,
     };
-    Some(format!("UPDATE {} SET {c} = {expr} WHERE {c} IS NOT NULL", q(sql, &col.table)))
+    Some(format!(
+        "UPDATE {} SET {c} = {expr} WHERE {c} IS NOT NULL",
+        q(sql, &col.table)
+    ))
 }
 
 /// Every redaction `UPDATE` for the given columns, plus `table.column` labels.
@@ -205,7 +250,9 @@ pub fn redact_plan(sql: Sql, cols: &[Col]) -> Vec<(String, String)> {
 pub const EXPORT_TMP_PREFIX: &str = "pdk_export_";
 
 pub fn is_export_tmp(name: &str) -> bool {
-    name.strip_prefix(EXPORT_TMP_PREFIX).is_some_and(|r| !r.is_empty()) && valid_name(name)
+    name.strip_prefix(EXPORT_TMP_PREFIX)
+        .is_some_and(|r| !r.is_empty())
+        && valid_name(name)
 }
 
 // ----------------------------------------------------------------- bundles
@@ -258,7 +305,9 @@ pub fn check_tar_listing(listing: &str) -> Result<(), String> {
         seen.push(name);
     }
     if seen.len() != 2 {
-        return Err(format!("not a paddock bundle: expected {MANIFEST_FILE} and {DUMP_FILE}"));
+        return Err(format!(
+            "not a paddock bundle: expected {MANIFEST_FILE} and {DUMP_FILE}"
+        ));
     }
     Ok(())
 }
@@ -279,8 +328,18 @@ pub fn engine_family(engine: &str) -> Option<&'static str> {
 /// offending line number and why.
 pub fn scan_dump(r: impl BufRead) -> Result<(), String> {
     const DENY: [&str; 12] = [
-        "from program", "to program", "into outfile", "into dumpfile", "load data", "load_file(",
-        "pg_read_file", "pg_read_binary_file", "pg_ls_dir", "lo_import", "lo_export", "dblink",
+        "from program",
+        "to program",
+        "into outfile",
+        "into dumpfile",
+        "load data",
+        "load_file(",
+        "pg_read_file",
+        "pg_read_binary_file",
+        "pg_ls_dir",
+        "lo_import",
+        "lo_export",
+        "dblink",
     ];
     let mut in_copy = false;
     for (i, raw) in r.split(b'\n').enumerate() {
@@ -300,7 +359,10 @@ pub fn scan_dump(r: impl BufRead) -> Result<(), String> {
             if t.starts_with("\\restrict ") || t.starts_with("\\unrestrict ") {
                 continue;
             }
-            return Err(format!("line {n}: client meta-command `{}`", t.chars().take(24).collect::<String>().trim_end()));
+            return Err(format!(
+                "line {n}: client meta-command `{}`",
+                t.chars().take(24).collect::<String>().trim_end()
+            ));
         }
         let lower = t.to_lowercase();
         for w in ["system ", "source ", "! "] {
@@ -309,7 +371,9 @@ pub fn scan_dump(r: impl BufRead) -> Result<(), String> {
             }
         }
         if let Some(bad) = DENY.iter().find(|d| lower.contains(*d)) {
-            return Err(format!("line {n}: `{bad}` is not allowed in an imported dump"));
+            return Err(format!(
+                "line {n}: `{bad}` is not allowed in an imported dump"
+            ));
         }
         if lower.starts_with("copy ") && lower.trim_end().ends_with("from stdin;") {
             in_copy = true;
@@ -321,7 +385,14 @@ pub fn scan_dump(r: impl BufRead) -> Result<(), String> {
 // ------------------------------------------------------------ site sharing
 
 /// `.env` keys a share rewrites in the sharing site.
-pub const SHARE_KEYS: [&str; 6] = ["DB_CONNECTION", "DB_HOST", "DB_PORT", "DB_DATABASE", "DB_USERNAME", "DB_PASSWORD"];
+pub const SHARE_KEYS: [&str; 6] = [
+    "DB_CONNECTION",
+    "DB_HOST",
+    "DB_PORT",
+    "DB_DATABASE",
+    "DB_USERNAME",
+    "DB_PASSWORD",
+];
 
 /// `sharer` uses the database that `owner` owns. `prev` holds the sharer's own
 /// values for [`SHARE_KEYS`] (None = the key was absent) so `unshare` can put
@@ -399,7 +470,10 @@ impl Shares {
             ));
         }
         if !self.sharers_of(&link.sharer).is_empty() {
-            return Err(format!("other sites use `{}`'s database; unshare them first", link.sharer));
+            return Err(format!(
+                "other sites use `{}`'s database; unshare them first",
+                link.sharer
+            ));
         }
         self.links.push(link);
         Ok(())
@@ -416,7 +490,10 @@ impl Shares {
 pub fn share_lines(shares: &Shares, branch_aware: &dyn Fn(&str) -> bool) -> Vec<String> {
     let mut out = Vec::new();
     for l in &shares.links {
-        out.push(format!("shared: {} uses {} (owner {}, {})", l.sharer, l.database, l.owner, l.engine));
+        out.push(format!(
+            "shared: {} uses {} (owner {}, {})",
+            l.sharer, l.database, l.owner, l.engine
+        ));
         if branch_aware(&l.owner) {
             out.push(format!(
                 "  warning: {} switches its database per git branch; a checkout moves data under {}",
@@ -437,12 +514,33 @@ mod tests {
 
     #[test]
     fn test_db_guard() {
-        for ok in ["shop_test", "shop_test_1", "shop_test_12", "a_b_test", "x_test_test", "my_test_test_3"] {
+        for ok in [
+            "shop_test",
+            "shop_test_1",
+            "shop_test_12",
+            "a_b_test",
+            "x_test_test",
+            "my_test_test_3",
+        ] {
             assert!(is_test_db(ok), "{ok}");
         }
         for bad in [
-            "shop", "shop_tests", "_test", "_test_1", "shop_test_", "shop_test_x", "shop_test_1a", "test", "shop-test", "shop_test_1; DROP",
-            "mysql", "postgres", "shop@main", "", "shop_testing", "shop_test_-1",
+            "shop",
+            "shop_tests",
+            "_test",
+            "_test_1",
+            "shop_test_",
+            "shop_test_x",
+            "shop_test_1a",
+            "test",
+            "shop-test",
+            "shop_test_1; DROP",
+            "mysql",
+            "postgres",
+            "shop@main",
+            "",
+            "shop_testing",
+            "shop_test_-1",
         ] {
             assert!(!is_test_db(bad), "{bad}");
             assert!(require_test_db(bad).is_err(), "{bad}");
@@ -457,11 +555,20 @@ mod tests {
         assert_eq!(test_db_name("shop", Some("3")).unwrap(), "shop_test_3");
         assert!(test_db_name("shop", Some("abc")).is_err());
         assert!(test_db_name("shop", Some("1; drop")).is_err());
-        assert!(test_db_name("shop_test", None).is_err(), "never a test of a test");
+        assert!(
+            test_db_name("shop_test", None).is_err(),
+            "never a test of a test"
+        );
         assert!(test_db_name("shop_test_2", Some("1")).is_err());
         assert!(test_db_name("my-shop", None).is_err());
-        assert!(test_db_name(&"a".repeat(60), None).is_err(), "too long with the suffix");
-        assert_eq!(worker_names("shop", 3).unwrap(), ["shop_test_1", "shop_test_2", "shop_test_3"]);
+        assert!(
+            test_db_name(&"a".repeat(60), None).is_err(),
+            "too long with the suffix"
+        );
+        assert_eq!(
+            worker_names("shop", 3).unwrap(),
+            ["shop_test_1", "shop_test_2", "shop_test_3"]
+        );
         assert!(worker_names("shop", 0).is_err() && worker_names("shop", 65).is_err());
         assert_eq!(test_base("shop_test_3"), Some("shop"));
         assert_eq!(test_base("shop_test"), Some("shop"));
@@ -471,34 +578,63 @@ mod tests {
     #[test]
     fn snippets_per_engine() {
         let pg = test_snippets(catalog::find("postgres").unwrap(), 5433, "shop_test");
-        let get = |v: &Vec<(&str, String)>, k: &str| v.iter().find(|(n, _)| n.starts_with(k)).unwrap().1.clone();
+        let get = |v: &Vec<(&str, String)>, k: &str| {
+            v.iter().find(|(n, _)| n.starts_with(k)).unwrap().1.clone()
+        };
         assert!(get(&pg, "Laravel").contains("DB_DATABASE=shop_test"));
         assert!(get(&pg, "Laravel").contains("DB_PORT=5433"));
-        assert!(get(&pg, "phpunit").contains("<env name=\"DB_DATABASE\" value=\"shop_test\" force=\"true\"/>"));
-        assert_eq!(get(&pg, "Rust"), "DATABASE_URL=postgresql://postgres@127.0.0.1:5433/shop_test");
+        assert!(get(&pg, "phpunit")
+            .contains("<env name=\"DB_DATABASE\" value=\"shop_test\" force=\"true\"/>"));
+        assert_eq!(
+            get(&pg, "Rust"),
+            "DATABASE_URL=postgresql://postgres@127.0.0.1:5433/shop_test"
+        );
         assert!(get(&pg, "Python").contains("postgresql+psycopg://"));
         let my = test_snippets(catalog::find("mysql").unwrap(), 3307, "shop_test_2");
         assert!(get(&my, "Go").contains("root@tcp(127.0.0.1:3307)/shop_test_2"));
-        assert_eq!(get(&my, "Node"), "DATABASE_URL=mysql://root@127.0.0.1:3307/shop_test_2");
+        assert_eq!(
+            get(&my, "Node"),
+            "DATABASE_URL=mysql://root@127.0.0.1:3307/shop_test_2"
+        );
         assert!(get(&my, "Python").contains("mysql+pymysql://"));
     }
 
     #[test]
     fn redaction_rules() {
-        for c in ["password", "Password_Hash", "remember_token", "api_token", "client_secret", "API_KEY", "stripe_apikey"] {
+        for c in [
+            "password",
+            "Password_Hash",
+            "remember_token",
+            "api_token",
+            "client_secret",
+            "API_KEY",
+            "stripe_apikey",
+        ] {
             assert_eq!(redact_kind(c), Some(Redact::Hash), "{c}");
         }
         for c in ["email", "Email", "billing_email", "email_address"] {
             assert_eq!(redact_kind(c), Some(Redact::FakeEmail), "{c}");
         }
-        for c in ["id", "name", "email_verified_at", "emailed", "created_at", "key", "bio"] {
+        for c in [
+            "id",
+            "name",
+            "email_verified_at",
+            "emailed",
+            "created_at",
+            "key",
+            "bio",
+        ] {
             assert_eq!(redact_kind(c), None, "{c}");
         }
     }
 
     #[test]
     fn redaction_sql() {
-        let col = |t: &str, c: &str, n: Option<u64>| Col { table: t.into(), column: c.into(), max_len: n };
+        let col = |t: &str, c: &str, n: Option<u64>| Col {
+            table: t.into(),
+            column: c.into(),
+            max_len: n,
+        };
         assert_eq!(
             redact_update(Sql::Postgres, &col("users", "password", Some(255))).unwrap(),
             "UPDATE \"users\" SET \"password\" = md5(\"password\") WHERE \"password\" IS NOT NULL"
@@ -507,13 +643,22 @@ mod tests {
             redact_update(Sql::Mysql, &col("users", "password", Some(20))).unwrap(),
             "UPDATE `users` SET `password` = LEFT(SHA2(`password`, 256), 20) WHERE `password` IS NOT NULL"
         );
-        assert!(redact_update(Sql::Mysql, &col("users", "email", None)).unwrap().contains("@example.test"));
-        assert!(redact_update(Sql::Postgres, &col("users", "email", Some(10))).unwrap().contains("left("));
+        assert!(redact_update(Sql::Mysql, &col("users", "email", None))
+            .unwrap()
+            .contains("@example.test"));
+        assert!(
+            redact_update(Sql::Postgres, &col("users", "email", Some(10)))
+                .unwrap()
+                .contains("left(")
+        );
         assert!(redact_update(Sql::Mysql, &col("users", "name", None)).is_none());
         // Identifiers are quoted, not interpolated.
         let u = redact_update(Sql::Mysql, &col("a`b", "token", None)).unwrap();
         assert!(u.starts_with("UPDATE `a``b`"), "{u}");
-        let plan = redact_plan(Sql::Mysql, &[col("users", "email", None), col("users", "name", None)]);
+        let plan = redact_plan(
+            Sql::Mysql,
+            &[col("users", "email", None), col("users", "name", None)],
+        );
         assert_eq!(plan.len(), 1);
         assert_eq!(plan[0].0, "users.email");
     }
@@ -619,7 +764,10 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(Shares::path(Some(&home)).unwrap()).unwrap().permissions().mode();
+            let mode = std::fs::metadata(Shares::path(Some(&home)).unwrap())
+                .unwrap()
+                .permissions()
+                .mode();
             assert_eq!(mode & 0o077, 0, "holds passwords: owner-only");
         }
         let _ = std::fs::remove_dir_all(&dir);

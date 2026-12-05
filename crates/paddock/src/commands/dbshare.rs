@@ -43,7 +43,10 @@ pub struct Args {
 }
 
 pub fn handles(action: &str) -> bool {
-    matches!(action, "test" | "share" | "unshare" | "shares" | "export" | "import")
+    matches!(
+        action,
+        "test" | "share" | "unshare" | "shares" | "export" | "import"
+    )
 }
 
 pub fn run(home: Option<&str>, a: Args) -> Result<()> {
@@ -81,7 +84,13 @@ struct Src {
 }
 
 fn services(home: Option<&str>) -> Result<Vec<ServiceInfo>> {
-    let req = Request::Service { action: "list".into(), name: None, engine: None, version: None, port: None };
+    let req = Request::Service {
+        action: "list".into(),
+        name: None,
+        engine: None,
+        version: None,
+        port: None,
+    };
     match daemon::call(req, home)? {
         Response::ServiceList { services } => Ok(services),
         other => bail!("unexpected daemon response: {other:?}"),
@@ -94,22 +103,44 @@ fn sql_of(s: &ServiceInfo) -> Option<Sql> {
 
 fn resolve(home: Option<&str>, site: &str) -> Result<Src> {
     let t = backup::target(home, Some(site))?;
-    let db = t.db.clone().with_context(|| format!("`{}` has no database in its .env (DB_CONNECTION / DB_DATABASE)", t.name))?;
+    let db = t.db.clone().with_context(|| {
+        format!(
+            "`{}` has no database in its .env (DB_CONNECTION / DB_DATABASE)",
+            t.name
+        )
+    })?;
     let family = match db.engine.as_str() {
         "postgres" => "postgres",
         "mysql" => "mysql",
-        "sqlite" => bail!("`{}` uses SQLite, which is just a file: copy it (or `paddock snapshot create`)", t.name),
+        "sqlite" => bail!(
+            "`{}` uses SQLite, which is just a file: copy it (or `paddock snapshot create`)",
+            t.name
+        ),
         e => bail!("unsupported database engine `{e}`"),
     };
     let cfg = LocalConfig::load(&paddock_core::paths::local_config(home)?)?;
     let branch_aware = cfg.links.get(&t.name).is_some_and(|l| l.database.is_some());
-    let want = db.port.unwrap_or(if family == "postgres" { 5432 } else { 3306 });
+    let want = db
+        .port
+        .unwrap_or(if family == "postgres" { 5432 } else { 3306 });
     let svc = services(home)?
         .into_iter()
         .find(|s| s.running && d::engine_family(&s.engine) == Some(family) && s.port == want)
-        .with_context(|| format!("no running {family} service on port {want} for `{}` (see `paddock services`)", t.name))?;
+        .with_context(|| {
+            format!(
+                "no running {family} service on port {want} for `{}` (see `paddock services`)",
+                t.name
+            )
+        })?;
     let sql = sql_of(&svc).context("not a SQL service")?;
-    Ok(Src { site: t.name, db: db.name, family, svc, sql, branch_aware })
+    Ok(Src {
+        site: t.name,
+        db: db.name,
+        family,
+        svc,
+        sql,
+        branch_aware,
+    })
 }
 
 fn exec(home: Option<&str>, s: &Src, db: &str, sql: &str, write: bool) -> Result<dbbrowse::Table> {
@@ -117,7 +148,13 @@ fn exec(home: Option<&str>, s: &Src, db: &str, sql: &str, write: bool) -> Result
 }
 
 /// A `Request::Db` verb against the site's service.
-fn dbop(home: Option<&str>, s: &Src, action: &str, name: Option<&str>, file: Option<&Path>) -> Result<Vec<String>> {
+fn dbop(
+    home: Option<&str>,
+    s: &Src,
+    action: &str,
+    name: Option<&str>,
+    file: Option<&Path>,
+) -> Result<Vec<String>> {
     let req = Request::Db {
         action: action.into(),
         engine: s.svc.engine.clone(),
@@ -137,14 +174,21 @@ fn dbop(home: Option<&str>, s: &Src, action: &str, name: Option<&str>, file: Opt
 }
 
 fn existing_dbs(home: Option<&str>, s: &Src) -> Result<Vec<String>> {
-    Ok(dbop(home, s, "list", None, None)?.into_iter().map(|l| l.trim().to_string()).collect())
+    Ok(dbop(home, s, "list", None, None)?
+        .into_iter()
+        .map(|l| l.trim().to_string())
+        .collect())
 }
 
 /// A private scratch directory that is removed on drop.
 struct Scratch(PathBuf);
 impl Scratch {
     fn new(tag: &str) -> Result<Scratch> {
-        let p = std::env::temp_dir().join(format!("paddock-{tag}-{}-{}", std::process::id(), snapshot::now_unix()));
+        let p = std::env::temp_dir().join(format!(
+            "paddock-{tag}-{}-{}",
+            std::process::id(),
+            snapshot::now_unix()
+        ));
         std::fs::create_dir_all(&p)?;
         #[cfg(unix)]
         {
@@ -164,7 +208,13 @@ impl Drop for Scratch {
 /// export scratch database: nothing else is ever dropped or overwritten here.
 /// Postgres with data takes the fast `CREATE DATABASE ... TEMPLATE` path when
 /// nothing else is connected to the source; everything else is dump + restore.
-fn clone_db(home: Option<&str>, s: &Src, src: &str, dst: &str, with_data: bool) -> Result<&'static str> {
+fn clone_db(
+    home: Option<&str>,
+    s: &Src,
+    src: &str,
+    dst: &str,
+    with_data: bool,
+) -> Result<&'static str> {
     if !d::is_test_db(dst) && !d::is_export_tmp(dst) {
         bail!("{}", d::require_test_db(dst).unwrap_err());
     }
@@ -182,17 +232,29 @@ fn clone_db(home: Option<&str>, s: &Src, src: &str, dst: &str, with_data: bool) 
     }
     let tmp = Scratch::new("clone")?;
     let dump = tmp.0.join("clone.sql");
-    dbop(home, s, if with_data { "backup" } else { "backup-schema" }, Some(src), Some(&dump))?;
+    dbop(
+        home,
+        s,
+        if with_data { "backup" } else { "backup-schema" },
+        Some(src),
+        Some(&dump),
+    )?;
     dbop(home, s, "create", Some(dst), None)?;
     if let Err(e) = dbop(home, s, "restore", Some(dst), Some(&dump)) {
         let _ = dbop(home, s, "drop", Some(dst), None);
         return Err(e);
     }
-    Ok(if with_data { "dump and restore" } else { "schema dump and restore" })
+    Ok(if with_data {
+        "dump and restore"
+    } else {
+        "schema dump and restore"
+    })
 }
 
 fn print_snippets(s: &Src, db: &str) {
-    let Some(def) = catalog::find(&s.svc.engine) else { return };
+    let Some(def) = catalog::find(&s.svc.engine) else {
+        return;
+    };
     for (label, text) in d::test_snippets(def, s.svc.port, db) {
         println!("\n# {label}");
         println!("{text}");
@@ -205,7 +267,11 @@ fn test(home: Option<&str>, a: &Args) -> Result<()> {
     let site = a.name.as_deref().context("usage: paddock db test <site> [create|refresh|drop|list|env] [--token N | --workers N] [--data]")?;
     let s = resolve(home, site)?;
     let verb = a.verb.as_deref().unwrap_or("create");
-    let token = a.token.clone().or_else(|| std::env::var("TEST_TOKEN").ok()).filter(|t| !t.trim().is_empty());
+    let token = a
+        .token
+        .clone()
+        .or_else(|| std::env::var("TEST_TOKEN").ok())
+        .filter(|t| !t.trim().is_empty());
     let names = match (a.workers, &token) {
         (Some(n), _) => d::worker_names(&s.db, n),
         (None, t) => d::test_db_name(&s.db, t.as_deref()).map(|n| vec![n]),
@@ -220,7 +286,9 @@ fn test(home: Option<&str>, a: &Args) -> Result<()> {
             let refresh = verb == "refresh";
             for n in &names {
                 if !refresh && exist.contains(n) {
-                    println!("`{n}` already exists (use `paddock db test {site} refresh` to reset it).");
+                    println!(
+                        "`{n}` already exists (use `paddock db test {site} refresh` to reset it)."
+                    );
                     continue;
                 }
                 let t0 = Instant::now();
@@ -229,7 +297,11 @@ fn test(home: Option<&str>, a: &Args) -> Result<()> {
                     "{} `{n}` from `{}` ({how}, {}, {:.1}s).",
                     if refresh { "Refreshed" } else { "Created" },
                     s.db,
-                    if a.data { "schema and data" } else { "schema only" },
+                    if a.data {
+                        "schema and data"
+                    } else {
+                        "schema only"
+                    },
                     t0.elapsed().as_secs_f32()
                 );
             }
@@ -251,9 +323,15 @@ fn test(home: Option<&str>, a: &Args) -> Result<()> {
             }
         }
         "list" => {
-            let mine: Vec<_> = exist.iter().filter(|e| d::is_test_db(e) && d::test_base(e) == Some(s.db.as_str())).collect();
+            let mine: Vec<_> = exist
+                .iter()
+                .filter(|e| d::is_test_db(e) && d::test_base(e) == Some(s.db.as_str()))
+                .collect();
             if mine.is_empty() {
-                println!("No test databases for `{}`. Create one with `paddock db test {site}`.", s.db);
+                println!(
+                    "No test databases for `{}`. Create one with `paddock db test {site}`.",
+                    s.db
+                );
             }
             for n in mine {
                 println!("{n}");
@@ -280,10 +358,13 @@ fn write_env(path: &Path, env: &EnvFile) -> Result<()> {
 
 fn share(home: Option<&str>, a: &Args) -> Result<()> {
     let owner = a.name.as_deref().zip(a.with.as_deref());
-    let (owner, sharer) = owner.context("usage: paddock db share <owner-site> --with <other-site>")?;
+    let (owner, sharer) =
+        owner.context("usage: paddock db share <owner-site> --with <other-site>")?;
     let o = backup::target(home, Some(owner))?;
     let t = backup::target(home, Some(sharer))?;
-    let db = o.db.clone().with_context(|| format!("`{}` has no database in its .env", o.name))?;
+    let db =
+        o.db.clone()
+            .with_context(|| format!("`{}` has no database in its .env", o.name))?;
     if db.engine == "sqlite" {
         bail!("`{}` uses SQLite; sites can't share a file safely", o.name);
     }
@@ -298,11 +379,19 @@ fn share(home: Option<&str>, a: &Args) -> Result<()> {
         match owner_env.get(k) {
             Some(v) => want.push((k, v)),
             None if k == "DB_HOST" => want.push((k, "127.0.0.1".into())),
-            None if k == "DB_PORT" => want.push((k, db.port.unwrap_or(if db.engine == "postgres" { 5432 } else { 3306 }).to_string())),
+            None if k == "DB_PORT" => want.push((
+                k,
+                db.port
+                    .unwrap_or(if db.engine == "postgres" { 5432 } else { 3306 })
+                    .to_string(),
+            )),
             None => {}
         }
     }
-    let prev = d::SHARE_KEYS.iter().map(|k| (k.to_string(), sharer_env.get(k))).collect();
+    let prev = d::SHARE_KEYS
+        .iter()
+        .map(|k| (k.to_string(), sharer_env.get(k)))
+        .collect();
     let mut shares = Shares::load(home);
     let link = ShareLink {
         sharer: t.name.clone(),
@@ -314,10 +403,18 @@ fn share(home: Option<&str>, a: &Args) -> Result<()> {
         since: snapshot::rfc3339(snapshot::now_unix()),
     };
     shares.add(link).map_err(|e| anyhow!(e))?;
-    println!("{} will use {}'s database `{}` ({}):", t.name, o.name, db.name, db.engine);
+    println!(
+        "{} will use {}'s database `{}` ({}):",
+        t.name, o.name, db.name, db.engine
+    );
     for (k, v) in &want {
         let old = sharer_env.get(k);
-        println!("  {k}={}   (was {})", wire::mask(k, v), old.map(|x| wire::mask(k, &x)).unwrap_or_else(|| "unset".into()));
+        println!(
+            "  {k}={}   (was {})",
+            wire::mask(k, v),
+            old.map(|x| wire::mask(k, &x))
+                .unwrap_or_else(|| "unset".into())
+        );
         sharer_env.set(k, v);
     }
     write_env(&sharer_path, &sharer_env)?;
@@ -331,9 +428,14 @@ fn share(home: Option<&str>, a: &Args) -> Result<()> {
 }
 
 fn unshare(home: Option<&str>, a: &Args) -> Result<()> {
-    let site = a.name.as_deref().context("usage: paddock db unshare <site-that-shares>")?;
+    let site = a
+        .name
+        .as_deref()
+        .context("usage: paddock db unshare <site-that-shares>")?;
     let mut shares = Shares::load(home);
-    let link = shares.remove(&site.to_lowercase()).with_context(|| format!("`{site}` does not share anyone's database (see `paddock db shares`)"))?;
+    let link = shares.remove(&site.to_lowercase()).with_context(|| {
+        format!("`{site}` does not share anyone's database (see `paddock db shares`)")
+    })?;
     let t = backup::target(home, Some(site))?;
     let (path, mut env) = env_of(&t.path)?;
     for (k, v) in &link.prev {
@@ -344,7 +446,10 @@ fn unshare(home: Option<&str>, a: &Args) -> Result<()> {
     }
     write_env(&path, &env)?;
     shares.save(home)?;
-    println!("`{}` uses its own database again; `{}`'s database `{}` is untouched.", link.sharer, link.owner, link.database);
+    println!(
+        "`{}` uses its own database again; `{}`'s database `{}` is untouched.",
+        link.sharer, link.owner, link.database
+    );
     Ok(())
 }
 
@@ -354,8 +459,13 @@ pub fn share_footer(home: Option<&str>) -> Vec<String> {
     if shares.links.is_empty() {
         return Vec::new();
     }
-    let cfg = paddock_core::paths::local_config(home).ok().and_then(|p| LocalConfig::load(&p).ok());
-    let aware = |site: &str| cfg.as_ref().is_some_and(|c| c.links.get(site).is_some_and(|l| l.database.is_some()));
+    let cfg = paddock_core::paths::local_config(home)
+        .ok()
+        .and_then(|p| LocalConfig::load(&p).ok());
+    let aware = |site: &str| {
+        cfg.as_ref()
+            .is_some_and(|c| c.links.get(site).is_some_and(|l| l.database.is_some()))
+    };
     d::share_lines(&shares, &aware)
 }
 
@@ -366,11 +476,22 @@ fn tables_of(home: Option<&str>, s: &Src, db: &str, with_data: bool) -> Result<V
         Sql::Postgres => "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1",
         Sql::Mysql => "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY 1",
     };
-    let names: Vec<String> = exec(home, s, db, sql, false)?.rows.into_iter().filter_map(|r| r.into_iter().next().flatten()).collect();
+    let names: Vec<String> = exec(home, s, db, sql, false)?
+        .rows
+        .into_iter()
+        .filter_map(|r| r.into_iter().next().flatten())
+        .collect();
     let mut out = Vec::new();
     for n in names.into_iter().take(500) {
         let rows = if with_data {
-            let q = dbbrowse::quote_ident(if s.sql == Sql::Postgres { dbbrowse::Dialect::Postgres } else { dbbrowse::Dialect::Mysql }, &n)?;
+            let q = dbbrowse::quote_ident(
+                if s.sql == Sql::Postgres {
+                    dbbrowse::Dialect::Postgres
+                } else {
+                    dbbrowse::Dialect::Mysql
+                },
+                &n,
+            )?;
             exec(home, s, db, &format!("SELECT COUNT(*) FROM {q}"), false)?
                 .rows
                 .first()
@@ -392,7 +513,11 @@ fn redact_db(home: Option<&str>, s: &Src, db: &str) -> Result<Vec<String>> {
         .into_iter()
         .filter_map(|r| {
             let mut it = r.into_iter();
-            Some(d::Col { table: it.next()??, column: it.next()??, max_len: it.next().flatten().and_then(|v| v.parse().ok()) })
+            Some(d::Col {
+                table: it.next()??,
+                column: it.next()??,
+                max_len: it.next().flatten().and_then(|v| v.parse().ok()),
+            })
         })
         .collect();
     let mut done = Vec::new();
@@ -404,7 +529,10 @@ fn redact_db(home: Option<&str>, s: &Src, db: &str) -> Result<Vec<String>> {
 }
 
 fn export(home: Option<&str>, a: &Args) -> Result<()> {
-    let site = a.name.as_deref().context("usage: paddock db export <site> [--no-data] [--redact] [--file out.paddockdb]")?;
+    let site = a
+        .name
+        .as_deref()
+        .context("usage: paddock db export <site> [--no-data] [--redact] [--file out.paddockdb]")?;
     let s = resolve(home, site)?;
     if d::is_test_db(&s.db) {
         bail!("`{}` is a test database; export the real one", s.db);
@@ -426,7 +554,13 @@ fn export(home: Option<&str>, a: &Args) -> Result<()> {
         if scratch.is_some() {
             redacted_columns = redact_db(home, &s, &from)?;
         }
-        dbop(home, &s, if with_data { "backup" } else { "backup-schema" }, Some(&from), Some(&dump))?;
+        dbop(
+            home,
+            &s,
+            if with_data { "backup" } else { "backup-schema" },
+            Some(&from),
+            Some(&dump),
+        )?;
         tables_of(home, &s, &from, with_data)
     })();
     if let Some(tmp) = &scratch {
@@ -451,18 +585,32 @@ fn export(home: Option<&str>, a: &Args) -> Result<()> {
         tables,
         dump_sha256: snapshot::sha256_file(&dump).map_err(|e| anyhow!(e))?,
     };
-    std::fs::write(stage.0.join(d::MANIFEST_FILE), serde_json::to_string_pretty(&m)?)?;
+    std::fs::write(
+        stage.0.join(d::MANIFEST_FILE),
+        serde_json::to_string_pretty(&m)?,
+    )?;
     let out = match &a.file {
         Some(f) => PathBuf::from(f),
         None => {
-            let stamp: String = snapshot::rfc3339(snapshot::now_unix()).chars().filter(char::is_ascii_digit).take(14).collect();
+            let stamp: String = snapshot::rfc3339(snapshot::now_unix())
+                .chars()
+                .filter(char::is_ascii_digit)
+                .take(14)
+                .collect();
             std::env::current_dir()?.join(format!("{}-{stamp}.{}", s.db, d::BUNDLE_EXT))
         }
     };
     if out.exists() {
         bail!("{} already exists; pick another --file", out.display());
     }
-    tar(&["-czf", &out.to_string_lossy(), "-C", &stage.0.to_string_lossy(), d::MANIFEST_FILE, d::DUMP_FILE])?;
+    tar(&[
+        "-czf",
+        &out.to_string_lossy(),
+        "-C",
+        &stage.0.to_string_lossy(),
+        d::MANIFEST_FILE,
+        d::DUMP_FILE,
+    ])?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -470,9 +618,24 @@ fn export(home: Option<&str>, a: &Args) -> Result<()> {
     }
     let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
     let rows: u64 = m.tables.iter().map(|t| t.rows).sum();
-    println!("Exported `{}` to {} ({} KB, {} table(s){}).", s.db, out.display(), size / 1024, m.tables.len(), if with_data { format!(", {rows} row(s)") } else { ", schema only".into() });
+    println!(
+        "Exported `{}` to {} ({} KB, {} table(s){}).",
+        s.db,
+        out.display(),
+        size / 1024,
+        m.tables.len(),
+        if with_data {
+            format!(", {rows} row(s)")
+        } else {
+            ", schema only".into()
+        }
+    );
     if m.redacted {
-        println!("Redacted {} column(s): {}", m.redacted_columns.len(), m.redacted_columns.join(", "));
+        println!(
+            "Redacted {} column(s): {}",
+            m.redacted_columns.len(),
+            m.redacted_columns.join(", ")
+        );
     } else if with_data {
         println!("warning: this bundle holds real data (passwords, emails...). Re-export with --redact before sending it to anyone.");
     }
@@ -481,9 +644,15 @@ fn export(home: Option<&str>, a: &Args) -> Result<()> {
 }
 
 fn tar(args: &[&str]) -> Result<String> {
-    let out = Command::new("tar").args(args).output().context("running tar")?;
+    let out = Command::new("tar")
+        .args(args)
+        .output()
+        .context("running tar")?;
     if !out.status.success() {
-        bail!("tar failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "tar failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
@@ -506,8 +675,14 @@ fn confirm(db: &str) -> Result<()> {
 }
 
 fn import(home: Option<&str>, a: &Args) -> Result<()> {
-    let bundle = a.name.as_deref().context("usage: paddock db import <bundle.paddockdb> --site <site> [--yes]")?;
-    let site = a.site.as_deref().context("--site <site> is required: the site whose database is replaced")?;
+    let bundle = a
+        .name
+        .as_deref()
+        .context("usage: paddock db import <bundle.paddockdb> --site <site> [--yes]")?;
+    let site = a
+        .site
+        .as_deref()
+        .context("--site <site> is required: the site whose database is replaced")?;
     let bundle = PathBuf::from(bundle);
     if !bundle.is_file() {
         bail!("{} is not a file", bundle.display());
@@ -515,34 +690,61 @@ fn import(home: Option<&str>, a: &Args) -> Result<()> {
     // Look inside before extracting a byte, then extract into a fresh private dir.
     d::check_tar_listing(&tar(&["-tzf", &bundle.to_string_lossy()])?).map_err(|e| anyhow!(e))?;
     let stage = Scratch::new("import")?;
-    tar(&["-xzf", &bundle.to_string_lossy(), "-C", &stage.0.to_string_lossy(), "--no-same-owner"])?;
+    tar(&[
+        "-xzf",
+        &bundle.to_string_lossy(),
+        "-C",
+        &stage.0.to_string_lossy(),
+        "--no-same-owner",
+    ])?;
     let (mf, dump) = (stage.0.join(d::MANIFEST_FILE), stage.0.join(d::DUMP_FILE));
     for f in [&mf, &dump] {
-        let meta = std::fs::symlink_metadata(f).with_context(|| format!("{} missing from the bundle", f.display()))?;
+        let meta = std::fs::symlink_metadata(f)
+            .with_context(|| format!("{} missing from the bundle", f.display()))?;
         if !meta.is_file() {
-            bail!("the bundle's {} is not a regular file", f.file_name().unwrap_or_default().to_string_lossy());
+            bail!(
+                "the bundle's {} is not a regular file",
+                f.file_name().unwrap_or_default().to_string_lossy()
+            );
         }
     }
     if std::fs::metadata(&mf)?.len() > 4 << 20 {
         bail!("manifest is implausibly large");
     }
-    let m: BundleManifest = serde_json::from_slice(&std::fs::read(&mf)?).context("reading the bundle's manifest")?;
+    let m: BundleManifest =
+        serde_json::from_slice(&std::fs::read(&mf)?).context("reading the bundle's manifest")?;
     if m.format > d::BUNDLE_FORMAT {
-        bail!("bundle format {} is newer than this paddock understands ({}); update paddock", m.format, d::BUNDLE_FORMAT);
+        bail!(
+            "bundle format {} is newer than this paddock understands ({}); update paddock",
+            m.format,
+            d::BUNDLE_FORMAT
+        );
     }
     if snapshot::sha256_file(&dump).map_err(|e| anyhow!(e))? != m.dump_sha256 {
-        bail!("the dump does not match the manifest's checksum: the bundle is corrupt or was altered");
+        bail!(
+            "the dump does not match the manifest's checksum: the bundle is corrupt or was altered"
+        );
     }
     let s = resolve(home, site)?;
     if d::engine_family(&m.engine) != Some(s.family) {
-        bail!("the bundle is {} but `{}` uses {}", m.engine, s.site, s.family);
+        bail!(
+            "the bundle is {} but `{}` uses {}",
+            m.engine,
+            s.site,
+            s.family
+        );
     }
     if d::is_test_db(&s.db) {
-        bail!("`{}` is a test database; import into the site's real database", s.db);
+        bail!(
+            "`{}` is a test database; import into the site's real database",
+            s.db
+        );
     }
     if !a.trust {
         let f = std::fs::File::open(&dump)?;
-        d::scan_dump(std::io::BufReader::new(f)).map_err(|e| anyhow!("{e}. This is not plain SQL data; if you trust the sender, re-run with --trust"))?;
+        d::scan_dump(std::io::BufReader::new(f)).map_err(|e| {
+            anyhow!("{e}. This is not plain SQL data; if you trust the sender, re-run with --trust")
+        })?;
     }
     println!(
         "Bundle: `{}` from {} ({} {}), {} table(s), {}{}.",
@@ -554,15 +756,25 @@ fn import(home: Option<&str>, a: &Args) -> Result<()> {
         if m.data { "with data" } else { "schema only" },
         if m.redacted { ", redacted" } else { "" }
     );
-    println!("This REPLACES everything in `{}` (service {} :{}) used by `{}`.", s.db, s.svc.name, s.svc.port, s.site);
+    println!(
+        "This REPLACES everything in `{}` (service {} :{}) used by `{}`.",
+        s.db, s.svc.name, s.svc.port, s.site
+    );
     if s.branch_aware {
-        println!("note: `{}` is branch-aware; only the checked-out branch's database is replaced.", s.site);
+        println!(
+            "note: `{}` is branch-aware; only the checked-out branch's database is replaced.",
+            s.site
+        );
     }
     if !a.yes {
         confirm(&s.db)?;
     }
-    let snap = backup::pre_import_snapshot(home, &s.site).context("taking the safety snapshot (nothing was changed)")?;
-    println!("Safety snapshot {snap} taken. Restore it with `paddock snapshot restore {} {snap}`.", s.site);
+    let snap = backup::pre_import_snapshot(home, &s.site)
+        .context("taking the safety snapshot (nothing was changed)")?;
+    println!(
+        "Safety snapshot {snap} taken. Restore it with `paddock snapshot restore {} {snap}`.",
+        s.site
+    );
     let exists = existing_dbs(home, &s)?.contains(&s.db);
     if !exists {
         dbop(home, &s, "create", Some(&s.db), None)?;
