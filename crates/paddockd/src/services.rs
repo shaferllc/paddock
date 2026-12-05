@@ -1706,6 +1706,10 @@ fn db_restore_in(
         Some(Sql::Postgres) => (
             "psql",
             vec![
+                // No ~/.psqlrc, and stop at the first error so a bad statement never lets later lines run.
+                "-X".into(),
+                "-v".into(),
+                "ON_ERROR_STOP=1".into(),
                 "-h".into(),
                 "127.0.0.1".into(),
                 "-p".into(),

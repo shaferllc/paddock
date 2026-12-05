@@ -190,8 +190,15 @@ fn import(home: Option<&str>, args: Vec<String>) -> Result<()> {
     // `load` moves into the WordPress directory: a relative dump path is the caller's.
     let src = &absolute(src);
     let ctx = load(home, site)?;
-    let work = std::env::temp_dir().join(format!("paddock-wp-import-{}", std::process::id()));
-    std::fs::create_dir_all(&work)?;
+    // A fresh private directory, created atomically (fails if the name exists), never a shared guessable one.
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let work = std::env::temp_dir().join(format!("paddock-wp-import-{}-{nanos}", std::process::id()));
+    {
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        b.create(&work).context("creating a private work directory")?;
+    }
     let dump = fetch(src, &work);
     let result = dump.and_then(|dump| import_dump(&ctx, &dump, from));
     let _ = std::fs::remove_dir_all(&work);
@@ -240,7 +247,7 @@ fn fetch(src: &str, work: &Path) -> Result<PathBuf> {
     };
     if local.extension().and_then(|e| e.to_str()) == Some("gz") {
         let out = work.join("dump.sql");
-        let f = std::fs::File::create(&out)?;
+        let f = std::fs::OpenOptions::new().write(true).create_new(true).open(&out)?;
         let st = Command::new("gzip")
             .arg("-dc")
             .arg(&local)

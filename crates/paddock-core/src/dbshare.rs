@@ -351,13 +351,26 @@ pub fn engine_family(engine: &str) -> Option<&'static str> {
 /// colleague never contain them; a hostile bundle could. Returns the first
 /// offending line number and why.
 pub fn scan_dump(mut r: impl BufRead) -> Result<(), String> {
-    // Read once, scan under both string-escape rules (MySQL treats `\'` as an escape, Postgres
-    // does not): a dump is refused if either reading finds a client command, so a tokenizer
-    // differential cannot hide one.
     let mut buf = Vec::new();
     r.read_to_end(&mut buf).map_err(|e| format!("reading dump: {e}"))?;
-    scan_with(&buf, true)?;
-    scan_with(&buf, false)
+    // 1. Deny words on the raw text, whitespace-collapsed, comments and data included: no tokenizer
+    //    to confuse (MySQL `/*! ... */` executes its body, `DO $$ ... $$` runs server-side).
+    let raw: String = String::from_utf8_lossy(&buf).to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some(bad) = DENY.iter().find(|d| raw.contains(*d)) {
+        return Err(format!("`{bad}` is not allowed in an imported dump"));
+    }
+    // 2. Client meta-commands: scan under every combination of the lexical rules the two engines
+    //    disagree on (backslash escapes, dollar quotes, `#` comments, `--` needing a space). A dump
+    //    is refused if ANY reading finds a command in normal state, so a differential cannot hide one.
+    for bits in 0..16u8 {
+        scan_with(&buf, bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0)?;
+    }
+    Ok(())
+}
+
+/// pg_dump 17+ brackets a plain dump with `\restrict <token>` / `\unrestrict <token>`: exactly that, token alphanumeric.
+fn is_restrict_line(l: &str) -> bool {
+    l.strip_prefix("\\restrict ").or_else(|| l.strip_prefix("\\unrestrict ")).is_some_and(|t| !t.is_empty() && t.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
 const DENY: [&str; 12] = [
@@ -365,14 +378,13 @@ const DENY: [&str; 12] = [
     "pg_read_file", "pg_read_binary_file", "pg_ls_dir", "lo_import", "lo_export", "dblink",
 ];
 
-/// One pass of a small SQL tokenizer (quotes, dollar quotes, comments). A backslash in normal
-/// state is a client meta-command anywhere on a line, not just at its start. Deny words are
-/// matched on whitespace-collapsed statement text that includes quoted bodies (a `DO $$ ... $$`
-/// block or `EXECUTE '...'` runs server-side).
-fn scan_with(buf: &[u8], backslash_escapes: bool) -> Result<(), String> {
+/// One pass of a small SQL tokenizer. A backslash in normal state is a client meta-command
+/// anywhere on a line. `COPY ... FROM stdin;` data is skipped up to a lone `\.`.
+fn scan_with(buf: &[u8], escapes: bool, dollar: bool, hash: bool, dash_space: bool) -> Result<(), String> {
     #[derive(PartialEq)]
-    enum St { Normal, Single, Double, Dollar(String), Block, Line }
+    enum St { Normal, Single, Double, Backtick, Dollar(Vec<char>), Block, Line }
     let text = String::from_utf8_lossy(buf);
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
     let mut st = St::Normal;
     let mut stmt = String::new(); // lower-cased, whitespace-collapsed text of the current statement
     let mut in_copy = false;
@@ -383,32 +395,32 @@ fn scan_with(buf: &[u8], backslash_escapes: bool) -> Result<(), String> {
             continue;
         }
         let t = line.trim_start();
-        if st == St::Normal && (t.starts_with("\\restrict ") || t.starts_with("\\unrestrict ")) { continue; }
+        if st == St::Normal && stmt.trim().is_empty() && is_restrict_line(t.trim_end()) { continue; }
         let at_statement_start = st == St::Normal && stmt.trim().is_empty();
         let ch: Vec<char> = line.chars().collect();
         let mut k = 0;
         while k < ch.len() {
             let c = ch[k];
+            let mut keep = true;
             match &st {
                 St::Normal => match c {
                     '\\' => return Err(format!("line {n}: client meta-command `{}`", ch[k..].iter().take(24).collect::<String>().trim_end())),
                     '\'' => st = St::Single,
                     '"' => st = St::Double,
-                    '-' if ch.get(k + 1) == Some(&'-') => { st = St::Line; k += 1; }
-                    '/' if ch.get(k + 1) == Some(&'*') => { st = St::Block; k += 1; }
-                    '$' => {
-                        let tag: String = ch[k + 1..].iter().take_while(|c| c.is_alphanumeric() || **c == '_').collect();
-                        if ch.get(k + 1 + tag.chars().count()) == Some(&'$') {
-                            let full = format!("${tag}$");
-                            k += full.chars().count() - 1;
+                    '`' => st = St::Backtick,
+                    '#' if hash => { st = St::Line; keep = false; }
+                    '-' if ch.get(k + 1) == Some(&'-') && (!dash_space || ch.get(k + 2).map_or(true, |x| x.is_whitespace() || x.is_control())) => { st = St::Line; keep = false; k += 1; }
+                    '/' if ch.get(k + 1) == Some(&'*') => { st = St::Block; keep = false; k += 1; }
+                    '$' if dollar && (k == 0 || !ident(ch[k - 1])) => {
+                        let tag: String = ch[k + 1..].iter().copied().take_while(|c| ident(*c)).collect();
+                        if !tag.chars().next().is_some_and(|f| f.is_ascii_digit()) && ch.get(k + 1 + tag.chars().count()) == Some(&'$') {
+                            let full: Vec<char> = format!("${tag}$").chars().collect();
+                            k += full.len() - 1;
                             st = St::Dollar(full);
                         }
                     }
                     ';' => {
                         let s = stmt.trim();
-                        if let Some(bad) = DENY.iter().find(|d| s.contains(*d)) {
-                            return Err(format!("line {n}: `{bad}` is not allowed in an imported dump"));
-                        }
                         if s.starts_with("copy ") && s.ends_with("from stdin") { in_copy = true; }
                         stmt.clear();
                         k += 1;
@@ -418,31 +430,30 @@ fn scan_with(buf: &[u8], backslash_escapes: bool) -> Result<(), String> {
                     _ => {}
                 },
                 St::Single => match c {
-                    '\\' if backslash_escapes => k += 1,
+                    '\\' if escapes => k += 1,
                     '\'' if ch.get(k + 1) == Some(&'\'') => k += 1,
                     '\'' => st = St::Normal,
                     _ => {}
                 },
-                St::Double => if c == '"' { st = St::Normal },
-                St::Dollar(tag) => {
-                    let tag_chars: Vec<char> = tag.chars().collect();
-                    if ch[k..].starts_with(&tag_chars) { k += tag_chars.len() - 1; st = St::Normal; }
-                }
-                St::Block => if c == '*' && ch.get(k + 1) == Some(&'/') { k += 1; st = St::Normal },
-                St::Line => {}
+                St::Double => match c {
+                    '\\' if escapes => k += 1,
+                    '"' => st = St::Normal,
+                    _ => {}
+                },
+                St::Backtick => if c == '`' { st = St::Normal },
+                St::Dollar(tag) => if ch[k..].starts_with(tag) { k += tag.len() - 1; st = St::Normal; },
+                St::Block => if c == '*' && ch.get(k + 1) == Some(&'/') { k += 1; st = St::Normal; keep = false; },
+                St::Line => keep = false,
             }
-            if st != St::Line && st != St::Block {
+            if keep && st != St::Block {
                 for l in c.to_lowercase() { if l.is_whitespace() { if !stmt.ends_with(' ') { stmt.push(' '); } } else { stmt.push(l); } }
             }
             k += 1;
         }
         if st == St::Line { st = St::Normal; }
         if !stmt.ends_with(' ') { stmt.push(' '); }
-        if let Some(bad) = DENY.iter().find(|d| stmt.contains(*d)) {
-            return Err(format!("line {n}: `{bad}` is not allowed in an imported dump"));
-        }
-        let l = t.to_lowercase();
         if at_statement_start {
+            let l = t.to_lowercase();
             for w in ["system ", "source ", "! "] {
                 if l.starts_with(w) { return Err(format!("line {n}: client command `{}`", w.trim())); }
             }
@@ -785,6 +796,12 @@ mod tests {
             assert!(ok(bad).is_err(), "{bad:?}");
         }
         assert!(ok("INSERT INTO t VALUES ('C:\\path', E'a\\nb');\n").is_ok());
+        for bad in ["\\restrict abc \\! id\n", "\\restrict a\\! id\n", "\\unrestrict\n"] {
+            assert!(ok(bad).is_err(), "{bad:?}");
+        }
+        for bad in ["/*!50000 select 1 into outfile '/tmp/x' */;\n", "SELECT 1 # x\n\\! id\n", "SELECT 1 --x\n\\! id\n", "SELECT a$$b; \\! id\n", "SELECT 'a\\'; \\! id\n"] {
+            assert!(ok(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
