@@ -2,9 +2,9 @@
 //!
 //! * **Ingest** — its own loopback listener (default 127.0.0.1:4318, the OTLP/HTTP
 //!   default; `PADDOCK_TRACES_PORT`):
-//!   - `POST /v1/traces`: OTLP/HTTP **JSON** only (no protobuf decoder is a
-//!     dependency; `application/x-protobuf` gets a 415 telling the exporter to
-//!     use `http/json`).
+//!   - `POST /v1/traces`: OTLP/HTTP JSON or protobuf (small hand-written wire
+//!     decoder, no dependency); protobuf is answered with an empty protobuf body.
+//!     gzip is refused (415): flate2 is not a dependency.
 //!   - `POST /api/<id>/envelope/`: a Sentry envelope, so an app can set its DSN to
 //!     `http://key@127.0.0.1:4318/1`. Error events and transactions are kept;
 //!     every other item type is ignored. gzip bodies are refused (415).
@@ -227,6 +227,10 @@ fn is_error(code: &Value) -> bool {
 /// Parse an `ExportTraceServiceRequest` JSON body into spans.
 pub fn parse_otlp(body: &[u8]) -> Result<Vec<Span>, String> {
     let v: Value = serde_json::from_slice(body).map_err(|e| format!("invalid JSON: {e}"))?;
+    parse_otlp_value(&v)
+}
+
+fn parse_otlp_value(v: &Value) -> Result<Vec<Span>, String> {
     let rs = v["resourceSpans"].as_array().ok_or("missing resourceSpans")?;
     let mut out = Vec::new();
     for r in rs {
@@ -257,6 +261,146 @@ pub fn parse_otlp(body: &[u8]) -> Result<Vec<Span>, String> {
         }
     }
     Ok(out)
+}
+
+// ---- OTLP/protobuf -----------------------------------------------------------------
+
+/// One decoded protobuf field.
+enum Pb<'a> {
+    Num(u64), // varint, fixed32 or fixed64
+    Bytes(&'a [u8]),
+}
+
+/// Walk a message's fields. Errors on truncation or an unknown wire type.
+fn pb_fields(mut b: &[u8]) -> Result<Vec<(u32, Pb<'_>)>, String> {
+    fn varint(b: &mut &[u8]) -> Result<u64, String> {
+        let mut v = 0u64;
+        for i in 0..10 {
+            let (&c, rest) = b.split_first().ok_or("truncated protobuf")?;
+            *b = rest;
+            v |= ((c & 0x7f) as u64) << (7 * i);
+            if c & 0x80 == 0 {
+                return Ok(v);
+            }
+        }
+        Err("bad varint".into())
+    }
+    fn take<'a>(b: &mut &'a [u8], n: usize) -> Result<&'a [u8], String> {
+        if n > b.len() {
+            return Err("truncated protobuf".into());
+        }
+        let (h, t) = b.split_at(n);
+        *b = t;
+        Ok(h)
+    }
+    let mut out = Vec::new();
+    while !b.is_empty() {
+        let tag = varint(&mut b)?;
+        let f = (tag >> 3) as u32;
+        out.push((
+            f,
+            match tag & 7 {
+                0 => Pb::Num(varint(&mut b)?),
+                1 => Pb::Num(u64::from_le_bytes(take(&mut b, 8)?.try_into().unwrap())),
+                2 => {
+                    let n = varint(&mut b)?;
+                    Pb::Bytes(take(&mut b, usize::try_from(n).map_err(|_| "bad length")?)?)
+                }
+                5 => Pb::Num(u32::from_le_bytes(take(&mut b, 4)?.try_into().unwrap()) as u64),
+                w => return Err(format!("unsupported protobuf wire type {w}")),
+            },
+        ));
+    }
+    Ok(out)
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn pb_str(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+fn pb_any(b: &[u8]) -> Result<Value, String> {
+    let mut v = json!({});
+    for (f, x) in pb_fields(b)? {
+        match (f, x) {
+            (1, Pb::Bytes(s)) => v["stringValue"] = json!(pb_str(s)),
+            (2, Pb::Num(n)) => v["boolValue"] = json!(n != 0),
+            (3, Pb::Num(n)) => v["intValue"] = json!((n as i64).to_string()),
+            (4, Pb::Num(n)) => v["doubleValue"] = json!(f64::from_bits(n)),
+            _ => {} // arrays, kvlists, bytes: not shown
+        }
+    }
+    Ok(v)
+}
+
+fn pb_attrs(b: &[u8], into: &mut Vec<Value>) -> Result<(), String> {
+    let (mut key, mut val) = (String::new(), json!({}));
+    for (f, x) in pb_fields(b)? {
+        match (f, x) {
+            (1, Pb::Bytes(k)) => key = pb_str(k),
+            (2, Pb::Bytes(a)) => val = pb_any(a)?,
+            _ => {}
+        }
+    }
+    into.push(json!({"key": key, "value": val}));
+    Ok(())
+}
+
+/// Decode an `ExportTraceServiceRequest` into the OTLP/JSON shape `parse_otlp_value` reads.
+pub fn pb_to_json(body: &[u8]) -> Result<Value, String> {
+    let mut rspans = Vec::new();
+    for (f, x) in pb_fields(body)? {
+        let (1, Pb::Bytes(rs)) = (f, x) else { continue };
+        let (mut res_attrs, mut spans) = (Vec::new(), Vec::new());
+        for (f, x) in pb_fields(rs)? {
+            match (f, x) {
+                (1, Pb::Bytes(r)) => {
+                    for (f, x) in pb_fields(r)? {
+                        if let (1, Pb::Bytes(kv)) = (f, x) {
+                            pb_attrs(kv, &mut res_attrs)?;
+                        }
+                    }
+                }
+                (2, Pb::Bytes(ss)) => {
+                    for (f, x) in pb_fields(ss)? {
+                        let (2, Pb::Bytes(sp)) = (f, x) else { continue };
+                        let mut s = json!({});
+                        let mut attrs = Vec::new();
+                        for (f, x) in pb_fields(sp)? {
+                            match (f, x) {
+                                (1, Pb::Bytes(b)) => s["traceId"] = json!(hex(b)),
+                                (2, Pb::Bytes(b)) => s["spanId"] = json!(hex(b)),
+                                (4, Pb::Bytes(b)) => s["parentSpanId"] = json!(hex(b)),
+                                (5, Pb::Bytes(b)) => s["name"] = json!(pb_str(b)),
+                                (6, Pb::Num(n)) => s["kind"] = json!(n),
+                                (7, Pb::Num(n)) => s["startTimeUnixNano"] = json!(n.to_string()),
+                                (8, Pb::Num(n)) => s["endTimeUnixNano"] = json!(n.to_string()),
+                                (9, Pb::Bytes(kv)) => pb_attrs(kv, &mut attrs)?,
+                                (15, Pb::Bytes(st)) => {
+                                    for (f, x) in pb_fields(st)? {
+                                        match (f, x) {
+                                            (2, Pb::Bytes(m)) => s["status"]["message"] = json!(pb_str(m)),
+                                            (3, Pb::Num(c)) => s["status"]["code"] = json!(c),
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        s["attributes"] = Value::Array(attrs);
+                        spans.push(s);
+                    }
+                }
+                _ => {}
+            }
+        }
+        rspans.push(json!({"resource": {"attributes": res_attrs}, "scopeSpans": [{"spans": spans}]}));
+    }
+    Ok(json!({"resourceSpans": rspans}))
 }
 
 // ---- Sentry envelopes --------------------------------------------------------------
@@ -333,9 +477,12 @@ pub fn parse_event(p: &[u8], transaction: bool) -> Option<Value> {
                 .rev()
                 .take(MAX_FRAMES)
                 .map(|f| {
-                    json!({"file": text(if f["filename"].is_null() { &f["abs_path"] } else { &f["filename"] }),
-                        "line": f["lineno"].as_u64().unwrap_or(0), "func": text(&f["function"]),
-                        "in_app": f["in_app"].as_bool().unwrap_or(false)})
+                    // sentry-go and sentry-rust omit `in_app`, `lineno` or `function` on some frames.
+                    let file = text(if f["filename"].is_null() { &f["abs_path"] } else { &f["filename"] });
+                    let func = if f["function"].is_string() { text(&f["function"]) } else { text(&f["symbol"]) };
+                    let in_app = f["in_app"].as_bool().unwrap_or_else(|| !crate::langtrace::vendor_path(&file));
+                    let line = f["lineno"].as_u64().or_else(|| f["lineno"].as_f64().map(|n| n.max(0.0) as u64)).unwrap_or(0);
+                    json!({"file": file, "line": line, "func": func, "in_app": in_app})
                 })
                 .collect();
             json!({"type": text(&e["type"]), "value": text(&e["value"]), "frames": frames})
@@ -497,17 +644,13 @@ async fn ingest(req: Request<Incoming>) -> Result<Response<DumpsBody>, std::conv
     if hdr("content-encoding").is_some_and(|e| !e.eq_ignore_ascii_case("identity")) {
         return Ok(reply(StatusCode::UNSUPPORTED_MEDIA_TYPE, json!({"error": "compressed bodies are not supported; disable compression"})));
     }
-    if otlp && hdr("content-type").is_some_and(|c| c.contains("protobuf")) {
-        return Ok(reply(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            json!({"error": "OTLP protobuf is not supported; set OTEL_EXPORTER_OTLP_PROTOCOL=http/json"}),
-        ));
-    }
+    let proto = otlp && hdr("content-type").is_some_and(|c| c.contains("protobuf"));
     let Ok(body) = Limited::new(body, MAX_BODY).collect().await.map(|c| c.to_bytes()) else {
         return Ok(reply(StatusCode::PAYLOAD_TOO_LARGE, json!({"error": "body over 1 MB"})));
     };
     let res = if otlp {
-        parse_otlp(&body).map(|s| {
+        let spans = if proto { pb_to_json(&body).and_then(|v| parse_otlp_value(&v)) } else { parse_otlp(&body) };
+        spans.map(|s| {
             store().lock().unwrap().add_spans(s);
             json!({})
         })
@@ -515,6 +658,7 @@ async fn ingest(req: Request<Incoming>) -> Result<Response<DumpsBody>, std::conv
         ingest_envelope(&body, &mut store().lock().unwrap()).map(|id| json!({"id": id}))
     };
     Ok(match res {
+        Ok(_) if proto => crate::tinker::reply(StatusCode::OK, "application/x-protobuf", ""),
         Ok(v) => reply(StatusCode::OK, v),
         Err(e) => reply(StatusCode::BAD_REQUEST, json!({"error": e})),
     })
@@ -606,6 +750,61 @@ mod tests {
         // Error status as an enum name, and a missing service name.
         let v = parse_otlp(br#"{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"t","spanId":"s","name":"n","status":{"code":"STATUS_CODE_ERROR"}}]}]}]}"#).unwrap();
         assert!(v[0].error && v[0].service == "unknown");
+    }
+
+    fn ld(f: u32, b: &[u8]) -> Vec<u8> {
+        let mut o = vec![((f << 3) | 2) as u8];
+        let mut n = b.len();
+        while n >= 0x80 {
+            o.push((n & 0x7f) as u8 | 0x80);
+            n >>= 7;
+        }
+        o.push(n as u8);
+        o.extend(b);
+        o
+    }
+    fn kv(k: &str, any: Vec<u8>) -> Vec<u8> {
+        [ld(1, k.as_bytes()), ld(2, &any)].concat()
+    }
+    fn pb_request(svc: &str) -> Vec<u8> {
+        let res = ld(1, &kv("service.name", ld(1, svc.as_bytes())));
+        let mut span = [ld(1, &[0xab; 16]), ld(2, &[0xcd; 8]), ld(4, &[0xef; 8]), ld(5, b"GET /pb")].concat();
+        span.extend([0x30, 2]); // kind = 2
+        span.push(0x39);
+        span.extend(1_700_000_000_000_000_000u64.to_le_bytes());
+        span.push(0x41);
+        span.extend(1_700_000_000_250_000_000u64.to_le_bytes());
+        span.extend(ld(9, &kv("http.status_code", vec![0x18, 200, 1]))); // intValue 200
+        span.extend(ld(9, &kv("ok", vec![0x10, 1]))); // boolValue
+        span.extend(ld(9, &kv("ratio", [vec![0x21], 0.5f64.to_le_bytes().to_vec()].concat())));
+        span.extend(ld(15, &[ld(2, b"boom"), vec![0x18, 2]].concat()));
+        ld(1, &[ld(1, &res), ld(2, &ld(2, &span))].concat())
+    }
+
+    #[test]
+    fn otlp_protobuf_decodes_to_the_same_spans() {
+        let spans = parse_otlp_value(&pb_to_json(&pb_request("go-api")).unwrap()).unwrap();
+        assert_eq!(spans.len(), 1);
+        let s = &spans[0];
+        assert_eq!((s.service.as_str(), s.name.as_str(), s.error, s.status.as_str()), ("go-api", "GET /pb", true, "boom"));
+        assert_eq!(s.trace_id, "ab".repeat(16));
+        assert_eq!((s.span_id.as_str(), s.parent.as_str()), ("cdcdcdcdcdcdcdcd", "efefefefefefefef"));
+        assert_eq!(s.end_ns - s.start_ns, 250_000_000);
+        assert!(s.attrs.contains(&("http.status_code".into(), "200".into())));
+        assert!(s.attrs.contains(&("ok".into(), "true".into())));
+        assert!(s.attrs.contains(&("ratio".into(), "0.5".into())));
+    }
+
+    #[test]
+    fn truncated_protobuf_never_panics() {
+        let full = pb_request("x");
+        assert!(pb_to_json(&full).is_ok());
+        for n in 0..full.len() {
+            let _ = pb_to_json(&full[..n]).and_then(|v| parse_otlp_value(&v));
+        }
+        assert!(pb_to_json(&full[..full.len() - 1]).is_err());
+        assert!(pb_to_json(&[0x0b]).is_err(), "group wire type");
+        assert!(pb_to_json(&[0xff; 12]).is_err());
     }
 
     #[test]
@@ -728,7 +927,11 @@ mod tests {
         assert_eq!(post(addr, &h, "/v1/traces", "Content-Type: application/json\r\n", body.as_bytes()).await.0, 200);
         assert!(store().lock().unwrap().spans.iter().any(|s| s.service == "route-test-svc"));
         assert_eq!(post(addr, "evil.example", "/v1/traces", "", body.as_bytes()).await.0, 403);
-        assert_eq!(post(addr, &h, "/v1/traces", "Content-Type: application/x-protobuf\r\n", b"\x0a\x00").await.0, 415);
+        assert_eq!(post(addr, &h, "/v1/traces", "Content-Type: application/x-protobuf\r\n", b"\x0a\x02").await.0, 400);
+        let (code, t) = post(addr, &h, "/v1/traces", "Content-Type: application/x-protobuf\r\n", &pb_request("route-pb-svc")).await;
+        assert_eq!(code, 200, "{t}");
+        assert!(t.to_lowercase().contains("application/x-protobuf"));
+        assert!(store().lock().unwrap().spans.iter().any(|s| s.service == "route-pb-svc"));
         assert_eq!(post(addr, &h, "/v1/traces", "Content-Encoding: gzip\r\n", b"\x1f\x8b").await.0, 415);
         assert_eq!(post(addr, &h, "/v1/traces", "", b"{oops").await.0, 400);
         assert_eq!(post(addr, &h, "/v1/traces", "", &vec![b' '; MAX_BODY + 1]).await.0, 413);
