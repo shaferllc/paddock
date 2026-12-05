@@ -31,13 +31,13 @@ fn print_json(v: serde_json::Value) -> Result<()> {
 
 // ----------------------------------------------------------------- sites
 
-struct Target {
-    name: String,
-    path: PathBuf,
-    db: Option<DbTarget>,
+pub(crate) struct Target {
+    pub name: String,
+    pub path: PathBuf,
+    pub db: Option<DbTarget>,
 }
 
-fn target(home: Option<&str>, name: Option<&str>) -> Result<Target> {
+pub(crate) fn target(home: Option<&str>, name: Option<&str>) -> Result<Target> {
     let config = LocalConfig::load(&paddock_core::paths::local_config(home)?)?;
     let sites = paddock_core::sites::resolve(&config);
     let site = match name {
@@ -99,6 +99,28 @@ impl DbOps for CliOps<'_> {
     fn restore(&self, t: &DbTarget, dump: &std::path::Path) -> snapshot::Res<String> {
         self.call("restore-swap", t, dump)
     }
+}
+
+/// A labelled snapshot of `site` taken before something replaces its database
+/// (`paddock db import`). Returns the snapshot id.
+pub(crate) fn pre_import_snapshot(home: Option<&str>, site: &str) -> Result<String> {
+    let root = paddock_core::paths::snapshots_dir(home)?;
+    let t = target(home, Some(site))?;
+    let m = snapshot::create(
+        &root,
+        &snapshot::Site { name: &t.name, project: &t.path, db: t.db.clone() },
+        &snapshot::CreateOpts {
+            label: Some("pre-import"),
+            include_storage: false,
+            include_env: true,
+            include_files: false,
+            max_bytes: Settings::load(&root).max_dump_mb * 1024 * 1024,
+            now_unix: snapshot::now_unix(),
+        },
+        &CliOps { home },
+    )
+    .map_err(|e| anyhow!(e))?;
+    Ok(m.id)
 }
 
 fn manifest_json(m: &snapshot::Manifest) -> serde_json::Value {

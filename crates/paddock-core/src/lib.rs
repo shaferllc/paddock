@@ -25,6 +25,7 @@ pub mod changelog;
 pub mod config;
 pub mod constraint;
 pub mod custom;
+pub mod dbshare;
 pub mod dbtools;
 pub mod deploy;
 pub mod domains;

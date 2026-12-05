@@ -401,6 +401,7 @@ impl Services {
             "create" => db_create(e, port, name.context("database name required")?),
             "drop" => db_drop(e, port, name.context("database name required")?),
             "backup" => db_backup(e, port, name.context("database name required")?, file),
+            "backup-schema" => db_backup_opts(e, port, name.context("database name required")?, file, None, true),
             "restore" => db_restore(
                 e,
                 port,
@@ -1598,6 +1599,18 @@ fn db_backup_in(
     file: Option<&str>,
     bin_dir: Option<&Path>,
 ) -> Result<String> {
+    db_backup_opts(engine, port, db, file, bin_dir, false)
+}
+
+/// `db_backup_in`, optionally schema-only (`pg_dump --schema-only`, `mysqldump --no-data`).
+fn db_backup_opts(
+    engine: Engine,
+    port: u16,
+    db: &str,
+    file: Option<&str>,
+    bin_dir: Option<&Path>,
+    schema_only: bool,
+) -> Result<String> {
     valid_db_name(db)?;
     let out_path = match file {
         Some(f) => PathBuf::from(f),
@@ -1633,6 +1646,10 @@ fn db_backup_in(
         ),
         None => bail!("backup not supported for this service"),
     };
+    let mut args = args;
+    if schema_only {
+        args.insert(0, if tool == "pg_dump" { "--schema-only" } else { "--no-data" }.into());
+    }
     let bin = client_in(engine, bin_dir, tool)?;
     // Stream straight to the file: a dump can be far bigger than memory.
     let out_file = std::fs::File::create(&out_path)

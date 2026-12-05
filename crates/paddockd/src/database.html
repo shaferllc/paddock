@@ -149,9 +149,30 @@ function grid(heads, rows, onSort, types) {
 }
 function tabs() {
   const s = el('span', 'seg', null, { role: 'group', 'aria-label': 'View' });
-  [['data', 'Data'], ['structure', 'Structure'], ['sql', 'SQL'], ['connect', 'Connect from code']].forEach(([k, l]) => {
+  [['data', 'Data'], ['structure', 'Structure'], ['sql', 'SQL'], ['connect', 'Connect from code'], ['links', 'Test and shared']].forEach(([k, l]) => {
     const b = el('button', null, l, { 'aria-pressed': String(tab === k) }); b.onclick = () => { tab = k; drawMain(); }; s.append(b);
   }); return s;
+}
+// Read-only panel: this instance's _test databases and the site-to-site shares. Acting stays in the CLI.
+let linksData = null, linksErr = null;
+async function loadLinks() {
+  linksErr = null;
+  try { linksData = await get('/database/links.json', { port: sel('inst') }); } catch (e) { linksErr = e; linksData = { tests: [], shares: [] }; }
+  if (tab === 'links') drawMain();
+}
+function linksPanel() {
+  const w = el('div', 'connect');
+  if (linksErr) w.append(el('div', 'banner', String(linksErr.message || linksErr)));
+  if (!linksData) { w.append(el('div', 'skel')); return w; }
+  const t = linksData.tests, s = linksData.shares;
+  w.append(el('h2', null, 'Test databases'));
+  if (!t.length) w.append(box('No test databases', 'Throwaway copies for test runs: _test, or _test_1, _test_2 for parallel workers.', 'paddock db test <site>'));
+  else w.append(grid(['database', 'cloned from', 'status'], t.map(x => [x.name, x.base, x.base_exists ? 'ok' : 'source gone'])));
+  w.append(el('h2', null, 'Shared between sites'));
+  if (!s.length) w.append(box('No shared databases', 'Two sites can use one database without copying it.', 'paddock db share <site> --with <other>'));
+  else w.append(grid(['site', 'uses database', 'owned by', 'engine'], s.map(x => [x.sharer, x.database, x.owner, x.engine])));
+  w.append(el('p', 'dimmer', 'Read-only. Create, refresh, share and unshare from the CLI: paddock db test | share | unshare. A branch-aware owner moves its data under every site that shares it.'));
+  return w;
 }
 function drawMain() {
   const m = $('main'), top = el('div', 'vhead');
@@ -159,6 +180,7 @@ function drawMain() {
   if (!ready) return m.replaceChildren(el('div', 'skel'));
   if (!insts.length) return m.replaceChildren(box('Nothing to browse', 'Start a SQL service first.'));
   if (tab === 'sql') return m.replaceChildren(top, runner());
+  if (tab === 'links') { if (!linksData) loadLinks(); return m.replaceChildren(top, linksPanel()); }
   if (tab === 'connect') { const w = el('div', 'connect'), i = curInst(), kv = el('dl', 'kv'); kv.append(el('dt', null, 'Engine'), el('dd', null, i ? engName(i.engine) : ''), el('dt', null, 'Host'), el('dd', null, '127.0.0.1:' + (i ? i.port : '')), el('dt', null, 'Database'), el('dd', null, sel('db') || '')); w.append(kv, snippetTabs(connSnips()), el('p', 'dimmer', 'Replace PASSWORD with the service password. Pick your language; the choice is remembered.')); return m.replaceChildren(top, w); }
   if (!cur) return m.replaceChildren(top, box('Pick a table', 'Rows, columns and indexes show here. Sorting and paging happen in the database, 200 rows at most per page.'));
   if (!last) return m.replaceChildren(top, el('div', 'skel'));
@@ -222,8 +244,8 @@ function runner() {
   ta.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && authed()) { e.preventDefault(); run(); } };
   return w;
 }
-$('go').onclick = () => loadInstances();
-$('inst').onchange = () => { engine(); loadDbs(); };
+$('go').onclick = () => { linksData = null; loadInstances(); };
+$('inst').onchange = () => { linksData = null; engine(); loadDbs(); };
 $('db').onchange = () => loadTables();
 $('q').oninput = () => drawTables();
 document.addEventListener('keydown', e => {

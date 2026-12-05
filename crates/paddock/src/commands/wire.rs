@@ -173,7 +173,7 @@ fn services_from_daemon(home: Option<&str>) -> Result<Vec<Svc>> {
 
 /// Copy `src` to `dst` with mode 0600 (the file holds secrets), replacing an
 /// earlier backup.
-fn backup_private(src: &Path, dst: &Path) -> Result<()> {
+pub(crate) fn backup_private(src: &Path, dst: &Path) -> Result<()> {
     let bytes = std::fs::read(src).with_context(|| format!("reading {}", src.display()))?;
     let _ = std::fs::remove_file(dst);
     write_new_private(dst, &bytes)
@@ -200,7 +200,7 @@ fn write_new_private(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// Replace `path` atomically, keeping the old file's permissions (a new file
 /// is created 0600, since `.env` holds secrets).
-fn write_preserving_mode(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_preserving_mode(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = path.with_file_name(".env.paddock.tmp");
     let _ = std::fs::remove_file(&tmp);
     write_new_private(&tmp, bytes)?;
