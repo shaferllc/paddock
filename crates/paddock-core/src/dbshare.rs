@@ -355,17 +355,38 @@ pub fn scan_dump(mut r: impl BufRead) -> Result<(), String> {
     r.read_to_end(&mut buf).map_err(|e| format!("reading dump: {e}"))?;
     // 1. Deny words on the raw text, whitespace-collapsed, comments and data included: no tokenizer
     //    to confuse (MySQL `/*! ... */` executes its body, `DO $$ ... $$` runs server-side).
-    let raw: String = String::from_utf8_lossy(&buf).to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
-    if let Some(bad) = DENY.iter().find(|d| raw.contains(*d)) {
-        return Err(format!("`{bad}` is not allowed in an imported dump"));
+    let text = String::from_utf8_lossy(&buf).to_lowercase();
+    let collapse = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+    let no_block = strip_block_comments(&text);
+    let no_line = no_block.lines().map(|l| l.split(['#']).next().unwrap_or("").split("--").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+    // Whitespace-collapsed raw text; the same with /* */ comments replaced by a space; and with
+    // line comments cut as well. Words the engines would still execute cannot hide behind a comment.
+    for v in [collapse(&text), collapse(&no_block), collapse(&no_line)] {
+        if let Some(bad) = DENY.iter().find(|d| v.contains(*d)) {
+            return Err(format!("`{bad}` is not allowed in an imported dump"));
+        }
     }
     // 2. Client meta-commands: scan under every combination of the lexical rules the two engines
-    //    disagree on (backslash escapes, dollar quotes, `#` comments, `--` needing a space). A dump
-    //    is refused if ANY reading finds a command in normal state, so a differential cannot hide one.
-    for bits in 0..16u8 {
-        scan_with(&buf, bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0)?;
+    //    disagree on (backslash escapes, dollar quotes, `#` comments, `--` needing a space,
+    //    backtick identifiers). A dump is refused if ANY reading finds a command in normal state,
+    //    so a differential cannot hide one.
+    for bits in 0..32u8 {
+        scan_with(&buf, bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0, bits & 16 != 0)?;
     }
     Ok(())
+}
+
+/// Replace every `/* ... */` (unterminated runs to the end) with a space.
+fn strip_block_comments(t: &str) -> String {
+    let mut out = String::with_capacity(t.len());
+    let mut rest = t;
+    while let Some(i) = rest.find("/*") {
+        out.push_str(&rest[..i]);
+        out.push(' ');
+        rest = match rest[i + 2..].find("*/") { Some(j) => &rest[i + 2 + j + 2..], None => "" };
+    }
+    out.push_str(rest);
+    out
 }
 
 /// pg_dump 17+ brackets a plain dump with `\restrict <token>` / `\unrestrict <token>`: exactly that, token alphanumeric.
@@ -380,11 +401,11 @@ const DENY: [&str; 12] = [
 
 /// One pass of a small SQL tokenizer. A backslash in normal state is a client meta-command
 /// anywhere on a line. `COPY ... FROM stdin;` data is skipped up to a lone `\.`.
-fn scan_with(buf: &[u8], escapes: bool, dollar: bool, hash: bool, dash_space: bool) -> Result<(), String> {
+fn scan_with(buf: &[u8], escapes: bool, dollar: bool, hash: bool, dash_space: bool, backtick: bool) -> Result<(), String> {
     #[derive(PartialEq)]
     enum St { Normal, Single, Double, Backtick, Dollar(Vec<char>), Block, Line }
     let text = String::from_utf8_lossy(buf);
-    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let ident = |c: char| c.is_alphanumeric() || c == '_' || !c.is_ascii(); // psql: any non-ASCII byte continues an identifier
     let mut st = St::Normal;
     let mut stmt = String::new(); // lower-cased, whitespace-collapsed text of the current statement
     let mut in_copy = false;
@@ -407,7 +428,7 @@ fn scan_with(buf: &[u8], escapes: bool, dollar: bool, hash: bool, dash_space: bo
                     '\\' => return Err(format!("line {n}: client meta-command `{}`", ch[k..].iter().take(24).collect::<String>().trim_end())),
                     '\'' => st = St::Single,
                     '"' => st = St::Double,
-                    '`' => st = St::Backtick,
+                    '`' if backtick => st = St::Backtick,
                     '#' if hash => { st = St::Line; keep = false; }
                     '-' if ch.get(k + 1) == Some(&'-') && (!dash_space || ch.get(k + 2).map_or(true, |x| x.is_whitespace() || x.is_control())) => { st = St::Line; keep = false; k += 1; }
                     '/' if ch.get(k + 1) == Some(&'*') => { st = St::Block; keep = false; k += 1; }
@@ -796,6 +817,9 @@ mod tests {
             assert!(ok(bad).is_err(), "{bad:?}");
         }
         assert!(ok("INSERT INTO t VALUES ('C:\\path', E'a\\nb');\n").is_ok());
+        for bad in ["copy t from/**/program 'x';\n", "copy t from --\nprogram 'x';\n", "select `a; \\! id\n", "select é$$a; \\! id\n"] {
+            assert!(ok(bad).is_err(), "{bad:?}");
+        }
         for bad in ["\\restrict abc \\! id\n", "\\restrict a\\! id\n", "\\unrestrict\n"] {
             assert!(ok(bad).is_err(), "{bad:?}");
         }
