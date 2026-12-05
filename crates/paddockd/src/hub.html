@@ -4,29 +4,39 @@
 <title>Paddock tools</title>
 <!--paddock-ui-->
 <style>
-  .wrap{max-width:1040px;margin:0 auto;padding:18px 18px 40px}
+  .wrap{max-width:1080px;margin:0 auto;padding:18px 18px 40px}
+  .hero{display:grid;grid-template-columns:1.1fr 1fr;gap:16px;align-items:stretch;margin-bottom:22px}
+  .lede{border:1px solid var(--line);border-radius:var(--r-lg);background:linear-gradient(160deg,var(--accent-soft),var(--surface) 55%);padding:18px 20px}
+  .lede h2{font-size:var(--fs-xl);letter-spacing:-.015em;font-weight:650}.lede p{color:var(--text-2);margin-top:6px;max-width:48ch}
+  .langs{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}.langs .lang{height:22px;font-size:11.5px;padding:0 10px 0 8px}
+  .conn{border:1px solid var(--line);border-radius:var(--r-lg);background:var(--surface);padding:12px 14px}
+  .conn .hd{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}.conn .hd b{font-weight:600}
+  .conn .snip{max-width:none;margin-top:8px}
+  .conn p.s{color:var(--text-3);font-size:var(--fs-sm)}
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:10px}
-  a.tool{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);color:inherit;text-decoration:none;position:relative;transition:border-color .11s,background .11s}
-  a.tool:hover,a.tool:focus-visible{border-color:var(--accent-line);background:var(--hover)}
+  a.tool{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);color:inherit;text-decoration:none;position:relative;transition:border-color .11s,background .11s,transform .11s}
+  a.tool:hover,a.tool:focus-visible{border-color:var(--accent-line);background:var(--hover);transform:translateY(-1px)}
   a.tool.hit{border-color:var(--accent);box-shadow:inset 2px 0 var(--accent)}
   .ico{flex:none;width:34px;height:34px;border-radius:9px;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;font:700 15px var(--font-mono)}
-  .tb{min-width:0;flex:1}
+  .tb{min-width:0;flex:1;padding-right:14px}
   .tb b{display:flex;align-items:center;gap:8px;font-size:var(--fs-md);font-weight:600}
-  .tb p{color:var(--text-3);font-size:var(--fs-sm);margin-top:2px}
+  .tb p{color:var(--text-3);font-size:var(--fs-sm);margin-top:2px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
   .tb code{font-size:11.5px;color:var(--text-2)}
   .go{position:absolute;right:12px;top:12px;color:var(--text-3);font-size:14px;transition:transform .11s,color .11s}
   a.tool:hover .go,a.tool:focus-visible .go{color:var(--accent);transform:translateX(2px)}
-  .hintb{margin-left:auto;margin-right:18px}
+  .hintb{margin-left:auto;font-variant-numeric:tabular-nums}
   .scroll{flex:1;min-height:0;overflow:auto}
   .note{margin-top:22px;color:var(--text-3);font-size:var(--fs-sm)}
-  @media(max-width:700px){input[type=search]{flex:1}.hide-s{display:none}}
+  .gh{display:flex;align-items:baseline;gap:8px;margin:20px 0 8px}.gh .sec{margin:0}.gh span{color:var(--text-3);font-size:var(--fs-xs)}
+  @media(max-width:860px){.hero{grid-template-columns:1fr}}
+  @media(max-width:700px){input[type=search]{flex:1;min-width:0}.hide-s{display:none}}
 </style>
 <div class="topbar">
-  <span class="tool-ico">&#9638;</span><h1>Paddock tools</h1><span class="dimmer hide-s">Everything the daemon serves on this port. Local only.</span>
-  <span class="grow"></span>
+  <span class="tool-ico" aria-hidden="true">&#9638;</span><h1>Paddock tools</h1><span class="dimmer hide-s">Everything the daemon serves on this port. Local only.</span>
+  <span class="grow"></span><span id="live" class="live hide-s"></span>
   <input id="q" type="search" placeholder="Find a tool" aria-label="Find a tool"><kbd class="hide-s">/</kbd>
 </div>
-<div class="scroll"><div class="wrap" id="wrap"></div></div>
+<div class="scroll"><div class="wrap"><div class="hero" id="hero"></div><div id="wrap"></div></div></div>
 <div class="statusbar"><span id="stat"></span><span class="grow"></span><span><kbd>/</kbd> search</span><span><kbd>Enter</kbd> open first match</span></div>
 <script>
 // [href, glyph, name, description, hint-key]
@@ -35,11 +45,11 @@ const GROUPS = [
     ['/queries', 'Q', 'Query inspector', 'Live queries, slow and N+1 flags, repeated shapes.'],
     ['/exceptions', '!', 'Exceptions', "Errors from your sites' Laravel logs, grouped.", 'exc'],
     ['/logs', '≣', 'Live logs', 'Tail Laravel, php-fpm, dev-server, worker, app and daemon logs, JSON-lines aware, with a time-merged view. Read-only.'],
-    ['/performance', '∿', 'Performance', 'Route latency percentiles and the costliest queries.'],
-    ['/cron', '⏱', 'Cron monitor', "Each site's scheduler and ping-fed jobs: last run, next run, missed runs, failures and a 50-run history. Run now needs the token."],
+    ['/performance', '∿', 'Performance', 'Route latency percentiles and the costliest queries.', 'perf'],
+    ['/cron', '⏱', 'Cron monitor', "Each site's scheduler and ping-fed jobs: last run, next run, missed runs, failures and a 50-run history. Run now needs the token.", 'cron'],
     ['/pulse', '♥', 'Pulse', 'Performance over time: slowest routes, request rate and p95 per site, error rates and hour-on-hour trends for 7 days.'],
     ['/dumps-view', 'D', 'Dumps', 'Colored, labeled dumps with search, timers, screens and a real pause that holds the request.'],
-    ['/tinker', '>_', 'Web Tinker', 'Run PHP in a site. Open it with `paddock tinker --web` (needs the access token).'],
+    ['/tinker', '>_', 'Web Tinker', 'Run PHP in a site (PHP only; other languages send values with Dumps). Open it with `paddock tinker --web`.'],
   ]],
   ['Traffic and integrations', [
     ['/requests', '⇄', 'Requests', 'Every request your sites serve: headers, status, timing, copy as curl, replay. Secrets are masked.', 'req'],
@@ -60,13 +70,26 @@ const GROUPS = [
   ]],
   ['Build and load', [
     ['/frontend', '⚙', 'Frontend', 'Dev server status, parsed Vite/webpack/esbuild errors, and production bundle sizes.', 'fe'],
-    ['/traces', '≋', 'Traces', 'OTLP traces and Sentry events from your apps, as a waterfall. Local ingest on port 4318, no code change for Sentry SDKs.'],
+    ['/traces', '≋', 'Traces', 'OTLP traces and Sentry events from your apps, as a waterfall. Local ingest on port 4318, no code change for Sentry SDKs.', 'tr'],
     ['/lighthouse', '☀', 'Page speed', 'A light page-speed audit of a local site (TTFB, assets, headers, SEO basics) with run history. Running it needs the token.'],
-    ['/processes', '⚙', 'Processes', 'CPU, memory and threads of every process Paddock runs, a /metrics scrape view, and profiler commands (py-spy, pprof, node inspector, Xdebug/SPX). Captures need the token.'],
+    ['/processes', '⚙', 'Processes', 'CPU, memory and threads of every process Paddock runs, a /metrics scrape view, and profiler commands (py-spy, pprof, node inspector, Xdebug/SPX). Captures need the token.', 'proc'],
     ['/loadtest', '↑', 'Load test', 'Hammer a local site through the proxy (up to 60 s, 64 connections): latency graph, percentiles, run compare.', 'lt'],
   ]],
 ];
 const hints = {};
+const KINDS = [['dump', 'Dumps'], ['query', 'Queries'], ['error', 'Errors'], ['trace', 'Traces']];
+const KIND_NOTE = { dump: 'POST JSON to the dump port. Shows up in Dumps with a label and color.', query: 'One POST per query. Query inspector flags slow and repeated shapes.', error: 'Any Sentry SDK works: point its DSN here.', trace: 'Any OpenTelemetry SDK works: OTLP over HTTP on port 4318.' };
+let kind = 'dump';
+function hero() {
+  const lede = el('div', 'lede'), langs = el('div', 'langs');
+  lede.append(el('h2', null, 'Send data from Go, Rust, PHP, Node, Python, Ruby'), el('p', null, 'Paddock listens on localhost for dumps, queries, errors and traces from any stack. Nothing leaves your machine, and no account is needed.'), langs);
+  for (const k of Object.keys(LANGS)) langs.append(langBadge(k));
+  const conn = el('div', 'conn'), hd = el('div', 'hd'), seg = el('div', 'seg', null, { role: 'group', 'aria-label': 'What to send' }), body = el('div');
+  const draw1 = () => { for (const b of seg.children) b.setAttribute('aria-pressed', String(b.dataset.k === kind)); body.replaceChildren(el('p', 's', KIND_NOTE[kind]), snippetTabs(SNIPPETS[kind])); };
+  for (const [k, l] of KINDS) { const b = el('button', null, l, { type: 'button', 'data-k': k }); b.onclick = () => { kind = k; draw1(); }; seg.append(b); }
+  hd.append(el('b', null, 'Connect your app'), el('span', 'grow'), seg); conn.append(hd, body); draw1();
+  $('hero').replaceChildren(lede, conn);
+}
 // Render `text` with `code` for the backtick-quoted bits, never innerHTML.
 function rich(text) { const p = el('p'); text.split('`').forEach((s, i) => p.append(i % 2 ? el('code', null, s) : document.createTextNode(s))); return p; }
 
@@ -75,7 +98,7 @@ function draw() {
   for (const [title, tools] of GROUPS) {
     const vis = tools.filter(t => !q || (t[2] + ' ' + t[3] + ' ' + t[0]).toLowerCase().includes(q));
     if (!vis.length) continue;
-    out.push(el('div', 'sec', title));
+    const gh = el('div', 'gh'); gh.append(el('div', 'sec', title), el('span', null, vis.length + ' tools')); out.push(gh);
     const g = el('div', 'grid');
     for (const [href, glyph, name, desc, key] of vis) {
       const a = el('a', 'tool', null, { href }), tb = el('div', 'tb'), b = el('b', null, name);
@@ -107,11 +130,15 @@ function hint() {
     j('/frontend.json', d => { const dev = (d.sites || []).filter(s => s.dev); const bad = dev.filter(s => !s.dev.running || (s.dev.errors || []).length).length; set('fe', dev.length ? (bad ? [bad + ' need attention', 'bad'] : [dev.length + ' running', 'ok']) : null); }),
     j('/outbound.json', d => set('ob', cnt(d.captured || 0, 'call', 'acc'))),
     j('/loadtest.json', d => set('lt', d.running ? ['running', 'warn'] : cnt((d.runs || []).length, 'run', 'acc'))),
-  ]).then(draw);
+    j('/performance.json', d => set('perf', cnt((d.routes || []).length, 'route', 'acc'))),
+    j('/traces.json', d => set('tr', cnt((d.events || []).length, 'event', 'acc'))),
+    j('/cron.json', d => { const jobs = d.jobs || [], bad = jobs.filter(x => x.last && x.last.exit).length; set('cron', bad ? [bad + ' failing', 'bad'] : cnt(jobs.length, 'job', 'acc')); }),
+    j('/processes.json', d => { const n = (d.procs || []).filter(p => p.alive).length; set('proc', n ? [n + ' running', 'ok'] : null); }),
+  ]).then(() => { $('live').className = 'live on hide-s'; $('live').textContent = Object.keys(hints).length + ' tools reporting'; draw(); });
 }
 
 $('q').oninput = draw;
 $('q').onkeydown = e => { if (e.key === 'Enter') { const a = document.querySelector('a.tool'); if (a) location.href = a.href; } else if (e.key === 'Escape') { $('q').value = ''; $('q').blur(); draw(); } };
 document.addEventListener('keydown', e => { if (e.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !e.metaKey && !e.ctrlKey) { e.preventDefault(); $('q').focus(); } });
-draw(); hint();
+hero(); draw(); hint();
 </script>

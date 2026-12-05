@@ -4,20 +4,20 @@
 <title>Performance</title>
 <!--paddock-ui-->
 <style>
+  .tbl{border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden;background:var(--surface)}
   .tbl td.name{font:12px var(--font-mono);max-width:0;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .tbl td.site{color:var(--text-2);white-space:nowrap}
   .tbl th{cursor:pointer;user-select:none;white-space:nowrap}.tbl th:hover{color:var(--text)}.tbl th.on{color:var(--accent)}
   .tbl th.num{text-align:right}.tbl td.num{white-space:nowrap}
   .tbl tr:hover td.name{overflow:visible;white-space:normal;word-break:break-all}
   .share{display:inline-block;vertical-align:middle;width:44px;height:5px;margin-left:8px;border-radius:3px;background:var(--surface-3);overflow:hidden}.share i{display:block;height:100%;background:var(--accent)}
-  .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:5px}.dot.err{background:var(--bad)}
   .hint{display:flex;gap:12px;align-items:center}
-  @media(max-width:760px){.hint{display:none}input[type=search]{min-width:120px;flex:1}.tbl th:nth-child(n+5),.tbl td:nth-child(n+5){display:none}}
+  @media(max-width:760px){.hint,.hide-s{display:none}input[type=search]{min-width:120px;flex:1}.tbl th:nth-child(n+5),.tbl td:nth-child(n+5){display:none}}
 </style>
 <div class="topbar">
-  <span class="tool-ico">&#9889;</span><h1>Performance</h1>
-  <span class="dimmer">since the daemon started · p50/p95 are bucket upper bounds</span>
-  <span class="grow"></span>
+  <span class="tool-ico" aria-hidden="true">&#9889;</span><h1>Performance</h1>
+  <span class="dimmer hide-s">since the daemon started · p50/p95 are bucket upper bounds</span>
+  <span class="grow"></span><span id="live" class="live"></span>
   <button class="btn" id="refresh" title="Refresh now (r)">Refresh</button>
 </div>
 <div class="toolbar">
@@ -26,9 +26,9 @@
   <input id="q" type="search" placeholder="Search name" aria-label="Search">
   <label class="switch"><input type="checkbox" id="slow"> Slow only (p95 &ge;300 ms)</label>
 </div>
-<div class="body"><div class="pane" id="pane" style="flex:1"></div></div>
+<div class="body"><div class="pane pad" id="pane" style="flex:1"></div></div>
 <div class="statusbar">
-  <span id="live"></span><span id="stat"></span><span class="grow"></span>
+  <span id="stat"></span><span class="grow"></span>
   <span class="hint"><span><kbd>/</kbd> search</span><span><kbd>1</kbd> <kbd>2</kbd> routes / queries</span><span><kbd>r</kbd> refresh</span></span>
 </div>
 <script>
@@ -52,7 +52,8 @@ function empty() {
   if (!loaded) d.append(el('b', null, 'Loading…'));
   else if (down) d.append(el('b', null, 'Could not reach the daemon'), el('p', null, 'Will keep retrying.'));
   else if (!data[view].length && !data.routes.length && !data.queries.length) {
-    d.append(el('b', null, 'No timings yet'), el('p', null, 'Paddock times every proxied request per route and, for Laravel sites with query logging, every database query. Browse a site and the slowest routes show up here.'), el('pre', 'code', 'curl -sI https://<site>.test/'));
+    d.append(el('b', null, 'No timings yet'), el('p', null, 'Paddock times every request that goes through its proxy, whatever language serves it: Go, Rust, PHP, Node, Python or Ruby. Browse a site and the slowest routes show up here. For database timings in non-PHP apps, send queries from your code:'));
+    const c = el('div', 'cmdline'); c.append(el('code', null, 'curl -sI https://<site>.test/')); d.append(c, snippetTabs(SNIPPETS.query));
   } else d.append(el('b', null, 'Nothing matches'), el('p', null, 'No ' + view + ' fit the current filters.'));
   return d;
 }
@@ -78,14 +79,18 @@ function render() {
       const tr = el('tr'), sev = r.p95 >= 1000 ? 'bad' : r.p95 >= 300 ? 'warn' : '', tot = cell(ms(r.total), 'num'), bar = el('span', 'share'), i = el('i');
       i.style.width = Math.max(2, Math.round(r.total / maxTotal * 100)) + '%'; bar.append(i); tot.append(bar);
       const p95 = cell('', 'num'); p95.append(sev ? el('span', 'badge ' + sev, ms(r.p95)) : document.createTextNode(ms(r.p95)));
-      tr.append(cell(r.name, 'name', r.name), cell(r.site, 'site'), cell(r.count, 'num'), cell(ms(r.avg), 'num'), cell(ms(r.p50), 'num'), p95, cell(ms(r.max), 'num'), tot);
+      tr.append(cell(r.name, 'name', r.name), cell(r.site, 'site'), cell(r.count.toLocaleString(), 'num'), cell(ms(r.avg), 'num'), cell(ms(r.p50), 'num'), p95, cell(ms(r.max), 'num'), tot);
       tb.append(tr);
     }
-    t.append(tb); pane.replaceChildren(t);
+    t.append(tb);
+    const hits = rows.reduce((a, r) => a + r.count, 0), worst = rows.reduce((a, r) => r.p95 > a.p95 ? r : a, rows[0]), nslow = rows.filter(r => r.p95 >= 300).length;
+    pane.replaceChildren(statStrip([{ label: view, value: String(rows.length), sub: 'of ' + all.length }, { label: 'Calls', value: hits.toLocaleString() },
+      { label: 'Worst p95', value: ms(worst.p95), sub: worst.name.slice(0, 40), tone: worst.p95 >= 1000 ? 'bad' : worst.p95 >= 300 ? 'warn' : 'ok' },
+      { label: 'Slow (p95 >= 300 ms)', value: String(nslow), tone: nslow ? 'warn' : 'ok' }]), t);
   }
   pane.scrollTop = top;
   $('stat').textContent = rows.length + ' of ' + all.length + ' ' + view + (updated ? ' · updated ' + new Date(updated).toLocaleTimeString() : '');
-  $('live').replaceChildren(el('span', 'dot' + (down ? ' err' : '')), document.createTextNode(down ? 'unreachable' : 'live · every 4s'));
+  const lv = $('live'); lv.className = 'live ' + (down ? 'down' : 'on'); lv.textContent = down ? 'unreachable' : 'live · every 4s';
 }
 
 async function load() {

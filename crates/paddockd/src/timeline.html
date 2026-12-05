@@ -25,12 +25,21 @@
   .k-request .bar{background:var(--accent)}.k-exception .bar{background:var(--bad)}.k-mail .bar{background:var(--warn)}.k-job .bar{background:var(--ok)}.k-dump .bar{background:var(--accent)}.k-timer .bar{background:var(--text-2)}
   .k-query.dup .bar{background:var(--warn)}
   a.btn{text-decoration:none}
+  #stats{padding:12px 16px 0;flex:none}#stats .stats{margin:0}
+  .lst{display:inline-flex;align-items:center;font-size:var(--fs-sm);color:var(--text-2)}
+  .ev.crit{background:color-mix(in srgb,var(--warn) 7%,transparent)}.ev.crit .bar{box-shadow:0 0 0 2px var(--warn-soft),0 0 0 1px var(--warn)}
+  .ev .share{color:var(--warn);font:600 10.5px var(--font-mono);margin-left:6px}
+  .legend{display:flex;gap:12px;flex-wrap:wrap;font-size:var(--fs-xs);color:var(--text-3);margin:0 0 8px}.legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:-1px;background:var(--text-3)}
+  .legend .q i{background:var(--info)}.legend .e i{background:var(--bad)}.legend .m i{background:var(--warn)}.legend .j i{background:var(--ok)}.legend .d i{background:var(--accent)}
+  .row .lang{flex:none}
+  .row .p{font-family:var(--font-mono);font-size:12.5px}
   .pill{justify-content:center;width:100%}
   .hint{display:flex;gap:12px;align-items:center}
   @media(max-width:760px){.hide-s{display:none}.split{grid-template-columns:1fr;grid-template-rows:minmax(160px,42%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}.hint{display:none}input[type=search]{min-width:120px;flex:1}.ev,.axis{grid-template-columns:4em 4.6em 1fr}.ev .trk,.axis .scale{display:none}}
 </style>
 <div class="topbar">
-  <span class="tool-ico">&#8779;</span><h1>Request timeline</h1>
+  <span class="tool-ico" aria-hidden="true">&#8779;</span><h1>Request timeline</h1>
+  <span id="live" class="lst"></span>
   <span class="dimmer hide-s">Queries, exceptions, mail, jobs, dumps and timers of one request, stitched from what Paddock already holds.</span>
   <span class="grow"></span>
   <button class="btn" id="pause" title="Pause live updates (p)">Pause</button>
@@ -40,17 +49,18 @@
   <label class="switch"><input type="checkbox" id="ffind"> Only with findings</label>
   <input id="q" type="search" placeholder="Search path, site, status" aria-label="Search">
 </div>
+<div id="stats"></div>
 <div class="split">
   <div class="pane list" id="list"></div>
   <div class="pane pad" id="det"></div>
 </div>
 <div class="statusbar">
-  <span id="live"></span><span id="stat"></span><span class="grow"></span>
+  <span id="stat"></span><span class="grow"></span>
   <span class="hint"><span><kbd>j</kbd> <kbd>k</kbd> move</span><span><kbd>/</kbd> search</span><span><kbd>c</kbd> copy for AI</span><span><kbd>p</kbd> pause</span></span>
 </div>
 <script>
 const KINDS = [['query', 'Queries', 'info'], ['exception', 'Exceptions', 'bad'], ['mail', 'Mail', 'warn'], ['job', 'Jobs', 'ok'], ['dump', 'Dumps', 'acc'], ['timer', 'Timers', '']];
-let rows = [], sel = new URLSearchParams(location.search).get('key') || '', det = null, detSig = '', paused = false, down = false, loaded = false, fSites = new Set(), laneOff = new Set(), seq = 0;
+let first = false, rows = [], sel = new URLSearchParams(location.search).get('key') || '', det = null, detSig = '', paused = false, down = false, loaded = false, fSites = new Set(), laneOff = new Set(), seq = 0;
 const when = ms => new Date(ms).toLocaleTimeString();
 const tone = s => s >= 500 ? 'bad' : s >= 400 ? 'warn' : s >= 300 ? 'info' : 'ok';
 const fPick = sitePicker({ label: 'All sites', multi: true, onChange: s => { fSites = s; renderList(); } });
@@ -62,10 +72,18 @@ function codeBox(text) {
 }
 function placeholder(title, text) { const d = el('div', 'empty'); d.append(el('b', null, title)); if (text) d.append(el('p', null, text)); return d; }
 function emptyState() {
-  const d = el('div', 'empty');
-  d.append(el('b', null, 'No requests to stitch yet'), el('p', null, 'The timeline joins the proxy request capture with the dumps feed. Switch capture on for a site, then make a request:'),
-    codeBox('paddock requests on <site>'), el('p', null, 'Sites with the dumps package also appear without capture. For sample data run:'), codeBox('scripts/seed-timeline.sh'));
-  return d;
+  return teach({ icon: '\u224B', title: 'No requests to stitch yet', body: 'The timeline joins proxy request capture with queries, dumps and timers that carry a request id. Switch capture on for a PHP site, or post queries with a request field from Go, Rust, Node, Python or Ruby.', cmd: 'paddock requests on <site>', kind: 'query' });
+}
+function stats(vis) {
+  const bad = vis.filter(r => r.status >= 500).length, fnd = vis.filter(findings).length, avg = vis.length ? vis.reduce((a, r) => a + r.dur_ms, 0) / vis.length : 0;
+  const slow = vis.reduce((m, r) => Math.max(m, r.dur_ms), 0);
+  $('stats').replaceChildren(statStrip([
+    { label: 'Requests', value: String(vis.length), sub: rows.length + ' stitched' },
+    { label: 'With findings', value: String(fnd), sub: 'N+1, exceptions, 5xx', tone: fnd ? 'warn' : 'ok' },
+    { label: 'Server errors', value: String(bad), sub: '5xx responses', tone: bad ? 'bad' : '' },
+    { label: 'Avg / slowest', value: fmtMs(avg), sub: 'slowest ' + fmtMs(slow) },
+  ]));
+  $('stats').hidden = !rows.length;
 }
 
 function findings(r) { return r.counts.dup > 0 || r.counts.exception > 0 || r.status >= 500; }
@@ -88,10 +106,11 @@ function renderList() {
   const vis = visible();
   $('list').replaceChildren(...(!loaded ? [el('div', 'empty', 'Loading…')] : vis.length ? vis.slice(0, 150).map(r => {
     const d = el('div', 'row' + (r.key === sel ? ' sel' : ''), null, { tabindex: '0' });
-    d.append(el('span', 'm', r.method), el('span', 'badge st ' + tone(r.status), String(r.status || '–')), el('span', 'p', r.path, { title: r.site + ' ' + r.path }),
+    d.append(el('span', 'm', r.method), ...(langBadge(r.language) ? [langBadge(r.language)] : []), el('span', 'badge st ' + tone(r.status), String(r.status || '–')), el('span', 'p', r.path, { title: r.site + ' ' + r.path }),
       badges(r.counts), el('span', 'd', r.dur_ms + ' ms'), el('span', 't', when(r.start_ms + r.dur_ms)));
     d.title = r.site; d.onclick = () => pick(r.key); d.onkeydown = e => { if (e.key === 'Enter') pick(r.key); }; d._k = r.key; return d;
   }) : [rows.length ? el('div', 'empty', 'No requests match these filters.') : emptyState()]));
+  stats(vis);
   $('stat').textContent = vis.length + ' shown · ' + rows.length + ' stitched · matched by request id, else by time window';
   $('live').replaceChildren(el('span', 'dot' + (down ? ' err' : paused ? ' off' : '')), document.createTextNode(down ? 'daemon unreachable' : paused ? 'paused' : 'live'));
 }
@@ -115,11 +134,11 @@ async function loadDet() {
 }
 
 const link = (page, q) => page + (q ? '?q=' + encodeURIComponent(q) : '') + location.hash;
-function evRow(kind, off, dur, title, sub, href, dup, span) {
-  const a = el('a', 'ev k-' + kind + (dup ? ' dup' : ''), null, { href }), t = el('span', 'ttl'), trk = el('span', 'trk'), bar = el('span', 'bar');
+function evRow(kind, off, dur, title, sub, href, dup, span, crit) {
+  const a = el('a', 'ev k-' + kind + (dup ? ' dup' : '') + (crit ? ' crit' : ''), null, { href }), t = el('span', 'ttl'), trk = el('span', 'trk'), bar = el('span', 'bar');
   const o = Math.max(0, off), left = Math.min(99.4, o / span * 100), w = Math.min(100 - left, Math.max(0.6, Math.min(dur, span - o) / span * 100));
   bar.style.left = left + '%'; bar.style.width = w + '%'; trk.append(bar);
-  t.append(el('b', null, title, { title })); if (sub) t.append(el('small', null, sub, { title: sub }));
+  t.append(el('b', null, title, { title })); if (sub || crit) { const sm = el('small', null, sub || '', { title: sub }); if (crit) sm.append(el('span', 'share', (sub ? '  ' : '') + 'SLOWEST ' + Math.round(dur / span * 100) + '% of request')); t.append(sm); }
   const k = KINDS.find(x => x[0] === kind), pill = el('span', 'badge pill ' + (kind === 'request' ? 'acc' : k ? k[2] : ''), kind[0].toUpperCase() + kind.slice(1));
   if (dup) pill.className = 'badge pill warn';
   a.append(el('span', 'off', '+' + fmtMs(o).replace('<1 ms', '0 ms')), pill, t, trk);
@@ -143,14 +162,16 @@ function renderDet() {
     const b = el('button', null, label + ' ' + n, { type: 'button', 'aria-pressed': String(!laneOff.has(k)) });
     b.onclick = () => { laneOff.has(k) ? laneOff.delete(k) : laneOff.add(k); renderDet(); }; lanes.append(b);
   }
+  const lg = el('div', 'legend'); for (const [c, t] of [['q', 'query'], ['e', 'exception'], ['m', 'mail / duplicate query'], ['j', 'job'], ['d', 'dump / request']]) { const x = el('span', c); x.append(el('i'), document.createTextNode(t)); lg.append(x); }
   const wf = el('div', 'wf'), axis = el('div', 'axis'), scale = el('span', 'scale');
   scale.append(el('span', null, '0'), el('span', null, fmtMs(span)));
   axis.append(el('span'), el('span'), el('span', null, 'Chronological, click a row to open it in its tool'), scale);
   wf.append(axis, evRow('request', 0, r.dur_ms, r.method + ' ' + r.path, r.site + (r.request_id ? ' · request ' + r.request_id : ' · from the proxy capture'), link(r.request_page, r.request_q), false, span));
   const shown = r.items.filter(i => !laneOff.has(i.kind));
-  for (const i of shown) wf.append(evRow(i.kind, i.off_ms, i.dur_ms, i.title, i.sub || (i.dur_ms ? fmtMs(i.dur_ms) : ''), link(i.page, i.q), i.dup, span));
+  const worst = shown.reduce((m, i) => i.dur_ms > (m ? m.dur_ms : 0) ? i : m, null);
+  for (const i of shown) wf.append(evRow(i.kind, i.off_ms, i.dur_ms, i.title, i.sub || (i.dur_ms ? fmtMs(i.dur_ms) : ''), link(i.page, i.q), i.dup, span, i === worst && i.dur_ms > 0 && i.dur_ms >= span * 0.2));
   const kept = r.items.length, total = Object.entries(r.counts).filter(([k]) => k !== 'dup').reduce((a, [, n]) => a + n, 0);
-  d.replaceChildren(head, el('div', 'url', r.path), acts, ...(lanes.children.length ? [lanes] : [el('div', 'dimmer', 'Nothing else was recorded during this request. Is the dumps package installed on this site?')]), wf,
+  d.replaceChildren(head, el('div', 'url', r.path), acts, ...(lanes.children.length ? [lanes] : [el('div', 'dimmer', 'Nothing else was recorded during this request. Is the dumps package installed on this site?')]), ...(r.items.length ? [lg] : []), wf,
     ...(kept < total ? [el('p', 'dimmer', 'Showing ' + kept + ' of ' + total + ' items (the rest are counted but not kept).')] : []));
 }
 
@@ -161,6 +182,8 @@ async function poll() {
     if (!res.ok) throw 0;
     rows = (await res.json()).requests; down = false; loaded = true;
     fPick.set([...new Set(rows.map(r => r.site))]);
+    if (!sel && !first && rows.length) { first = true; pick((rows.find(findings) || rows[0]).key); }
+    first = true;
     renderList();
     const r = rows.find(x => x.key === sel), sig = r ? JSON.stringify([r.counts, r.dur_ms, r.status]) : '';
     if (sel && (r && sig !== detSig || !det && r)) { detSig = sig; loadDet(); }

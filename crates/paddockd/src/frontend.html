@@ -9,18 +9,17 @@
   .row .p b{font-weight:600}.row .p small{color:var(--text-3);margin-left:8px;font-size:var(--fs-xs)}
   .acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0 4px}
   .head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.head h2{font-size:var(--fs-xl);font-weight:600;letter-spacing:-.01em}
-  .stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;margin-top:12px}
-  .stat{border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);padding:8px 10px}.stat b{display:block;font:600 15px var(--font-mono);font-variant-numeric:tabular-nums}.stat span{color:var(--text-3);font-size:var(--fs-xs)}
+  .stats{margin-top:12px}.stat .v{font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .err{padding:6px 10px;border:1px solid color-mix(in srgb,var(--bad) 30%,transparent);background:var(--bad-soft);border-radius:var(--r-sm);margin-bottom:6px;font-size:var(--fs-sm)}
   .err b{font:600 12px var(--font-mono);color:var(--bad);display:block;word-break:break-all}.err span{color:var(--text-2)}
   pre.out{max-height:300px;font-size:11.5px;line-height:1.5}pre.out div.err{all:unset;display:block;color:var(--bad)}pre.out div.warn{color:var(--warn)}pre.out div.hmr{color:var(--info)}
   .tbl td.n,.tbl th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.tbl td:first-child{word-break:break-all;font-family:var(--font-mono);font-size:12px}
   .bar{height:6px;border-radius:3px;background:var(--accent);min-width:2px;opacity:.75}
   .hint{display:flex;gap:12px}
-  @media(max-width:760px){.split{grid-template-columns:1fr;grid-template-rows:minmax(150px,38%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}.hint{display:none}input[type=search]{min-width:120px;flex:1}}
+  @media(max-width:760px){.hide-s{display:none}.split{grid-template-columns:1fr;grid-template-rows:minmax(150px,38%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}.hint{display:none}input[type=search]{min-width:120px;flex:1}}
 </style>
 <div class="topbar">
-  <span class="tool-ico">&#9881;</span><h1>Frontend</h1><span class="dimmer">Dev servers and production bundles</span>
+  <span class="tool-ico" aria-hidden="true">&#9881;</span><h1>Frontend</h1><span class="dimmer hide-s">Dev servers and production bundles</span>
   <span class="grow"></span>
   <button class="btn" id="refresh" title="Reload now (r)">Refresh</button>
 </div>
@@ -66,7 +65,7 @@ function renderList() {
     d._n = s.name; d.onclick = () => { sel = s.name; renderList(); renderDet(); }; return d;
   }) : [last.length ? el('div', 'empty', 'No sites match these filters.') : noSites()]));
   $('stat').textContent = vis.length + ' of ' + last.length + ' sites · ' + on.filter(s => s.dev.running).length + ' dev servers running' + (ro ? ' · read-only' : '');
-  $('live').replaceChildren(el('span', 'dot ' + (down ? 'bad' : 'ok')), document.createTextNode(down ? 'daemon unreachable' : updated ? 'live · updated ' + new Date(updated).toLocaleTimeString() : 'connecting'));
+  $('live').className = 'live ' + (down ? 'down' : updated ? 'on' : ''); $('live').textContent = down ? 'daemon unreachable' : updated ? 'live · updated ' + new Date(updated).toLocaleTimeString() : 'connecting';
 }
 
 function noSites() {
@@ -106,7 +105,7 @@ function renderDet() {
   const d = $('det'), s = last.find(x => x.name === sel), prev = d.querySelector('pre.out'), atEnd = !prev || prev.scrollTop + prev.clientHeight >= prev.scrollHeight - 8, keep = prev ? prev.scrollTop : 0;
   if (!s) { const e = el('div', 'empty'); e.append(el('b', null, loaded ? 'Select a site' : 'Loading…'), loaded ? el('p', null, 'Dev-server status, build errors, recent output and production bundle sizes show up here. Use j / k to move.') : ''); d.replaceChildren(e); return; }
   const dev = s.dev, [tone, label] = state(s), out = [];
-  const head = el('div', 'head'); head.append(el('h2', null, s.name), el('span', 'badge ' + (tone === 'off' ? '' : tone), label));
+  const head = el('div', 'head'); head.append(el('h2', null, s.name), ...(dev ? [langBadge('node')] : []), el('span', 'badge ' + (tone === 'off' ? '' : tone), label));
   out.push(head);
   const acts = el('div', 'acts');
   if (dev) {
@@ -117,13 +116,12 @@ function renderDet() {
   const sc = el('button', 'btn' + (dev ? '' : ' primary'), open.has(s.name) ? 'Refresh bundle report' : 'Scan bundle', { type: 'button' }); sc.onclick = () => scan(s.name); acts.append(sc);
   out.push(acts);
   if (dev) {
-    const st = el('div', 'stats');
-    for (const [k, v] of [['script', dev.script || '–'], ['port', dev.port || '–'], ['uptime', dev.uptime_secs != null ? dur(dev.uptime_secs) : '–'], ['restarts', String(dev.restarts)]]) { const c = el('div', 'stat'); c.append(el('b', null, v), el('span', null, k)); st.append(c); }
-    out.push(st);
+    out.push(statStrip([{ label: 'Script', value: dev.script || '–' }, { label: 'Port', value: String(dev.port || '–') }, { label: 'Uptime', value: dev.uptime_secs != null ? dur(dev.uptime_secs) : '–' },
+      { label: 'Restarts', value: String(dev.restarts), tone: dev.restarts ? 'warn' : '' }, { label: 'Build errors', value: String(dev.errors.length), tone: dev.errors.length ? 'bad' : 'ok' }]));
     if (dev.detail) out.push(el('div', 'warn', dev.detail, { style: 'margin-top:10px' }));
     if (dev.errors.length) {
       out.push(el('div', 'sec', 'Build errors (' + dev.errors.length + ', most recent first)'));
-      for (const e of dev.errors) { const x = el('div', 'err'); x.append(el('b', null, e.file ? e.file + (e.line ? ':' + e.line + (e.col ? ':' + e.col : '') : '') : 'error'), el('span', null, e.message)); out.push(x); }
+      for (const e of dev.errors) { const x = el('div', 'err'); x.append(e.file ? frameLine({ file: e.file, line: e.line ? e.line + (e.col ? ':' + e.col : '') : '' }) : el('b', null, 'error'), el('span', null, e.message)); out.push(x); }
     }
     out.push(el('div', 'sec', 'Recent output'));
     const pre = el('pre', 'code out');
@@ -131,7 +129,7 @@ function renderDet() {
     if (!dev.output.length) pre.append(el('span', 'dimmer', 'No output yet.'));
     out.push(pre);
   } else {
-    const e = el('div', 'empty'); e.append(el('b', null, 'No dev server supervised'), el('p', null, 'Paddock can run and watch this site’s dev server and parse its build errors. Turn one on from a terminal:'), codeBox('paddock dev on ' + s.name));
+    const e = el('div', 'empty'); e.append(el('b', null, 'No dev server supervised'), el('p', null, 'Paddock can run and watch this site’s dev server (Vite, webpack, esbuild, Next, Nuxt; Go, Rust, Python and Ruby servers show up under Processes) and parse its build errors. Turn one on from a terminal:'), codeBox('paddock dev on ' + s.name));
     out.push(e);
   }
   if (open.has(s.name)) {

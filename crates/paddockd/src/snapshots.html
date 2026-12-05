@@ -13,6 +13,11 @@
   details.sums{flex-basis:100%;font-size:var(--fs-xs);color:var(--text-3)}details.sums div{font-family:var(--font-mono);word-break:break-all}
   #msg{padding:8px 16px;min-height:1.4em;font-size:var(--fs-sm)}
   .note{padding:10px 16px;color:var(--text-3);font-size:var(--fs-sm)}
+  #out{flex:1}.wrap{padding:14px 16px}.snap .badge.sz{font-variant-numeric:tabular-nums}
+  .grp{margin-bottom:14px;border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden;background:var(--surface)}.grp h2{border-top:0}
+  .snap .when b{color:var(--text-2);font-weight:600}.snap:last-of-type{border-bottom:0}
+  .cmdrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}.cmdrow .cmdline{margin:0}
+  @media(max-width:800px){.snap{padding:8px 12px}.toolbar input{min-width:0;flex:1}}
 </style>
 <div class="topbar">
   <span class="tool-ico">&#9707;</span><h1>Snapshots</h1><span class="grow"></span><span class="dimmer" id="ro"></span>
@@ -25,13 +30,16 @@
   <div id="fslot"></div>
 </div>
 <div id="msg" class="dim" role="status"></div>
-<div class="pane" id="out"></div>
+<div class="pane" id="out" style="flex:1"></div>
 <div class="statusbar"><span id="stat"></span></div>
 <script>
 const ro = !authed();
 let data = null, fSites = new Set(), pending = null, busy = false;
 const fPick = sitePicker({ label: 'All sites', multi: true, onChange: s => { fSites = s; draw(); } });
 $('fslot').append(fPick.el);
+// created is ISO (2026-12-05T17:43:34+00:00) or the compact id form (20261205T174334Z); never NaN.
+const tsOf = v => { if (typeof v === 'number') return v < 1e12 ? v * 1000 : v; const s = String(v || ''), m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z?$/.exec(s); const t = m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : Date.parse(s); return isNaN(t) ? 0 : t; };
+const whenText = v => { const t = tsOf(v); return t ? ago(t) + ' ago' : 'unknown time'; };
 const say = (t, c) => { $('msg').className = c || 'dim'; $('msg').textContent = t; };
 
 async function act(body, label) {
@@ -57,13 +65,15 @@ function row(r) {
   const d = el('div', 'snap'), meta = el('div', 'meta'), acts = el('div', 'acts');
   meta.append(el('span', 'id', r.id), ...(r.label ? [el('span', 'badge acc', r.label)] : []));
   if (r.branch) meta.append(el('span', 'badge info', r.branch + (r.head ? ' @ ' + r.head : ''), { title: 'Branch at snapshot time' }));
-  for (const e of r.entries) meta.append(el('span', 'badge' + (e.kind === 'files' ? ' warn' : ''), e.kind + ' ' + fmtBytes(e.size) + (e.engine ? ' · ' + e.engine : '')));
-  meta.append(el('span', 'when', new Date(r.created).toLocaleString() + ' · ' + ago(r.created) + ' ago'));
+  for (const e of r.entries) meta.append(el('span', 'badge' + (e.kind === 'files' ? ' warn' : ''), e.kind + ' ' + fmtBytes(e.size)));
+  const ct = tsOf(r.created), w = el('span', 'when', ct ? new Date(ct).toLocaleString() + ' · ' : '');
+  w.append(el('b', null, whenText(r.created))); meta.append(w);
+  const eng = (r.entries.find(e => e.engine) || {}).engine; if (eng) meta.append(el('span', 'badge', eng, { title: 'Database engine' }));
   const rs = el('button', 'btn sm', 'Restore', { type: 'button' }), del = el('button', 'btn sm danger', 'Delete', { type: 'button' });
   rs.disabled = del.disabled = ro || busy; rs.title = del.title = ro ? 'Open this page from the Paddock app (needs the access token)' : '';
   rs.onclick = () => { pending = { site: r.site, id: r.id, kind: 'restore' }; draw(); };
   del.onclick = () => { pending = { site: r.site, id: r.id, kind: 'delete' }; draw(); };
-  acts.append(rs, del); d.append(el('span', 'badge', fmtBytes(r.size)), meta, acts);
+  acts.append(rs, del); d.append(el('span', 'badge sz', fmtBytes(r.size)), meta, acts);
   if (pending && pending.site === r.site && pending.id === r.id) d.append(confirmBox(r));
   const sums = el('details', 'sums'); sums.append(el('summary', null, 'checksums'), ...r.entries.map(e => el('div', null, e.kind + ' ' + e.sha256))); d.append(sums);
   return d;
@@ -78,17 +88,18 @@ function draw() {
   $('stat').textContent = rows.length + ' shown · ' + data.total + ' snapshot(s)' + (data.total > data.rows.length ? ', showing newest ' + data.rows.length : '') + (ro ? ' · read-only' : '');
   $('ro').textContent = ro ? 'Read-only: open from the Paddock app to change snapshots' : '';
   if (!rows.length) {
-    const e = el('div', 'empty');
-    e.append(el('b', null, data.rows.length ? 'No snapshots match' : 'No snapshots yet'), el('p', null, 'A snapshot captures a site\'s database and .env (optionally uncommitted files) so you can roll back. Enter a site above, or from a terminal:'), el('pre', 'code', 'paddock snapshot create <site>'));
-    $('out').replaceChildren(e); return;
+    $('out').replaceChildren(teach({ icon: '\u25E3', title: data.rows.length ? 'No snapshots match' : 'No snapshots yet', body: 'A snapshot captures a site\'s database (MySQL or Postgres) and .env, optionally uncommitted files, so you can roll back. It works for any stack, PHP, Go, Rust, Node, Python or Ruby. Enter a site above, or from a terminal:', cmd: 'paddock snapshot create <site>' })); return;
   }
-  $('out').replaceChildren(...Object.keys(by).sort().map(s => { const g = el('section', 'grp'), h = el('h2', null, s); h.append(el('span', 'badge', String(by[s].length))); g.append(h, ...by[s].map(row)); return g; }),
+  const newest = Math.max(...rows.map(r => tsOf(r.created))), total = rows.reduce((a, r) => a + (r.size || 0), 0);
+  const stats = statStrip([{ label: 'Snapshots', value: String(rows.length), sub: data.total > data.rows.length ? 'newest ' + data.rows.length + ' of ' + data.total : 'all shown' }, { label: 'Sites', value: String(Object.keys(by).length) }, { label: 'Disk used', value: fmtBytes(total), sub: 'compressed' }, { label: 'Newest', value: newest ? ago(newest) : '–', sub: newest ? 'ago' : '' }]);
+  const wrap = el('div', 'wrap'); wrap.append(stats, ...Object.keys(by).sort().map(s => { const g = el('section', 'grp'), h = el('h2', null, s); h.append(el('span', 'badge', String(by[s].length))); g.append(h, ...by[s].map(row)); return g; }),
     el('div', 'note', 'Clone a snapshot into a new site with: paddock snapshot clone <site> [id] --as <name>'));
+  $('out').replaceChildren(wrap);
 }
 
 async function load() {
   try { data = await (await api('/snapshots.json')).json(); draw(); }
-  catch { say('Could not load snapshots', 'bad'); if (!data) $('out').replaceChildren(el('div', 'empty', 'Could not load snapshots')); }
+  catch { say('Could not load snapshots', 'bad'); if (!data) $('out').replaceChildren(teach({ title: 'Could not load snapshots', body: 'The Paddock daemon did not answer. It retries when you reload the page.' })); }
 }
 $('create').disabled = ro; $('create').title = ro ? 'Open this page from the Paddock app (needs the access token)' : '';
 $('create').onclick = () => { const s = $('site').value.trim(); if (s) act({ action: 'create', site: s, files: $('files').checked }, 'Snapshot'); else say('Enter a site name', 'bad'); };

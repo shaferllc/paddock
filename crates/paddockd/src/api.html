@@ -17,14 +17,28 @@
   .head2{display:flex;gap:6px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line)}.head2 select,.head2 input{flex:1;min-width:0}
   .vars td{padding:4px 8px}.vars input{width:100%}
   .tag{padding:8px 16px 4px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3)}
-  .opm{font:600 10.5px var(--font-mono);min-width:3.8em;color:var(--accent)}.opm.DELETE{color:var(--bad)}.opm.GET{color:var(--info)}
+  .row .mth{font-size:10px;min-width:3.8em}
+  .stats .stat{padding:6px 12px}.stats .stat .v{font-size:17px;display:inline}.stats .stat .s{display:inline;margin-left:8px}
+  .resp .empty{padding:28px 16px}
+  .hrow .mth{min-width:3.6em}
+  .pad .snip{max-width:none}
   .dep{text-decoration:line-through;opacity:.6}
   details.sch{margin:6px 0}details.sch summary{cursor:pointer;color:var(--text-2)}
   .mockbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
   @media(max-width:760px){.split{grid-template-columns:1fr;grid-template-rows:minmax(160px,38%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}}
+  /* http helpers (page-local; ui.css is shared) */
+  .mth{display:inline-block;flex:none;font:700 10.5px var(--font-mono);letter-spacing:.02em;padding:2px 6px;border-radius:4px;min-width:4em;text-align:center;background:var(--surface-3);color:var(--text-2)}
+  .mth.GET{background:var(--info-soft);color:var(--info)}.mth.POST{background:var(--ok-soft);color:var(--ok)}.mth.PUT,.mth.PATCH{background:var(--warn-soft);color:var(--warn)}.mth.DELETE{background:var(--bad-soft);color:var(--bad)}
+  .jk{color:var(--info)}.js{color:var(--ok)}.jn{color:var(--warn)}.jb{color:var(--accent)}.jz,.jp{color:var(--text-3)}
+  .bodyv-bar{display:flex;gap:8px;align-items:center;margin-bottom:6px;font-size:var(--fs-xs);color:var(--text-3)}
+  .bodyv pre.code{max-height:52vh}
+  .urlv{font:13.5px/1.5 var(--font-mono);word-break:break-all}.urlv .h{color:var(--text-3)}.urlv .p{font-weight:600}.urlv .q{color:var(--text-2)}
+  .hdrs{table-layout:fixed}.hdrs td{padding:5px 10px}.hdrs td:first-child{width:34%;color:var(--text-3);font:12px var(--font-mono);word-break:break-all}.hdrs td:last-child{font:12px var(--font-mono);word-break:break-all}
+  .hdrs td.mask{color:var(--warn)}
+  .dhead{display:grid;gap:8px;margin-bottom:12px}.dhead .line{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 </style>
 <div class="topbar">
-  <span class="tool-ico">{ }</span><h1>API client</h1>
+  <span class="tool-ico" aria-hidden="true">{ }</span><h1>API client</h1>
   <div class="seg" id="views" role="group" aria-label="View"></div>
   <span class="grow"></span>
   <label class="dim" for="env">Environment</label><select id="env" aria-label="Environment"></select>
@@ -72,6 +86,59 @@
 </div>
 <div class="statusbar"><span id="stat"></span><span class="grow"></span><span><kbd>Ctrl</kbd>+<kbd>Enter</kbd> send</span></div>
 <script>
+/* ---- http helpers (page-local copy; ui.js is shared and owned elsewhere) ---- */
+const JSON_RE = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|\b(true|false|null)\b|([^"\d\-tfn]+|[\s\S])/g;
+function hlJson(text) {
+  const f = document.createDocumentFragment(); let m; JSON_RE.lastIndex = 0;
+  while ((m = JSON_RE.exec(text)) !== null) {
+    if (m[1]) { if (m[2]) f.append(el('span', 'jk', m[1]), el('span', 'jp', m[2])); else f.append(el('span', 'js', m[1])); }
+    else if (m[3]) f.append(el('span', 'jn', m[3])); else if (m[4]) f.append(el('span', m[4] === 'null' ? 'jz' : 'jb', m[4]));
+    else f.append(document.createTextNode(m[5]));
+  }
+  return f;
+}
+const mchip = m => el('span', 'mth ' + String(m).toUpperCase(), m);
+const ctOf = hs => ((hs || []).find(h => String(h[0]).toLowerCase() === 'content-type') || ['', ''])[1];
+// body viewer: pretty+highlighted JSON, key/value table for forms, plain text otherwise
+function bodyView(text, ct) {
+  let t = String(text == null ? '' : text), kind = 'text'; ct = String(ct || '');
+  if (/json/i.test(ct) || /^\s*[\[{]/.test(t)) { try { t = JSON.stringify(JSON.parse(t), null, 2); kind = 'json'; } catch {} }
+  if (kind === 'text' && /x-www-form-urlencoded/i.test(ct)) kind = 'form';
+  const w = el('div', 'bodyv'), bar = el('div', 'bodyv-bar'), cp = el('button', 'btn sm', 'Copy', { type: 'button' }); cp.onclick = () => copy(t, 'Body copied');
+  bar.append(el('span', 'badge ' + (kind === 'json' ? 'acc' : ''), kind), el('span', null, fmtBytes(t.length)), el('span', 'grow'), cp); w.append(bar);
+  if (kind === 'form') { const tb = el('table', 'tbl hdrs'); for (const [k, v] of new URLSearchParams(t)) { const tr = el('tr'); tr.append(el('td', null, k), el('td', null, v)); tb.append(tr); } w.append(tb); return w; }
+  const pre = el('pre', 'code'); if (kind === 'json' && t.length < 200000) pre.append(hlJson(t)); else pre.textContent = t; w.append(pre); return w;
+}
+function hdrTable(pairs) {
+  if (!pairs || !pairs.length) return el('div', 'dimmer', 'None.');
+  const t = el('table', 'tbl hdrs'), tb = el('tbody');
+  for (const [k, v] of pairs) { const tr = el('tr'), vd = el('td', /^(\*{3,}|•+|\[?redacted\]?|masked)/i.test(String(v)) ? 'mask' : null, v); tr.append(el('td', null, k), vd); tb.append(tr); }
+  t.append(tb); return t;
+}
+const UA_LANG = [[/go-http-client|^go\b/i, 'go'], [/reqwest|hyper|ureq|rust/i, 'rust'], [/guzzle|php|laravel|symfony|wordpress/i, 'php'], [/node|undici|axios|got\b|fetch|bun|deno/i, 'node'], [/python|aiohttp|httpx|urllib/i, 'python'], [/ruby|faraday|net::http|httparty/i, 'ruby']];
+function uaLang(hs, extra) {
+  const ua = ((hs || []).find(h => String(h[0]).toLowerCase() === 'user-agent') || ['', ''])[1] + ' ' + (extra || '');
+  const hit = UA_LANG.find(([re]) => re.test(ua)); return hit ? langBadge(hit[1]) : null;
+}
+const SKIP_H = new Set(['host', 'content-length', 'connection', 'accept-encoding', 'transfer-encoding', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-for', 'x-paddock-tinker']);
+const q1 = s => "'" + String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+// http snippets for a captured call, one per language: httpSnips({method,url,headers,body,curl})
+function httpSnips({ method, url, headers, body, curl }) {
+  const hs = (headers || []).filter(([k]) => !SKIP_H.has(String(k).toLowerCase())), J = JSON.stringify, M = String(method || 'GET').toUpperCase(), b = body || '';
+  const out = {};
+  if (curl) out.curl = curl;
+  out.go = `req, _ := http.NewRequest(${J(M)}, ${J(url)}, ${b ? 'strings.NewReader(' + J(b) + ')' : 'nil'})\n` + hs.map(([k, v]) => `req.Header.Set(${J(k)}, ${J(v)})`).join('\n') + `${hs.length ? '\n' : ''}resp, err := http.DefaultClient.Do(req)`;
+  out.rust = `let resp = reqwest::blocking::Client::new()\n    .request(reqwest::Method::${M}, ${J(url)})\n` + hs.map(([k, v]) => `    .header(${J(k)}, ${J(v)})\n`).join('') + (b ? `    .body(${J(b)})\n` : '') + `    .send()?;`;
+  out.php = `$ctx = stream_context_create(['http' => [\n  'method' => ${q1(M)},\n` + (hs.length ? `  'header' => ${J(hs.map(([k, v]) => k + ': ' + v).join('\r\n')).replace(/\$/g, '\\$')},\n` : '') + (b ? `  'content' => ${q1(b)},\n` : '') + `]]);\n$res = file_get_contents(${q1(url)}, false, $ctx);`;
+  out.node = `const res = await fetch(${J(url)}, {\n  method: ${J(M)},\n` + (hs.length ? `  headers: ${J(Object.fromEntries(hs), null, 2).replace(/\n/g, '\n  ')},\n` : '') + (b ? `  body: ${J(b)},\n` : '') + `});`;
+  out.python = `res = requests.request(${J(M)}, ${J(url)}` + (hs.length ? `,\n    headers=${J(Object.fromEntries(hs))}` : '') + (b ? `,\n    data=${J(b)}` : '') + `)`;
+  out.ruby = `uri = URI(${q1(url)})\nreq = Net::HTTP::${M[0] + M.slice(1).toLowerCase()}.new(uri)\n` + hs.map(([k, v]) => `req[${q1(k)}] = ${q1(v)}\n`).join('') + (b ? `req.body = ${q1(b)}\n` : '') + `res = Net::HTTP.start(uri.hostname, uri.port, use_ssl: uri.scheme == 'https') { |h| h.request(req) }`;
+  return out;
+}
+function urlView(https, host, target) {
+  const d = el('div', 'urlv'), i = String(target).indexOf('?'), p = i < 0 ? target : target.slice(0, i);
+  d.append(el('span', 'h', (https ? 'https://' : 'http://') + host), el('span', 'p', p)); if (i >= 0) d.append(el('span', 'q', target.slice(i))); return d;
+}
 const jpost = b => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
 const tone = s => s >= 500 ? 'bad' : s >= 400 ? 'warn' : s >= 300 ? 'info' : 'ok';
 const slug = s => s.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 48);
@@ -108,19 +175,19 @@ function drawEnv() {
 }
 function drawReqs() {
   const L = $('reqs'), c = cur(); L.replaceChildren();
-  if (!c) { const d = el('div', 'empty'); d.append(el('b', null, 'No collections'), el('p', null, 'Add one above, or run scripts/seed-api.sh for a sample.')); L.append(d); return; }
+  if (!c) { L.append(teach({ icon: '{ }', title: 'No collections', body: 'Add one above, or run scripts/seed-api.sh for a sample.' })); return; }
   if (!c.requests.length) L.append(el('p', 'dimmer pad', 'Nothing saved yet. Build a request and press Save.'));
   for (const r of c.requests) {
     const row = el('div', 'row' + (r.name === S.name ? ' sel' : '')), x = el('button', 'x', '×', { title: 'Delete', 'aria-label': 'Delete ' + r.name });
     x.disabled = ro; x.onclick = async e => { e.stopPropagation(); const d = await call('/api/delete', { collection: c.name, request: r.name }); if (d.ok) { if (S.name === r.name) S.name = ''; load(); } else toast(d.error); };
-    row.append(el('span', 'm', r.method), el('span', 'nm', r.name, { title: r.url }), x);
+    row.append(mchip(r.method), el('span', 'nm', r.name, { title: r.url }), x);
     row.onclick = async () => { const d = await (await fetch('/api.json?c=' + encodeURIComponent(c.name) + '&r=' + encodeURIComponent(r.name))).json(); S.draft = { ...blank(), ...d }; S.name = r.name; S.resp = null; drawAll(); };
     L.append(row);
   }
 }
 function drawHist() {
   $('hist').replaceChildren(...S.hist.map(h => {
-    const r = el('div', 'hrow'); r.append(el('span', 'opm ' + h.method, h.method), el('span', 'u', h.url, { title: h.url }), el('span', 'badge ' + (h.status ? tone(h.status) : 'bad'), h.status || 'fail'), el('span', 'dimmer', h.status ? fmtMs(h.ms) : '')); return r;
+    const r = el('div', 'hrow'); r.append(mchip(h.method), el('span', 'u', h.url, { title: h.url }), el('span', 'badge ' + (h.status ? tone(h.status) : 'bad'), h.status || 'fail'), el('span', 'dimmer', h.status ? fmtMs(h.ms) : '')); return r;
   }));
   if (!S.hist.length) $('hist').replaceChildren(el('p', 'dimmer pad', 'Nothing sent yet.'));
 }
@@ -223,6 +290,20 @@ $('save').onclick = async () => {
 };
 $('curlbtn').onclick = async () => { if (S.resp && S.resp.curl) return copy(S.resp.curl, 'Copied curl (secrets masked)'); toast('Send the request first'); };
 
+const OAS_SNIPS = {
+  go: `// swaggo/swag: swag init, then serve docs/swagger.json\nr.StaticFile("/openapi.json", "./docs/swagger.json")`,
+  rust: `// utoipa: #[derive(OpenApi)] struct ApiDoc;\napp.route("/openapi.json", get(|| async { Json(ApiDoc::openapi()) }))`,
+  php: `// Laravel: composer require dedoc/scramble  (serves /docs/api.json)\n// or darkaonline/l5-swagger: php artisan l5-swagger:generate`,
+  node: `// Fastify: await app.register(require("@fastify/swagger"));\napp.get("/openapi.json", async () => app.swagger());`,
+  python: `# FastAPI serves /openapi.json out of the box\napp = FastAPI()`,
+  ruby: `# rswag: bundle exec rake rswag:specs:swaggerize\n# then serve swagger/v1/swagger.json`,
+};
+// server language from response headers (x-powered-by / server)
+const SRV_LANG = [[/php/i, 'php'], [/express|node|next\.js|koa|fastify/i, 'node'], [/gunicorn|uvicorn|werkzeug|python|hypercorn|daphne/i, 'python'], [/puma|passenger|rack|webrick|ruby|thin/i, 'ruby'], [/actix|axum|hyper|rocket|warp/i, 'rust'], [/\bgo\b|gin|fiber|echo/i, 'go']];
+function srvLang(hs) {
+  const h = (hs || []).filter(([k]) => /^(x-powered-by|server)$/i.test(k)).map(([, v]) => v).join(' ');
+  const hit = SRV_LANG.find(([re]) => re.test(h)); return hit ? langBadge(hit[1]) : null;
+}
 // ---- response ----
 function prettyHtml(s) {
   let depth = 0; const out = [];
@@ -243,18 +324,26 @@ function pretty(r) {
 }
 function drawResp() {
   const w = $('resp'), r = S.resp; w.replaceChildren();
-  if (!r) { w.append(el('p', 'dimmer', ro ? 'Open this page from the Paddock app to send requests.' : 'Send a request to see the response here.')); return; }
+  if (!r) { w.append(teach({ icon: '⇢', title: ro ? 'Read-only' : 'Send a request', body: ro ? 'Open this page from the Paddock app to send requests.' : 'Build a request above (use {{base}} and other variables from the environment) and press Send, or Ctrl+Enter. The response shows up here.' })); return; }
   if (!r.ok) { const d = el('div', 'card'); d.append(el('b', 'bad', 'Not sent'), el('p', 'dim', r.error)); w.append(d); return; }
   const head = el('div', 'rhead');
   const ex = el('button', 'btn sm', 'Save as example'); ex.disabled = ro || !S.name || !S.coll; ex.title = S.name ? '' : 'Save the request first';
   ex.onclick = async () => { const d = await call('/api/example', { collection: S.coll, request: slug(S.name), status: r.status, headers: r.headers, body: r.body }); toast(d.ok ? 'Saved example (' + d.examples + ')' : d.error); };
   const cb = el('button', 'btn sm', 'Copy body'); cb.onclick = () => copy(r.body);
-  head.append(el('span', 'badge st ' + tone(r.status), r.status), el('span', 'dim', fmtMs(r.ms)), el('span', 'dim', fmtBytes(r.size) + (r.truncated ? ' (truncated at 1 MB)' : '')), el('span', 'dimmer mono', r.url), el('span', 'grow'), cb, ex);
-  const seg = el('div', 'seg');
-  for (const [id, l] of [['body', 'Body'], ['headers', 'Headers (' + r.headers.length + ')']]) { const b = el('button', null, l, { type: 'button', 'aria-pressed': String(S.rtab === id) }); b.onclick = () => { S.rtab = id; drawResp(); }; seg.append(b); }
-  w.append(head, seg);
-  if (S.rtab === 'headers') { const t = el('table', 'tbl'), tb = el('tbody'); for (const [k, v] of r.headers) { const tr = el('tr'); tr.append(el('td', 'mono dim', k), el('td', 'mono', v)); tb.append(tr); } t.append(tb); w.append(t); }
-  else { const p = el('pre', 'code', pretty(r) || '(empty body)'); p.style.marginTop = '8px'; w.append(p); }
+  head.append(el('span', 'badge st ' + tone(r.status), r.status), el('span', 'dimmer mono', r.url), el('span', 'grow'), cb, ex);
+  const lb = srvLang(r.headers); if (lb) head.insertBefore(lb, head.children[2]);
+  const ct = ctOf(r.headers);
+  w.append(head, statStrip([{ label: 'Status', value: String(r.status), tone: r.status >= 500 ? 'bad' : r.status >= 400 ? 'warn' : 'ok' }, { label: 'Time', value: fmtMs(r.ms), tone: r.ms >= 1000 ? 'warn' : '' },
+    { label: 'Size', value: fmtBytes(r.size), sub: r.truncated ? 'truncated at 1 MB' : '' }, { label: 'Type', value: ct.split(';')[0].split('/').pop() || '—' }]));
+  const seg = el('div', 'seg', null, { role: 'group', 'aria-label': 'Response part' });
+  for (const [id, l] of [['body', 'Body'], ['headers', 'Headers (' + r.headers.length + ')'], ['code', 'Code']]) { const b = el('button', null, l, { type: 'button', 'aria-pressed': String(S.rtab === id) }); b.onclick = () => { S.rtab = id; drawResp(); }; seg.append(b); }
+  w.append(seg);
+  const gap = n => { n.style.marginTop = '8px'; return n; };
+  if (S.rtab === 'headers') w.append(gap(hdrTable(r.headers)));
+  else if (S.rtab === 'code') { const d = S.draft, bodyText = d.body.kind === 'form' ? new URLSearchParams(d.body.fields.filter(f => f[0])).toString() : d.body.kind === 'none' ? '' : d.body.text; const hs = d.headers.filter(h => h[0]).slice(); if (d.body.kind === 'json' && !hs.some(h => /^content-type$/i.test(h[0]))) hs.push(['Content-Type', 'application/json']);
+    w.append(gap(snippetTabs(httpSnips({ method: d.method, url: r.url, headers: hs, body: bodyText, curl: r.curl })))); }
+  else if (/json/i.test(ct) || /^\s*[\[{]/.test(r.body || '')) w.append(gap(bodyView(r.body, ct)));
+  else w.append(gap(el('pre', 'code', pretty(r) || '(empty body)')));
 }
 
 // ---- view switch ----
@@ -278,13 +367,13 @@ $('discover').onclick = async () => {
 $('q').addEventListener('input', () => drawOps());
 function drawOps() {
   const L = $('oplist'); L.replaceChildren();
-  if (!S.spec) { const d = el('div', 'empty'); d.append(el('b', null, 'No spec loaded'), el('p', null, 'Pick a site that serves an OpenAPI or Swagger JSON file and press Find spec. Needs the access token, because Paddock makes the request.')); L.append(d); return; }
+  if (!S.spec) { const d = teach({ icon: '{ }', title: 'No spec loaded', body: 'Pick a site that serves an OpenAPI or Swagger JSON file and press Find spec. Needs the access token, because Paddock makes the request. Most frameworks can publish one:' }); d.append(snippetTabs(OAS_SNIPS)); L.append(d); return; }
   const q = $('q').value.toLowerCase();
   for (const t of S.spec.tags) {
     const ops = t.ops.filter(o => !q || (o.method + ' ' + o.path + ' ' + o.summary + ' ' + o.operation_id).toLowerCase().includes(q)); if (!ops.length) continue;
     L.append(el('div', 'tag', t.name + ' (' + ops.length + ')'));
     const g = el('div', 'list');
-    for (const o of ops) { const r = el('div', 'row' + (o === S.op ? ' sel' : '')); r.append(el('span', 'opm ' + o.method, o.method), el('span', 'nm' + (o.deprecated ? ' dep' : ''), o.path, { title: o.summary })); r.onclick = () => { S.op = o; drawOps(); drawOp(); }; g.append(r); }
+    for (const o of ops) { const r = el('div', 'row' + (o === S.op ? ' sel' : '')); r.append(mchip(o.method), el('span', 'nm' + (o.deprecated ? ' dep' : ''), o.path, { title: o.summary })); r.onclick = () => { S.op = o; drawOps(); drawOp(); }; g.append(r); }
     L.append(g);
   }
 }
@@ -305,7 +394,7 @@ function drawOp() {
   if (!o) { b.append(el('p', 'dim', 'Pick an operation on the left.')); return; }
   const h = el('div', 'rhead'), tryb = el('button', 'btn primary', 'Try it');
   tryb.onclick = () => tryIt(o);
-  h.append(el('span', 'opm ' + o.method, o.method), el('b', 'mono', o.path), el('span', 'grow'), tryb); b.append(h);
+  h.append(mchip(o.method), el('b', 'mono', o.path), el('span', 'grow'), tryb); b.append(h);
   if (o.summary) b.append(el('p', null, o.summary)); if (o.description) b.append(el('p', 'dim', o.description));
   if (o.params.length) {
     b.append(el('div', 'sec', 'Parameters')); const t = el('table', 'tbl'), tb = el('tbody');

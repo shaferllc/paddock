@@ -19,10 +19,25 @@
   #sql{width:100%;min-height:120px;font:12px var(--font-mono);resize:vertical;box-sizing:border-box}
   .runner{padding:12px 18px;display:grid;gap:8px}
   code.cmd{background:var(--surface-2);border:1px solid var(--line);border-radius:5px;padding:2px 7px;color:var(--text);font-size:12px}
+  .tbl th .ty{display:block;font:500 10px var(--font-mono);letter-spacing:0;text-transform:none;color:var(--text-3);opacity:.9;overflow:hidden;text-overflow:ellipsis}
+  .tbl td.numc{text-align:right;font-variant-numeric:tabular-nums}.tbl th.numc{text-align:right}
+  .tbl td.bool{color:var(--info)}
+  #tables .row.sel .p{color:var(--accent);font-weight:600}
+  #tables .row .bar{width:34px;height:4px;border-radius:2px;background:var(--surface-3);overflow:hidden;flex:none}#tables .row .bar i{display:block;height:100%;background:var(--accent);opacity:.7}
+  .mainpad{padding:14px 18px 0}
+  .editor{position:relative;border:1px solid var(--line-2);border-radius:var(--r-sm);background:var(--surface-2);overflow:hidden}.editor:focus-within{border-color:var(--accent-line)}
+  .editor pre,.editor textarea{margin:0;padding:10px 12px;font:12.5px/1.55 var(--font-mono);white-space:pre-wrap;word-break:break-all;tab-size:2;min-height:120px;border:0;width:100%}
+  .editor pre{position:absolute;inset:0;overflow:hidden;pointer-events:none;color:var(--text)}
+  .editor textarea{position:relative;display:block;background:transparent;color:transparent;caret-color:var(--accent);resize:vertical;outline:none;-webkit-text-fill-color:transparent}
+  .editor textarea::placeholder{-webkit-text-fill-color:var(--text-3)}
+  .runbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .tools{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0}
+  .connect{padding:14px 18px;display:grid;gap:10px}.connect .snip{max-width:none;margin:0}.connect .kv{margin-bottom:4px}
+  .connect .snip pre.code{max-height:none}
   @media(max-width:800px){.split{grid-template-columns:1fr;grid-template-rows:minmax(150px,35%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}}
 </style>
 <div class="topbar">
-  <span class="tool-ico">D</span><h1>Database</h1>
+  <span class="tool-ico" aria-hidden="true">D</span><h1>Database</h1><span id="eng" class="badge acc" hidden></span>
   <select id="inst" aria-label="Service"></select>
   <select id="db" aria-label="Database"></select>
   <span class="grow"></span>
@@ -37,9 +52,9 @@
   <div class="pane"><div id="tables" class="list" aria-label="Tables"></div></div>
   <div class="pane" id="main"></div>
 </div>
-<div class="statusbar"><span id="live"><span class="ok">●</span> live</span><span id="count"></span><span class="grow"></span><span id="note"></span></div>
+<div class="statusbar"><span id="live" class="live on">live</span><span id="count"></span><span class="grow"></span><span id="note"></span></div>
 <script>
-let insts = [], tables = [], cur = null, tab = 'data', state = { page: 0, size: 50, sort: null, dir: 'asc' }, last = null;
+let insts = [], tables = [], cur = null, tab = 'data', ready = false, state = { page: 0, size: 50, sort: null, dir: 'asc' }, last = null;
 const sel = id => $(id).value;
 async function get(path, params) {
   const r = await api(path + '?' + new URLSearchParams(params));
@@ -48,7 +63,28 @@ async function get(path, params) {
   return j;
 }
 function fail(e) { $('err').hidden = !e; $('err').textContent = e ? String(e.message || e) : ''; }
-const box = (title, text, cmd) => { const e = el('div', 'empty'); e.append(el('b', null, title), el('p', null, text)); if (cmd) e.append(el('code', 'cmd', cmd)); return e; };
+const box = (title, text, cmd, icon) => teach({ title, body: text, cmd, icon });
+const setLive = ok => { $('live').textContent = ok ? 'live' : 'offline'; $('live').className = 'live ' + (ok ? 'on' : 'down'); };
+const curInst = () => insts.find(i => String(i.port) === sel('inst')) || null;
+const ENG = { postgres: 'PostgreSQL', postgresql: 'PostgreSQL', mysql: 'MySQL', mariadb: 'MariaDB' };
+const engName = e => ENG[String(e || '').toLowerCase()] || e || 'SQL';
+function engine() { const i = curInst(), b = $('eng'); b.hidden = !i; if (i) { b.textContent = engName(i.engine) + ' :' + i.port; } }
+const isNum = t => /int|serial|numeric|decimal|float|double|real|money/i.test(t || '');
+const isBool = t => /^bool|^bit\(?1/i.test(t || '');
+const shortType = t => String(t || '').replace('character varying', 'varchar').replace('timestamp without time zone', 'timestamp').replace('timestamp with time zone', 'timestamptz').replace('double precision', 'double');
+// Connection snippets per language for the selected instance + database.
+function connSnips() {
+  const i = curInst() || { engine: 'postgres', port: 5432 }, db = sel('db') || 'mydb', pg = /postgres/i.test(i.engine), user = pg ? 'postgres' : 'root', host = '127.0.0.1', port = i.port;
+  const url = (pg ? 'postgres' : 'mysql') + '://' + user + ':PASSWORD@' + host + ':' + port + '/' + db;
+  return {
+    go: `db, err := sql.Open("${pg ? 'pgx' : 'mysql'}", "${pg ? url : user + ':PASSWORD@tcp(' + host + ':' + port + ')/' + db}")\n// import _ "${pg ? 'github.com/jackc/pgx/v5/stdlib' : 'github.com/go-sql-driver/mysql'}"`,
+    rust: `let pool = sqlx::${pg ? 'PgPool' : 'MySqlPool'}::connect("${url}").await?;`,
+    php: `$pdo = new PDO('${pg ? 'pgsql' : 'mysql'}:host=${host};port=${port};dbname=${db}', '${user}', 'PASSWORD');\n// Laravel .env: DB_CONNECTION=${pg ? 'pgsql' : 'mysql'}  DB_HOST=${host}  DB_PORT=${port}  DB_DATABASE=${db}`,
+    node: `${pg ? 'const pool = new (require("pg").Pool)' : 'const pool = require("mysql2/promise").createPool'}({ ${pg ? 'connectionString' : 'uri'}: "${url}" });`,
+    python: pg ? `conn = psycopg.connect("${url}")` : `conn = pymysql.connect(host="${host}", port=${port}, user="${user}", password="PASSWORD", database="${db}")`,
+    ruby: (pg ? `conn = PG.connect(host: "${host}", port: ${port}, dbname: "${db}", user: "${user}")` : `client = Mysql2::Client.new(host: "${host}", port: ${port}, username: "${user}", database: "${db}")`) + `\n# Rails: DATABASE_URL=${url}`,
+  };
+}
 const opt = (v, t) => { const o = el('option', null, t || v); o.value = v; return o; };
 
 async function loadInstances() {
@@ -57,9 +93,9 @@ async function loadInstances() {
     insts = await get('/database/instances.json', {});
     $('inst').replaceChildren(...insts.map(i => opt(i.port, i.name + ' (' + i.engine + ' :' + i.port + ')')));
     if (prev && insts.some(i => String(i.port) === prev)) $('inst').value = prev;
-    fail(); $('live').replaceChildren(el('span', 'ok', '●'), ' live');
+    fail(); setLive(true); engine(); ready = true;
     if (!insts.length) { $('db').replaceChildren(); drawTables(); drawMain(); } else await loadDbs();
-  } catch (e) { fail(e); $('live').replaceChildren(el('span', 'bad', '●'), ' offline'); }
+  } catch (e) { ready = true; fail(e); setLive(false); drawTables(); drawMain(); }
 }
 async function loadDbs() {
   try {
@@ -68,7 +104,7 @@ async function loadDbs() {
     $('db').replaceChildren(...dbs.map(d => opt(d)));
     if (prev && dbs.includes(prev)) $('db').value = prev;
     fail(); await loadTables();
-  } catch (e) { fail(e); }
+  } catch (e) { fail(e); drawTables(); }
 }
 async function loadTables() {
   tables = []; cur = null; drawTables(true); drawMain();
@@ -78,12 +114,14 @@ async function loadTables() {
 }
 function drawTables() {
   const f = $('q').value.toLowerCase(), list = tables.filter(t => t.name.toLowerCase().includes(f));
-  if (!insts.length) { $('tables').replaceChildren(box('No SQL service running', 'Start MySQL, MariaDB or Postgres and it shows up here on its own.', 'paddock services')); $('count').textContent = ''; return; }
+  if (!ready) { $('tables').replaceChildren(...[0, 1, 2, 3].map(() => el('div', 'skel'))); return; }
+  if (!insts.length) { $('tables').replaceChildren(box('No SQL service running', 'Start MySQL, MariaDB or Postgres and it shows up here on its own. Any app can connect: Go, Rust, PHP, Node, Python or Ruby.', 'paddock services', 'D')); $('count').textContent = ''; return; }
   if (arguments[0] === true) { $('tables').replaceChildren(...[0, 1, 2].map(() => el('div', 'skel'))); return; }
   if (!list.length) { $('tables').replaceChildren(box(tables.length ? 'No table matches' : 'No tables', tables.length ? 'Nothing matches ' + $('q').value : 'This database is empty.')); }
   else $('tables').replaceChildren(...list.map(t => {
     const r = el('div', 'row' + (t.name === cur ? ' sel' : ''), null, { role: 'option', 'data-t': t.name, title: t.name });
-    r.append(el('span', 'p', t.name), el('span', 'n', t.rows == null ? '' : '~' + t.rows.toLocaleString()));
+    const mx = Math.max(1, ...tables.map(x => x.rows || 0));
+    r.append(el('span', 'p', t.name), ...(t.rows ? [(() => { const b = el('span', 'bar'), i = el('i'); i.style.width = Math.max(4, Math.round(Math.log10(t.rows + 1) / Math.log10(mx + 1) * 100)) + '%'; b.append(i); return b; })()] : []), el('span', 'n', t.rows == null ? '' : '~' + t.rows.toLocaleString()));
     r.onclick = () => pick(t.name); return r;
   }));
   $('count').textContent = tables.length + ' table' + (tables.length === 1 ? '' : 's') + ' (row counts are estimates)';
@@ -97,40 +135,43 @@ async function load() {
   } catch (e) { fail(e); last = null; }
   drawMain();
 }
-function grid(heads, rows, onSort) {
+function grid(heads, rows, onSort, types) {
   const t = el('table', 'tbl'), th = el('thead'), hr = el('tr');
   heads.forEach(h => {
-    const c = el('th', onSort ? null : 'static', h + (onSort && state.sort === h ? (state.dir === 'desc' ? ' ▼' : ' ▲') : ''), { title: h });
-    if (onSort) c.onclick = () => onSort(h); hr.append(c);
+    const ty = types && types[heads.indexOf(h)], c = el('th', (onSort ? '' : 'static') + (ty && isNum(ty) ? ' numc' : ''), h + (onSort && state.sort === h ? (state.dir === 'desc' ? ' ▼' : ' ▲') : ''), { title: h + (ty ? ' (' + ty + ')' : ''), 'aria-sort': onSort && state.sort === h ? (state.dir === 'desc' ? 'descending' : 'ascending') : 'none' });
+    if (ty) c.append(el('span', 'ty', shortType(ty)));
+    if (onSort) { c.onclick = () => onSort(h); c.tabIndex = 0; c.onkeydown = e => { if (e.key === 'Enter') onSort(h); }; } hr.append(c);
   });
   th.append(hr); t.append(th);
   const b = el('tbody');
-  rows.forEach(r => { const tr = el('tr'); r.forEach(v => tr.append(v === 'NULL' ? el('td', 'null', 'NULL') : el('td', null, v, { title: v.length > 40 ? v : '' }))); b.append(tr); });
+  rows.forEach(r => { const tr = el('tr'); r.forEach((v, i) => { const ty = types && types[i], nc = ty && isNum(ty) ? ' numc' : ''; tr.append(v === 'NULL' ? el('td', 'null' + nc, 'NULL') : el('td', nc.trim() + (ty && isBool(ty) ? ' bool' : ''), v, { title: v.length > 40 ? v : '' })); }); b.append(tr); });
   t.append(b); return t;
 }
 function tabs() {
   const s = el('span', 'seg', null, { role: 'group', 'aria-label': 'View' });
-  [['data', 'Data'], ['structure', 'Structure'], ['sql', 'SQL']].forEach(([k, l]) => {
+  [['data', 'Data'], ['structure', 'Structure'], ['sql', 'SQL'], ['connect', 'Connect from code']].forEach(([k, l]) => {
     const b = el('button', null, l, { 'aria-pressed': String(tab === k) }); b.onclick = () => { tab = k; drawMain(); }; s.append(b);
   }); return s;
 }
 function drawMain() {
   const m = $('main'), top = el('div', 'vhead');
   top.append(el('span', 'k', tab === 'sql' ? sel('db') : cur || sel('db') || ''), tabs());
+  if (!ready) return m.replaceChildren(el('div', 'skel'));
   if (!insts.length) return m.replaceChildren(box('Nothing to browse', 'Start a SQL service first.'));
   if (tab === 'sql') return m.replaceChildren(top, runner());
+  if (tab === 'connect') { const w = el('div', 'connect'), i = curInst(), kv = el('dl', 'kv'); kv.append(el('dt', null, 'Engine'), el('dd', null, i ? engName(i.engine) : ''), el('dt', null, 'Host'), el('dd', null, '127.0.0.1:' + (i ? i.port : '')), el('dt', null, 'Database'), el('dd', null, sel('db') || '')); w.append(kv, snippetTabs(connSnips()), el('p', 'dimmer', 'Replace PASSWORD with the service password. Pick your language; the choice is remembered.')); return m.replaceChildren(top, w); }
   if (!cur) return m.replaceChildren(top, box('Pick a table', 'Rows, columns and indexes show here. Sorting and paging happen in the database, 200 rows at most per page.'));
   if (!last) return m.replaceChildren(top, el('div', 'skel'));
   if (tab === 'structure') {
-    const w = el('div', 'scroll');
+    const w = el('div', 'scroll'), sw = el('div', 'mainpad'); sw.append(structStats()); w.append(sw);
     w.append(grid(['column', 'type', 'nullable', 'default'], last.columns.map(c => [c.name, c.type, c.nullable ? 'yes' : 'no', c.default == null ? 'NULL' : String(c.default)])),
       grid(['index', 'definition'], last.indexes.map(i => [i.name, i.def])));
     return m.replaceChildren(top, w);
   }
-  const names = last.columns.map(c => c.name);
+  const names = last.columns.map(c => c.name), types = last.columns.map(c => c.type);
   const sort = h => { state.dir = state.sort === h && state.dir === 'asc' ? 'desc' : 'asc'; state.sort = h; state.page = 0; load(); };
-  const data = last.rows.length ? grid(names, last.rows, sort) : box('No rows', 'This table is empty.');
-  const w = el('div', 'scroll'); w.append(data);
+  const data = last.rows.length ? grid(names, last.rows, sort, types) : box('No rows', 'This table is empty. Insert rows from your app or a migration seed.');
+  const w = el('div', 'scroll'), sw = el('div', 'mainpad'); sw.append(structStats()); w.append(sw, data);
   const first = last.page * last.size, pg = el('div', 'pager');
   const prev = el('button', 'btn sm', 'Prev'), next = el('button', 'btn sm', 'Next');
   prev.disabled = state.page === 0; next.disabled = !last.more && (last.total == null || first + last.rows.length >= last.total);
@@ -143,16 +184,22 @@ function drawMain() {
   if (last.masked) pg.append(el('span', 'badge warn', 'secret columns masked'));
   m.replaceChildren(top, w, pg);
 }
+function structStats() {
+  const t = tables.find(x => x.name === cur) || {}, tot = last.total == null ? t.rows : last.total;
+  return statStrip([{ label: 'Rows', value: tot == null ? '?' : (last.total == null ? '~' : '') + tot.toLocaleString(), sub: last.total == null ? 'estimate' : 'exact' }, { label: 'Columns', value: String(last.columns.length), sub: last.columns.filter(c => isNum(c.type)).length + ' numeric' }, { label: 'Indexes', value: String(last.indexes.length), tone: last.indexes.length ? '' : 'warn', sub: last.indexes.length ? '' : 'none, full scans' }, { label: 'Engine', value: engName((curInst() || {}).engine), sub: sel('db') }]);
+}
 function toCsv(heads, rows) {
   const q = v => /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
   return [heads, ...rows].map(r => r.map(q).join(',')).join('\n');
 }
 function runner() {
-  const w = el('div', 'runner'), ta = el('textarea', null, null, { id: 'sql', 'aria-label': 'SQL', spellcheck: 'false', placeholder: 'select * from users limit 10' });
+  const w = el('div', 'runner'), ta = el('textarea', null, null, { id: 'sql', 'aria-label': 'SQL', spellcheck: 'false', placeholder: 'select * from users limit 10' }), ed = el('div', 'editor'), hl = el('pre', null, null, { 'aria-hidden': 'true' });
   ta.value = sessionStorage.getItem('db-sql') || '';
+  const paint = () => { hl.replaceChildren(hlSql(ta.value + '\n')); hl.scrollTop = ta.scrollTop; };
+  ta.addEventListener('input', paint); ta.addEventListener('scroll', () => { hl.scrollTop = ta.scrollTop; }); ed.append(hl, ta); paint();
   const go = el('button', 'btn primary', 'Run'), out = el('div'), info = el('span', 'dim');
-  const row = el('div', 'toolbar'); row.append(go, info);
-  w.append(ta, row, out);
+  const row = el('div', 'runbar'); row.append(go, info, el('span', 'grow'), el('span', 'dimmer', 'Ctrl+Enter to run'));
+  w.append(ed, row, out);
   if (!authed()) { go.disabled = true; out.append(box('Running SQL needs the access token', 'Open this page from Debug tools in the Paddock app. Browsing works without it.')); }
   else out.append(el('p', 'dim', 'One SELECT, SHOW, DESCRIBE, EXPLAIN or WITH statement. Read-only, 10 s limit, 500 rows. Comments, backslashes and INTO are refused.'));
   const run = async () => {
@@ -161,12 +208,13 @@ function runner() {
       const r = await api('/database/sql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ port: Number(sel('inst')), db: sel('db'), sql: ta.value }) });
       const j = await r.json();
       if (!r.ok) throw new Error(r.status === 403 ? 'Access token refused (stale? reopen from Debug tools).' : j.error);
-      info.textContent = j.rows.length + ' row' + (j.rows.length === 1 ? '' : 's') + ' in ' + j.ms + ' ms' + (j.truncated ? ' (cut at ' + j.limit + ' rows / 4 MB)' : '');
-      const c = el('div', 'toolbar'), b1 = el('button', 'btn sm', 'Copy CSV'), b2 = el('button', 'btn sm', 'Copy JSON');
+      info.textContent = j.truncated ? 'cut at ' + j.limit + ' rows / 4 MB' : '';
+      const c = el('div', 'tools'), b1 = el('button', 'btn sm', 'Copy CSV'), b2 = el('button', 'btn sm', 'Copy JSON');
       b1.onclick = () => copy(toCsv(j.columns, j.rows), 'CSV copied');
       b2.onclick = () => copy(JSON.stringify(j.rows.map(r => Object.fromEntries(j.columns.map((k, i) => [k, r[i]]))), null, 2), 'JSON copied');
-      c.append(b1, b2); const s = el('div', 'scroll'); s.append(j.columns.length ? grid(j.columns, j.rows) : box('No rows', 'The statement returned nothing.'));
-      out.replaceChildren(c, s); fail();
+      const kinds = j.columns.map((_, ci) => j.rows.length && j.rows.every(r => r[ci] === 'NULL' || /^-?\d+(\.\d+)?$/.test(r[ci])) ? 'numeric' : ''), nn = kinds.filter(Boolean).length;
+      c.append(b1, b2); const s = el('div', 'scroll'); s.append(j.columns.length ? grid(j.columns, j.rows, null, kinds) : box('No rows', 'The statement returned nothing.'));
+      out.replaceChildren(statStrip([{ label: 'Rows', value: String(j.rows.length), sub: j.truncated ? 'cut at ' + j.limit : 'returned' }, { label: 'Time', value: fmtMs(j.ms), tone: j.ms > 1000 ? 'warn' : '' }, { label: 'Columns', value: String(j.columns.length), sub: nn + ' numeric' }]), c, s); fail();
     } catch (e) { info.textContent = ''; out.replaceChildren(el('div', 'banner', String(e.message || e))); }
     go.disabled = !authed();
   };
@@ -175,7 +223,7 @@ function runner() {
   return w;
 }
 $('go').onclick = () => loadInstances();
-$('inst').onchange = () => loadDbs();
+$('inst').onchange = () => { engine(); loadDbs(); };
 $('db').onchange = () => loadTables();
 $('q').oninput = () => drawTables();
 document.addEventListener('keydown', e => {

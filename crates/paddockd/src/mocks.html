@@ -7,22 +7,34 @@
   #rec{padding:12px 16px;border-bottom:1px solid var(--line);background:var(--surface)}
   #rec .bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}#rec .u{flex:1;min-width:240px}
   #rec .hint{margin-top:8px;color:var(--text-3);font-size:var(--fs-xs)}
-  #mocks .row{flex-wrap:wrap;gap:4px 10px}#mocks .row .nm{font-weight:600}
+  #mocks .row{flex-wrap:wrap;gap:4px 10px;align-items:center}#mocks .row .nm{font-weight:600}
   #mocks .sub{width:100%;display:flex;gap:6px;flex-wrap:wrap}
   .dhead{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--surface)}
   .dhead h2{font:600 var(--fs-lg) var(--font-mono)}
   .tbl td{vertical-align:middle}.tbl td.p{font-family:var(--font-mono);font-size:12px;word-break:break-all}
   .tbl th{position:static}.tbl td.mu{color:var(--text-3);white-space:nowrap}
-  .tbl .m{font:600 11px var(--font-mono);color:var(--accent)}
+  .tbl td.m{width:1%}
+  .stats .stat{padding:6px 12px}.stats .stat .v{font-size:17px;display:inline}.stats .stat .s{display:inline;margin-left:8px}
+  #mocks .row .nm.p{font:600 13px var(--font-mono)}
+  .snipwrap .snip{max-width:none}
   .ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
   .ctl .card .h{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3);margin-bottom:6px}
   .ctl .card .big{font:600 var(--fs-lg) var(--font-mono)}
   code.cmd{display:block;margin-top:6px;background:var(--surface-2);border:1px solid var(--line);border-radius:5px;padding:5px 8px;font-size:12px;word-break:break-all;cursor:pointer}
   details.last{margin:10px 0;border:1px solid var(--line);border-radius:var(--r-md);padding:8px 12px}details.last summary{cursor:pointer;color:var(--text-2)}details.last pre{margin-top:8px;max-height:240px}
   @media(max-width:800px){.split{grid-template-columns:1fr;grid-template-rows:minmax(130px,34%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}input[type=search]{min-width:0;flex:1}}
+  /* http helpers (page-local; ui.css is shared) */
+  .mth{display:inline-block;flex:none;font:700 10.5px var(--font-mono);letter-spacing:.02em;padding:2px 6px;border-radius:4px;min-width:4em;text-align:center;background:var(--surface-3);color:var(--text-2)}
+  .mth.GET{background:var(--info-soft);color:var(--info)}.mth.POST{background:var(--ok-soft);color:var(--ok)}.mth.PUT,.mth.PATCH{background:var(--warn-soft);color:var(--warn)}.mth.DELETE{background:var(--bad-soft);color:var(--bad)}
+  .jk{color:var(--info)}.js{color:var(--ok)}.jn{color:var(--warn)}.jb{color:var(--accent)}.jz,.jp{color:var(--text-3)}
+  .bodyv-bar{display:flex;gap:8px;align-items:center;margin-bottom:6px;font-size:var(--fs-xs);color:var(--text-3)}
+  .bodyv pre.code{max-height:52vh}
+  .urlv{font:13.5px/1.5 var(--font-mono);word-break:break-all}.urlv .h{color:var(--text-3)}.urlv .p{font-weight:600}.urlv .q{color:var(--text-2)}
+  .hdrs{table-layout:fixed}.hdrs td{padding:5px 10px}.hdrs td:first-child{width:34%;color:var(--text-3);font:12px var(--font-mono);word-break:break-all}.hdrs td:last-child{font:12px var(--font-mono);word-break:break-all}
+  .hdrs td.mask{color:var(--warn)}
 </style>
 <div class="topbar">
-  <span class="tool-ico">M</span><h1>Mocks</h1><span class="dimmer">served at &lt;name&gt;.mock.test</span>
+  <span class="tool-ico" aria-hidden="true">M</span><h1>Mocks</h1><span class="dimmer">served at &lt;name&gt;.mock.test</span>
   <span class="grow"></span>
   <button class="btn primary" id="recbtn" aria-expanded="false">Record a response</button>
 </div>
@@ -45,16 +57,77 @@
   <div class="pane"><div id="mocks" class="list" aria-label="Mocks"></div></div>
   <div class="pane" id="detail"></div>
 </div>
-<div class="statusbar"><span id="live"><span class="ok">●</span> live</span><span id="count"></span><span class="grow"></span><span class="dimmer">refreshes every 2s</span></div>
+<div class="statusbar"><span id="live" class="live on">Live</span><span id="count"></span><span class="grow"></span><span class="dimmer">refreshes every 2s</span></div>
 <script>
+/* ---- http helpers (page-local copy; ui.js is shared and owned elsewhere) ---- */
+const JSON_RE = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|\b(true|false|null)\b|([^"\d\-tfn]+|[\s\S])/g;
+function hlJson(text) {
+  const f = document.createDocumentFragment(); let m; JSON_RE.lastIndex = 0;
+  while ((m = JSON_RE.exec(text)) !== null) {
+    if (m[1]) { if (m[2]) f.append(el('span', 'jk', m[1]), el('span', 'jp', m[2])); else f.append(el('span', 'js', m[1])); }
+    else if (m[3]) f.append(el('span', 'jn', m[3])); else if (m[4]) f.append(el('span', m[4] === 'null' ? 'jz' : 'jb', m[4]));
+    else f.append(document.createTextNode(m[5]));
+  }
+  return f;
+}
+const mchip = m => el('span', 'mth ' + String(m).toUpperCase(), m);
+const ctOf = hs => ((hs || []).find(h => String(h[0]).toLowerCase() === 'content-type') || ['', ''])[1];
+// body viewer: pretty+highlighted JSON, key/value table for forms, plain text otherwise
+function bodyView(text, ct) {
+  let t = String(text == null ? '' : text), kind = 'text'; ct = String(ct || '');
+  if (/json/i.test(ct) || /^\s*[\[{]/.test(t)) { try { t = JSON.stringify(JSON.parse(t), null, 2); kind = 'json'; } catch {} }
+  if (kind === 'text' && /x-www-form-urlencoded/i.test(ct)) kind = 'form';
+  const w = el('div', 'bodyv'), bar = el('div', 'bodyv-bar'), cp = el('button', 'btn sm', 'Copy', { type: 'button' }); cp.onclick = () => copy(t, 'Body copied');
+  bar.append(el('span', 'badge ' + (kind === 'json' ? 'acc' : ''), kind), el('span', null, fmtBytes(t.length)), el('span', 'grow'), cp); w.append(bar);
+  if (kind === 'form') { const tb = el('table', 'tbl hdrs'); for (const [k, v] of new URLSearchParams(t)) { const tr = el('tr'); tr.append(el('td', null, k), el('td', null, v)); tb.append(tr); } w.append(tb); return w; }
+  const pre = el('pre', 'code'); if (kind === 'json' && t.length < 200000) pre.append(hlJson(t)); else pre.textContent = t; w.append(pre); return w;
+}
+function hdrTable(pairs) {
+  if (!pairs || !pairs.length) return el('div', 'dimmer', 'None.');
+  const t = el('table', 'tbl hdrs'), tb = el('tbody');
+  for (const [k, v] of pairs) { const tr = el('tr'), vd = el('td', /^(\*+|•+|\[?redacted\]?|masked)/i.test(String(v)) ? 'mask' : null, v); tr.append(el('td', null, k), vd); tb.append(tr); }
+  t.append(tb); return t;
+}
+const UA_LANG = [[/go-http-client|^go\b/i, 'go'], [/reqwest|hyper|ureq|rust/i, 'rust'], [/guzzle|php|laravel|symfony|wordpress/i, 'php'], [/node|undici|axios|got\b|fetch|bun|deno/i, 'node'], [/python|aiohttp|httpx|urllib/i, 'python'], [/ruby|faraday|net::http|httparty/i, 'ruby']];
+function uaLang(hs, extra) {
+  const ua = ((hs || []).find(h => String(h[0]).toLowerCase() === 'user-agent') || ['', ''])[1] + ' ' + (extra || '');
+  const hit = UA_LANG.find(([re]) => re.test(ua)); return hit ? langBadge(hit[1]) : null;
+}
+const SKIP_H = new Set(['host', 'content-length', 'connection', 'accept-encoding', 'transfer-encoding', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-for', 'x-paddock-tinker']);
+const q1 = s => "'" + String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+// http snippets for a captured call, one per language: httpSnips({method,url,headers,body,curl})
+function httpSnips({ method, url, headers, body, curl }) {
+  const hs = (headers || []).filter(([k]) => !SKIP_H.has(String(k).toLowerCase())), J = JSON.stringify, M = String(method || 'GET').toUpperCase(), b = body || '';
+  const out = {};
+  if (curl) out.curl = curl;
+  out.go = `req, _ := http.NewRequest(${J(M)}, ${J(url)}, ${b ? 'strings.NewReader(' + J(b) + ')' : 'nil'})\n` + hs.map(([k, v]) => `req.Header.Set(${J(k)}, ${J(v)})`).join('\n') + `${hs.length ? '\n' : ''}resp, err := http.DefaultClient.Do(req)`;
+  out.rust = `let resp = reqwest::blocking::Client::new()\n    .request(reqwest::Method::${M}, ${J(url)})\n` + hs.map(([k, v]) => `    .header(${J(k)}, ${J(v)})\n`).join('') + (b ? `    .body(${J(b)})\n` : '') + `    .send()?;`;
+  out.php = `$ctx = stream_context_create(['http' => [\n  'method' => ${q1(M)},\n` + (hs.length ? `  'header' => ${J(hs.map(([k, v]) => k + ': ' + v).join('\r\n')).replace(/\$/g, '\\$')},\n` : '') + (b ? `  'content' => ${q1(b)},\n` : '') + `]]);\n$res = file_get_contents(${q1(url)}, false, $ctx);`;
+  out.node = `const res = await fetch(${J(url)}, {\n  method: ${J(M)},\n` + (hs.length ? `  headers: ${J(Object.fromEntries(hs), null, 2).replace(/\n/g, '\n  ')},\n` : '') + (b ? `  body: ${J(b)},\n` : '') + `});`;
+  out.python = `res = requests.request(${J(M)}, ${J(url)}` + (hs.length ? `,\n    headers=${J(Object.fromEntries(hs))}` : '') + (b ? `,\n    data=${J(b)}` : '') + `)`;
+  out.ruby = `uri = URI(${q1(url)})\nreq = Net::HTTP::${M[0] + M.slice(1).toLowerCase()}.new(uri)\n` + hs.map(([k, v]) => `req[${q1(k)}] = ${q1(v)}\n`).join('') + (b ? `req.body = ${q1(b)}\n` : '') + `res = Net::HTTP.start(uri.hostname, uri.port, use_ssl: uri.scheme == 'https') { |h| h.request(req) }`;
+  return out;
+}
+function urlView(https, host, target) {
+  const d = el('div', 'urlv'), i = String(target).indexOf('?'), p = i < 0 ? target : target.slice(0, i);
+  d.append(el('span', 'h', (https ? 'https://' : 'http://') + host), el('span', 'p', p)); if (i >= 0) d.append(el('span', 'q', target.slice(i))); return d;
+}
 let rows = [], sel = null, filt = 'all', loaded = false, failed = false;
 const when = ms => new Date(ms).toLocaleTimeString();
 const open = new Set(), cmd = t => { const c = el('code', 'cmd', t, { title: 'Click to copy' }); c.onclick = () => copy(t); return c; };
-const box = (title, text, ...cmds) => { const e = el('div', 'empty'); e.append(el('b', null, title), el('p', null, text), ...cmds.map(cmd)); return e; };
+const box = (title, text, ...cmds) => { const e = teach({ icon: 'M', title, body: text }); e.append(...cmds.map(cmd)); return e; };
 const stCls = s => s >= 500 ? 'bad' : s >= 400 ? 'warn' : 'ok';
 const pct = m => m.fail_pct ? m.fail_pct + '% ' + (m.fail_mode || 'status') + (!m.fail_mode || m.fail_mode === 'status' ? ' ' + (m.fail_status || 500) : '') : null;
 const latency = m => m.delay_ms == null ? null : m.delay_ms + (m.delay_max_ms > m.delay_ms ? '–' + m.delay_max_ms : '') + ' ms';
 
+const MOCK_SNIPS = {
+  go: `resp, err := http.Get("http://stripe.mock.test/v1/charges")`,
+  rust: `let charges: serde_json::Value = reqwest::blocking::get("http://stripe.mock.test/v1/charges")?.json()?;`,
+  php: `$charges = json_decode(file_get_contents('http://stripe.mock.test/v1/charges'), true);`,
+  node: `const charges = await (await fetch("http://stripe.mock.test/v1/charges")).json();`,
+  python: `charges = requests.get("http://stripe.mock.test/v1/charges").json()`,
+  ruby: `charges = JSON.parse(Net::HTTP.get(URI("http://stripe.mock.test/v1/charges")))`,
+};
 function drawList() {
   const L = $('mocks');
   if (!rows.length) { L.replaceChildren(); return; }
@@ -78,20 +151,23 @@ function lastView(m) {
   const l = m.last; if (!l) return null;
   const d = el('details', 'last'); d.open = open.has(m.name);
   d.ontoggle = () => d.open ? open.add(m.name) : open.delete(m.name);
-  d.append(el('summary', null, 'Last request: ' + l.method + ' ' + l.path + ' → ' + l.status + ' at ' + when(l.at)));
-  d.append(el('pre', 'code', l.headers.map(([k, v]) => k + ': ' + v).join('\n') || '(no headers)'), el('pre', 'code', l.body || '(no body)'));
+  const sm = el('summary'); sm.append(mchip(l.method), ' ', el('span', 'mono', l.path), ' ', el('span', 'badge ' + stCls(l.status), String(l.status)), el('span', 'dimmer', ' ' + when(l.at)));
+  const lb = uaLang(l.headers); if (lb) { sm.append(' '); sm.append(lb); }
+  d.append(sm, el('div', 'sec', 'Headers'), hdrTable(l.headers), el('div', 'sec', 'Body'), l.body ? bodyView(l.body, ctOf(l.headers)) : el('div', 'dimmer', '(no body)'));
   return d;
 }
 function drawDetail() {
   const D = $('detail'), m = rows.find(r => r.name === sel), top = D.scrollTop;
   if (failed && !loaded) return D.replaceChildren(box('Could not load mocks', 'The daemon did not answer. It retries every 2 seconds.'));
-  if (!rows.length) return D.replaceChildren(box(loaded ? 'No mocks yet' : 'Loading…', 'A mock is a fake API on <name>.mock.test that your site can call while the real one is down, slow or billing you. Add a route from the terminal, or record a real response with the button above.',
-    'paddock mock add stripe GET /v1/charges --body \'{"data":[]}\'', 'paddock mock open'));
+  if (!rows.length) { const e = teach({ icon: 'M', title: loaded ? 'No mocks yet' : 'Loading…', body: 'A mock is a fake API on <name>.mock.test that your app can call while the real one is down, slow or billing you. Add a route from the terminal, or record a real response with the button above.',
+    cmd: 'paddock mock add stripe GET /v1/charges --body \'{"data":[]}\'' }); if (loaded) e.append(snippetTabs(MOCK_SNIPS), cmd('paddock mock open')); return D.replaceChildren(e); }
   if (!m) return D.replaceChildren(box('Pick a mock', 'Routes, fault injection and the live request log show up here.'));
   const w = el('div'), h = el('div', 'dhead'), url = 'http://' + m.name + '.mock.test';
   const cu = el('button', 'btn sm', 'Copy URL'); cu.onclick = () => copy(url, 'URL copied');
-  h.append(el('h2', null, m.name + '.mock'), el('span', 'badge', m.count + ' requests'), el('span', 'grow'), cu);
+  h.append(el('h2', null, m.name + '.mock'), el('span', 'dimmer mono', 'http://' + m.name + '.mock.test'), el('span', 'grow'), cu);
   const pad = el('div', 'pad');
+  pad.append(statStrip([{ label: 'Requests', value: String(m.count) }, { label: 'Routes', value: String(m.routes), sub: ':' + m.port },
+    { label: 'Unmatched', value: String(m.misses || 0), tone: m.misses ? 'warn' : 'ok' }, { label: 'Faults', value: String(m.faults || 0), tone: m.faults ? 'bad' : '' }]));
   pad.append(el('div', 'sec', 'Chaos'));
   const ctl = el('div', 'ctl');
   ctl.append(setting('Latency', latency(m), 'added to every response', 'paddock mock add ' + m.name + ' --delay-ms 200 --delay-max-ms 800'),
@@ -102,9 +178,11 @@ function drawDetail() {
     const th = el('thead'); th.append(hd); t.append(th); const tb = el('tbody');
     for (const r of m.route_list) { const tr = el('tr'), s = el('td'); s.append(el('span', 'badge ' + stCls(r.status), String(r.status)));
       const tp = el('td'); if (r.template) tp.append(el('span', 'badge acc', 'template'));
-      tr.append(el('td', 'm', r.method), el('td', 'p', r.path), s, tp); tb.append(tr); }
+      const mt = el('td', 'm'); mt.append(mchip(r.method)); tr.append(mt, el('td', 'p', r.path), s, tp); tb.append(tr); }
     t.append(tb); pad.append(t);
   } else pad.append(el('div', 'dimmer', m.routes + ' route(s)'));
+  const r0 = (m.route_list || [])[0];
+  if (r0) pad.append(el('div', 'sec', 'Call it from code'), snippetTabs(httpSnips({ method: r0.method, url: url + r0.path.replace(/:[A-Za-z_]+/g, '1'), headers: [['accept', 'application/json']] })));
   const lv = lastView(m); if (lv) pad.append(el('div', 'sec', 'Last request'), lv);
   pad.append(el('div', 'sec', 'Request log'));
   const q = $('q').value.toLowerCase();
@@ -116,7 +194,7 @@ function drawDetail() {
     for (const r of log) { const tr = el('tr'), s = el('td'), p = el('td', 'p', r.path, { title: r.path });
       s.append(el('span', 'badge ' + (r.matched === null ? 'bad' : stCls(r.status)), String(r.status)));
       if (r.fault) p.append(' ', el('span', 'badge bad', r.fault));
-      tr.append(el('td', 'mu', when(r.at)), el('td', 'm', r.method), s, p, el('td', 'mu num', r.ms + ' ms')); tb.append(tr); }
+      const mt = el('td', 'm'); mt.append(mchip(r.method)); tr.append(el('td', 'mu', when(r.at)), mt, s, p, el('td', 'mu num', fmtMs(r.ms))); tb.append(tr); }
     t.append(tb); pad.append(t);
   }
   w.append(h, pad); D.replaceChildren(w); D.scrollTop = top;
@@ -128,8 +206,8 @@ function draw() {
   $('count').textContent = rows.length + ' mock' + (rows.length === 1 ? '' : 's') + ' · ' + n + ' requests';
 }
 async function load() {
-  try { rows = await (await fetch('/mocks.json')).json(); loaded = true; failed = false; $('live').replaceChildren(el('span', 'ok', '●'), ' live'); }
-  catch { failed = true; $('live').replaceChildren(el('span', 'bad', '●'), ' offline'); }
+  try { rows = await (await fetch('/mocks.json')).json(); loaded = true; failed = false; $('live').className = 'live on'; $('live').textContent = 'Live'; }
+  catch { failed = true; $('live').className = 'live down'; $('live').textContent = 'Offline'; }
   draw();
 }
 $('q').oninput = drawDetail;

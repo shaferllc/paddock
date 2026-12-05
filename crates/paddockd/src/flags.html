@@ -9,6 +9,12 @@
   .tbl tr.add td{background:var(--surface-2)}.tbl tr.add input{width:100%;min-width:90px}
   .err{margin:10px 16px;padding:8px 12px;border:1px solid color-mix(in srgb,var(--bad) 40%,transparent);border-radius:var(--r-sm);background:var(--bad-soft);color:var(--bad)}
   .note{padding:10px 16px;color:var(--text-3);font-size:var(--fs-sm)}
+  #out{flex:1}.wrap{padding:14px 16px}.wrap .stats{margin-bottom:14px}
+  .grp{border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden;background:var(--surface)}.grp h2{border-top:0}.grp .tbl th{position:static}
+  .tbl .nm{color:var(--text)}.tbl .nm i{font-style:normal;color:var(--text-3)}
+  .tbl td code{display:inline-block;max-width:34ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;background:var(--surface-3);padding:1px 7px;border-radius:4px;font-size:12px}
+  .readit{margin-top:6px}.readit h3{font-size:var(--fs-md);font-weight:600;margin-bottom:4px}.readit p{color:var(--text-3);font-size:var(--fs-sm);margin-bottom:8px}.readit .snip{max-width:none;margin-top:0}
+  @media(max-width:800px){.toolbar input{min-width:0;flex:1 1 120px}.tbl th:nth-child(2),.tbl td:nth-child(2){display:none}}
 </style>
 <div class="topbar">
   <span class="tool-ico">&#9873;</span><h1>Feature flags</h1><span class="grow"></span>
@@ -23,10 +29,20 @@
   <span class="grow"></span>
   <input id="q" type="search" placeholder="Filter site or flag" aria-label="Filter">
 </div>
-<div class="pane" id="out"></div>
+<div class="pane" id="out" style="flex:1"></div>
 <div class="statusbar"><span id="stat"></span><span class="grow"></span><span><kbd>/</kbd> filter</span></div>
 <script>
 let flags = null;
+// Flags arrive as PADDOCK_FLAG_<NAME> environment variables in the site's process, whatever the language.
+const FLAG_SNIPS = {
+  go: `on := os.Getenv("PADDOCK_FLAG_NEW_CHECKOUT") == "on"`,
+  rust: `let on = std::env::var("PADDOCK_FLAG_NEW_CHECKOUT").map(|v| v == "on").unwrap_or(false);`,
+  php: `$on = ($_SERVER['PADDOCK_FLAG_NEW_CHECKOUT'] ?? getenv('PADDOCK_FLAG_NEW_CHECKOUT')) === 'on';`,
+  node: `const on = process.env.PADDOCK_FLAG_NEW_CHECKOUT === "on";`,
+  python: `on = os.environ.get("PADDOCK_FLAG_NEW_CHECKOUT") == "on"`,
+  ruby: `on = ENV["PADDOCK_FLAG_NEW_CHECKOUT"] == "on"`,
+};
+const readIt = () => { const w = el('div', 'readit'); w.append(el('h3', null, 'Read a flag from code'), el('p', null, 'A boolean flag reads as on or off; text flags arrive as the text itself.'), snippetTabs(FLAG_SNIPS)); return w; };
 const ro = !authed();
 function fail(e) { const o = $('out'); o.querySelector('.err')?.remove(); if (e) o.prepend(el('div', 'err', String(e.message || e))); }
 async function call(path, body) {
@@ -58,10 +74,13 @@ function draw() {
   $('ro').textContent = ro ? 'Read-only: open from the Paddock app to change flags' : '';
   const out = [];
   if (!n) {
-    const e = el('div', 'empty');
-    e.append(el('b', null, q ? 'No flags match' : 'No flags yet'), el('p', null, 'Flags are injected as PADDOCK_FLAG_<NAME> on a site\'s next PHP request and never written to .env. Set one above, or from a terminal:'), el('pre', 'code', 'paddock flags set <site> NAME on'));
+    const e = teach({ icon: '\u2691', title: q ? 'No flags match' : 'No flags yet', body: 'Flags are injected as PADDOCK_FLAG_<NAME> environment variables on a site\'s next request and never written to .env. Set one above, or from a terminal:', cmd: 'paddock flags set <site> NAME on' });
+    if (!q) e.append(snippetTabs(FLAG_SNIPS));
     out.push(e);
   }
+  const all = Object.values(bySite).flat(), onN = all.filter(r => r.value === true).length, offN = all.filter(r => r.value === false).length, brN = all.filter(r => r.branch).length;
+  const wrap = el('div', 'wrap');
+  if (n) wrap.append(statStrip([{ label: 'Flags', value: String(n), sub: ns + ' site' + (ns === 1 ? '' : 's') }, { label: 'On', value: String(onN), tone: onN ? 'ok' : '' }, { label: 'Off', value: String(offN) }, { label: 'Branch-scoped', value: String(brN), sub: brN ? 'win on that branch' : 'none' }]));
   for (const site of Object.keys(bySite).sort()) {
     const g = el('section', 'grp'), h = el('h2', null, site), t = el('table', 'tbl'), tb = el('tbody'), th = el('thead');
     h.append(el('span', 'badge', String(bySite[site].length)));
@@ -76,12 +95,12 @@ function draw() {
       const br = el('td'); br.append(r.branch ? el('span', 'badge info', r.branch, { title: 'Applies only while this branch is checked out' }) : el('span', 'dimmer', 'all branches'));
       const del = el('button', 'btn sm danger', 'Delete', { type: 'button' }); del.disabled = ro; del.onclick = () => act('/flags/unset', base);
       const d = el('td', 'act'); d.append(del);
-      tr.append(el('td', 'nm', 'PADDOCK_FLAG_' + r.name, { title: 'PADDOCK_FLAG_' + r.name }), br, val, d); tb.append(tr);
+      const nm = el('td', 'nm', null, { title: 'PADDOCK_FLAG_' + r.name }); nm.append(el('i', null, 'PADDOCK_FLAG_'), document.createTextNode(r.name)); tr.append(nm, br, val, d); tb.append(tr);
     }
     tb.append(addRow(site)); t.append(tb); g.append(h, t); out.push(g);
   }
-  out.push(el('div', 'note', 'A branch flag wins over the site\'s while that branch is checked out.'));
-  $('out').replaceChildren(...out);
+  if (n) out.push(el('div', 'note', 'A branch flag wins over the site\'s while that branch is checked out.'), readIt());
+  wrap.append(...out); $('out').replaceChildren(wrap);
 }
 $('add').disabled = ro; $('add').title = ro ? 'Open this page from the Paddock app (needs the access token)' : '';
 $('add').onclick = () => $('site').value.trim() && $('name').value.trim() ? setFlag($('site').value, $('branch').value, $('name').value, $('value').value) : fail('Enter a site and a flag name');

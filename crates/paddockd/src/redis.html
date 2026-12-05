@@ -16,10 +16,16 @@
   .tbl th{position:static}
   .skel{height:12px;margin:12px 16px;border-radius:4px;background:var(--surface-3);opacity:.6}
   code.cmd{background:var(--surface-2);border:1px solid var(--line);border-radius:5px;padding:2px 7px;color:var(--text);font-size:12px}
+  .statrow{padding:12px 16px 0;flex:none}.statrow .stats{margin:0 0 12px}.statrow .stat{padding:8px 12px}.statusbar #count,.statusbar #stats{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .stat .bar{height:4px;border-radius:2px;background:var(--surface-3);margin-top:6px;overflow:hidden}.stat .bar i{display:block;height:100%;background:var(--accent)}
+  #keys .row.sel .p{color:var(--accent);font-weight:600}
+  .badge.t-hash{background:var(--info-soft);color:var(--info)}.badge.t-list{background:var(--warn-soft);color:var(--warn)}.badge.t-set,.badge.t-zset{background:var(--ok-soft);color:var(--ok)}
+  .rconn{padding:14px 18px}.rconn .snip{max-width:none}
+  .jsonv{white-space:pre-wrap;word-break:break-word}
   @media(max-width:800px){.split{grid-template-columns:1fr;grid-template-rows:minmax(150px,42%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}input[type=search]{min-width:0;flex:1}}
 </style>
 <div class="topbar">
-  <span class="tool-ico">R</span><h1>Redis</h1>
+  <span class="tool-ico" aria-hidden="true">R</span><h1>Redis</h1><span id="eng" class="badge acc" hidden></span>
   <select id="inst" aria-label="Instance"></select>
   <span class="grow"></span>
   <button class="btn" id="go" title="Rescan (r)">Rescan</button>
@@ -29,13 +35,14 @@
   <span class="seg" id="view" role="group" aria-label="Layout"><button data-v="tree" aria-pressed="true">Tree</button><button data-v="flat" aria-pressed="false">Flat</button></span>
   <span class="grow"></span><span class="dimmer"><kbd>/</kbd> search &nbsp;<kbd>↑</kbd><kbd>↓</kbd> move &nbsp;<kbd>r</kbd> rescan</span>
 </div>
+<div class="statrow" id="statrow" hidden></div>
 <div id="err" class="banner" hidden></div>
 <div class="split" id="split">
   <div class="pane"><div id="keys" class="list" aria-label="Keys"></div>
     <div style="padding:10px 16px"><button class="btn" id="more" hidden>Load more</button></div></div>
   <div class="pane" id="val"></div>
 </div>
-<div class="statusbar"><span id="live"><span class="ok">●</span> live</span><span id="count"></span><span class="grow"></span><span id="stats"></span></div>
+<div class="statusbar"><span id="live" class="live on">live</span><span id="count"></span><span class="grow"></span><span id="stats"></span></div>
 <script>
 let cursor = '0', insts = [], keys = [], view = 'tree', selKey = null, loading = false, scanned = false;
 const open = new Set(), port = () => $('inst').value;
@@ -47,6 +54,20 @@ async function get(path, params) {
 }
 function fail(e) { $('err').hidden = !e; $('err').textContent = e ? String(e.message || e) : ''; }
 const ttl = ms => ms == null ? 'no expiry' : ms < 1000 ? ms + ' ms' : ms < 90000 ? Math.round(ms / 1000) + ' s' : ms < 5400000 ? Math.round(ms / 60000) + ' min' : (ms / 3600000).toFixed(1) + ' h';
+const setLive = ok => { $('live').textContent = ok ? 'live' : 'offline'; $('live').className = 'live ' + (ok ? 'on' : 'down'); };
+const curInst = () => insts.find(i => String(i.port) === port());
+// Connection snippets per language for the selected instance.
+function connSnips() {
+  const p = port() || 6379;
+  return {
+    go: `rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:${p}"})  // github.com/redis/go-redis/v9\nval, err := rdb.Get(ctx, "hello").Result()`,
+    rust: `let client = redis::Client::open("redis://127.0.0.1:${p}/")?;  // redis crate\nlet mut con = client.get_connection()?;\nlet v: String = redis::cmd("GET").arg("hello").query(&mut con)?;`,
+    php: `$redis = new Redis(); $redis->connect('127.0.0.1', ${p});\n// Laravel .env: REDIS_HOST=127.0.0.1  REDIS_PORT=${p}  REDIS_CLIENT=phpredis`,
+    node: `import Redis from "ioredis";\nconst redis = new Redis({ host: "127.0.0.1", port: ${p} });`,
+    python: `r = redis.Redis(host="127.0.0.1", port=${p}, decode_responses=True)\nr.get("hello")`,
+    ruby: `redis = Redis.new(host: "127.0.0.1", port: ${p})\nredis.get("hello")  # Sidekiq: REDIS_URL=redis://127.0.0.1:${p}/0`,
+  };
+}
 const code = t => el('code', 'cmd', t);
 
 async function loadInstances() {
@@ -55,18 +76,21 @@ async function loadInstances() {
     insts = await get('/redis/instances.json', {});
     $('inst').replaceChildren(...insts.map(i => { const o = el('option', null, i.name + ' (' + i.engine + ' :' + i.port + ')'); o.value = i.port; return o; }));
     if (prev && insts.some(i => String(i.port) === prev)) $('inst').value = prev;
-    showStats(); fail(); $('live').replaceChildren(el('span', 'ok', '●'), ' live');
-    if (!insts.length) { drawKeys(); drawVal(); }
-  } catch (e) { fail(e); $('live').replaceChildren(el('span', 'bad', '●'), ' offline'); }
+    showStats(); fail(); setLive(true);
+    if (!insts.length) { drawKeys(); drawVal(); } else if (!selKey && !$('val').querySelector('.snip')) drawVal();
+  } catch (e) { fail(e); setLive(false); }
 }
 function showStats() {
-  const i = insts.find(i => String(i.port) === port()), s = i && i.stats;
-  $('stats').textContent = !s ? '' : [
-    s.version && 'v' + s.version,
-    s.hit_rate == null ? 'hit rate n/a' : 'hit rate ' + (s.hit_rate * 100).toFixed(1) + '% (' + s.hits + '/' + (s.hits + s.misses) + ')',
-    s.used_memory_human + ' used', s.connected_clients + ' clients',
-    s.databases.map(d => d[0] + ': ' + d[1] + ' keys, ' + d[2] + ' expiring').join(' · '),
-  ].filter(Boolean).join('  ·  ');
+  const i = insts.find(i => String(i.port) === port()), s = i && i.stats, sr = $('statrow'), eg = $('eng');
+  eg.hidden = !i; if (i) eg.textContent = (i.engine === 'valkey' ? 'Valkey' : 'Redis') + (s && s.version ? ' ' + s.version : '') + ' :' + i.port;
+  sr.hidden = !s;
+  if (s) {
+    const tot = s.databases.reduce((a, d) => a + d[1], 0), exp = s.databases.reduce((a, d) => a + d[2], 0), hr = s.hit_rate;
+    sr.replaceChildren(statStrip([{ label: 'Keys', value: tot.toLocaleString(), sub: s.databases.length + ' db' + (s.databases.length === 1 ? '' : 's') + ' · ' + exp.toLocaleString() + ' expiring' },
+      { label: 'Hit rate', value: hr == null ? 'n/a' : (hr * 100).toFixed(1) + '%', sub: hr == null ? '' : s.hits.toLocaleString() + ' of ' + (s.hits + s.misses).toLocaleString(), tone: hr == null ? '' : hr >= .8 ? 'ok' : hr >= .4 ? 'warn' : 'bad' },
+      { label: 'Memory', value: s.used_memory_human, sub: 'used' }, { label: 'Clients', value: String(s.connected_clients) }]));
+  }
+  $('stats').textContent = !s ? '' : s.databases.map(d => d[0] + ': ' + d[1].toLocaleString()).join(' · ');
 }
 async function scan(more) {
   if (!port()) return;
@@ -113,7 +137,7 @@ function emptyBox(title, text, cmd) {
 }
 function drawKeys() {
   const box = $('keys'); box.setAttribute('role', 'listbox');
-  if (!insts.length) { box.replaceChildren(emptyBox('No Redis or Valkey running', 'This browser reads the local instances Paddock manages. Start one and it shows up here on its own.', 'paddock services')); $('count').textContent = ''; $('more').hidden = true; return; }
+  if (!insts.length) { box.replaceChildren(emptyBox('No Redis or Valkey running', 'This browser reads the local instances Paddock manages. Start one and it shows up here on its own; Sidekiq, BullMQ, Laravel, go-redis and redis-py all connect to it.', 'paddock services')); $('count').textContent = ''; $('more').hidden = true; return; }
   if (loading && !keys.length) { box.replaceChildren(...[0, 1, 2, 3, 4].map(() => el('div', 'skel'))); return; }
   if (scanned && !keys.length) {
     box.replaceChildren($('q').value
@@ -125,7 +149,8 @@ function drawKeys() {
   $('count').textContent = keys.length + ' key' + (keys.length === 1 ? '' : 's') + (cursor === '0' ? '' : ' so far');
 }
 function drawVal(content) {
-  $('val').replaceChildren(content || emptyBox('Pick a key', 'Values render by type: JSON is pretty-printed, hashes and sorted sets become tables, lists keep their index.'));
+  const e = emptyBox('Pick a key', 'Values render by type: JSON is pretty-printed, hashes and sorted sets become tables, lists keep their index. Connect your app from any language:'); if (!content && insts.length) e.append(snippetTabs(connSnips()));
+  $('val').replaceChildren(content || e);
 }
 const table = (heads, rows) => {
   const t = el('table', 'tbl'), th = el('thead'), h = el('tr'); heads.forEach(x => h.append(el('th', null, x)));
@@ -142,8 +167,8 @@ function body(v) {
   if (v.type === 'set') return table(['member'], a.map(x => [x]));
   const s = a.join('\n'); let pretty = s, isJson = false;
   if (/^\s*[\[{]/.test(s)) { try { pretty = JSON.stringify(JSON.parse(s), null, 2); isJson = true; } catch {} }
-  const w = el('div', 'pad'); if (isJson) w.append(el('div', null, null), el('span', 'badge info', 'JSON'));
-  w.append(el('pre', 'code', pretty)); w.lastChild.style.marginTop = '8px'; return w;
+  const w = el('div', 'pad'); if (isJson) w.append(el('span', 'badge info', 'JSON'));
+  const pre = el('pre', 'code jsonv'); pre.style.marginTop = '8px'; pre.textContent = pretty; w.append(pre); return w;
 }
 async function show(key) {
   selKey = key;
@@ -156,7 +181,7 @@ async function show(key) {
     const cv = el('button', 'btn sm', 'Copy value'); cv.onclick = () => copy(v.value.join('\n'), 'Value copied');
     h.append(el('span', 'k', key), cp, cv, del);
     const m = el('div', 'vmeta');
-    m.append(el('span', 'badge acc', v.type), el('span', 'badge', v.size + (v.type === 'string' ? ' bytes' : ' items')), el('span', 'badge' + (v.ttl_ms == null ? '' : ' warn'), 'TTL: ' + ttl(v.ttl_ms)));
+    m.append(el('span', 'badge acc t-' + v.type, v.type), el('span', 'badge', v.size + (v.type === 'string' ? ' bytes' : ' items')), el('span', 'badge' + (v.ttl_ms == null ? '' : ' warn'), 'TTL: ' + ttl(v.ttl_ms)));
     if (v.truncated) m.append(el('span', 'badge warn', 'truncated: first part only'));
     w.append(h, m, body(v));
     drawVal(w); fail();
