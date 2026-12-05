@@ -370,7 +370,8 @@ pub fn scan_dump(mut r: impl BufRead) -> Result<(), String> {
         }
         strip_block_comments(&t).replace("*/", " ")
     };
-    for v in [collapse(&text), collapse(&no_block), collapse(&no_line), collapse(&unwrapped)] {
+    let unwrapped_no_line = unwrapped.lines().map(|l| l.split(['#']).next().unwrap_or("").split("--").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+    for v in [collapse(&text), collapse(&no_block), collapse(&no_line), collapse(&unwrapped), collapse(&unwrapped_no_line)] {
         if let Some(bad) = DENY.iter().find(|d| v.contains(*d)) {
             return Err(format!("`{bad}` is not allowed in an imported dump"));
         }
@@ -830,6 +831,9 @@ mod tests {
             assert!(ok(bad).is_err(), "{bad:?}");
         }
         assert!(ok("/*!40101 SET NAMES utf8mb4 */;\nSELECT 1;\n").is_ok());
+        for bad in ["select 1 /*!50000 into -- x\n outfile '/tmp/x' */;\n", "select 1 /*!50000 into # x\n dumpfile '/tmp/x' */;\n", "select 1 /*!50000 into /**/ outfile '/tmp/x' */;\n"] {
+            assert!(ok(bad).is_err(), "{bad:?}");
+        }
         for bad in ["copy t from/**/program 'x';\n", "copy t from --\nprogram 'x';\n", "select `a; \\! id\n", "select é$$a; \\! id\n"] {
             assert!(ok(bad).is_err(), "{bad:?}");
         }
