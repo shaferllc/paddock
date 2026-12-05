@@ -74,6 +74,7 @@ pub fn run(home: Option<&str>, a: Args) -> Result<()> {
 
 struct Src {
     site: String,
+    path: PathBuf,
     /// The site's database as `snapshot::detect_db` sees it.
     db: String,
     family: &'static str,
@@ -134,6 +135,7 @@ fn resolve(home: Option<&str>, site: &str) -> Result<Src> {
         })?;
     let sql = sql_of(&svc).context("not a SQL service")?;
     Ok(Src {
+        path: t.path,
         site: t.name,
         db: db.name,
         family,
@@ -259,6 +261,12 @@ fn print_snippets(s: &Src, db: &str) {
         println!("\n# {label}");
         println!("{text}");
     }
+    // A site that configures only DATABASE_URL: its own URL pointed at the test database.
+    let env = std::fs::read_to_string(s.path.join(".env")).map(|t| EnvFile::parse(&t));
+    if let Some((key, u)) = env.ok().and_then(|e| paddock_core::dburl::from_env(|k| e.get(k))) {
+        println!("\n# This site's .env ({key})");
+        println!("{key}={}", u.with_database(db).render());
+    }
 }
 
 // -------------------------------------------------------------------- test
@@ -373,22 +381,15 @@ fn share(home: Option<&str>, a: &Args) -> Result<()> {
     }
     let (_, owner_env) = env_of(&o.path)?;
     let (sharer_path, mut sharer_env) = env_of(&t.path)?;
-    // The keys the sharer will get: the owner's own values, defaults for the rest.
-    let mut want: Vec<(&str, String)> = Vec::new();
-    for k in d::SHARE_KEYS {
-        match owner_env.get(k) {
-            Some(v) => want.push((k, v)),
-            None if k == "DB_HOST" => want.push((k, "127.0.0.1".into())),
-            None if k == "DB_PORT" => want.push((
-                k,
-                db.port
-                    .unwrap_or(if db.engine == "postgres" { 5432 } else { 3306 })
-                    .to_string(),
-            )),
-            None => {}
-        }
-    }
-    let prev = d::SHARE_KEYS
+    // The keys the sharer will get: the owner's own values, defaults for the rest. A sharer
+    // that only has DATABASE_URL gets just that key rewritten.
+    let want = d::share_edits(|k| owner_env.get(k), |k| sharer_env.get(k), &db.engine, db.port);
+    let keys: Vec<&str> = if want.iter().all(|(k, _)| d::SHARE_KEYS.contains(&k.as_str())) {
+        d::SHARE_KEYS.to_vec()
+    } else {
+        want.iter().map(|(k, _)| k.as_str()).collect()
+    };
+    let prev = keys
         .iter()
         .map(|k| (k.to_string(), sharer_env.get(k)))
         .collect();
@@ -472,26 +473,20 @@ pub fn share_footer(home: Option<&str>) -> Vec<String> {
 // ------------------------------------------------------------------ export
 
 fn tables_of(home: Option<&str>, s: &Src, db: &str, with_data: bool) -> Result<Vec<TableCount>> {
-    let sql = match s.sql {
-        Sql::Postgres => "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1",
-        Sql::Mysql => "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY 1",
-    };
-    let names: Vec<String> = exec(home, s, db, sql, false)?
+    let names: Vec<(String, String)> = exec(home, s, db, &d::tables_sql(s.sql), false)?
         .rows
         .into_iter()
-        .filter_map(|r| r.into_iter().next().flatten())
+        .filter_map(|r| {
+            let mut it = r.into_iter();
+            Some((it.next()??, it.next()??))
+        })
         .collect();
     let mut out = Vec::new();
-    for n in names.into_iter().take(500) {
+    for (schema, table) in names.into_iter().take(500) {
+        let n = d::table_label(s.sql, Some(&schema), &table);
         let rows = if with_data {
-            let q = dbbrowse::quote_ident(
-                if s.sql == Sql::Postgres {
-                    dbbrowse::Dialect::Postgres
-                } else {
-                    dbbrowse::Dialect::Mysql
-                },
-                &n,
-            )?;
+            let q = d::qualified(s.sql, Some(&schema), &table)
+                .with_context(|| format!("invalid table name `{n}`"))?;
             exec(home, s, db, &format!("SELECT COUNT(*) FROM {q}"), false)?
                 .rows
                 .first()
@@ -506,14 +501,16 @@ fn tables_of(home: Option<&str>, s: &Src, db: &str, with_data: bool) -> Result<V
     Ok(out)
 }
 
-/// Redact the secret-looking columns of `db` (a scratch copy). Returns `table.column` labels.
+/// Redact the secret-looking columns of `db` (a scratch copy). Returns column labels
+/// (`schema.table.column` on Postgres, `table.column` on MySQL).
 fn redact_db(home: Option<&str>, s: &Src, db: &str) -> Result<Vec<String>> {
-    let cols: Vec<d::Col> = exec(home, s, db, d::text_columns_sql(s.sql), false)?
+    let cols: Vec<d::Col> = exec(home, s, db, &d::text_columns_sql(s.sql), false)?
         .rows
         .into_iter()
         .filter_map(|r| {
             let mut it = r.into_iter();
             Some(d::Col {
+                schema: it.next()?,
                 table: it.next()??,
                 column: it.next()??,
                 max_len: it.next().flatten().and_then(|v| v.parse().ok()),
@@ -527,7 +524,7 @@ fn redact_db(home: Option<&str>, s: &Src, db: &str) -> Result<Vec<String>> {
     }
     // Refuse to ship a secret-looking column the plan could not scrub (another schema, an
     // unusual type): better a failed export than a silently leaky bundle.
-    let all: Vec<(String, String, String)> = exec(home, s, db, d::all_columns_sql(s.sql), false)?
+    let all: Vec<(String, String, String)> = exec(home, s, db, &d::all_columns_sql(s.sql), false)?
         .rows
         .into_iter()
         .filter_map(|r| {

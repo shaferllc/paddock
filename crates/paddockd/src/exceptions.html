@@ -104,6 +104,7 @@ const lvlBadge = l => el('span', 'badge ' + (l === 'ERROR' ? 'warn' : 'bad'), l)
 function item(r) {
   const d = el('div', 'row' + (r.status !== 'open' ? ' gone' : '')), m = el('div', 'main'), top = el('div', 'top');
   const lb = langBadge(langOfGroup(r)); top.append(...(lb ? [lb] : []), lvlBadge(r.level), el('span', 'cls', r.class, { title: r.class }));
+  if (r.source === 'sentry') top.append(el('span', 'badge', 'sentry', { title: 'Reported through the Sentry endpoint' }));
   if (r.status !== 'open') top.append(el('span', 'badge', r.status));
   m.append(top, el('span', 'msg', r.message, { title: r.message }), el('span', 'sub', r.site + ' · last ' + r.last, { title: r.site + ' · last ' + r.last }));
   d.append(bars(r.spark), el('span', 'n', r.count + '×'), m);
@@ -122,7 +123,7 @@ function detail(r) {
   const head = el('div'); head.append(el('h2', 'big', r.class), el('p', 'dim', r.message));
   x.append(head, el('div', 'acts'), acts,
     el('dl', 'kv'), el('div', 'sec', 'Stack frames' + (vend && !sv ? ' (' + vend + ' vendor collapsed)' : '')), fr, rawD);
-  const dl = x.children[3], pairs = [['Level', r.level], ['Site', r.site], ['Status', r.status], ['Occurrences', String(r.count)], ['First seen', r.first], ['Last seen', r.last], ['Thrown at', r.location]];
+  const dl = x.children[3], pairs = [['Level', r.level], ['Site', r.site], ['Source', r.source === 'sentry' ? 'Sentry' : 'Log file'], ['Status', r.status], ['Occurrences', String(r.count)], ['First seen', r.first], ['Last seen', r.last], ['Thrown at', r.location]];
   for (const [k, v] of pairs) if (v) dl.append(el('dt', null, k), el('dd', null, v));
   const bd = x.children[1]; bd.append(...(langOfGroup(r) ? [langBadge(langOfGroup(r))] : []), lvlBadge(r.level), el('span', 'badge', r.count + '×'), el('span', 'dimmer', 'last 24h'), bars(r.spark));
   return x;

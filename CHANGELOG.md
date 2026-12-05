@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `paddock studio <site>`: detects the site's ORM or data tool (Prisma, Drizzle, Django, Rails, Laravel, Diesel, SeaORM, sqlx, golang-migrate, sqlc, ent, GORM, Phoenix/Ecto) from its files and prints the exact command plus the environment that points it at the site's Paddock database. `--run` starts only Prisma Studio, Drizzle Studio, Django `dbshell`, Rails `dbconsole` and `artisan db`, as an argv array in the site directory; migrations and generators are print-only. `docs/manual-tests/studio.md`.
+
+- A WordPress panel in the app's site drawer (Server tab): layout, multisite kind, PHP limits, what `wire` has set up, Wire database/mail/everything, the cron switch, a confirmed database import with progress, wp-admin, debug.log in Live logs and a read-only wp-cli box (allow-listed in the app). `paddock wp status <site>` prints the same facts as JSON.
 - WordPress, end to end (`docs/wordpress.md`): classic, Bedrock and core-in-`wordpress/` layouts are detected (label `WordPress`; stack `Bedrock`, `Multisite`) with the right document root, and WordPress requests get WP-sized PHP limits (256M uploads and posts, 512M memory, 120 s). `paddock wire <site> wordpress|database|mail --apply` now writes a marked, reversible block of `define()`s into `wp-config.php` (DB from the MySQL/MariaDB service, `WP_HOME`/`WP_SITEURL` https, `WP_DEBUG` + `WP_DEBUG_LOG`, `DISABLE_WP_CRON`; Bedrock gets `.env` keys), installs a `mu-plugin` that sends `wp_mail()` to the mail catcher and trusts `X-Forwarded-Proto`, keeps backups out of the served folder, and `--remove` undoes it. WordPress cron runs on the Paddock scheduler (`wp cron event run --due-now`) and shows in the Cron monitor with the site's events. `wp-content/debug.log` is a Live logs source and feeds Exceptions (fatals, warnings, database errors with stack frames). New `paddock wp <site> -- <wp-cli args>` (the site's PHP, the right directory, `--path`/`--url`) and `paddock wp import <site> <dump.sql|.sql.gz|url>` (imports, reads the dump's own URL, `search-replace`s it including serialized data). Subdomain networks get wildcard domains; subdirectory networks resolve `/sub/wp-admin/...`. `scripts/seed-wordpress.sh`, `docs/manual-tests/wordpress.md`, and a WordPress step in the Debug walkthrough.
 - Static files are streamed with `Range` support (206/416, `Accept-Ranges`) and more MIME types (video, audio, avif, fonts, office files), for every site; `*.log`/`*.bak`/`*.sql` under a WordPress `wp-content` answer 404.
 
@@ -81,6 +84,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Sites that configure only `DATABASE_URL` (mysql://, postgres://, postgresql://, percent-encoded passwords, query params) are now seen by branch-aware databases, `db share`/`unshare` (only that key is rewritten) and `db test` (prints the site's own URL pointed at the test database).
+- Postgres `db export --redact` and its row counts now cover every user schema (schema-qualified, both parts quoted), plus citext/varchar/text/char columns; the refuse-if-a-secret-column-is-unscrubbed guard also looks across schemas.
 - The app refreshes daemon health on focus and while hidden, closes the site drawer on navigation, and ignores empty placeholder binaries when locating the CLI.
 - Windows: the php-cgi pool's semaphore is closed on kill and the real DNS port is shown in the resolver hint.
 - Typesense no longer enables CORS.

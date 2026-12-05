@@ -4,6 +4,7 @@
  * Text-only verbs (the ones that print "ok" lines even with --json) throw when called through json(),
  * exactly like the real app would, so a wrong call shows up in review. */
 import { DplError, type Row } from "./api";
+import { wpApply } from "./mock-wp";
 
 const params = new URLSearchParams(location.search);
 const oldDaemon = params.get("daemon") === "old";
@@ -44,6 +45,7 @@ export function seedSites(sites: Row[]) {
   for (const s of sites) {
     s.reverb = { enabled: false, running: false, port: null };
     s.queue = null; s.schedule = null; s.env_profile = null; s.env_profile_modified = false;
+    if (/^WordPress/.test(s.framework ?? "")) { s.schedule = sched(false, { site: s.name }); continue; }
     if (!s.php || !/^Laravel \d/.test(s.framework ?? "")) continue;
     s.queue = { site: s.name, enabled: false, kind: "queue", mode: "always", running: false, pid: null, idle: false, gave_up: false, failures: 0, restarts: 0, watch: true, started: null, command: "php artisan queue:work --tries=3", detail: null, managed_by: null, log: `/Users/tom/.paddock/logs/${s.name}-queue.log` };
     s.schedule = sched(false, { site: s.name });
@@ -55,6 +57,7 @@ export function seedSites(sites: Row[]) {
     s.schedule = sched(true, { site: "beacon" });
     s.env_profile = "debug";
   });
+  set("bedrock-net", (s) => { s.schedule = sched(true, { site: s.name }); });
   set("harbor", (s) => { s.queue = { ...s.queue, enabled: true, running: false, idle: true, mode: "lazy" }; s.env_profile = "fast"; s.env_profile_modified = true; });
   set("stoop", (s) => { s.queue = { ...s.queue, enabled: true, kind: "laravel dev", running: true, managed_by: "composer run dev" }; });
   set("bilge", (s) => { s.queue = { ...s.queue, enabled: true, running: false, gave_up: true, failures: 5, detail: "exited (exit status: 1) 5 times, giving up. See the log." }; });
@@ -138,7 +141,7 @@ function wirePlan(name: string, target: string, apply: boolean): Row {
   const s = site(name);
   if (!s) throw fail(`no local site named ${name}. See \`paddock sites\`.`);
   const wp = /WordPress/.test(s.framework ?? "");
-  if (apply && wp) throw fail("WordPress keeps settings in wp-config.php, which paddock never edits; run without --apply for the constants to add");
+  if (apply && wp && wpApply(name, target)) s.schedule = sched(true, { site: name }); // wire --apply turns the scheduler on too
   const all: Row[] = [
     { target: "mail", key: "MAIL_MAILER", status: "unchanged", secret: false, old: "smtp", new: "smtp" },
     { target: "mail", key: "MAIL_HOST", status: "update", secret: false, old: "mailpit", new: "127.0.0.1" },

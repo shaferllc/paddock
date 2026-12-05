@@ -5,6 +5,7 @@ import { DplError, type Row } from "./api";
 import { mailJson, mailRun } from "./mock-mail";
 import { deployJson, deployRun } from "./mock-deploy";
 import { smsJson, smsRun } from "./mock-sms";
+import { wpStatus, wpImportStream } from "./mock-wp";
 import { opsJson, opsRun, seedSites, decorateSites, serviceJson, serviceRun, shareJson, shareRun, OPS_NEED_DAEMON } from "./mock-ops";
 
 const params = new URLSearchParams(location.search);
@@ -35,6 +36,7 @@ const sites: Row[] = [
   mk("ballast", { kind: "other", framework: "Rust", suggested_type: "ruskit", suggested_label: "Ruskit", php: null, node: null, secure: false, docroot: "/Users/tom/Projects/ballast", serving: false, requires_php: null, node_framework: null, node_agent: null }),
   mk("fathom", { kind: "node", framework: "Next.js 15", php: null, secure: true, command: "npm run dev", dev: "dev", dev_running: true, dev_port: 3000, node: "20.18.1" }),
   mk("wpd-site", { source: "parked", kind: "php", framework: "WordPress 6.7", php: "8.2", secure: false, requires_php: "7.4", node: null, xdebug_installed: false, docroot: "/Users/tom/Sites/wpd-site", path: "/Users/tom/Sites/wpd-site" }),
+  mk("bedrock-net", { source: "linked", kind: "php", framework: "WordPress 6.7", stack: "Bedrock + Multisite (subdomains)", php: "8.3", secure: true, requires_php: "7.4", node: null, xdebug_installed: false, docroot: "/Users/tom/Sites/bedrock-net/web", path: "/Users/tom/Sites/bedrock-net" }),
   mk("docs", { kind: "static", framework: "Static HTML", php: null, secure: true, node: null, requires_php: null, docroot: "/Users/tom/Projects/docs/dist" }),
   mk("foghorn", { php: "8.4", framework: "Laravel 12", tags: ["client"], serving: false }),
   mk("harbormaster", { source: "parked", php: "8.4", framework: "Symfony 7", secure: false }),
@@ -145,6 +147,7 @@ function needDaemon(args: string[]) { if (!daemonUp && NEEDS_DAEMON.has(args[0])
 const site = (n: string) => sites.find((s) => s.name === n);
 
 export const mockHas = (name: string) => name !== "import";
+export { mockWpRead, mockWpAdmin, mockPickDump } from "./mock-wp";
 export async function mockPick() { await sleep(350); return "/Users/tom/Projects"; }
 
 /* ---- `paddock new` ------------------------------------------------------------ *
@@ -190,6 +193,7 @@ let failedOnce = new Set<string>();
 /** A timed fake of `paddock new --json`. */
 export async function mockStream(args: string[], on: (e: Row) => void, opts: { stdin?: string; signal?: AbortSignal } = {}): Promise<number> {
   if (args[0] === "tinker") return (await import("./mock-tinker")).tinkerStream(args, on, opts);
+  if (args[0] === "wp" && args[1] === "import") return wpImportStream(args, on);
   if (args[0] !== "new") { await sleep(300); return 0; }
   const plan = newPlan(args);
   const from = flag(args, "--from");
@@ -252,6 +256,7 @@ export async function mockJson(args: string[]): Promise<any> {
       if (b === "show") { const { preview, has_html, attachments_n, ...full } = mails.find((m) => m.id === args[2]) ?? mails[0]; return full; }
       return mails.map(({ id, mailbox, subject, from, to, date, size, preview, has_html, attachments }) => ({ id, mailbox, subject, from, to, date, size, preview, has_html, attachments: attachments.length }));
     case "sms": return smsJson(args);
+    case "wp": { const s = site(args[2]); if (b !== "status" || !s) throw new DplError(`no site named \`${args[2]}\` (see \`paddock sites\`)`); return wpStatus(s); }
     case "doctor": return doctor();
     case "mcp": return mcpClients;
     case "tld": return tlds;

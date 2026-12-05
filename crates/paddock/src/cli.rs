@@ -504,6 +504,12 @@ pub enum Command {
         #[command(subcommand)]
         command: FlagsCmd,
     },
+    /// A small opt-in toolbar the proxy adds to a site's HTML pages: request time,
+    /// status, queries (N+1, DB time) and exceptions, with links into the viewers.
+    Debugbar {
+        #[command(subcommand)]
+        command: DebugbarCmd,
+    },
     /// Capture, inspect and replay a site's proxied requests (off until enabled
     /// per site; secrets redacted unless `--raw`).
     Requests {
@@ -572,6 +578,22 @@ pub enum Command {
         /// `<site> [--] <wp-cli args...>` or `import <site> <dump> [--from URL]`.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, value_name = "ARGS")]
         args: Vec<String>,
+    },
+    /// Detect a site's ORM / data tool and print the command (and env) that opens it on the
+    /// site's Paddock database: Prisma, Drizzle, Django, Rails, Laravel, Diesel/SeaORM/sqlx,
+    /// Go (migrate/sqlc/ent/gorm), Phoenix/Ecto.
+    ///
+    /// Prints by default. --run starts the tool in the site directory (only Prisma, Drizzle,
+    /// Django dbshell, Rails dbconsole and Laravel `artisan db`; migrations only ever print).
+    Studio {
+        /// Site name (default: the current directory).
+        site: Option<String>,
+        /// Which detected tool, when the project has several (e.g. prisma, rails, sqlx).
+        #[arg(long)]
+        tool: Option<String>,
+        /// Run the command instead of printing it.
+        #[arg(long)]
+        run: bool,
     },
     /// Point a site's .env at the running services and the mail catcher.
     ///
@@ -2401,6 +2423,21 @@ pub enum QueriesCmd {
         /// Only this site.
         #[arg(long)]
         site: Option<String>,
+    },
+}
+
+/// `paddock debugbar` subcommands.
+#[derive(Subcommand)]
+pub enum DebugbarCmd {
+    /// Show which sites have the bar on.
+    Status,
+    /// Inject the bar into the site's HTML pages (live on the next page load).
+    On { site: Option<String> },
+    /// Stop injecting it. `--all` is the kill-switch: every site, at once.
+    Off {
+        site: Option<String>,
+        #[arg(long, conflicts_with = "site")]
+        all: bool,
     },
 }
 

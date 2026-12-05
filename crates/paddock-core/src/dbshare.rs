@@ -188,42 +188,102 @@ pub fn redact_kind(column: &str) -> Option<Redact> {
 /// A text-ish column found in the catalog, with its declared length.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Col {
+    /// Postgres schema; `None` for MySQL (the connected database is the namespace).
+    pub schema: Option<String>,
     pub table: String,
     pub column: String,
     pub max_len: Option<u64>,
 }
 
-/// The query that lists text columns (`table, column, max length`).
-pub fn text_columns_sql(sql: Sql) -> &'static str {
+/// Postgres schemas the export never touches: the catalogs, toast and per-session temp schemas.
+const PG_USER_SCHEMA: &str =
+    "table_schema NOT IN ('pg_catalog', 'information_schema') AND left(table_schema, 3) <> 'pg_'";
+
+/// The query that lists text columns (`schema, table, column, max length`; schema is NULL on
+/// MySQL). Postgres covers every user schema and the varchar, text, char and citext types
+/// (domains over them report their base type); views and generated columns are skipped since
+/// they cannot be updated.
+pub fn text_columns_sql(sql: Sql) -> String {
     match sql {
-        Sql::Postgres => "SELECT table_name, column_name, character_maximum_length FROM information_schema.columns \
-            WHERE table_schema = 'public' AND data_type IN ('character varying', 'text', 'character') ORDER BY 1, 2",
-        Sql::Mysql => "SELECT TABLE_NAME, COLUMN_NAME, CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS \
+        Sql::Postgres => format!(
+            "SELECT c.table_schema, c.table_name, c.column_name, c.character_maximum_length \
+            FROM information_schema.columns c JOIN information_schema.tables t \
+              ON t.table_schema = c.table_schema AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE' \
+            WHERE {} AND c.is_generated = 'NEVER' \
+              AND (c.data_type IN ('character varying', 'text', 'character') OR c.udt_name = 'citext') \
+            ORDER BY 1, 2, 3",
+            PG_USER_SCHEMA.replace("table_schema", "c.table_schema")
+        ),
+        Sql::Mysql => "SELECT NULL, TABLE_NAME, COLUMN_NAME, CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS \
             WHERE TABLE_SCHEMA = DATABASE() AND DATA_TYPE IN ('varchar', 'char', 'text', 'tinytext', 'mediumtext', 'longtext') \
-            ORDER BY 1, 2",
+            ORDER BY 2, 3"
+            .into(),
     }
 }
 
-/// Every column in the database, any type or schema: `schema, table, column`. The export
+/// Every column in the database, any type or user schema: `schema, table, column`. The export
 /// refuses to continue when a secret-looking name is not covered by the text-column plan.
-pub fn all_columns_sql(sql: Sql) -> &'static str {
+pub fn all_columns_sql(sql: Sql) -> String {
     match sql {
-        Sql::Postgres => "SELECT table_schema, table_name, column_name FROM information_schema.columns \
-            WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1, 2, 3",
+        Sql::Postgres => format!(
+            "SELECT table_schema, table_name, column_name FROM information_schema.columns \
+            WHERE {PG_USER_SCHEMA} ORDER BY 1, 2, 3"
+        ),
         Sql::Mysql => "SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS \
-            WHERE TABLE_SCHEMA = DATABASE() ORDER BY 1, 2, 3",
+            WHERE TABLE_SCHEMA = DATABASE() ORDER BY 1, 2, 3"
+            .into(),
     }
 }
 
-/// Secret-looking `(schema, table, column)` rows that `redacted` (labels `table.column`, text
-/// columns of the default schema) did not scrub.
+/// The base tables to count: `schema, table` (MySQL: the connected database's tables).
+pub fn tables_sql(sql: Sql) -> String {
+    match sql {
+        Sql::Postgres => format!(
+            "SELECT table_schema, table_name FROM information_schema.tables \
+            WHERE {PG_USER_SCHEMA} AND table_type = 'BASE TABLE' ORDER BY 1, 2"
+        ),
+        Sql::Mysql => "SELECT TABLE_SCHEMA, TABLE_NAME FROM information_schema.TABLES \
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY 1, 2"
+            .into(),
+    }
+}
+
+/// How a table is named in the bundle manifest: bare in `public` (and on MySQL),
+/// `schema.table` elsewhere.
+pub fn table_label(sql: Sql, schema: Option<&str>, table: &str) -> String {
+    match (sql, schema) {
+        (Sql::Postgres, Some(s)) if s != "public" => format!("{s}.{table}"),
+        _ => table.to_string(),
+    }
+}
+
+/// `"schema"."table"` (Postgres, both parts quoted) or `` `table` ``. `None` for an empty name
+/// or one with a NUL, which no quoting can make safe.
+pub fn qualified(sql: Sql, schema: Option<&str>, table: &str) -> Option<String> {
+    let bad = |s: &str| s.is_empty() || s.contains('\0');
+    if bad(table) || schema.is_some_and(bad) {
+        return None;
+    }
+    Some(match (sql, schema) {
+        (Sql::Postgres, Some(s)) => format!("{}.{}", q(sql, s), q(sql, table)),
+        _ => q(sql, table),
+    })
+}
+
+/// Labels of covered columns: `schema.table.column` on Postgres, `table.column` on MySQL.
+fn column_label(sql: Sql, schema: Option<&str>, table: &str, column: &str) -> String {
+    match (sql, schema) {
+        (Sql::Postgres, Some(s)) => format!("{s}.{table}.{column}"),
+        _ => format!("{table}.{column}"),
+    }
+}
+
+/// Secret-looking `(schema, table, column)` rows that `redacted` (labels from [`redact_plan`])
+/// did not scrub.
 pub fn uncovered_secrets(sql: Sql, all: &[(String, String, String)], redacted: &[String]) -> Vec<String> {
     all.iter()
         .filter(|(_, _, c)| redact_kind(c).is_some())
-        .filter(|(sch, t, c)| {
-            let default_schema = sql == Sql::Mysql || sch == "public";
-            !(default_schema && redacted.contains(&format!("{t}.{c}")))
-        })
+        .filter(|(sch, t, c)| !redacted.contains(&column_label(sql, Some(sch), t, c)))
         .map(|(sch, t, c)| format!("{sch}.{t}.{c}"))
         .collect()
 }
@@ -235,11 +295,15 @@ fn q(sql: Sql, ident: &str) -> String {
     }
 }
 
-/// The `UPDATE` that redacts one column, or `None` when the name is harmless.
-/// NULLs stay NULL and values are cut to the column's declared length, so no
-/// constraint can fail on the way.
+/// The `UPDATE` that redacts one column, or `None` when the name is harmless (or the
+/// identifiers cannot be quoted safely). NULLs stay NULL and values are cut to the column's
+/// declared length, so no constraint can fail on the way.
 pub fn redact_update(sql: Sql, col: &Col) -> Option<String> {
     let kind = redact_kind(&col.column)?;
+    let table = qualified(sql, col.schema.as_deref(), &col.table)?;
+    if col.column.is_empty() || col.column.contains('\0') {
+        return None;
+    }
     let c = q(sql, &col.column);
     let (expr, natural) = match (sql, kind) {
         (Sql::Postgres, Redact::Hash) => (format!("md5({c})"), 32),
@@ -257,16 +321,16 @@ pub fn redact_update(sql: Sql, col: &Col) -> Option<String> {
         Some(n) if n < natural => format!("LEFT({expr}, {n})"),
         _ => expr,
     };
-    Some(format!(
-        "UPDATE {} SET {c} = {expr} WHERE {c} IS NOT NULL",
-        q(sql, &col.table)
-    ))
+    Some(format!("UPDATE {table} SET {c} = {expr} WHERE {c} IS NOT NULL"))
 }
 
 /// Every redaction `UPDATE` for the given columns, plus `table.column` labels.
 pub fn redact_plan(sql: Sql, cols: &[Col]) -> Vec<(String, String)> {
     cols.iter()
-        .filter_map(|c| redact_update(sql, c).map(|u| (format!("{}.{}", c.table, c.column), u)))
+        .filter_map(|c| {
+            redact_update(sql, c)
+                .map(|u| (column_label(sql, c.schema.as_deref(), &c.table, &c.column), u))
+        })
         .collect()
 }
 
@@ -516,6 +580,49 @@ pub const SHARE_KEYS: [&str; 6] = [
     "DB_PASSWORD",
 ];
 
+/// The `.env` edits that make the sharer use the owner's database, from key lookups into each
+/// file. A sharer that configures only `DATABASE_URL` gets just that key rewritten; otherwise
+/// the `DB_*` [`SHARE_KEYS`] are written. The owner may be either shape.
+pub fn share_edits(
+    owner: impl Fn(&str) -> Option<String>,
+    sharer: impl Fn(&str) -> Option<String>,
+    engine: &str,
+    port: Option<u16>,
+) -> Vec<(String, String)> {
+    let default_port = port.unwrap_or(if engine == "postgres" { 5432 } else { 3306 });
+    let owner_url = crate::dburl::from_env(&owner).map(|(_, u)| u);
+    let owner_has_parts = ["DB_CONNECTION", "DB_DATABASE"].iter().any(|k| owner(k).is_some());
+    let val = |k: &str| owner(k).or_else(|| owner_url.as_ref().and_then(|u| u.share_value(k)));
+    let sharer_has_parts = ["DB_CONNECTION", "DB_HOST", "DB_DATABASE"]
+        .iter()
+        .any(|k| sharer(k).is_some());
+    if let (false, Some((key, _))) = (sharer_has_parts, crate::dburl::from_env(&sharer)) {
+        let url = match &owner_url {
+            Some(u) if !owner_has_parts => u.clone(),
+            _ => crate::dburl::DbUrl {
+                scheme: if engine == "postgres" { "postgresql" } else { "mysql" }.into(),
+                user: val("DB_USERNAME").unwrap_or_default(),
+                password: val("DB_PASSWORD").filter(|p| !p.is_empty()),
+                host: val("DB_HOST").unwrap_or_else(|| "127.0.0.1".into()),
+                port: val("DB_PORT").and_then(|p| p.parse().ok()).or(Some(default_port)),
+                database: val("DB_DATABASE").unwrap_or_default(),
+                query: String::new(),
+            },
+        };
+        return vec![(key.to_string(), url.render())];
+    }
+    let mut out = Vec::new();
+    for k in SHARE_KEYS {
+        match val(k) {
+            Some(v) => out.push((k.to_string(), v)),
+            None if k == "DB_HOST" => out.push((k.into(), "127.0.0.1".into())),
+            None if k == "DB_PORT" => out.push((k.into(), default_port.to_string())),
+            None => {}
+        }
+    }
+    out
+}
+
 /// `sharer` uses the database that `owner` owns. `prev` holds the sharer's own
 /// values for [`SHARE_KEYS`] (None = the key was absent) so `unshare` can put
 /// them back. It can hold a password, so the file is private.
@@ -670,6 +777,74 @@ mod tests {
         assert!(require_test_db("shop_test_2").is_ok());
     }
 
+    fn lookup(text: &str) -> impl Fn(&str) -> Option<String> {
+        let env = crate::wire::EnvFile::parse(text);
+        move |k| env.get(k)
+    }
+
+    fn pairs(v: &[(&str, &str)]) -> Vec<(String, String)> {
+        v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+    }
+
+    #[test]
+    fn share_writes_db_keys_for_a_laravel_sharer() {
+        let e = share_edits(
+            lookup("DB_CONNECTION=pgsql\nDB_DATABASE=shop\nDB_USERNAME=app\n"),
+            lookup("DB_CONNECTION=sqlite\n"),
+            "postgres",
+            Some(5433),
+        );
+        assert_eq!(
+            e,
+            pairs(&[
+                ("DB_CONNECTION", "pgsql"),
+                ("DB_HOST", "127.0.0.1"),
+                ("DB_PORT", "5433"),
+                ("DB_DATABASE", "shop"),
+                ("DB_USERNAME", "app"),
+            ])
+        );
+    }
+
+    #[test]
+    fn share_url_owner_to_laravel_sharer_decodes_the_password() {
+        let e = share_edits(
+            lookup("DATABASE_URL=mysql://root:p%40ss@127.0.0.1:3307/blog\n"),
+            lookup("DB_CONNECTION=sqlite\n"),
+            "mysql",
+            Some(3307),
+        );
+        let get = |k: &str| e.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("DB_PASSWORD"), Some("p@ss"));
+        assert_eq!(get("DB_CONNECTION"), Some("mysql"));
+        assert_eq!(get("DB_DATABASE"), Some("blog"));
+        assert_eq!(get("DB_PORT"), Some("3307"));
+    }
+
+    #[test]
+    fn share_rewrites_only_the_url_of_a_url_only_sharer() {
+        let e = share_edits(
+            lookup("DATABASE_URL=postgres://u:p%23@h:5433/shop?sslmode=disable\n"),
+            lookup("DATABASE_URL=postgres://x@localhost/other\nAPP=1\n"),
+            "postgres",
+            Some(5433),
+        );
+        assert_eq!(
+            e,
+            pairs(&[("DATABASE_URL", "postgres://u:p%23@h:5433/shop?sslmode=disable")])
+        );
+        let e = share_edits(
+            lookup("DB_CONNECTION=mysql\nDB_DATABASE=blog\nDB_USERNAME=root\nDB_PASSWORD=a:b@c\nDB_PORT=3307\n"),
+            lookup("DATABASE_URL=mysql://x@localhost/other\n"),
+            "mysql",
+            Some(3307),
+        );
+        assert_eq!(
+            e,
+            pairs(&[("DATABASE_URL", "mysql://root:a%3Ab%40c@127.0.0.1:3307/blog")])
+        );
+    }
+
     #[test]
     fn naming() {
         assert_eq!(test_db_name("shop", None).unwrap(), "shop_test");
@@ -753,6 +928,7 @@ mod tests {
     #[test]
     fn redaction_sql() {
         let col = |t: &str, c: &str, n: Option<u64>| Col {
+            schema: None,
             table: t.into(),
             column: c.into(),
             max_len: n,
@@ -783,6 +959,92 @@ mod tests {
         );
         assert_eq!(plan.len(), 1);
         assert_eq!(plan[0].0, "users.email");
+    }
+
+    fn pg_col(s: &str, t: &str, c: &str) -> Col {
+        Col {
+            schema: Some(s.into()),
+            table: t.into(),
+            column: c.into(),
+            max_len: None,
+        }
+    }
+
+    #[test]
+    fn postgres_redaction_qualifies_and_quotes_both_parts() {
+        let u = redact_update(Sql::Postgres, &pg_col("tenant\"1", "us\"ers", "password")).unwrap();
+        assert_eq!(
+            u,
+            "UPDATE \"tenant\"\"1\".\"us\"\"ers\" SET \"password\" = md5(\"password\") WHERE \"password\" IS NOT NULL"
+        );
+        // Labels carry the schema on Postgres, nothing extra on MySQL.
+        let plan = redact_plan(Sql::Postgres, &[pg_col("public", "users", "email"), pg_col("crm", "users", "email")]);
+        assert_eq!(plan[0].0, "public.users.email");
+        assert_eq!(plan[1].0, "crm.users.email");
+        assert!(plan[1].1.starts_with("UPDATE \"crm\".\"users\" SET"));
+        // An unquotable name is refused, not interpolated.
+        assert!(redact_update(Sql::Postgres, &pg_col("a\0b", "t", "token")).is_none());
+        assert!(redact_update(Sql::Postgres, &pg_col("a", "", "token")).is_none());
+    }
+
+    #[test]
+    fn secrets_in_other_schemas_stay_guarded() {
+        let all = |rows: &[(&str, &str, &str)]| {
+            rows.iter()
+                .map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string()))
+                .collect::<Vec<_>>()
+        };
+        let rows = all(&[
+            ("public", "users", "password"),
+            ("crm", "users", "password"),
+            ("crm", "users", "name"),
+            ("crm", "keys", "api_key"),
+        ]);
+        // Only public.users was scrubbed: the crm secrets must be reported.
+        let done = vec!["public.users.password".to_string()];
+        assert_eq!(
+            uncovered_secrets(Sql::Postgres, &rows, &done),
+            ["crm.users.password", "crm.keys.api_key"]
+        );
+        // Scrubbed in crm too: nothing left, and `crm.users.password` never counts for public.
+        let done = vec![
+            "public.users.password".to_string(),
+            "crm.users.password".to_string(),
+            "crm.keys.api_key".to_string(),
+        ];
+        assert!(uncovered_secrets(Sql::Postgres, &rows, &done).is_empty());
+        // A non-text secret column (jsonb, bytea) is never in the plan, so it is refused.
+        let rows = all(&[("public", "u", "secret_blob")]);
+        assert_eq!(uncovered_secrets(Sql::Postgres, &rows, &[]), ["public.u.secret_blob"]);
+        // MySQL labels have no schema.
+        let rows = all(&[("shop", "users", "token")]);
+        assert!(uncovered_secrets(Sql::Mysql, &rows, &["users.token".to_string()]).is_empty());
+        assert_eq!(uncovered_secrets(Sql::Mysql, &rows, &[]).len(), 1);
+    }
+
+    #[test]
+    fn catalog_queries_cover_user_schemas_and_text_types() {
+        let t = text_columns_sql(Sql::Postgres);
+        for need in ["citext", "'character varying'", "'text'", "'character'", "BASE TABLE", "left(c.table_schema, 3) <> 'pg_'"] {
+            assert!(!t.contains('\\'), "read-only mode refuses backslashes");
+            assert!(t.contains(need), "{need} in {t}");
+        }
+        assert!(!t.contains("= 'public'"), "{t}");
+        for sql in [all_columns_sql(Sql::Postgres), tables_sql(Sql::Postgres)] {
+            assert!(sql.contains("NOT IN ('pg_catalog', 'information_schema')") && !sql.contains("= 'public'"), "{sql}");
+        }
+        assert!(text_columns_sql(Sql::Mysql).contains("DATABASE()"));
+    }
+
+    #[test]
+    fn table_names_and_counts_are_schema_aware() {
+        assert_eq!(table_label(Sql::Postgres, Some("public"), "users"), "users");
+        assert_eq!(table_label(Sql::Postgres, Some("crm"), "users"), "crm.users");
+        assert_eq!(table_label(Sql::Mysql, Some("shop"), "users"), "users");
+        assert_eq!(qualified(Sql::Postgres, Some("crm"), "u\"x").unwrap(), "\"crm\".\"u\"\"x\"");
+        assert_eq!(qualified(Sql::Mysql, None, "t").unwrap(), "`t`");
+        assert!(qualified(Sql::Postgres, Some("crm"), "").is_none());
+        assert!(qualified(Sql::Postgres, Some("a\0"), "t").is_none());
     }
 
     #[test]

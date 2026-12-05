@@ -119,6 +119,13 @@ pub fn run(home: Option<&str>, mut args: Vec<String>) -> Result<()> {
         args.remove(0);
         return import(home, args);
     }
+    // `paddock wp status <site>`: what the app's WordPress panel shows. JSON always.
+    if args.first().map(String::as_str) == Some("status") {
+        args.remove(0);
+        args.retain(|a| a != "--json");
+        let [site] = &args[..] else { bail!("usage: paddock wp status <site> [--json]") };
+        return status(home, site);
+    }
     // `paddock wp -- plugin list` (no site) means the site in the current directory.
     let site = match args.first() {
         Some(a) if !a.starts_with('-') => args.remove(0),
@@ -133,6 +140,78 @@ pub fn run(home: Option<&str>, mut args: Vec<String>) -> Result<()> {
     let ctx = load(home, &site)?;
     let st = ctx.command(&args).status().context("running wp-cli")?;
     std::process::exit(st.code().unwrap_or(1));
+}
+
+/// `paddock wp status`: layout, multisite kind, PHP limits and which pieces `wire` has put in place.
+/// Reads files only (no wp-cli, no daemon), so it is cheap and works while a service is down.
+fn status(home: Option<&str>, site: &str) -> Result<()> {
+    let cfg = paddock_core::config::LocalConfig::load(&paddock_core::paths::local_config(home)?)?;
+    let name = site.trim_end_matches(&format!(".{}", cfg.primary_tld())).to_lowercase();
+    let resolved = paddock_core::sites::resolve_one(&cfg, &name)
+        .with_context(|| format!("no site named `{name}` (see `paddock sites`)"))?;
+    let layout = wordpress::detect(&resolved.path)
+        .with_context(|| format!("`{name}` is not a WordPress site (no wp-config.php or wp-content in {})", resolved.path.display()))?;
+    let config = std::fs::read_to_string(&layout.config).unwrap_or_default();
+    let env = std::fs::read_to_string(resolved.path.join(".env")).unwrap_or_default();
+    let v = status_json(&name, &resolved.path, &layout, &config, &env, &resolved.url());
+    println!("{}", serde_json::to_string_pretty(&v)?);
+    Ok(())
+}
+
+/// `KEY=value` from a dotenv text (last wins; quotes trimmed).
+fn env_value(env: &str, key: &str) -> Option<String> {
+    env.lines()
+        .filter_map(|l| l.trim().split_once('='))
+        .filter(|(k, _)| k.trim() == key)
+        .map(|(_, v)| v.trim().trim_matches(|c| c == '"' || c == '\'').to_string())
+        .next_back()
+}
+
+pub fn status_json(name: &str, project: &Path, layout: &Layout, config: &str, env: &str, url: &str) -> serde_json::Value {
+    let kind = if layout.bedrock {
+        "bedrock"
+    } else if layout.docroot == project.join("wordpress") {
+        "subfolder"
+    } else {
+        "classic"
+    };
+    let multisite = match layout.multisite {
+        Multisite::No => "none",
+        Multisite::Subdomain => "subdomains",
+        Multisite::Subdirectory => "subdirectories",
+    };
+    // Bedrock keeps these in .env, a classic site in the managed wp-config block.
+    let get = |k: &str| {
+        if layout.bedrock {
+            env_value(env, k)
+        } else {
+            wordpress::block_defines(config).into_iter().find(|(n, _)| n == k).map(|(_, v)| v)
+        }
+    };
+    let on = |k: &str| get(k).is_some_and(|v| v.eq_ignore_ascii_case("true"));
+    let url = get("WP_HOME").filter(|u| u.starts_with("http")).unwrap_or_else(|| url.to_string());
+    let limits: Vec<_> = wordpress::PHP_VALUES
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| serde_json::json!({"name": k, "value": v}))
+        .collect();
+    let log = layout.debug_log();
+    serde_json::json!({
+        "site": name,
+        "layout": kind,
+        "multisite": multisite,
+        "url": url,
+        "admin_url": format!("{}/wp-admin/", url.trim_end_matches('/')),
+        "php_limits": limits,
+        "wired": {
+            "config_block": if layout.bedrock { get("WP_DEBUG_LOG").is_some() } else { wordpress::has_block(config) },
+            "database": get("DB_NAME").is_some(),
+            "mu_plugin": layout.mu_plugin().is_file(),
+            "wp_cron_disabled": on("DISABLE_WP_CRON"),
+            "debug_log": on("WP_DEBUG_LOG"),
+        },
+        "debug_log": {"path": log, "exists": log.is_file()},
+    })
 }
 
 /// The `search-replace` passes that turn a dump's URLs into this site's: the old
@@ -325,6 +404,37 @@ fn import_dump(ctx: &Ctx, dump: &Path, from: Option<String>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_reports_layout_and_wiring() {
+        let l = |bedrock: bool, ms: Multisite, docroot: &str| Layout {
+            docroot: PathBuf::from(docroot),
+            core: PathBuf::from(docroot),
+            config: PathBuf::from(docroot).join("wp-config.php"),
+            content: PathBuf::from("/nonexistent/wp-content"),
+            bedrock,
+            multisite: ms,
+        };
+        let cfg = "<?php\n// BEGIN Paddock\ndefine( 'WP_DEBUG_LOG', true );\ndefine( 'DISABLE_WP_CRON', true );\ndefine( 'DB_NAME', 'wp' );\n// END Paddock\n";
+        let v = status_json("blog", Path::new("/p"), &l(false, Multisite::No, "/p"), cfg, "", "http://blog.test");
+        assert_eq!(v["layout"], "classic");
+        assert_eq!(v["multisite"], "none");
+        assert_eq!(v["wired"]["config_block"], true);
+        assert_eq!(v["wired"]["debug_log"], true);
+        assert_eq!(v["wired"]["wp_cron_disabled"], true);
+        assert_eq!(v["wired"]["mu_plugin"], false);
+        assert_eq!(v["admin_url"], "http://blog.test/wp-admin/");
+        assert_eq!(v["php_limits"][0]["name"], "upload_max_filesize");
+        let v = status_json("blog", Path::new("/p"), &l(false, Multisite::Subdomain, "/p/wordpress"), "<?php", "", "http://blog.test");
+        assert_eq!((v["layout"].as_str(), v["multisite"].as_str()), (Some("subfolder"), Some("subdomains")));
+        assert_eq!(v["wired"]["config_block"], false);
+        let env = "WP_HOME='https://b.test'\nWP_DEBUG_LOG=true\nDISABLE_WP_CRON=false\n";
+        let v = status_json("b", Path::new("/p"), &l(true, Multisite::Subdirectory, "/p/web"), "", env, "http://b.test");
+        assert_eq!(v["layout"], "bedrock");
+        assert_eq!(v["admin_url"], "https://b.test/wp-admin/");
+        assert_eq!(v["wired"]["config_block"], true);
+        assert_eq!(v["wired"]["wp_cron_disabled"], false);
+    }
 
     #[test]
     fn answers_skip_php_and_mysql_noise() {

@@ -517,6 +517,7 @@ fn run() -> Result<()> {
         Command::Loadtest { site, path, duration, concurrency } => {
             commands::loadtest::run(home.as_deref(), site, path, duration, concurrency, args.json)
         }
+        Command::Debugbar { command } => commands::debugbar::run(home.as_deref(), command, args.json),
         Command::Flags { command } => commands::flags::run(home.as_deref(), command, args.json),
         Command::Requests { command } => {
             commands::requests::run(home.as_deref(), command, args.json)
@@ -632,6 +633,9 @@ fn run() -> Result<()> {
             apply,
             remove,
         } => commands::wire::run(home.as_deref(), &site, &target, apply, remove, args.json),
+        Command::Studio { site, tool, run } => {
+            commands::studio::run(home.as_deref(), site.as_deref(), tool.as_deref(), run, args.json)
+        }
         Command::Changelog { since } => commands::update::changelog(since.as_deref(), args.json),
         Command::Update { cmd } => match cmd {
             None | Some(cli::UpdateCmd::Check) => {

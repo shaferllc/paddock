@@ -862,12 +862,15 @@ pub fn detect_db(
 ) -> Option<DbTarget> {
     let env = std::fs::read_to_string(project.join(".env")).unwrap_or_default();
     let get = |k: &str| parse_env_key(&env, k).filter(|v| !v.is_empty());
+    let url = crate::dburl::from_env(get).map(|(_, u)| u);
     let conn = get("DB_CONNECTION").map(|c| c.to_lowercase());
     let engine = match conn.as_deref() {
         Some("pgsql" | "postgres" | "postgresql") => "postgres",
         Some("mysql" | "mariadb") => "mysql",
         Some("sqlite") => "sqlite",
         Some(_) => return None,
+        // A site configured only through DATABASE_URL.
+        None if url.is_some() => url.as_ref().map_or("postgres", |u| u.engine()),
         None if link_database.is_some() => "postgres",
         // Laravel 11+ defaults to sqlite when nothing is configured.
         None if project.join("database/database.sqlite").is_file() => "sqlite",
@@ -888,8 +891,11 @@ pub fn detect_db(
     }
     let name = link_database
         .map(str::to_string)
-        .or_else(|| get("DB_DATABASE"))?;
-    let port = link_port.or_else(|| get("DB_PORT").and_then(|p| p.parse().ok()));
+        .or_else(|| get("DB_DATABASE"))
+        .or_else(|| url.as_ref().map(|u| u.database.clone()).filter(|d| !d.is_empty()))?;
+    let port = link_port
+        .or_else(|| get("DB_PORT").and_then(|p| p.parse().ok()))
+        .or_else(|| url.as_ref().and_then(|u| u.port));
     Some(DbTarget {
         engine: engine.into(),
         name,
@@ -1525,6 +1531,34 @@ mod tests {
         .unwrap();
         assert!(detect_db(&d, None, None).is_none());
         std::fs::write(d.join(".env"), "DB_CONNECTION=sqlsrv\n").unwrap();
+        assert!(detect_db(&d, None, None).is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn detects_database_url_only_sites() {
+        let d = tmp();
+        std::fs::write(
+            d.join(".env"),
+            "DATABASE_URL=postgresql://u:p%23w@127.0.0.1:5433/shop?sslmode=disable\n",
+        )
+        .unwrap();
+        let t = detect_db(&d, None, None).unwrap();
+        assert_eq!(
+            (t.engine.as_str(), t.name.as_str(), t.port),
+            ("postgres", "shop", Some(5433))
+        );
+        std::fs::write(d.join(".env"), "DATABASE_URL=mysql://root@127.0.0.1/blog\n").unwrap();
+        let t = detect_db(&d, None, None).unwrap();
+        assert_eq!((t.engine.as_str(), t.name.as_str(), t.port), ("mysql", "blog", None));
+        // DB_* keys still win over a stray URL.
+        std::fs::write(
+            d.join(".env"),
+            "DB_CONNECTION=mysql\nDB_DATABASE=laravel\nDATABASE_URL=postgres://u@h/other\n",
+        )
+        .unwrap();
+        assert_eq!(detect_db(&d, None, None).unwrap().name, "laravel");
+        std::fs::write(d.join(".env"), "DATABASE_URL=redis://h/0\n").unwrap();
         assert!(detect_db(&d, None, None).is_none());
         let _ = std::fs::remove_dir_all(&d);
     }

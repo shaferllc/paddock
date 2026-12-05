@@ -10,6 +10,8 @@
 | App | `cd app && npx tsc --noEmit && npm run build` and `(cd src-tauri && cargo test)` | Debug tools tab, tool allow-list, token fragment |
 | Live smoke | `scripts/smoke-tools.sh` | against the running daemon: every page 200, design system expanded, feeds answer, guard holds |
 
+Debug bar and Sentry-to-Exceptions: `cargo test -p paddockd --test e2e_debugbar` and `cargo test -p paddockd debugbar`; checklist in `docs/manual-tests/debugbar.md`.
+
 CI-style full pass: `cargo test --workspace && scripts/smoke-tools.sh`. Run the workspace tests when the machine is quiet; the e2e daemon-startup tests time out under heavy load.
 
 ## Manual
