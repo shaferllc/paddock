@@ -60,21 +60,26 @@ pub async fn request(
         }
     };
 
+    // One packet, one syscall: the whole request is assembled first. Written record by
+    // record (header and content separately) it was ~8 small writes per request, which
+    // Nagle + delayed ACK on loopback can stall on.
+    stream.set_nodelay(true).ok();
+    let mut out = Vec::with_capacity(512 + body.len());
     // BEGIN_REQUEST: role=RESPONDER, flags=0 (close after request).
-    let begin = [0u8, FCGI_RESPONDER, 0, 0, 0, 0, 0, 0];
-    write_record(&mut stream, FCGI_BEGIN_REQUEST, &begin).await?;
-
+    push_record(&mut out, FCGI_BEGIN_REQUEST, &[0u8, FCGI_RESPONDER, 0, 0, 0, 0, 0, 0])?;
     // PARAMS (chunked if large), then an empty PARAMS to terminate.
     let mut param_bytes = Vec::new();
     for (k, v) in params {
         encode_pair(&mut param_bytes, k.as_bytes(), v.as_bytes());
     }
-    write_stream(&mut stream, FCGI_PARAMS, &param_bytes).await?;
-    write_record(&mut stream, FCGI_PARAMS, &[]).await?;
-
+    push_stream(&mut out, FCGI_PARAMS, &param_bytes)?;
+    push_record(&mut out, FCGI_PARAMS, &[])?;
     // STDIN (the body), then an empty STDIN to terminate.
-    write_stream(&mut stream, FCGI_STDIN, body).await?;
-    write_record(&mut stream, FCGI_STDIN, &[]).await?;
+    push_stream(&mut out, FCGI_STDIN, body)?;
+    push_record(&mut out, FCGI_STDIN, &[])?;
+    stream.write_all(&out).await?;
+    // Replies come as many small records; read them through a buffer.
+    let mut stream = tokio::io::BufReader::new(stream);
 
     // Read records until END_REQUEST.
     let mut stdout = Vec::new();
@@ -111,13 +116,13 @@ pub async fn request(
     Ok(FcgiResponse { stdout })
 }
 
-/// Write one FastCGI record with the given type and content (<= 64KB).
-async fn write_record(stream: &mut TcpStream, rtype: u8, content: &[u8]) -> Result<()> {
+/// Append one FastCGI record with the given type and content (<= 64KB).
+fn push_record(out: &mut Vec<u8>, rtype: u8, content: &[u8]) -> Result<()> {
     if content.len() > u16::MAX as usize {
         bail!("FastCGI record too large");
     }
     let len = content.len() as u16;
-    let header = [
+    out.extend_from_slice(&[
         1, // version
         rtype,
         (REQUEST_ID >> 8) as u8,
@@ -126,19 +131,15 @@ async fn write_record(stream: &mut TcpStream, rtype: u8, content: &[u8]) -> Resu
         (len & 0xff) as u8,
         0, // padding length
         0, // reserved
-    ];
-    stream.write_all(&header).await?;
-    stream.write_all(content).await?;
+    ]);
+    out.extend_from_slice(content);
     Ok(())
 }
 
-/// Write a possibly-large payload as a sequence of records of <= 32KB each.
-async fn write_stream(stream: &mut TcpStream, rtype: u8, data: &[u8]) -> Result<()> {
-    if data.is_empty() {
-        return Ok(());
-    }
+/// Append a possibly-large payload as a sequence of records of <= 32KB each.
+fn push_stream(out: &mut Vec<u8>, rtype: u8, data: &[u8]) -> Result<()> {
     for chunk in data.chunks(32 * 1024) {
-        write_record(stream, rtype, chunk).await?;
+        push_record(out, rtype, chunk)?;
     }
     Ok(())
 }
@@ -149,6 +150,27 @@ fn encode_pair(out: &mut Vec<u8>, name: &[u8], value: &[u8]) {
     encode_len(out, value.len());
     out.extend_from_slice(name);
     out.extend_from_slice(value);
+}
+
+#[cfg(test)]
+mod framing_tests {
+    use super::*;
+
+    #[test]
+    fn records_are_framed_and_large_payloads_are_chunked() {
+        let mut out = Vec::new();
+        push_record(&mut out, FCGI_PARAMS, &[]).unwrap();
+        assert_eq!(out, [1, FCGI_PARAMS, 0, 1, 0, 0, 0, 0]);
+        out.clear();
+        push_stream(&mut out, FCGI_STDIN, &vec![7u8; 32 * 1024 + 5]).unwrap();
+        assert_eq!(out.len(), 2 * 8 + 32 * 1024 + 5);
+        assert_eq!(u16::from_be_bytes([out[4], out[5]]) as usize, 32 * 1024);
+        assert_eq!(out[8 + 32 * 1024 + 5], 5, "second record carries the remainder");
+        out.clear();
+        push_stream(&mut out, FCGI_STDIN, &[]).unwrap();
+        assert!(out.is_empty(), "an empty body writes nothing; the terminator is separate");
+        assert!(push_record(&mut out, FCGI_STDIN, &vec![0u8; 65536]).is_err());
+    }
 }
 
 fn encode_len(out: &mut Vec<u8>, len: usize) {

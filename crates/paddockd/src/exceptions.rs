@@ -516,27 +516,47 @@ fn plain_logs(site: &str, root: &Path, laravel: Option<&Path>) -> Vec<PathBuf> {
     out
 }
 
-/// Poll every linked site's log forever.
-pub async fn watch(dumps: Arc<crate::dumps::Dumps>) {
-    let mut offsets: HashMap<PathBuf, u64> = HashMap::new();
-    loop {
-        tokio::time::sleep(POLL).await;
-        let sites = tokio::task::spawn_blocking(|| {
-            let cfg = paddock_core::paths::local_config(None)
-                .ok()
-                .and_then(|p| paddock_core::config::LocalConfig::load(&p).ok())?;
-            Some(paddock_core::sites::resolve(&cfg).into_iter().map(|s| (s.name, s.path)).collect::<Vec<_>>())
-        })
-        .await
+/// Rebuild the site -> log-file plan every this many polls. The plan costs a config load plus
+/// several directory scans and canonicalisations per site; with 100+ sites doing that every poll
+/// was most of the daemon's idle CPU. New sites and log files are noticed within `RESCAN_EVERY * POLL`.
+const RESCAN_EVERY: u32 = 3;
+
+/// Per site: name, project path, and the log files to tail (`true` = Laravel format).
+type LogPlan = Vec<(String, PathBuf, Vec<(PathBuf, bool)>)>;
+
+fn build_plan() -> LogPlan {
+    let Some(cfg) = paddock_core::paths::local_config(None)
         .ok()
-        .flatten()
-        .unwrap_or_default();
-        let mut alerts = Vec::new();
-        for (site, path) in sites {
+        .and_then(|p| paddock_core::config::LocalConfig::load(&p).ok())
+    else {
+        return Vec::new();
+    };
+    paddock_core::sites::resolve(&cfg)
+        .into_iter()
+        .map(|s| {
+            let (site, path) = (s.name, s.path);
             let laravel = newest_log(&path);
             // Laravel's own log, then the site's captured process output and app logs (Go, Rust, Node, Python, Ruby...).
             let mut logs: Vec<(PathBuf, bool)> = laravel.iter().map(|p| (p.clone(), true)).collect();
             logs.extend(plain_logs(&site, &path, laravel.as_deref()).into_iter().map(|p| (p, false)));
+            (site, path, logs)
+        })
+        .collect()
+}
+
+/// Poll every linked site's log forever.
+pub async fn watch(dumps: Arc<crate::dumps::Dumps>) {
+    let mut offsets: HashMap<PathBuf, u64> = HashMap::new();
+    let mut plan: LogPlan = Vec::new();
+    let mut tick = 0u32;
+    loop {
+        tokio::time::sleep(POLL).await;
+        if tick % RESCAN_EVERY == 0 {
+            plan = tokio::task::spawn_blocking(build_plan).await.unwrap_or_default();
+        }
+        tick = tick.wrapping_add(1);
+        let mut alerts = Vec::new();
+        for (site, path, logs) in plan.iter().map(|(s, p, l)| (s.clone(), p.clone(), l.clone())) {
             for (log, is_laravel) in logs {
                 let Some((text, next, seeding)) = read_new(&log, offsets.get(&log).copied()) else { continue };
                 offsets.insert(log, next);
