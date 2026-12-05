@@ -753,6 +753,20 @@ fn should_alert(seen: &mut HashMap<String, std::time::Instant>, id: &str, now: s
     true
 }
 
+/// At most this many Sentry-sourced alerts per minute, over every site and failure.
+const SENTRY_ALERTS_PER_MIN: usize = 10;
+
+fn sentry_alert_budget(now: std::time::Instant) -> bool {
+    static WINDOW: Mutex<Vec<std::time::Instant>> = Mutex::new(Vec::new());
+    let mut w = WINDOW.lock().unwrap_or_else(|p| p.into_inner());
+    w.retain(|t| now.duration_since(*t) < Duration::from_secs(60));
+    if w.len() >= SENTRY_ALERTS_PER_MIN {
+        return false;
+    }
+    w.push(now);
+    true
+}
+
 /// Record one Sentry error event as a group (`source: "sentry"`) and raise the same in-app alert
 /// the log path raises, at most once per [`ALERT_COOLDOWN`] per failure. `sink` is where alerts go.
 pub fn ingest_sentry(sink: Option<&crate::dumps::Dumps>, site: &str, ev: &Value) {
@@ -765,7 +779,9 @@ pub fn ingest_sentry(sink: Option<&crate::dumps::Dumps>, site: &str, ev: &Value)
     let new = record_src(site, &key_site, Path::new(""), e, "sentry");
     let go = loud && !ignored && {
         let mut seen = SEEN.lock().unwrap_or_else(|p| p.into_inner());
-        should_alert(seen.get_or_insert_with(Default::default), &id, std::time::Instant::now())
+        let now = std::time::Instant::now();
+        // Cap across all failures too: a page that forges many distinct events cannot flood the alert stream.
+        sentry_alert_budget(now) && should_alert(seen.get_or_insert_with(Default::default), &id, now)
     };
     if let (true, Some(d)) = (go, sink) {
         let body: String = format!("{class}: {message}").chars().take(200).collect();
@@ -954,6 +970,14 @@ mod tests {
         // A message-only event (capture_message) still gets a class and text.
         let m = entry_from_sentry(&json!({"kind": "error", "level": "error", "platform": "go", "message": "disk full", "title": "disk full", "exceptions": []})).unwrap();
         assert_eq!((m.class.as_str(), m.message.as_str()), ("sentry.ERROR", "disk full"));
+    }
+
+    #[test]
+    fn sentry_alerts_are_capped_per_minute() {
+        let t0 = std::time::Instant::now();
+        assert!((0..SENTRY_ALERTS_PER_MIN).all(|_| sentry_alert_budget(t0)));
+        assert!(!sentry_alert_budget(t0));
+        assert!(sentry_alert_budget(t0 + Duration::from_secs(61)));
     }
 
     #[test]

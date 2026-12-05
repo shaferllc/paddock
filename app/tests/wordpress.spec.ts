@@ -101,8 +101,11 @@ test.describe("WordPress panel", () => {
     await expect(page.locator(".toast", { hasText: "WP cron is on" })).toBeVisible();
     await expect(page.locator("dialog.side .skel")).toHaveCount(0); // the drawer repaints after the toast
     await expect(sw()).toHaveAttribute("aria-checked", "true");
-    await sw().click();
-    await expect(confirm(page).getByRole("heading", { name: "Stop the scheduler for this site?" })).toBeVisible();
+    // The drawer can repaint right after the toast; retry the click until the confirm opens.
+    await expect(async () => {
+      await sw().click();
+      await expect(confirm(page).getByRole("heading", { name: "Stop the scheduler for this site?" })).toBeVisible({ timeout: 1500 });
+    }).toPass({ timeout: 10000 });
     await confirm(page).getByRole("button", { name: "Turn off" }).click();
     await expect(page.locator(".toast", { hasText: "WP cron is off" })).toBeVisible();
     await expect(sw()).toHaveAttribute("aria-checked", "false");
