@@ -39,7 +39,7 @@ pub fn handles(path: &str) -> bool {
 const PER_SITE: usize = 3;
 const MAX_MERGE: usize = 8;
 const APP_LOG_DIRS: [&str; 4] = ["log", "logs", "storage/logs", "tmp"];
-const PROC_LOGS: [(&str, &str); 4] = [("dev", "dev server"), ("queue", "queue worker"), ("schedule", "scheduler"), ("reverb", "Reverb")];
+pub(crate) const PROC_LOGS: [(&str, &str); 4] = [("dev", "dev server"), ("queue", "queue worker"), ("schedule", "scheduler"), ("reverb", "Reverb")];
 /// Discovery walks a few directories per site; the tail polls reuse it for this long.
 const SOURCES_TTL: Duration = Duration::from_secs(5);
 
@@ -258,7 +258,7 @@ fn parse(text: &str, kind: Kind) -> Vec<Line> {
 /// `(path relative to the root, canonical path)`. Only files whose canonical path is
 /// inside the canonical root count, so a `log -> /var/log` symlink or a symlinked
 /// file contributes nothing.
-fn app_logs(root: &Path, skip: Option<&Path>) -> Vec<(String, PathBuf)> {
+pub(crate) fn app_logs(root: &Path, skip: Option<&Path>) -> Vec<(String, PathBuf)> {
     let Ok(root) = root.canonicalize() else { return vec![] };
     let skip = skip.and_then(|p| p.canonicalize().ok());
     let mut found: Vec<(std::time::SystemTime, String, PathBuf)> = Vec::new();

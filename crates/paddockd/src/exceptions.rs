@@ -33,7 +33,7 @@ const MAX_TIMES: usize = 500;
 /// Resolve/ignore marks kept on disk.
 const MAX_STATE: usize = 2000;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Entry {
     pub timestamp: String,
     pub level: String,
@@ -41,6 +41,10 @@ pub struct Entry {
     pub message: String,
     pub location: String,
     pub trace: String,
+    /// "php" for Laravel entries; "go", "rust", "python", "node" or "ruby" from plain output.
+    pub language: &'static str,
+    /// Pre-parsed frames (newest first) for non-PHP entries; PHP ones are parsed from `trace`.
+    pub frames: Vec<Frame>,
 }
 
 /// One stack-trace frame. `open` is true only when the file lies inside the
@@ -57,6 +61,7 @@ pub struct Frame {
 #[derive(Clone)]
 struct Group {
     id: String,
+    language: &'static str,
     level: String,
     frames: Vec<Frame>,
     times: Vec<i64>,
@@ -143,7 +148,7 @@ fn entry(timestamp: String, level: String, body: &str) -> Entry {
     if body.chars().count() > MAX_TRACE {
         trace.push_str("\n…");
     }
-    Entry { timestamp, level, class, message, location, trace }
+    Entry { timestamp, level, class, message, location, trace, language: "php", frames: vec![] }
 }
 
 /// Same failure ⇒ same fingerprint: digits and quoted values are noise.
@@ -159,7 +164,9 @@ fn fingerprint(site: &str, e: &Entry) -> String {
             msg.push(c);
         }
     }
-    format!("{site}|{}|{}|{msg}", e.class, e.location)
+    // Laravel keeps its original key so saved resolve/ignore marks still match.
+    let lang = if e.language == "php" || e.language.is_empty() { String::new() } else { format!("{}|", e.language) };
+    format!("{site}|{lang}{}|{}|{msg}", e.class, e.location)
 }
 
 fn now_ms() -> u64 {
@@ -170,7 +177,7 @@ fn now_ms() -> u64 {
 fn record(site: &str, root: &Path, e: Entry) -> bool {
     let key = fingerprint(site, &e);
     let ts = parse_ts(&e.timestamp);
-    let frames = frames(&e.location, &e.trace, root);
+    let frames = if e.frames.is_empty() { frames(&e.location, &e.trace, root) } else { e.frames.clone() };
     let mut groups = store().lock().unwrap();
     if let Some(g) = groups.get_mut(&key) {
         g.count += 1;
@@ -194,6 +201,7 @@ fn record(site: &str, root: &Path, e: Entry) -> bool {
         key.clone(),
         Group {
             id: id_of(&key),
+            language: if e.language.is_empty() { "php" } else { e.language },
             level: e.level,
             frames,
             times: vec![ts],
@@ -401,9 +409,9 @@ pub fn json() -> String {
             let fr: Vec<Value> = g
                 .frames
                 .iter()
-                .map(|f| json!({"file": f.file, "line": f.line, "call": f.call, "vendor": f.vendor, "open": f.open}))
+                .map(|f| json!({"file": f.file, "line": f.line, "call": f.call, "vendor": f.vendor, "in_app": !f.vendor, "open": f.open}))
                 .collect();
-            json!({"id": g.id, "site": g.site, "level": g.level, "class": g.class, "message": g.message,
+            json!({"id": g.id, "site": g.site, "language": g.language, "level": g.level, "class": g.class, "message": g.message,
                    "location": g.location, "trace": g.trace, "frames": fr, "count": g.count,
                    "first": g.first, "last": g.last, "spark": spark, "status": status_of(&m, g)})
         })
@@ -494,6 +502,20 @@ pub(crate) fn read_new(path: &std::path::Path, offset: Option<u64>) -> Option<(S
     Some((text, start + upto as u64, seeding))
 }
 
+/// Non-Laravel logs worth scanning for panics: the supervised processes' output and the app's own log files.
+fn plain_logs(site: &str, root: &Path, laravel: Option<&Path>) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = crate::logs::app_logs(root, laravel).into_iter().map(|(_, p)| p).collect();
+    if let (Ok(dir), false) = (paddock_core::paths::logs_dir(None), site.contains(['/', '\\'])) {
+        for (suffix, _) in crate::logs::PROC_LOGS {
+            let p = dir.join(format!("{site}-{suffix}.log"));
+            if std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()) {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
 /// Poll every linked site's log forever.
 pub async fn watch(dumps: Arc<crate::dumps::Dumps>) {
     let mut offsets: HashMap<PathBuf, u64> = HashMap::new();
@@ -511,14 +533,25 @@ pub async fn watch(dumps: Arc<crate::dumps::Dumps>) {
         .unwrap_or_default();
         let mut alerts = Vec::new();
         for (site, path) in sites {
-            let Some(log) = newest_log(&path) else { continue };
-            let Some((text, next, seeding)) = read_new(&log, offsets.get(&log).copied()) else { continue };
-            offsets.insert(log, next);
-            for e in parse(&text) {
-                let (class, message) = (e.class.clone(), e.message.clone());
-                let ignored = is_ignored(&site, &e);
-                if record(&site, &path, e) && !seeding && !ignored {
-                    alerts.push((site.clone(), class, message));
+            let laravel = newest_log(&path);
+            // Laravel's own log, then the site's captured process output and app logs (Go, Rust, Node, Python, Ruby...).
+            let mut logs: Vec<(PathBuf, bool)> = laravel.iter().map(|p| (p.clone(), true)).collect();
+            logs.extend(plain_logs(&site, &path, laravel.as_deref()).into_iter().map(|p| (p, false)));
+            for (log, is_laravel) in logs {
+                let Some((text, next, seeding)) = read_new(&log, offsets.get(&log).copied()) else { continue };
+                offsets.insert(log, next);
+                let mut entries = if is_laravel { parse(&text) } else { crate::langtrace::parse(&text, &path) };
+                for e in &mut entries {
+                    if e.timestamp.is_empty() {
+                        e.timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+                    }
+                }
+                for e in entries {
+                    let (class, message) = (e.class.clone(), e.message.clone());
+                    let ignored = is_ignored(&site, &e);
+                    if record(&site, &path, e) && !seeding && !ignored {
+                        alerts.push((site.clone(), class, message));
+                    }
                 }
             }
         }
@@ -588,9 +621,26 @@ mod tests {
 
     #[test]
     fn numbers_do_not_split_a_group() {
-        let a = Entry { timestamp: "t".into(), level: "ERROR".into(), class: "log.ERROR".into(), message: "Payment 4411 failed".into(), location: String::new(), trace: String::new() };
-        let b = Entry { message: "Payment 9 failed".into(), ..Entry { timestamp: "t".into(), level: "ERROR".into(), class: "log.ERROR".into(), message: String::new(), location: String::new(), trace: String::new() } };
+        let a = Entry { class: "log.ERROR".into(), message: "Payment 4411 failed".into(), ..Default::default() };
+        let b = Entry { class: "log.ERROR".into(), message: "Payment 9 failed".into(), ..Default::default() };
         assert_eq!(fingerprint("s", &a), fingerprint("s", &b));
+    }
+
+    #[test]
+    fn go_panic_from_process_output_becomes_a_language_tagged_group() {
+        let out = "panic: boom 7\n\ngoroutine 1 [running]:\nmain.main()\n\t/srv/gosite/main.go:9 +0x1\n";
+        let mk = |n: &str| {
+            let mut e = crate::langtrace::parse(&out.replace('7', n), Path::new("/srv/gosite")).remove(0);
+            e.timestamp = "2026-12-05 10:00:00".into();
+            e
+        };
+        assert!(record("go-test-site", Path::new("/srv/gosite"), mk("7")));
+        assert!(!record("go-test-site", Path::new("/srv/gosite"), mk("8")), "digits do not split the group");
+        let v: Value = serde_json::from_str(&json()).unwrap();
+        let row = v.as_array().unwrap().iter().find(|r| r["site"] == "go-test-site").unwrap();
+        assert_eq!((row["language"].as_str(), row["count"].as_u64()), (Some("go"), Some(2)));
+        assert_eq!(row["frames"][0]["in_app"], true);
+        assert_eq!(row["frames"][0]["file"], "/srv/gosite/main.go");
     }
 
     #[test]
