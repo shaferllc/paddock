@@ -51,4 +51,8 @@ scripts/seed-wordpress.sh multisite  # a subdomain network: demo-wordpress-ms.te
 - A `wp-config.php` with neither a "stop editing" comment nor `require_once ABSPATH . 'wp-settings.php'` is refused.
 - Bedrock `--remove` deletes only the mu-plugin; remove the `.env` keys yourself.
 - wp-cli's own phar prints PHP deprecations on a new PHP (8.4+); Paddock hides them from its parsing and from the scheduler output, but `paddock wp` shows them and, with `WP_DEBUG_LOG`, they land in `debug.log`.
-- Cron for a network runs the main site's events only. The Tauri app has no WordPress panel (no site-type hook); the Connect dialog writes the wp-config block.
+- Cron for a network runs the main site's events only. The app's site drawer has a WordPress panel on the Server tab (see below); its "Live logs" button opens the tool but cannot preselect the debug.log source.
+
+## In the app
+
+Server tab of a WordPress site, first block: layout (classic, Bedrock, core in `wordpress/`), multisite kind, the PHP limits above, and what `wire` has put in place (settings block, database login, mail mu-plugin, cron on the scheduler, debug.log). Buttons: Wire database, Wire mail, Wire everything (`paddock wire <site> database|mail|all --apply`, each asks first), the cron switch (`paddock schedule on|off`), Import a database dump (file picker, optional old URL, confirm, live progress and the replacement URL), Open wp-admin, Live logs, and a read-only wp-cli box. The box runs only `plugin list`, `theme list`, `option get <name>`, `core version`, `cron event list` and `user list`, with `--format`, `--fields`, `--status` and `--role` flags; the Tauri side enforces the list (no shell, 30 s, 256 KB). `paddock wp status <site>` prints the panel's data as JSON. Manual checks: `docs/manual-tests/wordpress-panel.md`.

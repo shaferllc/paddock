@@ -304,6 +304,179 @@ async fn run_fix(command: String, sudo: bool, placeholder: bool) -> Result<Strin
     paddock_run(parts[1..].to_vec()).await
 }
 
+/* ---- WordPress panel ---------------------------------------------------------------- */
+
+/// A site name as `paddock` knows it: lowercase letters, digits, `.`, `-`, `_`; never a flag.
+fn valid_site(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 100 && !s.starts_with(['-', '.']) && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
+/// The only wp-cli commands the "Run wp" box runs. Each is read-only.
+const WP_READ_ONLY: &[&[&str]] = &[&["plugin", "list"], &["theme", "list"], &["core", "version"], &["cron", "event", "list"], &["user", "list"], &["option", "get"]];
+
+/// `plugin list --format=json`-style flags that may follow an allowed command.
+fn wp_flag_ok(cmd: &[&str], f: &str) -> bool {
+    let word = |v: &str, max: usize, extra: &[char]| !v.is_empty() && v.len() <= max && v.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(&c));
+    match f.split_once('=') {
+        Some(("--format", v)) => matches!(v, "table" | "json" | "csv" | "yaml" | "count" | "ids"),
+        Some(("--fields", v)) => word(v, 120, &['_', ',', '.']),
+        Some(("--status" | "--role", v)) => word(v, 30, &['_', '-']),
+        None => f == "--extra" && cmd == ["core", "version"],
+        _ => false,
+    }
+}
+
+/// `line` is what the person typed after `wp`. Returns the argv for `paddock` (no shell is involved).
+/// Anything outside the allow-list, any extra word and any other flag (`--exec`, `--path`, `--ssh`, `--require`) is refused.
+fn wp_read_args(site: &str, line: &str) -> Result<Vec<String>, String> {
+    if !valid_site(site) {
+        return Err("Not a valid site name".into());
+    }
+    if line.len() > 200 || line.chars().any(char::is_control) {
+        return Err("That command is too long".into());
+    }
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let cmd = WP_READ_ONLY.iter().find(|c| words.starts_with(c)).ok_or_else(|| {
+        let ok: Vec<String> = WP_READ_ONLY.iter().map(|c| c.join(" ")).collect();
+        format!("Only read-only commands run here: {}", ok.join(", "))
+    })?;
+    let mut rest = &words[cmd.len()..];
+    if *cmd == ["option", "get"] {
+        let name = rest.first().ok_or("option get needs an option name")?;
+        if name.len() > 100 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-')) || name.starts_with('-') {
+            return Err("That isn't a valid option name".into());
+        }
+        rest = &rest[1..];
+    }
+    if let Some(bad) = rest.iter().find(|f| !wp_flag_ok(cmd, f)) {
+        return Err(format!("`{bad}` isn't allowed here"));
+    }
+    let mut argv: Vec<String> = vec!["wp".into(), site.into(), "--".into()];
+    argv.extend(words.iter().map(|w| w.to_string()));
+    Ok(argv)
+}
+
+/// `paddock wp import <site> <file> [--from <old URL>]`, validated. The file must be an existing
+/// absolute `.sql` / `.sql.gz` path; the URL is `http(s)://host...` with no quotes, spaces or leading dash.
+fn wp_import_args(site: &str, file: &str, from: Option<&str>) -> Result<Vec<String>, String> {
+    if !valid_site(site) {
+        return Err("Not a valid site name".into());
+    }
+    let p = std::path::Path::new(file);
+    let lower = file.to_lowercase();
+    if !p.is_absolute() || !(lower.ends_with(".sql") || lower.ends_with(".sql.gz")) {
+        return Err("Choose a .sql or .sql.gz dump".into());
+    }
+    if !p.is_file() {
+        return Err(format!("{file} isn't a file"));
+    }
+    let mut argv: Vec<String> = vec!["wp".into(), "import".into(), site.into(), file.into()];
+    if let Some(u) = from.map(str::trim).filter(|u| !u.is_empty()) {
+        let rest = u.strip_prefix("https://").or_else(|| u.strip_prefix("http://")).unwrap_or("");
+        if u.len() > 300 || rest.is_empty() || rest.starts_with(['-', '/']) || !rest.chars().all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '`' | '\\')) {
+            return Err("The old URL should look like https://example.com".into());
+        }
+        argv.extend(["--from".into(), u.to_string()]);
+    }
+    Ok(argv)
+}
+
+/// The wp-admin address the panel may open: http(s), no credentials, no spaces, ends in `/wp-admin/`.
+fn wp_admin_ok(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")) else { return false };
+    url.len() <= 300 && rest.ends_with("/wp-admin/") && !rest.starts_with(['-', '/']) && !rest.contains('@') && rest.chars().all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '`' | '\\'))
+}
+
+/// `paddock <args>` with stdout capped and a deadline, for output a person typed a command for.
+fn run_capped(args: &[String], cap: usize, limit: Duration) -> Result<String, String> {
+    let mut child = Command::new(resolve_binary()?)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let drain = |r: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut kept = Vec::new();
+            if let Some(mut r) = r {
+                let _ = (&mut r).take(cap as u64).read_to_end(&mut kept);
+                // Keep reading (and dropping) so a chatty child isn't blocked on a full pipe.
+                let _ = std::io::copy(&mut r, &mut std::io::sink());
+            }
+            kept
+        })
+    };
+    let (o, e) = (
+        drain(child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>)),
+        drain(child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>)),
+    );
+    let deadline = std::time::Instant::now() + limit;
+    let status = loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(s) => break s,
+            None if std::time::Instant::now() > deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("Stopped after {} seconds", limit.as_secs()));
+            }
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    };
+    let (out, err) = (o.join().unwrap_or_default(), e.join().unwrap_or_default());
+    if status.success() {
+        return Ok(String::from_utf8_lossy(&out).into_owned());
+    }
+    let msg = String::from_utf8_lossy(&err).trim().to_string();
+    Err(msg.strip_prefix("error: ").unwrap_or(&msg).to_string())
+}
+
+/// Run one allow-listed, read-only wp-cli command for a WordPress site; returns its output (capped at 256 KB).
+#[tauri::command]
+async fn wp_read(site: String, line: String) -> Result<String, String> {
+    let args = wp_read_args(&site, &line)?;
+    tauri::async_runtime::spawn_blocking(move || run_capped(&args, 256 * 1024, Duration::from_secs(30)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// `paddock wp import` with progress as `paddock-stream` events (same protocol as `paddock_stream`).
+#[tauri::command]
+async fn wp_import(app: tauri::AppHandle, id: String, site: String, file: String, from: Option<String>) -> Result<i32, String> {
+    let args = wp_import_args(&site, &file, from.as_deref())?;
+    paddock_stream(app, id, args, None).await
+}
+
+/// Open a site's wp-admin in the default browser.
+#[tauri::command]
+async fn open_wp_admin(url: String) -> Result<(), String> {
+    if !wp_admin_ok(&url) {
+        return Err("That isn't a wp-admin address".into());
+    }
+    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    Command::new(opener).arg(&url).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Native file picker for a database dump (`osascript` / `zenity`). `None` when cancelled.
+#[tauri::command]
+async fn pick_dump() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let out = if cfg!(target_os = "macos") {
+            Command::new("osascript").args(["-e", "POSIX path of (choose file with prompt \"Choose a database dump (.sql or .sql.gz)\")"]).output()
+        } else {
+            Command::new("zenity").args(["--file-selection", "--title=Choose a database dump"]).output()
+        }
+        .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        Ok(if p.is_empty() { None } else { Some(p) })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Snapshot of the daemon's dump stream (paddockd serves it at :9912): read for a
 /// short window, return the JSON lines seen. The UI polls and de-dupes by id.
 #[tauri::command]
@@ -539,7 +712,7 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             paddock_json, paddock_run, paddock_stream, paddock_cancel, pick_folder, open_path, run_fix, paddock_has, paddock_path, dumps_snapshot, open_tool, tool_counts,
-            dpl_json, dpl_run, dpl_has, dpl_path,
+            dpl_json, dpl_run, dpl_has, dpl_path, wp_read, wp_import, open_wp_admin, pick_dump,
             walkthrough::walkthrough_action, walkthrough::walkthrough_check, walkthrough::walkthrough_save, walkthrough::walkthrough_load
         ])
         .setup(|app| {
@@ -619,6 +792,66 @@ mod tests {
         assert!(tool_url("../etc", None).is_err());
         assert!(tool_url("tool-queries", None).is_err());
         assert!(TOOLS.iter().all(|t| t.2.starts_with('/') && tool_url(t.0, Some("ab")).is_ok()));
+    }
+
+    #[test]
+    fn wp_read_only_allow_list() {
+        let ok = |l: &str| wp_read_args("blog", l).unwrap();
+        assert_eq!(ok("plugin list"), ["wp", "blog", "--", "plugin", "list"]);
+        assert_eq!(ok("  plugin   list --format=json --status=active "), ["wp", "blog", "--", "plugin", "list", "--format=json", "--status=active"]);
+        assert_eq!(ok("option get siteurl").last().unwrap(), "siteurl");
+        assert_eq!(ok("core version --extra").len(), 6);
+        for l in ["theme list", "cron event list --format=count", "user list --role=administrator --fields=ID,user_login"] {
+            assert!(wp_read_args("blog", l).is_ok(), "{l}");
+        }
+        for bad in [
+            "", "plugin", "plugin install akismet", "plugin list; rm -rf /", "plugin list && id", "plugin list `id`", "plugin list $(id)", "plugin list | cat",
+            "plugin list --exec=die()", "plugin list --path=/etc", "plugin list --ssh=x", "plugin list --require=/tmp/x.php", "plugin list --format=json,evil",
+            "plugin list --format", "plugin list extra", "plugin  deactivate akismet", "db query SELECT 1", "eval 1", "shell", "option update a b", "option get",
+            "option get --exec=x", "option get a b", "option get a;b", "user list --fields=a b;c", "core version --extra=1", "plugin list --extra", "theme list\nplugin list",
+            "core update", "cron event run --due-now", "user create x y@z.test", "PLUGIN LIST",
+        ] {
+            assert!(wp_read_args("blog", bad).is_err(), "should refuse {bad:?}");
+        }
+        assert!(wp_read_args("--blog", "plugin list").is_err());
+        assert!(wp_read_args("a b", "plugin list").is_err());
+        assert!(wp_read_args("", "plugin list").is_err());
+        assert!(wp_read_args("blog", &"plugin list ".repeat(30)).is_err());
+    }
+
+    #[test]
+    fn wp_import_arguments() {
+        let dir = std::env::temp_dir().join(format!("paddock-app-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sql = dir.join("dump.sql");
+        let gz = dir.join("DUMP.SQL.GZ");
+        let txt = dir.join("notes.txt");
+        for f in [&sql, &gz, &txt] {
+            std::fs::write(f, "x").unwrap();
+        }
+        let s = sql.to_str().unwrap();
+        assert_eq!(wp_import_args("blog", s, None).unwrap(), ["wp", "import", "blog", s]);
+        assert_eq!(wp_import_args("blog", s, Some("  ")).unwrap().len(), 4);
+        assert_eq!(wp_import_args("blog", s, Some("https://old.example.com/blog")).unwrap()[4..], ["--from", "https://old.example.com/blog"]);
+        assert!(wp_import_args("blog", gz.to_str().unwrap(), None).is_ok());
+        assert!(wp_import_args("blog", txt.to_str().unwrap(), None).is_err());
+        assert!(wp_import_args("blog", "relative.sql", None).is_err());
+        assert!(wp_import_args("blog", dir.join("missing.sql").to_str().unwrap(), None).is_err());
+        assert!(wp_import_args("blog", "https://x.test/d.sql", None).is_err());
+        assert!(wp_import_args("-x", s, None).is_err());
+        for bad in ["old.example.com", "ftp://x", "https://", "https:///x", "https://-x", "https://a b", "https://a\"b", "https://a'b", "javascript:alert(1)", "--from"] {
+            assert!(wp_import_args("blog", s, Some(bad)).is_err(), "{bad}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn wp_admin_urls() {
+        assert!(wp_admin_ok("https://blog.test/wp-admin/"));
+        assert!(wp_admin_ok("http://blog.test:8080/sub/wp-admin/"));
+        for bad in ["https://blog.test/", "file:///etc/passwd", "https://a@evil.test/wp-admin/", "https://blog.test/wp-admin/ x", "javascript:wp-admin/", "https://", "-https://blog.test/wp-admin/", "https:///wp-admin/"] {
+            assert!(!wp_admin_ok(bad), "{bad}");
+        }
     }
 
     #[test]

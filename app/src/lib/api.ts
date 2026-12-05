@@ -138,7 +138,7 @@ export async function startDaemon() {
  * Lines that aren't JSON arrive as `{event:"raw", line}`; stderr as `{event:"stderr", line}`.
  * Resolves with the exit code once the process is gone and every line has been delivered.
  */
-export interface StreamOpts { stdin?: string; signal?: AbortSignal }
+export interface StreamOpts { stdin?: string; signal?: AbortSignal; /** Run a validating Tauri command instead of the generic `paddock_stream`. */ native?: { cmd: string; payload: Row } }
 export async function stream(args: string[], onEvent: (e: Row) => void, opts: StreamOpts = {}): Promise<number> {
   if (mock) return mock.mockStream(args, onEvent, opts);
   const { listen } = await import("@tauri-apps/api/event");
@@ -154,10 +154,19 @@ export async function stream(args: string[], onEvent: (e: Row) => void, opts: St
   });
   try {
     opts.signal?.addEventListener("abort", () => { invoke("paddock_cancel", { id }).catch(() => {}); }, { once: true });
-    invoke<number>("paddock_stream", { id, args, stdin: opts.stdin ?? null }).catch((e) => { onEvent({ event: "fail", message: friendly(e).message, completed: [], remaining: [] }); finish(-1); });
+    invoke<number>(opts.native?.cmd ?? "paddock_stream", opts.native ? { id, ...opts.native.payload } : { id, args, stdin: opts.stdin ?? null }).catch((e) => { onEvent({ event: "fail", message: friendly(e).message, completed: [], remaining: [] }); finish(-1); });
     return await done;
   } finally { un(); }
 }
+/* ---- WordPress panel: every one of these is validated again in Rust (app/src-tauri) ----------- */
+/** `paddock wp import <site> <file> [--from URL]`, progress line by line. */
+export const wpImport = (site: string, file: string, from: string | undefined, onEvent: (e: Row) => void) =>
+  stream(["wp", "import", site, file, ...(from ? ["--from", from] : [])], onEvent, { native: { cmd: "wp_import", payload: { site, file, from: from || null } } }).finally(invalidate);
+/** One read-only wp-cli command (allow-listed in Rust). */
+export const wpRead = (site: string, line: string) => call<string>("wp_read", { site, line }, (m) => m.mockWpRead(site, line));
+export const openWpAdmin = (url: string) => call<void>("open_wp_admin", { url }, (m) => m.mockWpAdmin(url));
+/** Native picker for a .sql / .sql.gz dump. `null` when cancelled. */
+export const pickDump = () => call<string | null>("pick_dump", {}, (m) => m.mockPickDump());
 /** Native folder picker. `null` when cancelled. */
 export async function pickFolder(start?: string): Promise<string | null> {
   try { return mock ? await mock.mockPick() : await invoke<string | null>("pick_folder", { start: start ?? null }); } catch (e) { throw friendly(e); }
