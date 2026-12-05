@@ -602,7 +602,7 @@ fn run_check(id: &str) -> Result<Chk, String> {
         "outbound" => eval_nonempty(&daemon_get("/outbound.json")?, Some("known"), "the outbound feed lists your sites", "sites"),
         "api" => eval_nonempty(&daemon_get("/api.json")?, Some("sites"), "the API client lists your sites", "sites"),
         "golang" => eval_lang(&daemon_get("/traces.json")?, "go", "demo-go"),
-        "rustlang" => eval_lang(&daemon_get("/traces.json")?, "rust", "demo-rust"),
+        "rustlang" => eval_lang(&daemon_get("/traces.json")?, "rust", "rust-demo"),
         "audit" => {
             let out = String::from_utf8_lossy(&run_audit()?).trim().to_string();
             chk(!out.is_empty(), "`paddock audit demo-audit` prints findings", format!("{} lines of output; first: {}", out.lines().count(), out.lines().next().unwrap_or("(none)")))
