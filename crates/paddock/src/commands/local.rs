@@ -1495,6 +1495,11 @@ pub fn db(
                     println!("{l}");
                 }
             }
+            if action == "list" {
+                for l in crate::commands::dbshare::share_footer(home) {
+                    println!("{l}");
+                }
+            }
             Ok(())
         }
         Response::Message { text } => {

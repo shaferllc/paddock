@@ -361,6 +361,22 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
                 Err(e) => fail(e),
             }
         }
+        // Read-only overview for the "Test and shared" panel: the instance's `_test` databases and the
+        // site-to-site shares. Acting on them stays in `paddock db test|share`.
+        (&Method::GET, "/database/links.json") => {
+            let sql = if inst.kind == Kind::Pg {
+                "SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY 1"
+            } else {
+                "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA ORDER BY 1"
+            };
+            match query(inst, sys_db, sql, 1000) {
+                Ok((_, rows, _)) => {
+                    let names: Vec<String> = rows.into_iter().filter_map(|r| r.into_iter().next()).collect();
+                    json_reply(StatusCode::OK, links_json(&names, &paddock_core::dbshare::Shares::load(None)))
+                }
+                Err(e) => fail(e),
+            }
+        }
         (&Method::GET, "/database/tables.json") => {
             let Some(db) = db else { return err(StatusCode::BAD_REQUEST, "db required") };
             // Estimates (the catalog's own statistics), so a huge table never stalls the list.
@@ -447,9 +463,53 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
     }
 }
 
+/// The `links.json` body: test databases among `names`, and the shares (their saved `.env` values stay out).
+fn links_json(names: &[String], shares: &paddock_core::dbshare::Shares) -> Value {
+    use paddock_core::dbshare::{is_test_db, test_base};
+    let tests: Vec<Value> = names
+        .iter()
+        .filter(|n| is_test_db(n))
+        .map(|n| {
+            let base = test_base(n).unwrap_or("");
+            json!({"name": n, "base": base, "base_exists": names.iter().any(|x| x == base)})
+        })
+        .collect();
+    let links: Vec<Value> = shares
+        .links
+        .iter()
+        .map(|l| json!({"sharer": l.sharer, "owner": l.owner, "engine": l.engine, "port": l.port, "database": l.database, "since": l.since}))
+        .collect();
+    json!({"tests": tests, "shares": links})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links_json_lists_tests_and_hides_env_values() {
+        use paddock_core::dbshare::{ShareLink, Shares};
+        let names: Vec<String> = ["shop", "shop_test", "shop_test_2", "orphan_test", "shop@main", "other"].iter().map(|s| s.to_string()).collect();
+        let mut shares = Shares::default();
+        shares
+            .add(ShareLink {
+                sharer: "b".into(),
+                owner: "a".into(),
+                engine: "mysql".into(),
+                port: Some(3306),
+                database: "shop".into(),
+                prev: [("DB_PASSWORD".to_string(), Some("hunter2".to_string()))].into(),
+                since: "t".into(),
+            })
+            .unwrap();
+        let v = links_json(&names, &shares);
+        let tests = v["tests"].as_array().unwrap();
+        assert_eq!(tests.len(), 3);
+        assert_eq!(tests[0], json!({"name": "shop_test", "base": "shop", "base_exists": true}));
+        assert_eq!(tests[2]["base_exists"], false, "orphan_test has no orphan database");
+        assert_eq!(v["shares"][0]["owner"], "a");
+        assert!(!v.to_string().contains("hunter2"), "saved secrets never reach the page");
+    }
 
     #[test]
     fn accepts_plain_reads() {

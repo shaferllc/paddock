@@ -203,6 +203,11 @@ impl EnvFile {
             .to_string()
     }
 
+    /// Drop every assignment of `key`.
+    pub fn remove(&mut self, key: &str) {
+        self.lines.retain(|l| span(&l.text).is_none_or(|s| s.key != key));
+    }
+
     /// Set `key`, editing the effective assignment in place (prefix, quote
     /// style and trailing comment kept) or appending a new line.
     pub fn set(&mut self, key: &str, value: &str) {
@@ -840,6 +845,15 @@ mod tests {
             port,
             running,
         }
+    }
+
+    #[test]
+    fn remove_drops_every_assignment_and_keeps_the_rest() {
+        let mut env = EnvFile::parse("# c\nA=1\nexport B=2\nA=3\nC=4\n");
+        env.remove("A");
+        env.remove("B");
+        env.remove("NOPE");
+        assert_eq!(env.render(), "# c\nC=4\n");
     }
 
     #[test]

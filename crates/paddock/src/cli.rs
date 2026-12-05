@@ -641,6 +641,9 @@ pub enum Command {
     Db {
         /// list|create|drop|backup|restore <db>, or the branch-aware family:
         /// attach|detach|switch|branches|drop-branch|prune <site> [branch], or the
+        /// testing/sharing family: `test <site> [create|refresh|drop|list|env]`,
+        /// `share <owner> --with <site>`, `unshare <site>`, `shares`,
+        /// `export <site> [--no-data] [--redact]`, `import <bundle> --site <site>`, or the
         /// read-only browser: `browse <service> <database> tables | describe
         /// <table> | rows <table> [--limit N] | query "<sql>" [--write] [--json]`.
         action: String,
@@ -669,6 +672,33 @@ pub enum Command {
         /// `browse query`: allow statements that change data or schema.
         #[arg(long)]
         write: bool,
+        /// `test`: parallel worker number (digits); defaults to $TEST_TOKEN, else the plain `_test` database.
+        #[arg(long)]
+        token: Option<String>,
+        /// `test`: create/refresh/drop `_test_1` .. `_test_N` at once.
+        #[arg(long)]
+        workers: Option<u32>,
+        /// `test`: copy the data too (default: schema only).
+        #[arg(long)]
+        data: bool,
+        /// `share`: the site that should use the owner's database.
+        #[arg(long = "with")]
+        with_site: Option<String>,
+        /// `import`: the site whose database is replaced.
+        #[arg(long)]
+        site: Option<String>,
+        /// `export`: schema only.
+        #[arg(long = "no-data")]
+        no_data: bool,
+        /// `export`: scrub password/token/secret/api_key columns and fake emails.
+        #[arg(long)]
+        redact: bool,
+        /// `import`: skip the typed confirmation.
+        #[arg(long)]
+        yes: bool,
+        /// `import`: skip the dump scanner (only for bundles from someone you trust).
+        #[arg(long)]
+        trust: bool,
     },
     /// Inspect captured local mail.
     Mail {
