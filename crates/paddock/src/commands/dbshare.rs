@@ -525,6 +525,20 @@ fn redact_db(home: Option<&str>, s: &Src, db: &str) -> Result<Vec<String>> {
         exec(home, s, db, &update, true).with_context(|| format!("redacting {label}"))?;
         done.push(label);
     }
+    // Refuse to ship a secret-looking column the plan could not scrub (another schema, an
+    // unusual type): better a failed export than a silently leaky bundle.
+    let all: Vec<(String, String, String)> = exec(home, s, db, d::all_columns_sql(s.sql), false)?
+        .rows
+        .into_iter()
+        .filter_map(|r| {
+            let mut it = r.into_iter();
+            Some((it.next()??, it.next()??, it.next()??))
+        })
+        .collect();
+    let missed = d::uncovered_secrets(s.sql, &all, &done);
+    if !missed.is_empty() {
+        bail!("cannot redact {}: unsupported schema or column type. Export with --no-data, or rename/clear the column first", missed.join(", "));
+    }
     Ok(done)
 }
 

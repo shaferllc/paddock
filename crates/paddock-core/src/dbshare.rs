@@ -204,6 +204,30 @@ pub fn text_columns_sql(sql: Sql) -> &'static str {
     }
 }
 
+/// Every column in the database, any type or schema: `schema, table, column`. The export
+/// refuses to continue when a secret-looking name is not covered by the text-column plan.
+pub fn all_columns_sql(sql: Sql) -> &'static str {
+    match sql {
+        Sql::Postgres => "SELECT table_schema, table_name, column_name FROM information_schema.columns \
+            WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1, 2, 3",
+        Sql::Mysql => "SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS \
+            WHERE TABLE_SCHEMA = DATABASE() ORDER BY 1, 2, 3",
+    }
+}
+
+/// Secret-looking `(schema, table, column)` rows that `redacted` (labels `table.column`, text
+/// columns of the default schema) did not scrub.
+pub fn uncovered_secrets(sql: Sql, all: &[(String, String, String)], redacted: &[String]) -> Vec<String> {
+    all.iter()
+        .filter(|(_, _, c)| redact_kind(c).is_some())
+        .filter(|(sch, t, c)| {
+            let default_schema = sql == Sql::Mysql || sch == "public";
+            !(default_schema && redacted.contains(&format!("{t}.{c}")))
+        })
+        .map(|(sch, t, c)| format!("{sch}.{t}.{c}"))
+        .collect()
+}
+
 fn q(sql: Sql, ident: &str) -> String {
     match sql {
         Sql::Postgres => format!("\"{}\"", ident.replace('"', "\"\"")),
@@ -326,57 +350,102 @@ pub fn engine_family(engine: &str) -> Option<&'static str> {
 /// server-side program/file access, file import/export. Dumps from a trusted
 /// colleague never contain them; a hostile bundle could. Returns the first
 /// offending line number and why.
-pub fn scan_dump(r: impl BufRead) -> Result<(), String> {
-    const DENY: [&str; 12] = [
-        "from program",
-        "to program",
-        "into outfile",
-        "into dumpfile",
-        "load data",
-        "load_file(",
-        "pg_read_file",
-        "pg_read_binary_file",
-        "pg_ls_dir",
-        "lo_import",
-        "lo_export",
-        "dblink",
-    ];
+pub fn scan_dump(mut r: impl BufRead) -> Result<(), String> {
+    // Read once, scan under both string-escape rules (MySQL treats `\'` as an escape, Postgres
+    // does not): a dump is refused if either reading finds a client command, so a tokenizer
+    // differential cannot hide one.
+    let mut buf = Vec::new();
+    r.read_to_end(&mut buf).map_err(|e| format!("reading dump: {e}"))?;
+    scan_with(&buf, true)?;
+    scan_with(&buf, false)
+}
+
+const DENY: [&str; 12] = [
+    "from program", "to program", "into outfile", "into dumpfile", "load data", "load_file(",
+    "pg_read_file", "pg_read_binary_file", "pg_ls_dir", "lo_import", "lo_export", "dblink",
+];
+
+/// One pass of a small SQL tokenizer (quotes, dollar quotes, comments). A backslash in normal
+/// state is a client meta-command anywhere on a line, not just at its start. Deny words are
+/// matched on whitespace-collapsed statement text that includes quoted bodies (a `DO $$ ... $$`
+/// block or `EXECUTE '...'` runs server-side).
+fn scan_with(buf: &[u8], backslash_escapes: bool) -> Result<(), String> {
+    #[derive(PartialEq)]
+    enum St { Normal, Single, Double, Dollar(String), Block, Line }
+    let text = String::from_utf8_lossy(buf);
+    let mut st = St::Normal;
+    let mut stmt = String::new(); // lower-cased, whitespace-collapsed text of the current statement
     let mut in_copy = false;
-    for (i, raw) in r.split(b'\n').enumerate() {
-        let raw = raw.map_err(|e| format!("reading dump: {e}"))?;
-        let line = String::from_utf8_lossy(&raw);
+    for (i, line) in text.split('\n').enumerate() {
         let n = i + 1;
         if in_copy {
-            // COPY data runs to a lone `\.`; `\N` and `\\` inside it are data.
-            if line.trim_end() == "\\." {
-                in_copy = false;
-            }
+            if line.trim_end() == "\\." { in_copy = false; }
             continue;
         }
         let t = line.trim_start();
-        if t.starts_with('\\') {
-            // pg_dump 17+ brackets a plain dump with \restrict / \unrestrict.
-            if t.starts_with("\\restrict ") || t.starts_with("\\unrestrict ") {
-                continue;
+        if st == St::Normal && (t.starts_with("\\restrict ") || t.starts_with("\\unrestrict ")) { continue; }
+        let at_statement_start = st == St::Normal && stmt.trim().is_empty();
+        let ch: Vec<char> = line.chars().collect();
+        let mut k = 0;
+        while k < ch.len() {
+            let c = ch[k];
+            match &st {
+                St::Normal => match c {
+                    '\\' => return Err(format!("line {n}: client meta-command `{}`", ch[k..].iter().take(24).collect::<String>().trim_end())),
+                    '\'' => st = St::Single,
+                    '"' => st = St::Double,
+                    '-' if ch.get(k + 1) == Some(&'-') => { st = St::Line; k += 1; }
+                    '/' if ch.get(k + 1) == Some(&'*') => { st = St::Block; k += 1; }
+                    '$' => {
+                        let tag: String = ch[k + 1..].iter().take_while(|c| c.is_alphanumeric() || **c == '_').collect();
+                        if ch.get(k + 1 + tag.chars().count()) == Some(&'$') {
+                            let full = format!("${tag}$");
+                            k += full.chars().count() - 1;
+                            st = St::Dollar(full);
+                        }
+                    }
+                    ';' => {
+                        let s = stmt.trim();
+                        if let Some(bad) = DENY.iter().find(|d| s.contains(*d)) {
+                            return Err(format!("line {n}: `{bad}` is not allowed in an imported dump"));
+                        }
+                        if s.starts_with("copy ") && s.ends_with("from stdin") { in_copy = true; }
+                        stmt.clear();
+                        k += 1;
+                        if in_copy { break; }
+                        continue;
+                    }
+                    _ => {}
+                },
+                St::Single => match c {
+                    '\\' if backslash_escapes => k += 1,
+                    '\'' if ch.get(k + 1) == Some(&'\'') => k += 1,
+                    '\'' => st = St::Normal,
+                    _ => {}
+                },
+                St::Double => if c == '"' { st = St::Normal },
+                St::Dollar(tag) => {
+                    let tag_chars: Vec<char> = tag.chars().collect();
+                    if ch[k..].starts_with(&tag_chars) { k += tag_chars.len() - 1; st = St::Normal; }
+                }
+                St::Block => if c == '*' && ch.get(k + 1) == Some(&'/') { k += 1; st = St::Normal },
+                St::Line => {}
             }
-            return Err(format!(
-                "line {n}: client meta-command `{}`",
-                t.chars().take(24).collect::<String>().trim_end()
-            ));
-        }
-        let lower = t.to_lowercase();
-        for w in ["system ", "source ", "! "] {
-            if lower.starts_with(w) {
-                return Err(format!("line {n}: client command `{}`", w.trim()));
+            if st != St::Line && st != St::Block {
+                for l in c.to_lowercase() { if l.is_whitespace() { if !stmt.ends_with(' ') { stmt.push(' '); } } else { stmt.push(l); } }
             }
+            k += 1;
         }
-        if let Some(bad) = DENY.iter().find(|d| lower.contains(*d)) {
-            return Err(format!(
-                "line {n}: `{bad}` is not allowed in an imported dump"
-            ));
+        if st == St::Line { st = St::Normal; }
+        if !stmt.ends_with(' ') { stmt.push(' '); }
+        if let Some(bad) = DENY.iter().find(|d| stmt.contains(*d)) {
+            return Err(format!("line {n}: `{bad}` is not allowed in an imported dump"));
         }
-        if lower.starts_with("copy ") && lower.trim_end().ends_with("from stdin;") {
-            in_copy = true;
+        let l = t.to_lowercase();
+        if at_statement_start {
+            for w in ["system ", "source ", "! "] {
+                if l.starts_with(w) { return Err(format!("line {n}: client command `{}`", w.trim())); }
+            }
         }
     }
     Ok(())
@@ -712,6 +781,10 @@ mod tests {
             assert!(ok(bad).is_err(), "{bad:?}");
         }
         assert!(ok("\\! id\n").unwrap_err().contains("line 1"));
+        for bad in ["SELECT 1 \\! id\n", "SELECT 1; \\! id\n", "/* x */ \\! id\n", "COPY t FROM\nPROGRAM 'x';\n", "DO $$ BEGIN EXECUTE 'copy t from program ''x'''; END $$;\n"] {
+            assert!(ok(bad).is_err(), "{bad:?}");
+        }
+        assert!(ok("INSERT INTO t VALUES ('C:\\path', E'a\\nb');\n").is_ok());
     }
 
     #[test]

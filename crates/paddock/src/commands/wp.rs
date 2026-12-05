@@ -138,6 +138,12 @@ pub fn run(home: Option<&str>, mut args: Vec<String>) -> Result<()> {
 /// The `search-replace` passes that turn a dump's URLs into this site's: the old
 /// URL, the other scheme of it, the JSON-escaped form block-editor content
 /// stores, and (a network) the bare host that `wp_blogs.domain` keeps.
+/// `http(s)://host[:port][/path]` with no whitespace, quotes or leading dash.
+pub fn valid_site_url(u: &str) -> bool {
+    let rest = u.strip_prefix("https://").or_else(|| u.strip_prefix("http://"));
+    rest.is_some_and(|r| !r.is_empty() && !r.starts_with('-') && !r.starts_with('/') && r.chars().all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '`' | '\\')))
+}
+
 pub fn replacements(old: &str, new: &str, network: bool) -> Vec<(String, String)> {
     let old = old.trim_end_matches('/');
     let new = new.trim_end_matches('/');
@@ -281,6 +287,12 @@ fn import_dump(ctx: &Ctx, dump: &Path, from: Option<String>) -> Result<()> {
             v
         }
     };
+    // The old URL comes from the imported dump (or --from) and becomes a wp-cli argument: it must
+    // be a plain http(s) URL, never something wp-cli could read as a flag.
+    let old = old.trim().to_string();
+    if !valid_site_url(&old) {
+        bail!("refusing to search-replace `{}`: the old site URL must be a plain http(s) URL. Pass a good one with --from", old.chars().take(80).collect::<String>());
+    }
     let network = ctx.layout.multisite != Multisite::No;
     println!("Replacing {old} with {}", ctx.url);
     for (a, b) in replacements(&old, &ctx.url, network) {
@@ -315,6 +327,14 @@ mod tests {
             "https://a.test"
         );
         assert_eq!(answer("Deprecated: only noise"), "");
+    }
+
+    #[test]
+    fn old_url_must_be_plain_http() {
+        assert!(valid_site_url("https://old.com/blog") && valid_site_url("http://localhost:8080"));
+        for bad in ["--skip-plugins", "-x", "ftp://x", "https://", "https:// a", "https://a;b'", "javascript:1", ""] {
+            assert!(!valid_site_url(bad), "{bad}");
+        }
     }
 
     #[test]
