@@ -167,7 +167,7 @@ impl Store {
             .rev()
             .map(|e| {
                 json!({"id": e["id"], "kind": e["kind"], "level": e["level"], "title": e["title"], "message": e["message"],
-                    "transaction": e["transaction"], "environment": e["environment"], "received_ms": e["received_ms"],
+                    "transaction": e["transaction"], "environment": e["environment"], "platform": e["platform"], "received_ms": e["received_ms"],
                     "duration_ms": e["duration_ms"], "trace_id": e["trace_id"]})
             })
             .collect()
