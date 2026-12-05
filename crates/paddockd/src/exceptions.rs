@@ -94,6 +94,111 @@ pub(crate) fn header(line: &str) -> Option<(&str, &str, &str)> {
     Some((ts, level, rest))
 }
 
+/// A PHP error-log line: `[05-Dec-2026 10:12:01 UTC] PHP Warning:  msg in /f.php on line 3`
+/// (WordPress's `wp-content/debug.log`, php-fpm's `error_log`). Returns the
+/// timestamp as local `YYYY-MM-DD HH:MM:SS`, a level name and the rest of the line.
+pub(crate) fn php_header(line: &str) -> Option<(String, &'static str, &str)> {
+    use chrono::TimeZone;
+    let rest = line.strip_prefix('[')?;
+    let (stamp, body) = rest.split_once("] ")?;
+    let b = stamp.as_bytes();
+    if b.len() < 20 || !b[0].is_ascii_digit() || b[2] != b'-' {
+        return None;
+    }
+    // `05-Dec-2026 10:12:01 UTC`: the zone is a name or absent; WordPress writes UTC.
+    let (when, zone) = stamp.split_once(' ').and_then(|(d, t)| {
+        let (t, z) = t.split_once(' ').unwrap_or((t, ""));
+        Some((format!("{d} {t}"), z))
+    })?;
+    let naive = chrono::NaiveDateTime::parse_from_str(&when, "%d-%b-%Y %H:%M:%S").ok()?;
+    let local = if zone.is_empty() || !zone.eq_ignore_ascii_case("UTC") {
+        naive
+    } else {
+        chrono::Utc.from_utc_datetime(&naive).with_timezone(&chrono::Local).naive_local()
+    };
+    let lower = body.trim_start_matches("PHP ");
+    let level = if lower.starts_with("Fatal error") || lower.starts_with("Parse error") {
+        "CRITICAL"
+    } else if lower.starts_with("Warning") {
+        "WARNING"
+    } else if lower.starts_with("Notice") || lower.starts_with("Deprecated") || lower.starts_with("Strict") {
+        "NOTICE"
+    } else if body.starts_with("WordPress database error") {
+        "ERROR"
+    } else {
+        "INFO"
+    };
+    Some((local.format("%Y-%m-%d %H:%M:%S").to_string(), level, body))
+}
+
+/// Parse the failures out of a PHP error log (WordPress `debug.log`): fatals,
+/// parse errors, warnings and `WordPress database error` lines. Notices and
+/// deprecations are skipped: a stock WordPress on a new PHP prints hundreds.
+/// Continuation lines (`Stack trace:`, `#0 ...`, `thrown in ...`) join the entry.
+pub fn parse_php_log(text: &str) -> Vec<Entry> {
+    let mut out = Vec::new();
+    let mut cur: Option<(String, &'static str, String)> = None;
+    let flush = |cur: &mut Option<(String, &'static str, String)>, out: &mut Vec<Entry>| {
+        if let Some((ts, level, body)) = cur.take() {
+            if matches!(level, "CRITICAL" | "ERROR" | "WARNING") {
+                out.push(php_entry(ts, level, &body));
+            }
+        }
+    };
+    for line in text.lines() {
+        if let Some((ts, level, rest)) = php_header(line) {
+            flush(&mut cur, &mut out);
+            cur = Some((ts, level, rest.to_string()));
+        } else if let Some((_, _, body)) = cur.as_mut() {
+            body.push('\n');
+            body.push_str(line);
+        }
+    }
+    flush(&mut cur, &mut out);
+    out
+}
+
+fn php_entry(timestamp: String, level: &'static str, body: &str) -> Entry {
+    let first = body.lines().next().unwrap_or("");
+    let (mut class, mut message, mut location) = (String::new(), String::new(), String::new());
+    // `PHP Fatal error:  Uncaught Exception: boom in /f.php:12`
+    let after = first.trim_start_matches("PHP ").split_once(":  ").map(|(k, m)| (k.to_string(), m.to_string()));
+    if let Some((kind, msg)) = after {
+        if let Some(u) = msg.strip_prefix("Uncaught ") {
+            let (cls, m) = u.split_once(": ").unwrap_or((u, ""));
+            class = cls.to_string();
+            let (m, loc) = m.rsplit_once(" in ").unwrap_or((m, ""));
+            message = m.to_string();
+            location = loc.trim().to_string();
+        } else {
+            class = format!("PHP {kind}");
+            // `Undefined variable $x in /f.php on line 12`
+            match msg.rsplit_once(" on line ").and_then(|(head, n)| head.rsplit_once(" in ").map(|(m, f)| (m, f, n))) {
+                Some((m, f, n)) => {
+                    message = m.to_string();
+                    location = format!("{f}:{}", n.trim());
+                }
+                None => message = msg,
+            }
+        }
+    } else if first.starts_with("WordPress database error") {
+        class = "WordPress database error".into();
+        let m = first.trim_start_matches("WordPress database error").trim();
+        message = m.split(" for query ").next().unwrap_or(m).to_string();
+        if let Some((_, q)) = m.split_once(" for query ") {
+            location = q.rsplit_once(" made by ").map(|(_, by)| by.chars().take(200).collect()).unwrap_or_default();
+        }
+    } else {
+        class = format!("log.{level}");
+        message = first.to_string();
+    }
+    let mut trace: String = body.chars().take(MAX_TRACE).collect();
+    if body.chars().count() > MAX_TRACE {
+        trace.push_str("\n…");
+    }
+    Entry { timestamp, level: level.to_string(), class, message, location, trace, language: "php", frames: vec![] }
+}
+
 /// Parse the error-level entries out of a chunk of Laravel log text.
 pub fn parse(text: &str) -> Vec<Entry> {
     let mut out = Vec::new();
@@ -516,6 +621,18 @@ fn plain_logs(site: &str, root: &Path, laravel: Option<&Path>) -> Vec<PathBuf> {
     out
 }
 
+/// How a log file is read.
+#[derive(Clone, Copy)]
+enum Fmt {
+    Laravel,
+    /// PHP's error-log format (WordPress `debug.log`).
+    Php,
+    /// Go/Rust/Node/Python/Ruby process output.
+    Plain,
+}
+
+use crate::logs;
+
 /// Poll every linked site's log forever.
 pub async fn watch(dumps: Arc<crate::dumps::Dumps>) {
     let mut offsets: HashMap<PathBuf, u64> = HashMap::new();
@@ -534,13 +651,20 @@ pub async fn watch(dumps: Arc<crate::dumps::Dumps>) {
         let mut alerts = Vec::new();
         for (site, path) in sites {
             let laravel = newest_log(&path);
-            // Laravel's own log, then the site's captured process output and app logs (Go, Rust, Node, Python, Ruby...).
-            let mut logs: Vec<(PathBuf, bool)> = laravel.iter().map(|p| (p.clone(), true)).collect();
-            logs.extend(plain_logs(&site, &path, laravel.as_deref()).into_iter().map(|p| (p, false)));
-            for (log, is_laravel) in logs {
+            // Laravel's own log, then WordPress's debug.log, then the site's captured process output and app logs (Go, Rust, Node, Python, Ruby...).
+            let mut logs: Vec<(PathBuf, Fmt)> = laravel.iter().map(|p| (p.clone(), Fmt::Laravel)).collect();
+            logs.extend(plain_logs(&site, &path, laravel.as_deref()).into_iter().map(|p| {
+                let fmt = if logs::is_wp_debug_log(&p, &path) { Fmt::Php } else { Fmt::Plain };
+                (p, fmt)
+            }));
+            for (log, fmt) in logs {
                 let Some((text, next, seeding)) = read_new(&log, offsets.get(&log).copied()) else { continue };
                 offsets.insert(log, next);
-                let mut entries = if is_laravel { parse(&text) } else { crate::langtrace::parse(&text, &path) };
+                let mut entries = match fmt {
+                    Fmt::Laravel => parse(&text),
+                    Fmt::Php => parse_php_log(&text),
+                    Fmt::Plain => crate::langtrace::parse(&text, &path),
+                };
                 for e in &mut entries {
                     if e.timestamp.is_empty() {
                         e.timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
@@ -617,6 +741,28 @@ mod tests {
         std::fs::write(&p, r#"{"x":{"s":"bogus"},"y":5}"#).unwrap();
         assert!(load_marks(&p).is_empty());
         let _ = std::fs::remove_file(&p);
+    }
+
+    const WP_LOG: &str = "[05-Dec-2026 10:12:01 UTC] PHP Warning:  Undefined variable $x in /srv/wp/wp-content/themes/t/functions.php on line 12\n[05-Dec-2026 10:12:02 UTC] PHP Deprecated:  Creation of dynamic property is deprecated in /srv/wp/a.php on line 3\n[05-Dec-2026 10:12:03 UTC] PHP Fatal error:  Uncaught Exception: boom 7 in /srv/wp/wp-content/plugins/p/p.php:20\nStack trace:\n#0 /srv/wp/wp-includes/plugin.php(517): p_hook()\n#1 {main}\n  thrown in /srv/wp/wp-content/plugins/p/p.php on line 20\n[05-Dec-2026 10:12:04 UTC] WordPress database error Table 'wp.wp_nope' doesn't exist for query SELECT * FROM wp_nope made by require('wp-blog-header.php'), wp()\n";
+
+    #[test]
+    fn wordpress_debug_log_yields_fatals_warnings_and_db_errors_but_not_deprecations() {
+        let es = parse_php_log(WP_LOG);
+        assert_eq!(es.len(), 3, "{es:?}");
+        assert_eq!((es[0].class.as_str(), es[0].level.as_str()), ("PHP Warning", "WARNING"));
+        assert_eq!(es[0].message, "Undefined variable $x");
+        assert_eq!(es[0].location, "/srv/wp/wp-content/themes/t/functions.php:12");
+        assert_eq!((es[1].class.as_str(), es[1].message.as_str(), es[1].level.as_str()), ("Exception", "boom 7", "CRITICAL"));
+        assert_eq!(es[1].location, "/srv/wp/wp-content/plugins/p/p.php:20");
+        assert!(es[1].trace.contains("#1 {main}") && es[1].trace.contains("thrown in"));
+        let fr = frames(&es[1].location, &es[1].trace, Path::new("/srv/wp"));
+        assert!(fr[0].open && !fr[0].vendor);
+        assert_eq!(fr[1].line, 517);
+        assert_eq!(es[2].class, "WordPress database error");
+        assert!(es[2].message.contains("doesn't exist") && !es[2].message.contains("SELECT"));
+        // timestamps are normalised to local YYYY-MM-DD HH:MM:SS so the sparkline can parse them
+        assert!(parse_ts(&es[0].timestamp) > 0, "{}", es[0].timestamp);
+        assert!(php_header("[2026-12-04 08:12:01] local.ERROR: x").is_none(), "Laravel lines are not PHP-log lines");
     }
 
     #[test]

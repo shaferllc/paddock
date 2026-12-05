@@ -58,6 +58,12 @@ fn make_plan(home: Option<&str>, tool: &str, user_args: &[String]) -> Result<Pla
     Ok(shims::plan(tool, &cwd, &env)?)
 }
 
+/// The PHP binary `php` resolves to in the current directory (the site's pin,
+/// else the default): what a shim would exec.
+pub(crate) fn php_for(home: Option<&str>) -> Option<PathBuf> {
+    make_plan(home, "php", &[]).ok().map(|p| p.program)
+}
+
 /// Entry point of a shim: pick the binary for this directory and exec it.
 pub fn exec_shim(tool: &str, args: Vec<OsString>) -> ! {
     let depth: u32 = std::env::var("PADDOCK_SHIM_DEPTH")

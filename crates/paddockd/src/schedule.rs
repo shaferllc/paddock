@@ -82,9 +82,11 @@ impl Manager {
     }
 
     pub fn info(&self, t: &Target) -> Option<ScheduleInfo> {
-        if !t.path.join("artisan").is_file()
-            || paddock_core::workers::official_name(t.runtime.as_deref()).is_some()
-        {
+        if paddock_core::workers::official_name(t.runtime.as_deref()).is_some() {
+            return None;
+        }
+        // Laravel's artisan, or WordPress's cron.
+        if !t.path.join("artisan").is_file() && paddock_core::wordpress::detect(&t.path).is_none() {
             return None;
         }
         let s = self.state.sites.get(&t.name);
@@ -165,6 +167,34 @@ fn timeout_for(project: &Path) -> (Duration, Option<String>) {
     }
 }
 
+/// The process one tick runs: `php artisan schedule:run`, or for WordPress
+/// (no `artisan`) wp-cli's `cron event run --due-now` / `php wp-cron.php`.
+fn tick_command(php: &Path, project: &Path) -> Command {
+    let wp = if project.join("artisan").is_file() { None } else { paddock_core::wordpress::detect(project) };
+    let Some(layout) = wp else {
+        let mut cmd = Command::new(php);
+        cmd.args(["artisan", "schedule:run", "--no-ansi"]).current_dir(project);
+        return cmd;
+    };
+    let wp_cli = paddock_core::tools::which("wp");
+    let (program, args, cwd) = paddock_core::workers::wp_tick_command(&layout, php, wp_cli.as_deref());
+    let mut cmd = Command::new(program);
+    cmd.args(args).current_dir(cwd);
+    put_php_first(&mut cmd, php);
+    cmd
+}
+
+/// wp-cli is a phar with `#!/usr/bin/env php`: the site's PHP must be the first on PATH.
+fn put_php_first(cmd: &mut Command, php: &Path) {
+    if let Some(dir) = php.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let mut paths = vec![dir.to_path_buf()];
+        paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+        if let Ok(joined) = std::env::join_paths(paths) {
+            cmd.env("PATH", joined);
+        }
+    }
+}
+
 /// Run one `schedule:run`, recording the result. Owns the child; the
 /// manager lock is held only to read/write bookkeeping.
 async fn run_once(
@@ -187,10 +217,8 @@ async fn run_once(
     };
     let spawned = out.and_then(|f| {
         let f2 = f.try_clone()?;
-        let mut cmd = Command::new(&php);
-        cmd.args(["artisan", "schedule:run", "--no-ansi"])
-            .current_dir(&project)
-            .env("DUMPS_HOST", "127.0.0.1")
+        let mut cmd = tick_command(&php, &project);
+        cmd.env("DUMPS_HOST", "127.0.0.1")
             .env("DUMPS_PORT", crate::dumps::port().to_string())
             .env("DUMPS_ENABLED", "1")
             .stdin(std::process::Stdio::null())
@@ -232,6 +260,8 @@ async fn run_once(
     rec.duration_ms = started.elapsed().as_millis() as u64;
     let text = std::fs::read_to_string(&out_path).unwrap_or_default();
     let mut tail = tail_of(&text);
+    // wp-cli's own phar prints PHP deprecations on every run under a new PHP; they bury the real output.
+    tail.retain(|l| !(l.contains("Deprecated:") && l.contains("phar://")));
     if rec.status == "timeout" {
         tail.push(format!(
             "killed: still running after {}s",
@@ -351,7 +381,7 @@ pub async fn ctl(
         let t = target(state, &site).await?;
         if lock(global()).info(&t).is_none() {
             anyhow::bail!(
-                "`{site}` has no `artisan` scheduler Paddock can run (official Laravel Go/Rust sites aren't driven; their docs use a cron entry for `schedule:run`)."
+                "`{site}` has no `artisan` scheduler or WordPress cron Paddock can run (official Laravel Go/Rust sites aren't driven; their docs use a cron entry for `schedule:run`)."
             );
         }
         match action {
@@ -394,6 +424,11 @@ async fn target(state: &crate::server::DaemonState, site: &str) -> anyhow::Resul
 /// A fresh `schedule:list` for `t`: its tasks, or why they could not be listed.
 async fn list_tasks(t: &Target) -> (Vec<paddock_core::workers::ScheduleTask>, Option<String>) {
     let timeout = Duration::from_secs(30);
+    if !t.path.join("artisan").is_file() {
+        if let Some(layout) = paddock_core::wordpress::detect(&t.path) {
+            return list_wp_tasks(t, &layout, timeout).await;
+        }
+    }
     let mut list = crate::queue::artisan(
         &t.php_bin,
         &t.path,
@@ -424,6 +459,29 @@ async fn list_tasks(t: &Target) -> (Vec<paddock_core::workers::ScheduleTask>, Op
             )),
         ),
         Err(e) => (Vec::new(), Some(format!("{e:#}"))),
+    }
+}
+
+/// A WordPress site's scheduled events, from `wp cron event list`.
+async fn list_wp_tasks(
+    t: &Target,
+    layout: &paddock_core::wordpress::Layout,
+    timeout: Duration,
+) -> (Vec<paddock_core::workers::ScheduleTask>, Option<String>) {
+    let Some(wp) = paddock_core::tools::which("wp") else {
+        return (Vec::new(), Some("wp-cli is not installed, so WordPress's event list is unavailable (cron itself still runs through wp-cron.php)".into()));
+    };
+    let mut cmd = Command::new(wp);
+    cmd.args(paddock_core::workers::wp_list_args(layout))
+        .current_dir(&layout.core)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    put_php_first(&mut cmd, &t.php_bin);
+    match tokio::time::timeout(timeout, cmd.output()).await {
+        Ok(Ok(out)) if out.status.success() => (paddock_core::workers::parse_wp_cron_events(&String::from_utf8_lossy(&out.stdout)), None),
+        Ok(Ok(out)) => (Vec::new(), Some(format!("wp cron event list exited {}: {}", out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stderr).lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("")))),
+        Ok(Err(e)) => (Vec::new(), Some(format!("{e}"))),
+        Err(_) => (Vec::new(), Some("wp cron event list timed out".into())),
     }
 }
 
@@ -483,7 +541,7 @@ pub async fn detail(state: &crate::server::DaemonState, site: &str) -> paddock_c
     };
     let Some(info) = lock(global()).info(&t) else {
         return Response::Error {
-            message: format!("`{site}` has no `artisan` scheduler Paddock can run."),
+            message: format!("`{site}` has no `artisan` or WordPress cron Paddock can run."),
         };
     };
     let (tasks, list_error) = list_tasks(&t).await;

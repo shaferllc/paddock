@@ -49,6 +49,7 @@ pub mod domains;
 pub mod share;
 pub mod traces;
 pub mod webhooks;
+pub mod wp;
 pub mod site_types;
 pub mod sms;
 pub mod tags;

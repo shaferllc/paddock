@@ -38,7 +38,15 @@ pub fn handles(path: &str) -> bool {
 
 const PER_SITE: usize = 3;
 const MAX_MERGE: usize = 8;
-const APP_LOG_DIRS: [&str; 4] = ["log", "logs", "storage/logs", "tmp"];
+const APP_LOG_DIRS: [&str; 7] = ["log", "logs", "storage/logs", "tmp", "wp-content", "web/app", "wordpress/wp-content"];
+
+/// `wp-content/debug.log` (Bedrock: `web/app/debug.log`): PHP's error-log format.
+pub(crate) fn is_wp_debug_log(file: &Path, root: &Path) -> bool {
+    let Ok(root) = root.canonicalize() else { return false };
+    let rel = file.strip_prefix(&root).or_else(|_| file.strip_prefix(root.as_path())).unwrap_or(file);
+    file.file_name().is_some_and(|n| n == "debug.log")
+        && ["wp-content", "web/app", "wordpress/wp-content"].iter().any(|d| rel.parent().is_some_and(|p| p == Path::new(d)))
+}
 pub(crate) const PROC_LOGS: [(&str, &str); 4] = [("dev", "dev server"), ("queue", "queue worker"), ("schedule", "scheduler"), ("reverb", "Reverb")];
 /// Discovery walks a few directories per site; the tail polls reuse it for this long.
 const SOURCES_TTL: Duration = Duration::from_secs(5);
@@ -57,6 +65,8 @@ struct Line {
 enum Kind {
     Laravel,
     Fpm,
+    /// PHP's error-log format: WordPress `wp-content/debug.log`.
+    Php,
     /// Anything else: timestamps, levels and JSON lines are detected per line.
     Plain,
 }
@@ -232,8 +242,14 @@ fn parse(text: &str, kind: Kind) -> Vec<Line> {
         let head = match kind {
             Kind::Laravel => crate::exceptions::header(l),
             Kind::Fpm => fpm_header(l),
-            Kind::Plain => None,
+            Kind::Plain | Kind::Php => None,
         };
+        if kind == Kind::Php {
+            if let Some((ts, level, rest)) = crate::exceptions::php_header(l) {
+                out.push(Line { t: parse_ts(&ts), ts, level: level.to_string(), text: rest.chars().take(MAX_TEXT).collect(), json: false });
+                continue;
+            }
+        }
         let cont = kind == Kind::Plain && l.starts_with(char::is_whitespace) && !out.is_empty();
         if let Some((ts, level, rest)) = head {
             out.push(Line { ts: ts.to_string(), level: level.to_string(), text: rest.chars().take(MAX_TEXT).collect(), t: parse_ts(ts), json: false });
@@ -298,7 +314,8 @@ fn sources() -> Vec<Source> {
             out.push(Source { id: format!("site:{}", s.name), label: format!("{} · laravel", s.name), kind: Kind::Laravel, path });
         }
         for (rel, path) in app_logs(&s.path, laravel.as_deref()) {
-            out.push(Source { id: format!("app:{}/{rel}", s.name), label: format!("{} · {rel}", s.name), kind: Kind::Plain, path });
+            let kind = if is_wp_debug_log(&path, &s.path) { Kind::Php } else { Kind::Plain };
+            out.push(Source { id: format!("app:{}/{rel}", s.name), label: format!("{} · {rel}", s.name), kind, path });
         }
         if let (Ok(logs), false) = (paddock_core::paths::logs_dir(None), s.name.contains(['/', '\\'])) {
             for (suffix, what) in PROC_LOGS {
@@ -401,6 +418,21 @@ mod tests {
         assert_eq!(l[0].level, "ERROR");
         assert!(l[0].text.contains("#0 /x.php(1)"));
         assert_eq!(l[1].level, "INFO");
+    }
+
+    #[test]
+    fn wordpress_debug_log_lines_get_levels_and_keep_their_stack_traces() {
+        let text = "[05-Dec-2026 10:12:03 UTC] PHP Fatal error:  Uncaught Exception: boom in /w/p.php:20\nStack trace:\n#0 {main}\n[05-Dec-2026 10:12:04 UTC] PHP Warning:  careful in /w/q.php on line 3\n";
+        let lines = parse(text, Kind::Php);
+        assert_eq!(lines.len(), 2);
+        assert_eq!((lines[0].level.as_str(), lines[1].level.as_str()), ("CRITICAL", "WARNING"));
+        assert!(lines[0].text.contains("Stack trace:") && lines[0].t.is_some());
+        let root = std::env::temp_dir().join(format!("pdk-wplog-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("wp-content")).unwrap();
+        std::fs::write(root.join("wp-content/debug.log"), "x").unwrap();
+        let found = app_logs(&root, None);
+        assert!(found.iter().any(|(rel, p)| rel == "wp-content/debug.log" && is_wp_debug_log(p, &root)), "{found:?}");
+        assert!(!is_wp_debug_log(&root.join("tmp/debug.log"), &root));
     }
 
     #[test]

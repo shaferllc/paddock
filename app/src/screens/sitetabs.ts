@@ -172,15 +172,21 @@ async function openWire(s: Row, target: string) {
     changes.length ? card(h("div", { class: "rows" }, changes.map((c) => h("div", { class: "item" },
       h("div", { class: "main" }, h("div", { class: "t" }, h("span", { class: "mono" }, c.key), pill(WORD[c.status] ?? c.status, TONE[c.status] ?? "dim")),
         h("div", { class: "d mono" }, c.status === "update" ? `${hide(c, c.old)}  →  ${hide(c, c.new)}` : hide(c, c.new))))))) : card(empty("check", "Nothing to connect", "No running services matched.")),
-    ...(toArray(plan.wp_constants).length ? [h("div", {}, h("p", { class: "dim", style: "margin:0 0 6px" }, "WordPress keeps these in wp-config.php, which Paddock never edits. Add them yourself:"), pre(toArray(plan.wp_constants).map((c) => `define( '${c.name}', '${/pass|secret|key|token/i.test(c.name) ? "••••" : c.value}' );`).join("\n")))] : []),
+    ...(toArray(plan.wp_constants).length ? [h("div", {}, h("p", { class: "dim", style: "margin:0 0 6px" }, "WordPress keeps these in wp-config.php. Writing them adds one marked block there (your original is saved outside the site, and `paddock wire <site> wordpress --remove` takes the block out):"), pre(toArray(plan.wp_constants).map((c) => `define( '${c.name}', '${/pass|secret|key|token/i.test(c.name) ? "••••" : c.value}' );`).join("\n")))] : []),
     ...toArray(plan.notes).map((n) => h("p", { class: "dim", style: "margin:0" }, plain(String(n)))));
+  const wpPending = wp && toArray(plan.wp_constants).length > 0;
+  const applyWp = async () => {
+    if (!(await confirmDialog({ title: `Write ${toArray(plan.wp_constants).length} settings to ${s.name}'s wp-config.php?`, message: "They go in one block marked BEGIN Paddock. The file as it is now is saved under ~/.paddock/state first.", confirm: "Write to wp-config.php", danger: true }))) return;
+    try { await json(["wire", s.name, target, "--apply"]); toast("Updated wp-config.php"); dlg.close(); }
+    catch (e) { toast(friendly(e).message, "bad"); }
+  };
   const apply = async () => {
     if (!(await confirmDialog({ title: `Write ${pending} change${pending > 1 ? "s" : ""} to ${s.name}'s .env?`, message: "Your current .env is saved as .env.paddock.bak first, so you can put it back.", confirm: "Write changes", danger: true }))) return;
     try { const r = await json(["wire", s.name, target, "--apply"]); toast(r.applied ? `Updated .env. Backup: .env.paddock.bak` : "Nothing needed changing"); dlg.close(); }
     catch (e) { toast(friendly(e).message, "bad"); }
   };
   const dlg = dialog({ title: `Connect ${s.name}`, sub: plan.env_file, wide: true, body,
-    actions: [btn("Close", () => dlg.close(), { kind: "ghost" }), ...(pending && !wp ? [btn(`Write ${pending} change${pending > 1 ? "s" : ""}`, apply, { kind: "primary", icon: "check" })] : [])] });
+    actions: [btn("Close", () => dlg.close(), { kind: "ghost" }), ...(pending && !wp ? [btn(`Write ${pending} change${pending > 1 ? "s" : ""}`, apply, { kind: "primary", icon: "check" })] : []), ...(wpPending ? [btn("Write to wp-config.php", applyWp, { kind: "primary", icon: "check" })] : [])] });
 }
 
 /* ================================== DEBUG ================================== */

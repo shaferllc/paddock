@@ -39,6 +39,9 @@ pub struct SiteRoute {
     pub upstream: Option<u16>,
     /// `PADDOCK_FLAG_*` params for this site on its checked-out branch.
     pub flags: Vec<(String, String)>,
+    /// Set for a WordPress site: the network kind (subdirectory networks need the
+    /// proxy to strip the sub-site prefix off core paths).
+    pub wp: Option<paddock_core::wordpress::Multisite>,
 }
 
 /// Per-site routing data computed at reconcile time.
@@ -58,6 +61,8 @@ struct RouteInfo {
     preload: Option<PathBuf>,
     secure: bool,
     upstream: Option<u16>,
+    /// WordPress network kind, when the project is WordPress (decided at reconcile).
+    wp: Option<paddock_core::wordpress::Multisite>,
 }
 
 /// Repo-derived facts about a site — its framework label, required-PHP
@@ -631,9 +636,14 @@ impl Registry {
             fpm_addr,
             secure: route.secure,
             upstream: route.upstream,
+            wp: route.wp,
             flags: {
                 let mut f = crate::flags::params(site_name, &route.path);
                 f.extend(crate::outbound::params(site_name));
+                // WordPress needs far bigger limits than php.ini's 2M upload / 8M post.
+                if route.wp.is_some() {
+                    f.push(("PHP_VALUE".into(), paddock_core::wordpress::PHP_VALUES.into()));
+                }
                 f
             },
         })
@@ -1008,6 +1018,7 @@ impl Registry {
                     preload: site.preload.clone(),
                     secure: site.secure,
                     upstream: upstreams.get(&site.name).copied(),
+                    wp: paddock_core::wordpress::detect(&site.path).map(|l| l.multisite),
                 },
             );
         }
@@ -1120,6 +1131,7 @@ impl Registry {
                         preload: site.preload,
                         secure: site.secure,
                         upstream,
+                        wp: paddock_core::wordpress::detect(&site.path).map(|l| l.multisite),
                     },
                 );
             }

@@ -520,10 +520,22 @@ async fn serve_site(
     let query = uri.query().unwrap_or("").to_string();
     let headers = req.headers().clone();
 
-    let target = resolve_target(&route.docroot, &path);
+    // Subdirectory multisite: `/shop/wp-admin/x.php` is `/wp-admin/x.php` on disk.
+    let on_disk = match route.wp {
+        Some(paddock_core::wordpress::Multisite::Subdirectory) => {
+            paddock_core::wordpress::strip_subsite_prefix(&route.docroot, &path)
+        }
+        _ => None,
+    };
+    let target = resolve_target(&route.docroot, on_disk.as_deref().unwrap_or(&path));
+    let target = match target {
+        // Logs, backups and dumps in a WordPress tree are never served.
+        Target::Static(_) if route.wp.is_some() && paddock_core::wordpress::is_private_file(&path) => Target::NotFound,
+        t => t,
+    };
 
     match target {
-        Target::Static(file) => serve_static(&file),
+        Target::Static(file) => serve_static(&file, &headers),
         Target::NotFound => error_page(StatusCode::NOT_FOUND, "Not found."),
         Target::Php {
             script,
@@ -786,17 +798,116 @@ fn parse_cgi(stdout: &[u8]) -> Response<ProxyBody> {
         .unwrap_or_else(|_| error_page(StatusCode::INTERNAL_SERVER_ERROR, "bad CGI response"))
 }
 
-/// Serve a static file with a guessed content-type.
-fn serve_static(file: &Path) -> Response<ProxyBody> {
-    match std::fs::read(file) {
-        Ok(bytes) => Response::builder()
-            .status(StatusCode::OK)
-            .header("content-type", content_type(file))
-            .header("content-length", bytes.len())
-            .body(Full::new(Bytes::from(bytes)).map_err(boxed).boxed())
-            .unwrap(),
-        Err(_) => error_page(StatusCode::NOT_FOUND, "Not found."),
+/// How a `Range` request header applies to a file of `len` bytes.
+#[derive(Debug, PartialEq, Eq)]
+enum RangeOf {
+    /// No (usable) range: send the whole file with 200.
+    Whole,
+    /// `start..=end`, both inside the file: 206.
+    Part(u64, u64),
+    /// Nothing of the file is in range: 416.
+    Unsatisfiable,
+}
+
+/// Single-range `bytes=` parsing (`a-b`, `a-`, `-n`). Several ranges, or a unit
+/// other than bytes, are ignored (the whole file is sent, which is always valid).
+fn parse_range(header: Option<&str>, len: u64) -> RangeOf {
+    let Some(spec) = header.and_then(|h| h.trim().strip_prefix("bytes=")) else {
+        return RangeOf::Whole;
+    };
+    if spec.contains(',') {
+        return RangeOf::Whole;
     }
+    let Some((a, b)) = spec.trim().split_once('-') else {
+        return RangeOf::Whole;
+    };
+    let (start, end) = match (a.trim(), b.trim()) {
+        ("", "") => return RangeOf::Whole,
+        ("", n) => match n.parse::<u64>() {
+            Ok(0) | Err(_) => return RangeOf::Unsatisfiable,
+            Ok(n) => (len.saturating_sub(n), len.saturating_sub(1)),
+        },
+        (s, "") => match s.parse::<u64>() {
+            Ok(s) => (s, len.saturating_sub(1)),
+            Err(_) => return RangeOf::Whole,
+        },
+        (s, e) => match (s.parse::<u64>(), e.parse::<u64>()) {
+            (Ok(s), Ok(e)) if s <= e => (s, e.min(len.saturating_sub(1))),
+            _ => return RangeOf::Whole,
+        },
+    };
+    if len == 0 || start >= len {
+        RangeOf::Unsatisfiable
+    } else {
+        RangeOf::Part(start, end)
+    }
+}
+
+/// Serve a static file with a guessed content-type. The file is streamed (a
+/// WordPress uploads folder holds videos), and a `Range` request gets just that
+/// slice, so seeking in <video>/<audio> and resuming downloads work.
+fn serve_static(file: &Path, req_headers: &hyper::HeaderMap) -> Response<ProxyBody> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let Ok(f) = std::fs::File::open(file) else {
+        return error_page(StatusCode::NOT_FOUND, "Not found.");
+    };
+    let Ok(meta) = f.metadata() else {
+        return error_page(StatusCode::NOT_FOUND, "Not found.");
+    };
+    if !meta.is_file() {
+        return error_page(StatusCode::NOT_FOUND, "Not found.");
+    }
+    let len = meta.len();
+    let range = parse_range(req_headers.get(hyper::header::RANGE).and_then(|v| v.to_str().ok()), len);
+    let (status, start, count) = match range {
+        RangeOf::Whole => (StatusCode::OK, 0, len),
+        RangeOf::Part(s, e) => (StatusCode::PARTIAL_CONTENT, s, e - s + 1),
+        RangeOf::Unsatisfiable => {
+            return Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header("content-range", format!("bytes */{len}"))
+                .header("content-length", 0)
+                .body(Full::new(Bytes::new()).map_err(boxed).boxed())
+                .unwrap();
+        }
+    };
+    let mut b = Response::builder()
+        .status(status)
+        .header("content-type", content_type(file))
+        .header("content-length", count)
+        .header("accept-ranges", "bytes");
+    if status == StatusCode::PARTIAL_CONTENT {
+        b = b.header("content-range", format!("bytes {start}-{}/{len}", start + count - 1));
+    }
+    // Hand the open handle to a reader task; chunks flow through a small channel,
+    // so a slow client holds back the read instead of the whole file in memory.
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<hyper::body::Frame<Bytes>, Box<dyn StdError + Send + Sync>>>(4);
+    tokio::spawn(async move {
+        let mut f = tokio::fs::File::from_std(f);
+        if start > 0 && f.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+            return;
+        }
+        let mut left = count;
+        let mut buf = vec![0u8; 64 * 1024];
+        while left > 0 {
+            let want = (buf.len() as u64).min(left) as usize;
+            match f.read(&mut buf[..want]).await {
+                Ok(0) => break,
+                Ok(n) => {
+                    left -= n as u64;
+                    if tx.send(Ok(hyper::body::Frame::data(Bytes::copy_from_slice(&buf[..n])))).await.is_err() {
+                        return;
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(boxed(e))).await;
+                    return;
+                }
+            }
+        }
+    });
+    let body = http_body_util::StreamBody::new(tokio_stream::wrappers::ReceiverStream::new(rx));
+    b.body(body.boxed()).unwrap()
 }
 
 async fn fallback_index(registry: &Arc<Mutex<Registry>>, host: &str) -> Response<ProxyBody> {
@@ -890,8 +1001,31 @@ fn content_type(file: &Path) -> &'static str {
         "woff2" => "font/woff2",
         "woff" => "font/woff",
         "ttf" => "font/ttf",
-        "txt" => "text/plain; charset=utf-8",
+        "txt" | "log" => "text/plain; charset=utf-8",
         "pdf" => "application/pdf",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "tif" | "tiff" => "image/tiff",
+        "heic" => "image/heic",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "ogv" => "video/ogg",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "ogg" | "oga" => "audio/ogg",
+        "wav" => "audio/wav",
+        "otf" => "font/otf",
+        "eot" => "application/vnd.ms-fontobject",
+        "xml" => "application/xml",
+        "csv" => "text/csv; charset=utf-8",
+        "zip" => "application/zip",
+        "gz" => "application/gzip",
+        "webmanifest" => "application/manifest+json",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         "wasm" => "application/wasm",
         "map" => "application/json",
         _ => "application/octet-stream",
@@ -1324,5 +1458,31 @@ mod tests {
             .await
             .expect("tunnel should have been closed by the idle timeout");
         assert_eq!(n.unwrap_or(0), 0);
+    }
+
+    #[test]
+    fn range_headers_parse_like_a_web_server() {
+        use RangeOf::*;
+        assert_eq!(parse_range(None, 100), Whole);
+        assert_eq!(parse_range(Some("bytes=0-9"), 100), Part(0, 9));
+        assert_eq!(parse_range(Some("bytes=90-"), 100), Part(90, 99));
+        assert_eq!(parse_range(Some("bytes=-10"), 100), Part(90, 99));
+        assert_eq!(parse_range(Some("bytes=50-500"), 100), Part(50, 99), "end is clamped");
+        assert_eq!(parse_range(Some("bytes=100-"), 100), Unsatisfiable);
+        assert_eq!(parse_range(Some("bytes=0-1,5-6"), 100), Whole, "multi-range is ignored");
+        assert_eq!(parse_range(Some("items=0-1"), 100), Whole);
+        assert_eq!(parse_range(Some("bytes=9-3"), 100), Whole);
+        assert_eq!(parse_range(Some("bytes=0-0"), 0), Unsatisfiable);
+    }
+
+    #[test]
+    fn wordpress_private_files_are_not_served_and_subsite_prefixes_resolve() {
+        let root = Docroot::new("wp-private");
+        root.file("index.php").file("wp-content/debug.log").file("wp-admin/x.php");
+        // resolve_target alone serves the log (other sites may want that); the guard lives in serve_site.
+        assert!(matches!(resolve_target(&root.0, "/wp-content/debug.log"), Target::Static(_)));
+        assert!(paddock_core::wordpress::is_private_file("/wp-content/debug.log"));
+        let p = paddock_core::wordpress::strip_subsite_prefix(&root.0, "/shop/wp-admin/x.php").unwrap();
+        assert!(matches!(resolve_target(&root.0, &p), Target::Php { .. }));
     }
 }

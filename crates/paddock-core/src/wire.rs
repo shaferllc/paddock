@@ -278,6 +278,8 @@ pub enum Target {
     Cache,
     Search,
     Database,
+    /// WordPress only: URLs, debug logging, cron (the rest of `all` covers DB and mail).
+    Wordpress,
     /// A `[[services.custom]]` service by name.
     Custom(String),
 }
@@ -292,6 +294,7 @@ impl Target {
             Target::Cache => "cache".into(),
             Target::Search => "search".into(),
             Target::Database => "database".into(),
+            Target::Wordpress => "wordpress".into(),
             Target::Custom(n) => n.clone(),
         }
     }
@@ -308,6 +311,7 @@ pub fn parse_target(s: &str, custom: &[CustomService]) -> Result<Vec<Target>, St
             Target::Redis,
             Target::Search,
             Target::Database,
+            Target::Wordpress,
         ]),
         "mail" => Ok(vec![Target::Mail]),
         "sms" => Ok(vec![Target::Sms]),
@@ -316,13 +320,14 @@ pub fn parse_target(s: &str, custom: &[CustomService]) -> Result<Vec<Target>, St
         "cache" => Ok(vec![Target::Cache]),
         "search" => Ok(vec![Target::Search]),
         "database" | "db" => Ok(vec![Target::Database]),
+        "wordpress" | "wp" => Ok(vec![Target::Wordpress]),
         other => custom
             .iter()
             .find(|c| c.name == other)
             .map(|c| vec![Target::Custom(c.name.clone())])
             .ok_or_else(|| {
                 let mut names = vec![
-                    "mail", "sms", "s3", "redis", "cache", "search", "database", "all",
+                    "mail", "sms", "s3", "redis", "cache", "search", "database", "wordpress", "all",
                 ]
                 .into_iter()
                 .map(String::from)
@@ -340,17 +345,25 @@ pub enum Framework {
     LaravelGo,
     LaravelRust,
     WordPress,
+    /// Roots/Bedrock: WordPress configured through `.env` like Laravel.
+    Bedrock,
     /// Unrecognised; Laravel PHP key names are used.
     Other,
 }
 
 impl Framework {
+    /// Either WordPress layout.
+    pub fn is_wp(self) -> bool {
+        matches!(self, Framework::WordPress | Framework::Bedrock)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Framework::LaravelPhp => "Laravel (PHP)",
             Framework::LaravelGo => "Laravel Go",
             Framework::LaravelRust => "Laravel Rust",
             Framework::WordPress => "WordPress",
+            Framework::Bedrock => "WordPress (Bedrock)",
             Framework::Other => "unrecognised (using Laravel PHP key names)",
         }
     }
@@ -370,7 +383,10 @@ pub fn detect_framework(dir: &Path) -> Framework {
     }) {
         return Framework::LaravelRust;
     }
-    if dir.join("wp-config.php").exists() || dir.join("wp-config-sample.php").exists() {
+    if let Some(l) = crate::wordpress::detect(dir) {
+        return if l.bedrock { Framework::Bedrock } else { Framework::WordPress };
+    }
+    if dir.join("wp-config-sample.php").exists() {
         return Framework::WordPress;
     }
     let composer = read("composer.json");
@@ -401,6 +417,11 @@ pub struct Plan {
     pub notes: Vec<String>,
     /// WordPress only: constants to put in `wp-config.php` by hand.
     pub wp_constants: Vec<(String, String)>,
+    /// WordPress: install the mu-plugin that sends `wp_mail()` to this SMTP port.
+    pub wp_mail_port: Option<u16>,
+    /// WordPress: the plan turns off WP's own pseudo-cron, so the Paddock
+    /// scheduler has to be on or scheduled posts and plugin jobs never run.
+    pub wp_cron: bool,
 }
 
 fn running_with(services: &[Svc], pred: impl Fn(Conn) -> bool) -> (Vec<&Svc>, Vec<&Svc>) {
@@ -486,8 +507,9 @@ pub fn build_plan(
                     "mail: {} has no built-in SMTP transport (only Resend, SES or a custom transport), so the mail catcher on 127.0.0.1:{mail_port} cannot receive its mail; keys left alone",
                     fw.label()
                 )),
-                Framework::WordPress => {
-                    plan.wp_constants.push(("(mail)".into(), format!("SMTP 127.0.0.1:{mail_port}, no auth; WordPress needs an SMTP plugin or a phpmailer_init hook (not editable here)")));
+                Framework::WordPress | Framework::Bedrock => {
+                    // A one-file mu-plugin sets PHPMailer to the catcher; no plugin to install.
+                    plan.wp_mail_port = Some(mail_port);
                 }
                 _ => {
                     add(&mut plan, t, "MAIL_MAILER", "smtp".into());
@@ -521,8 +543,8 @@ pub fn build_plan(
                     fw.label(),
                     crate::sms::base_url(crate::sms::port())
                 )),
-                Framework::WordPress => notes.push(format!(
-                    "sms: WordPress has no .env; point your SMS plugin at {} (see docs/sms.md)",
+                Framework::WordPress | Framework::Bedrock => notes.push(format!(
+                    "sms: WordPress has no Laravel-style .env; point your SMS plugin at {} (see docs/sms.md)",
                     crate::sms::base_url(crate::sms::port())
                 )),
                 _ => {
@@ -554,7 +576,7 @@ pub fn build_plan(
                 }
             },
             Target::S3 => {
-                if matches!(fw, Framework::WordPress) {
+                if fw.is_wp() {
                     notes.push("s3: WordPress has no .env; use an S3 offload plugin with the endpoint from `paddock services --json`".into());
                 } else if let Some(s) = pick(services, "s3", |c| c == Conn::S3, &mut notes) {
                     if let Some(def) = catalog::find(&s.engine) {
@@ -569,7 +591,7 @@ pub fn build_plan(
                 }
             }
             Target::Redis => {
-                if matches!(fw, Framework::WordPress) {
+                if fw.is_wp() {
                     notes.push("redis: WordPress object cache is configured with WP_REDIS_HOST/WP_REDIS_PORT in wp-config.php".into());
                     if let Some(s) = pick(services, "redis", |c| c == Conn::Redis, &mut notes) {
                         plan.wp_constants.push(("WP_REDIS_HOST".into(), "127.0.0.1".into()));
@@ -589,7 +611,7 @@ pub fn build_plan(
                 }
             }
             Target::Cache => {
-                if matches!(fw, Framework::WordPress) {
+                if fw.is_wp() {
                     notes.push("cache: WordPress has no .env cache driver; see the redis target".into());
                 } else if pick(services, "cache", |c| c == Conn::Redis, &mut notes).is_some() {
                     add(&mut plan, t, "CACHE_STORE", "redis".into());
@@ -602,7 +624,7 @@ pub fn build_plan(
                 }
             }
             Target::Search => {
-                if go_or_rust || matches!(fw, Framework::WordPress) {
+                if go_or_rust || fw.is_wp() {
                     notes.push(format!("search: {} has no documented .env keys for Meilisearch, Typesense or OpenSearch; keys left alone", fw.label()));
                 } else if let Some(s) = pick(
                     services,
@@ -619,10 +641,12 @@ pub fn build_plan(
             }
             Target::Database => {
                 let db = database_name(site, env);
+                // WordPress can only use MySQL or MariaDB.
+                let wp = fw.is_wp();
                 if let Some(s) = pick(
                     services,
                     "database",
-                    |c| matches!(c, Conn::Pgsql | Conn::Mysql(_)),
+                    |c| matches!(c, Conn::Mysql(_)) || (!wp && c == Conn::Pgsql),
                     &mut notes,
                 ) {
                     if let Some(def) = catalog::find(&s.engine) {
@@ -634,11 +658,11 @@ pub fn build_plan(
                             for (k, v) in crate::adapter::db_env_vars(style, def.name, s.port, &db) {
                                 add(&mut plan, t, &k, v);
                             }
-                        } else if matches!(fw, Framework::WordPress) {
+                        } else if fw.is_wp() {
                             plan.wp_constants.push(("DB_HOST".into(), format!("127.0.0.1:{}", s.port)));
                             plan.wp_constants.push(("DB_NAME".into(), db.clone()));
                             plan.wp_constants.push(("DB_USER".into(), vars.get("DB_USERNAME").cloned().unwrap_or_default()));
-                            plan.wp_constants.push(("DB_PASSWORD".into(), String::new()));
+                            plan.wp_constants.push(("DB_PASSWORD".into(), vars.get("DB_PASSWORD").cloned().unwrap_or_default()));
                         } else {
                             for (k, v) in vars {
                                 add(&mut plan, t, &k, v);
@@ -648,6 +672,8 @@ pub fn build_plan(
                     }
                 }
             }
+            // Planned by `wordpress_plan` (it needs the site's layout and URL).
+            Target::Wordpress => {}
             Target::Custom(name) => {
                 match custom.iter().find(|c| &c.name == name) {
                     Some(c) => {
@@ -662,10 +688,54 @@ pub fn build_plan(
         }
         plan.notes.append(&mut notes);
     }
-    if matches!(fw, Framework::WordPress) && !plan.keys.is_empty() {
-        plan.keys.clear();
+    match fw {
+        // Classic WordPress has no .env: its settings go into wp-config.php.
+        Framework::WordPress => plan.keys.clear(),
+        // Bedrock reads the same names from .env.
+        Framework::Bedrock => {
+            for (k, v) in std::mem::take(&mut plan.wp_constants) {
+                plan.keys.push(("wordpress".into(), k, v));
+            }
+        }
+        _ => {}
     }
     plan
+}
+
+/// The WordPress-only part of a plan (`paddock wire <site> wordpress`): the
+/// site's URLs, debug logging into `wp-content/debug.log`, and WP's pseudo-cron
+/// handed to the Paddock scheduler. `url` is the browser URL, `host` its host.
+/// A Bedrock plan gets `.env` keys; a classic one gets `wp-config.php` constants.
+pub fn wordpress_plan(plan: &mut Plan, fw: Framework, layout: &crate::wordpress::Layout, url: &str) {
+    use crate::wordpress::Multisite;
+    let mut kv: Vec<(&str, String)> = Vec::new();
+    if fw == Framework::Bedrock {
+        kv.push(("WP_ENV", "development".into()));
+    } else {
+        kv.push(("WP_ENVIRONMENT_TYPE", "local".into()));
+    }
+    if layout.multisite == Multisite::No {
+        kv.push(("WP_HOME", url.into()));
+        kv.push(("WP_SITEURL", if fw == Framework::Bedrock { "${WP_HOME}/wp".into() } else { url.into() }));
+    } else {
+        // A network's sites carry their own URLs in the database; only the main host is pinned.
+        kv.push(("DOMAIN_CURRENT_SITE", crate::wordpress::host_of(url).into()));
+    }
+    kv.push(("WP_DEBUG", "true".into()));
+    kv.push(("WP_DEBUG_LOG", "true".into()));
+    kv.push(("WP_DEBUG_DISPLAY", "false".into()));
+    kv.push(("DISABLE_WP_CRON", "true".into()));
+    for (k, v) in kv {
+        if fw == Framework::Bedrock {
+            plan.keys.push(("wordpress".into(), k.into(), v));
+        } else {
+            plan.wp_constants.push((k.into(), v));
+        }
+    }
+    plan.wp_cron = true;
+    if layout.multisite == Multisite::Subdomain {
+        plan.notes.push("wordpress: subdomain multisite: turned on wildcard domains so `*.<site>` reaches this site (needs wildcard DNS, the default)".into());
+    }
 }
 
 /// A short Laravel snippet that points the Twilio and Vonage SDKs at the
@@ -1169,5 +1239,68 @@ mod tests {
             &[],
         );
         assert!(p.keys.is_empty() && !p.notes.is_empty());
+    }
+
+    #[test]
+    fn wordpress_takes_mysql_never_postgres_and_a_real_password() {
+        let services = vec![svc("pg", "postgres", 5432, true), svc("my", "mysql", 3307, true)];
+        let p = build_plan("wp", Framework::WordPress, &[Target::Database], &services, 1025, &EnvFile::default(), &[]);
+        assert!(p.wp_constants.contains(&("DB_HOST".into(), "127.0.0.1:3307".into())), "{:?}", p.wp_constants);
+        assert!(p.wp_constants.contains(&("DB_USER".into(), "root".into())));
+        let only_pg = vec![svc("pg", "postgres", 5432, true)];
+        let p = build_plan("wp", Framework::WordPress, &[Target::Database], &only_pg, 1025, &EnvFile::default(), &[]);
+        assert!(p.wp_constants.is_empty() && p.notes.iter().any(|n| n.contains("no such service")), "{:?}", p.notes);
+    }
+
+    #[test]
+    fn wordpress_mail_asks_for_the_mu_plugin_not_a_constant() {
+        let p = build_plan("wp", Framework::WordPress, &[Target::Mail], &[], 1026, &EnvFile::default(), &[]);
+        assert_eq!(p.wp_mail_port, Some(1026));
+        assert!(p.keys.is_empty() && p.wp_constants.is_empty());
+    }
+
+    #[test]
+    fn bedrock_gets_env_keys_and_classic_gets_constants() {
+        use crate::wordpress::{Layout, Multisite};
+        let layout = |bedrock| Layout { docroot: "/s".into(), core: "/s".into(), config: "/s/wp-config.php".into(), content: "/s/wp-content".into(), bedrock, multisite: Multisite::No };
+        let services = vec![svc("my", "mysql", 3306, true)];
+        let mut b = build_plan("b", Framework::Bedrock, &[Target::Database], &services, 1025, &EnvFile::default(), &[]);
+        wordpress_plan(&mut b, Framework::Bedrock, &layout(true), "https://b.test");
+        let keys: Vec<(&str, &str)> = b.keys.iter().map(|(_, k, v)| (k.as_str(), v.as_str())).collect();
+        for want in [("DB_NAME", "b"), ("DB_HOST", "127.0.0.1:3306"), ("WP_ENV", "development"), ("WP_HOME", "https://b.test"), ("WP_SITEURL", "${WP_HOME}/wp"), ("DISABLE_WP_CRON", "true")] {
+            assert!(keys.contains(&want), "{want:?} in {keys:?}");
+        }
+        assert!(b.wp_constants.is_empty() && b.wp_cron);
+        let mut c = build_plan("c", Framework::WordPress, &[Target::Database], &services, 1025, &EnvFile::default(), &[]);
+        wordpress_plan(&mut c, Framework::WordPress, &layout(false), "https://c.test");
+        assert!(c.keys.is_empty());
+        let names: Vec<&str> = c.wp_constants.iter().map(|(k, _)| k.as_str()).collect();
+        for want in ["DB_NAME", "WP_HOME", "WP_SITEURL", "WP_DEBUG", "WP_DEBUG_LOG", "DISABLE_WP_CRON", "WP_ENVIRONMENT_TYPE"] {
+            assert!(names.contains(&want), "{want} in {names:?}");
+        }
+    }
+
+    #[test]
+    fn a_network_pins_only_its_main_host() {
+        use crate::wordpress::{Layout, Multisite};
+        let l = Layout { docroot: "/s".into(), core: "/s".into(), config: "/s/wp-config.php".into(), content: "/s/wp-content".into(), bedrock: false, multisite: Multisite::Subdomain };
+        let mut p = Plan::default();
+        wordpress_plan(&mut p, Framework::WordPress, &l, "https://net.test");
+        let names: Vec<&str> = p.wp_constants.iter().map(|(k, _)| k.as_str()).collect();
+        assert!(names.contains(&"DOMAIN_CURRENT_SITE") && !names.contains(&"WP_HOME"), "{names:?}");
+        assert!(p.wp_constants.contains(&("DOMAIN_CURRENT_SITE".into(), "net.test".into())));
+        assert!(p.notes.iter().any(|n| n.contains("wildcard")));
+    }
+
+    #[test]
+    fn framework_detection_sees_bedrock_and_core_in_a_subfolder() {
+        let d = std::env::temp_dir().join(format!("pdk-fw-bedrock-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("web/wp")).unwrap();
+        std::fs::write(d.join("web/wp/wp-load.php"), "<?php").unwrap();
+        assert_eq!(detect_framework(&d), Framework::Bedrock);
+        let s = std::env::temp_dir().join(format!("pdk-fw-sub-{}", std::process::id()));
+        std::fs::create_dir_all(s.join("wordpress")).unwrap();
+        std::fs::write(s.join("wordpress/wp-load.php"), "<?php").unwrap();
+        assert_eq!(detect_framework(&s), Framework::WordPress);
     }
 }
