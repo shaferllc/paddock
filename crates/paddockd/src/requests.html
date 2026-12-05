@@ -7,16 +7,28 @@
   .st{font:600 11px var(--font-mono);min-width:2.6em;justify-content:center;font-variant-numeric:tabular-nums}
   .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:5px}.dot.off{background:var(--text-3)}.dot.err{background:var(--bad)}
   .chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-  .row .t{min-width:4.8em;text-align:right}.row .d{min-width:4.6em;text-align:right;color:var(--text-3);font-size:var(--fs-xs);font-variant-numeric:tabular-nums}.row .d.slow{color:var(--warn);font-weight:600}
-  .url{font:13px var(--font-mono);word-break:break-all;margin:8px 0 10px}
+  .row .t{min-width:4.8em;text-align:right}.row .d{min-width:4.6em;text-align:right;color:var(--text-2);font-size:var(--fs-xs);font-variant-numeric:tabular-nums}.row .d.slow{color:var(--warn);font-weight:600}
+  .row .p .h{color:var(--text-3)}.row .p .tg{font-weight:600}
+  .row .bar{flex:none;width:44px;height:4px;border-radius:2px;background:var(--surface-3);overflow:hidden}.row .bar i{display:block;height:100%;background:var(--info)}.row .bar i.slow{background:var(--warn)}.row .bar i.err{background:var(--bad)}
+  #strip{padding:10px 16px 0;flex:none}#strip .stats{margin:0 0 10px}#strip .stat,.pad .stats .stat{padding:6px 12px}.stats .stat .v{font-size:17px;display:inline}.stats .stat .s{display:inline;margin-left:8px}
   .acts{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
   .tabs{margin:14px 0 10px}
   .tbl td:first-child{color:var(--text-3);white-space:nowrap;font-family:var(--font-mono);font-size:12px;width:1%}.tbl td:last-child{font-family:var(--font-mono);font-size:12px;word-break:break-all}
   .hint{display:flex;gap:12px;align-items:center}
-  @media(max-width:760px){.split{grid-template-columns:1fr;grid-template-rows:minmax(160px,42%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}.hint{display:none}input[type=search]{min-width:120px;flex:1}}
+  @media(max-width:760px){.row .bar{display:none}.split{grid-template-columns:1fr;grid-template-rows:minmax(160px,42%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}.hint{display:none}input[type=search]{min-width:120px;flex:1}}
+  /* http helpers (page-local; ui.css is shared) */
+  .mth{display:inline-block;flex:none;font:700 10.5px var(--font-mono);letter-spacing:.02em;padding:2px 6px;border-radius:4px;min-width:4em;text-align:center;background:var(--surface-3);color:var(--text-2)}
+  .mth.GET{background:var(--info-soft);color:var(--info)}.mth.POST{background:var(--ok-soft);color:var(--ok)}.mth.PUT,.mth.PATCH{background:var(--warn-soft);color:var(--warn)}.mth.DELETE{background:var(--bad-soft);color:var(--bad)}
+  .jk{color:var(--info)}.js{color:var(--ok)}.jn{color:var(--warn)}.jb{color:var(--accent)}.jz,.jp{color:var(--text-3)}
+  .bodyv-bar{display:flex;gap:8px;align-items:center;margin-bottom:6px;font-size:var(--fs-xs);color:var(--text-3)}
+  .bodyv pre.code{max-height:52vh}
+  .urlv{font:13.5px/1.5 var(--font-mono);word-break:break-all}.urlv .h{color:var(--text-3)}.urlv .p{font-weight:600}.urlv .q{color:var(--text-2)}
+  .hdrs{table-layout:fixed}.hdrs td{padding:5px 10px}.hdrs td:first-child{width:34%;color:var(--text-3);font:12px var(--font-mono);word-break:break-all}.hdrs td:last-child{font:12px var(--font-mono);word-break:break-all}
+  .hdrs td.mask{color:var(--warn)}
+  .dhead{display:grid;gap:8px;margin-bottom:12px}.dhead .line{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 </style>
 <div class="topbar">
-  <span class="tool-ico">&#8644;</span><h1>Requests</h1>
+  <span class="tool-ico" aria-hidden="true">&#8644;</span><h1>Requests</h1>
   <span class="grow"></span>
   <label class="switch" title="Keep small text request bodies"><input type="checkbox" id="bodies"> Capture text bodies</label>
   <button class="btn" id="pause" title="Pause live updates (p)">Pause</button>
@@ -32,15 +44,69 @@
   <label class="switch"><input type="checkbox" id="fslow"> Slow &ge;500 ms</label>
   <input id="q" type="search" placeholder="Search path, host, status" aria-label="Search">
 </div>
+<div id="strip"></div>
 <div class="split">
   <div class="pane list" id="list"></div>
   <div class="pane pad" id="det"></div>
 </div>
 <div class="statusbar">
-  <span id="live"></span><span id="stat"></span><span class="grow"></span>
+  <span id="live" class="live"></span><span id="stat"></span><span class="grow"></span>
   <span class="hint"><span><kbd>j</kbd> <kbd>k</kbd> move</span><span><kbd>/</kbd> search</span><span><kbd>c</kbd> curl</span><span><kbd>r</kbd> replay</span><span><kbd>p</kbd> pause</span></span>
 </div>
 <script>
+/* ---- http helpers (page-local copy; ui.js is shared and owned elsewhere) ---- */
+const JSON_RE = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|\b(true|false|null)\b|([^"\d\-tfn]+|[\s\S])/g;
+function hlJson(text) {
+  const f = document.createDocumentFragment(); let m; JSON_RE.lastIndex = 0;
+  while ((m = JSON_RE.exec(text)) !== null) {
+    if (m[1]) { if (m[2]) f.append(el('span', 'jk', m[1]), el('span', 'jp', m[2])); else f.append(el('span', 'js', m[1])); }
+    else if (m[3]) f.append(el('span', 'jn', m[3])); else if (m[4]) f.append(el('span', m[4] === 'null' ? 'jz' : 'jb', m[4]));
+    else f.append(document.createTextNode(m[5]));
+  }
+  return f;
+}
+const mchip = m => el('span', 'mth ' + String(m).toUpperCase(), m);
+const ctOf = hs => ((hs || []).find(h => String(h[0]).toLowerCase() === 'content-type') || ['', ''])[1];
+// body viewer: pretty+highlighted JSON, key/value table for forms, plain text otherwise
+function bodyView(text, ct) {
+  let t = String(text == null ? '' : text), kind = 'text'; ct = String(ct || '');
+  if (/json/i.test(ct) || /^\s*[\[{]/.test(t)) { try { t = JSON.stringify(JSON.parse(t), null, 2); kind = 'json'; } catch {} }
+  if (kind === 'text' && /x-www-form-urlencoded/i.test(ct)) kind = 'form';
+  const w = el('div', 'bodyv'), bar = el('div', 'bodyv-bar'), cp = el('button', 'btn sm', 'Copy', { type: 'button' }); cp.onclick = () => copy(t, 'Body copied');
+  bar.append(el('span', 'badge ' + (kind === 'json' ? 'acc' : ''), kind), el('span', null, fmtBytes(t.length)), el('span', 'grow'), cp); w.append(bar);
+  if (kind === 'form') { const tb = el('table', 'tbl hdrs'); for (const [k, v] of new URLSearchParams(t)) { const tr = el('tr'); tr.append(el('td', null, k), el('td', null, v)); tb.append(tr); } w.append(tb); return w; }
+  const pre = el('pre', 'code'); if (kind === 'json' && t.length < 200000) pre.append(hlJson(t)); else pre.textContent = t; w.append(pre); return w;
+}
+function hdrTable(pairs) {
+  if (!pairs || !pairs.length) return el('div', 'dimmer', 'None.');
+  const t = el('table', 'tbl hdrs'), tb = el('tbody');
+  for (const [k, v] of pairs) { const tr = el('tr'), vd = el('td', /^(\*{3,}|•+|\[?redacted\]?|masked)/i.test(String(v)) ? 'mask' : null, v); tr.append(el('td', null, k), vd); tb.append(tr); }
+  t.append(tb); return t;
+}
+const UA_LANG = [[/go-http-client|^go\b/i, 'go'], [/reqwest|hyper|ureq|rust/i, 'rust'], [/guzzle|php|laravel|symfony|wordpress/i, 'php'], [/node|undici|axios|got\b|fetch|bun|deno/i, 'node'], [/python|aiohttp|httpx|urllib/i, 'python'], [/ruby|faraday|net::http|httparty/i, 'ruby']];
+function uaLang(hs, extra) {
+  const ua = ((hs || []).find(h => String(h[0]).toLowerCase() === 'user-agent') || ['', ''])[1] + ' ' + (extra || '');
+  const hit = UA_LANG.find(([re]) => re.test(ua)); return hit ? langBadge(hit[1]) : null;
+}
+const SKIP_H = new Set(['host', 'content-length', 'connection', 'accept-encoding', 'transfer-encoding', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-for', 'x-paddock-tinker']);
+const q1 = s => "'" + String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+// http snippets for a captured call, one per language: httpSnips({method,url,headers,body,curl})
+function httpSnips({ method, url, headers, body, curl }) {
+  const hs = (headers || []).filter(([k]) => !SKIP_H.has(String(k).toLowerCase())), J = JSON.stringify, M = String(method || 'GET').toUpperCase(), b = body || '';
+  const out = {};
+  if (curl) out.curl = curl;
+  out.go = `req, _ := http.NewRequest(${J(M)}, ${J(url)}, ${b ? 'strings.NewReader(' + J(b) + ')' : 'nil'})\n` + hs.map(([k, v]) => `req.Header.Set(${J(k)}, ${J(v)})`).join('\n') + `${hs.length ? '\n' : ''}resp, err := http.DefaultClient.Do(req)`;
+  out.rust = `let resp = reqwest::blocking::Client::new()\n    .request(reqwest::Method::${M}, ${J(url)})\n` + hs.map(([k, v]) => `    .header(${J(k)}, ${J(v)})\n`).join('') + (b ? `    .body(${J(b)})\n` : '') + `    .send()?;`;
+  out.php = `$ctx = stream_context_create(['http' => [\n  'method' => ${q1(M)},\n` + (hs.length ? `  'header' => ${J(hs.map(([k, v]) => k + ': ' + v).join('\r\n')).replace(/\$/g, '\\$')},\n` : '') + (b ? `  'content' => ${q1(b)},\n` : '') + `]]);\n$res = file_get_contents(${q1(url)}, false, $ctx);`;
+  out.node = `const res = await fetch(${J(url)}, {\n  method: ${J(M)},\n` + (hs.length ? `  headers: ${J(Object.fromEntries(hs), null, 2).replace(/\n/g, '\n  ')},\n` : '') + (b ? `  body: ${J(b)},\n` : '') + `});`;
+  out.python = `res = requests.request(${J(M)}, ${J(url)}` + (hs.length ? `,\n    headers=${J(Object.fromEntries(hs))}` : '') + (b ? `,\n    data=${J(b)}` : '') + `)`;
+  out.ruby = `uri = URI(${q1(url)})\nreq = Net::HTTP::${M[0] + M.slice(1).toLowerCase()}.new(uri)\n` + hs.map(([k, v]) => `req[${q1(k)}] = ${q1(v)}\n`).join('') + (b ? `req.body = ${q1(b)}\n` : '') + `res = Net::HTTP.start(uri.hostname, uri.port, use_ssl: uri.scheme == 'https') { |h| h.request(req) }`;
+  return out;
+}
+function urlView(https, host, target) {
+  const d = el('div', 'urlv'), i = String(target).indexOf('?'), p = i < 0 ? target : target.slice(0, i);
+  d.append(el('span', 'h', (https ? 'https://' : 'http://') + host), el('span', 'p', p)); if (i >= 0) d.append(el('span', 'q', target.slice(i))); return d;
+}
 const MAX = 1000;
 let rows = [], sel = null, sites = [], ringCap = 0, reveal = false, tab = 'headers', paused = false, down = false, loaded = false, curl = '', fStatus = '', fMethod = '', fSites = new Set(), detSeq = 0;
 const when = ms => new Date(ms).toLocaleTimeString();
@@ -71,14 +137,21 @@ function codeBox(text) {
   b.onclick = () => copy(text); w.append(p, b); return w;
 }
 
+const CALL_SNIPS = {
+  go: `resp, err := http.Get("https://SITE.test/")`,
+  rust: `let body = reqwest::blocking::get("https://SITE.test/")?.text()?;`,
+  php: `$html = file_get_contents('https://SITE.test/');`,
+  node: `const res = await fetch("https://SITE.test/");`,
+  python: `requests.get("https://SITE.test/")`,
+  ruby: `Net::HTTP.get(URI("https://SITE.test/"))`,
+};
 function emptyState() {
-  const on = sites.filter(s => s.on), d = el('div', 'empty');
-  if (!on.length) {
-    d.append(el('b', null, 'Capture is off'), el('p', null, 'Requests are only recorded, in memory, for sites you switch on. Pick a site above, or from a terminal:'), codeBox('paddock requests on <site>'));
-  } else {
-    d.append(el('b', null, 'Waiting for traffic'), el('p', null, 'Capturing ' + on.map(s => s.name).join(', ') + '. Make a request and it will appear here, for example:'), codeBox('curl -sI https://' + on[0].name + '/'));
-  }
-  return d;
+  const on = sites.filter(s => s.on), name = on.length ? on[0].name : '<site>';
+  const e = teach(on.length
+    ? { icon: '⇄', title: 'Waiting for traffic', body: 'Capturing ' + on.map(s => s.name).join(', ') + '. Any request that reaches the site shows up here, whatever language serves it. Make one from your own code:' }
+    : { icon: '⇄', title: 'Capture is off', body: 'Requests are recorded, in memory, only for sites you switch on. Works for any app Paddock serves (PHP, Go, Rust, Node, Python, Ruby). Pick a site above, or from a terminal:', cmd: 'paddock requests on <site>' });
+  e.append(snippetTabs(Object.fromEntries(Object.entries(CALL_SNIPS).map(([k, v]) => [k, v.replace('SITE', name)]))));
+  return e;
 }
 
 function renderChips() {
@@ -92,20 +165,35 @@ function renderChips() {
   $('clear').disabled = ro || !on.length;
 }
 
+const pctl = (a, p) => a.length ? a[Math.min(a.length - 1, Math.floor(a.length * p))] : 0;
+function renderStrip(vis) {
+  const s = $('strip');
+  if (!vis.length) { s.replaceChildren(); s.hidden = true; return; }
+  const ds = vis.map(r => r.duration_ms).sort((a, b) => a - b), bad = vis.filter(r => r.status >= 400).length, slow = vis.filter(r => r.duration_ms >= 500).length;
+  s.hidden = false;
+  s.replaceChildren(statStrip([{ label: 'Requests', value: String(vis.length), sub: new Set(vis.map(r => r.site)).size + ' site(s)' },
+    { label: 'Errors', value: String(bad), sub: Math.round(bad / vis.length * 100) + '% of shown', tone: bad ? 'bad' : 'ok' },
+    { label: 'Median', value: fmtMs(pctl(ds, .5)), sub: 'p95 ' + fmtMs(pctl(ds, .95)) },
+    { label: 'Slow', value: String(slow), sub: '≥ 500 ms', tone: slow ? 'warn' : '' }]));
+}
 function renderList() {
   const vis = visible();
   const ms = [...new Set(rows.map(r => r.method))].sort();
   if (fMethod && !ms.includes(fMethod)) fMethod = '';
   seg('fstatus', [['', 'Any'], ['2', '2xx'], ['3', '3xx'], ['4', '4xx'], ['5', '5xx']], () => fStatus, v => fStatus = v);
   seg('fmethod', [['', 'All'], ...ms.map(m => [m, m])], () => fMethod, v => fMethod = v);
+  renderStrip(vis);
+  const top = Math.max(100, ...vis.map(r => r.duration_ms));
   $('list').replaceChildren(...(!loaded ? [el('div', 'empty', 'Loading…')] : vis.length ? vis.slice(0, 500).map(r => {
-    const d = el('div', 'row' + (r.id === sel?.id && r.site === sel?.site ? ' sel' : ''));
-    d.append(el('span', 'm', r.method), el('span', 'badge st ' + tone(r.status), String(r.status)), el('span', 'p', r.host + r.target, { title: r.host + r.target }),
-      el('span', 'd' + (r.duration_ms >= 500 ? ' slow' : ''), r.duration_ms + ' ms'), el('span', 't', when(r.at_ms)));
-    d.onclick = () => pick(r); d._r = r; return d;
+    const d = el('div', 'row' + (r.id === sel?.id && r.site === sel?.site ? ' sel' : ''), null, { tabindex: '0' }), p = el('span', 'p', null, { title: r.host + r.target });
+    p.append(el('span', 'h', r.host), el('span', 'tg', r.target));
+    const bar = el('span', 'bar'), fill = el('i', r.status >= 500 ? 'err' : r.duration_ms >= 500 ? 'slow' : ''); fill.style.width = Math.max(4, r.duration_ms / top * 100) + '%'; bar.append(fill);
+    d.append(mchip(r.method), el('span', 'badge st ' + tone(r.status), String(r.status)), p, bar,
+      el('span', 'd' + (r.duration_ms >= 500 ? ' slow' : ''), fmtMs(r.duration_ms)), el('span', 't', when(r.at_ms)));
+    d.onclick = () => pick(r); d.onkeydown = e => { if (e.key === 'Enter') pick(r); }; d._r = r; return d;
   }) : [rows.length ? el('div', 'empty', 'No requests match these filters.') : emptyState()]));
   $('stat').textContent = vis.length + ' shown · ' + rows.length + ' kept (up to ' + ringCap + ' per site)' + (ro ? ' · read-only' : '');
-  $('live').replaceChildren(el('span', 'dot' + (down ? ' err' : paused ? ' off' : '')), document.createTextNode(down ? 'daemon unreachable' : paused ? 'paused' : 'live'));
+  const lv = $('live'); lv.className = 'live ' + (down ? 'down' : paused ? 'paused' : 'on'); lv.textContent = down ? 'Daemon unreachable' : paused ? 'Paused' : 'Live';
 }
 
 function pick(r) { sel = r; reveal = false; renderList(); show(); }
@@ -131,18 +219,11 @@ async function poll(full) {
   } catch { down = true; loaded = true; renderList(); }
 }
 
-function table(pairs) {
-  if (!pairs.length) return el('div', 'dimmer', 'None.');
-  const t = el('table', 'tbl');
-  for (const [k, v] of pairs) { const tr = el('tr'); tr.append(el('td', null, k), el('td', null, v)); t.append(tr); }
-  return t;
-}
-
-function placeholder(title, text) { const d = el('div', 'empty'); d.append(el('b', null, title)); if (text) d.append(el('p', null, text)); return d; }
+function placeholder(title, text) { return teach({ icon: '⇄', title, body: text }); }
 
 async function show() {
   const d = $('det'), r = sel, seq = ++detSeq;
-  if (!r) { d.replaceChildren(placeholder('Select a request', 'Headers, body, copy as curl and replay show up here. Use j / k to move.')); return; }
+  if (!r) { d.replaceChildren(placeholder('Select a request', 'Headers, body, copy as curl (or Go, Node, Python, PHP, Ruby, Rust) and replay show up here. Use j / k to move.')); return; }
   d.replaceChildren(placeholder('Loading…'));
   let c;
   try {
@@ -154,15 +235,21 @@ async function show() {
   if (seq !== detSeq) return;
   const out = el('span', 'dim'), mk = (t, fn) => { const b = el('button', 'btn', t, { type: 'button' }); b.onclick = fn; return b; };
   const rv = mk(reveal ? 'Hide secrets' : 'Reveal secrets', () => { reveal = !reveal; show(); }), cp = mk('Copy as curl', () => copyCurl(c.redacted)), rp = mk('Replay', () => replay(rp, out));
-  rp.id = 'replay'; rv.disabled = rp.disabled = ro; rv.title = rp.title = ro ? 'Open this page from the Paddock app (needs the access token)' : '';
+  rp.id = 'replay'; rp.classList.add('primary'); rv.disabled = rp.disabled = ro; rv.title = rp.title = ro ? 'Open this page from the Paddock app (needs the access token)' : '';
   const acts = el('div', 'acts'); acts.append(rp, cp, rv, out);
-  const head = el('div', 'acts'); head.append(el('span', 'badge acc', c.method), el('span', 'badge ' + tone(c.status), String(c.status)), el('span', 'dim', c.duration_ms + ' ms'), el('span', 'dimmer', when(r.at_ms) + ' · ' + r.site));
-  const body = c.request_body ? codeBox(c.request_body)
+  const url = (c.https ? 'https://' : 'http://') + c.host + c.target, line = el('div', 'line'), meta = el('div', 'line');
+  line.append(mchip(c.method), el('span', 'badge st ' + tone(c.status), String(c.status)));
+  meta.append(el('span', 'dimmer', when(r.at_ms) + ' · ' + r.site)); const lb = uaLang(c.request_headers, c.response_headers.map(h => h.join(' ')).join(' ')); if (lb) meta.append(lb);
+  const head = el('div', 'dhead'); head.append(line, urlView(c.https, c.host, c.target), meta);
+  const rct = ctOf(c.response_headers), st = statStrip([{ label: 'Status', value: String(c.status), tone: c.status >= 500 ? 'bad' : c.status >= 400 ? 'warn' : 'ok' },
+    { label: 'Duration', value: fmtMs(c.duration_ms), tone: c.duration_ms >= 500 ? 'warn' : '' }, { label: 'Request body', value: fmtBytes(c.body_bytes || 0) }, { label: 'Response type', value: (rct.split(';')[0].split('/').pop() || '—') }]);
+  const body = c.request_body ? bodyView(c.request_body, ctOf(c.request_headers))
     : el('div', 'dimmer', c.body_bytes ? 'Body kept out (not text, or too large).' : $('bodies').checked ? 'No request body.' : 'Not captured. Switch on “Capture text bodies” to keep small text bodies.');
-  const t = el('div', 'seg tabs', null, { role: 'tablist' });
-  for (const [k, label] of [['headers', 'Headers'], ['body', 'Body']]) { const b = el('button', null, label, { type: 'button', 'aria-pressed': String(tab === k) }); b.onclick = () => { tab = k; show(); }; t.append(b); }
-  d.replaceChildren(head, el('div', 'url', (c.https ? 'https://' : 'http://') + c.host + c.target), acts, t,
-    ...(tab === 'headers' ? [el('div', 'sec', 'Request headers (' + c.request_headers.length + ')'), table(c.request_headers), el('div', 'sec', 'Response headers (' + c.response_headers.length + ')'), table(c.response_headers)]
+  const t = el('div', 'seg tabs', null, { role: 'group', 'aria-label': 'Detail view' });
+  for (const [k, label] of [['headers', 'Headers'], ['body', 'Body'], ['code', 'Code']]) { const b = el('button', null, label, { type: 'button', 'aria-pressed': String(tab === k) }); b.onclick = () => { tab = k; show(); }; t.append(b); }
+  d.replaceChildren(head, st, acts, t,
+    ...(tab === 'headers' ? [el('div', 'sec', 'Request headers (' + c.request_headers.length + ')'), hdrTable(c.request_headers), el('div', 'sec', 'Response headers (' + c.response_headers.length + ')'), hdrTable(c.response_headers)]
+      : tab === 'code' ? [el('div', 'sec', 'Repeat this request from code'), snippetTabs(httpSnips({ method: c.method, url, headers: c.request_headers, body: c.request_body, curl }))]
       : [el('div', 'sec', 'Request body'), body]));
 }
 

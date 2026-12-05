@@ -4,68 +4,98 @@
 <title>Mail</title>
 <!--paddock-ui-->
 <style>
-  .row{text-align:left;flex-direction:column;align-items:stretch;gap:2px}
-  .row .l1,.row .l2{display:flex;gap:8px;align-items:baseline;min-width:0}
+  .list>.row{flex-direction:column;align-items:stretch;gap:3px;padding:9px 16px}
+  .row .l1,.row .l2{display:flex;gap:8px;align-items:center;min-width:0}
   .row .sub{flex:1;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .row .l2{color:var(--text-3);font-size:var(--fs-xs)}.row .l2 .who{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  #det{display:flex;flex-direction:column;gap:10px;padding:14px 18px}
-  #det h2{font-size:var(--fs-lg);font-weight:600;overflow-wrap:anywhere}
+  .row .t{white-space:nowrap}.row .flag{color:var(--warn)}
+  #strip{padding:10px 16px 0;flex:none}#strip .stats{margin:0 0 10px}.stats .stat{padding:6px 12px}.stats .stat .v{font-size:17px;display:inline}.stats .stat .s{display:inline;margin-left:8px}
+  #det{display:flex;flex-direction:column;gap:12px;padding:16px 18px}
+  #det h2{font-size:var(--fs-xl);font-weight:600;letter-spacing:-.01em;overflow-wrap:anywhere}
+  .meta{display:grid;grid-template-columns:max-content 1fr;gap:3px 14px;font-size:var(--fs-sm);padding:10px 12px}.meta dt{color:var(--text-3)}.meta dd{margin:0;overflow-wrap:anywhere}
+  .badges{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
   .tabs{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
   iframe{width:100%;flex:1;min-height:420px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:#fff}
-  .li{padding:5px 0;border-bottom:1px solid var(--line);word-break:break-all;font:12px var(--font-mono)}
+  .li{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}.li .u{flex:1;min-width:0;word-break:break-all;font:12px var(--font-mono)}.li .u .h{color:var(--text-3)}
   .att{display:flex;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
-  .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:5px}.dot.err{background:var(--bad)}
+  .chk{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:var(--r-sm);background:var(--surface)}
+  .kv dd{font-size:12px}
+  .hint{display:flex;gap:12px}
+  .empty .snip{margin-top:4px}
   @media(max-width:760px){.split{grid-template-columns:1fr;grid-template-rows:minmax(160px,38%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}.hint{display:none}input[type=search]{min-width:120px;flex:1}}
 </style>
 <div class="topbar">
-  <span class="tool-ico">&#9993;</span><h1>Mail</h1>
+  <span class="tool-ico" aria-hidden="true">&#9993;</span><h1>Mail</h1>
   <span class="grow"></span>
   <button class="btn danger" id="clr">Clear</button>
 </div>
 <div class="toolbar">
-  <input id="q" type="search" placeholder="Search subject, people, body" aria-label="Search">
+  <input id="q" type="search" placeholder="Search subject, people, body" aria-label="Search" style="min-width:240px">
   <select id="mb" aria-label="Mailbox"><option value="">All mailboxes</option></select>
 </div>
+<div id="strip"></div>
 <div class="split">
   <div class="pane list" id="list"></div>
   <div class="pane" id="det"></div>
 </div>
 <div class="statusbar">
-  <span id="live"></span><span id="stat"></span><span class="grow"></span>
+  <span id="live" class="live"></span><span id="stat"></span><span class="grow"></span>
   <span class="hint"><span><kbd>/</kbd> search</span><span><kbd>j</kbd>/<kbd>k</kbd> next / previous</span></span>
 </div>
 <script>
-let rows = [], sel = null, tab = 'html', remote = false, detail = null, linkRes = null, down = false;
+let rows = [], sel = null, tab = 'html', remote = false, detail = null, linkRes = null, down = false, total = 0, boxes = {};
 const kb = fmtBytes;
 const post = (p, b) => api(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.ok ? r.json() : Promise.reject(new Error('needs the access token (open from the Paddock app)')));
-const emptyDet = () => { const d = el('div', 'empty'); d.append(el('b', null, 'Select a message'), el('p', null, 'Paddock captures every email your sites send. Point the app at 127.0.0.1:1025 and set MAIL_USERNAME to the site name, for example:'), el('pre', 'code', 'MAIL_HOST=127.0.0.1\nMAIL_PORT=1025\nMAIL_USERNAME=mysite')); return d; };
+const SMTP_HOST = '127.0.0.1', SMTP_PORT = 1025;
+const MAIL_SNIPS = {
+  go: `auth := smtp.PlainAuth("", "mysite", "x", "${SMTP_HOST}")\nsmtp.SendMail("${SMTP_HOST}:${SMTP_PORT}", auth, "app@mysite.test", []string{"you@example.test"}, []byte("Subject: Hello\\r\\n\\r\\nHi"))`,
+  rust: `let mail = Message::builder().from("app@mysite.test".parse()?).to("you@example.test".parse()?).subject("Hello").body("Hi".to_string())?;\nSmtpTransport::builder_dangerous("${SMTP_HOST}").port(${SMTP_PORT}).credentials(Credentials::new("mysite".into(), "x".into())).build().send(&mail)?;`,
+  php: `// Laravel .env\nMAIL_MAILER=smtp\nMAIL_HOST=${SMTP_HOST}\nMAIL_PORT=${SMTP_PORT}\nMAIL_USERNAME=mysite`,
+  node: `const t = nodemailer.createTransport({ host: "${SMTP_HOST}", port: ${SMTP_PORT}, auth: { user: "mysite", pass: "x" } });\nawait t.sendMail({ from: "app@mysite.test", to: "you@example.test", subject: "Hello", text: "Hi" });`,
+  python: `with smtplib.SMTP("${SMTP_HOST}", ${SMTP_PORT}) as s:\n    s.login("mysite", "x")\n    s.sendmail("app@mysite.test", ["you@example.test"], "Subject: Hello\\n\\nHi")`,
+  ruby: `# Rails: config.action_mailer.smtp_settings = { address: "${SMTP_HOST}", port: ${SMTP_PORT}, user_name: "mysite" }\nNet::SMTP.start("${SMTP_HOST}", ${SMTP_PORT}, "localhost", "mysite", "x", :plain) { |s| s.send_message("Subject: Hello\\n\\nHi", "app@mysite.test", "you@example.test") }`,
+};
+const MAILER_LANG = [[/nodemailer|mailparser/i, 'node'], [/phpmailer|symfony|swift|laravel|wordpress/i, 'php'], [/go-?mail|gomail|\bgo\b/i, 'go'], [/lettre/i, 'rust'], [/python|smtplib|django/i, 'python'], [/actionmailer|ruby|rails|mail gem/i, 'ruby']];
+function mailerLang(d) {
+  const h = (d.headers || []).filter(([k]) => /^(x-mailer|user-agent|x-php-originating-script|message-id)$/i.test(k)).map(([, v]) => v).join(' ');
+  const hit = MAILER_LANG.find(([re]) => re.test(h)); return hit ? langBadge(hit[1]) : null;
+}
+const when = s => { if (!s) return ''; const t = Date.parse(s); return isNaN(t) ? String(s).replace(/T.*/, '') : (Date.now() - t < 864e5 ? new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' })); };
+const emptyDet = () => { const d = teach({ icon: '\u2709', title: 'Select a message', body: 'Paddock catches every email your sites send, whatever language sends it. Point the app at SMTP 127.0.0.1:1025 and set the username to the site name:' }); d.append(snippetTabs(MAIL_SNIPS)); return d; };
+
+function strip() {
+  const s = $('strip'); if (down || !total) { s.replaceChildren(); s.hidden = true; return; }
+  s.hidden = false; const n = Object.keys(boxes).length;
+  s.replaceChildren(statStrip([{ label: 'Messages', value: String(total), sub: rows.length + ' shown' }, { label: 'Mailboxes', value: String(n), sub: Object.entries(boxes).sort((a, b) => b[1] - a[1]).slice(0, 2).map(e => e[0]).join(', ') },
+    { label: 'Size shown', value: kb(rows.reduce((a, r) => a + r.size, 0)) }]));
+}
 
 async function load() {
   try {
     const u = '/mail.json?q=' + encodeURIComponent($('q').value) + '&mailbox=' + encodeURIComponent($('mb').value);
     const r = await fetch(u); if (!r.ok) throw 0;
-    const d = await r.json(); down = false; rows = d.rows;
+    const d = await r.json(); down = false; rows = d.rows; total = d.total; boxes = d.mailboxes;
     const cur = $('mb').value;
     $('mb').replaceChildren(new Option('All mailboxes', ''), ...Object.entries(d.mailboxes).map(([k, n]) => new Option(k + ' (' + n + ')', k)));
     $('mb').value = cur;
     $('stat').textContent = rows.length + ' shown / ' + d.total + ' stored' + (d.total >= 1000 ? ' (oldest are dropped past 1000)' : '') + ($('q').value ? ' - search covers the newest ' + d.scan_cap : '');
   } catch { down = true; $('stat').textContent = ''; }
-  $('live').replaceChildren(el('span', 'dot' + (down ? ' err' : '')), document.createTextNode(down ? 'unreachable' : 'live'));
+  const lv = $('live'); lv.className = 'live ' + (down ? 'down' : 'on'); lv.textContent = down ? 'Unreachable' : 'Live';
+  strip();
   const l = $('list'); l.replaceChildren();
-  if (down) { const e = el('div', 'empty'); e.append(el('b', null, 'Cannot reach the daemon'), el('p', null, 'Retrying every few seconds.')); l.append(e); return; }
+  if (down) { l.append(teach({ icon: '\u2709', title: 'Cannot reach the daemon', body: 'Retrying every few seconds.' })); return; }
   if (!rows.length) {
-    const filtered = $('q').value || $('mb').value, e = el('div', 'empty');
-    e.append(el('b', null, filtered ? 'No messages match' : 'No messages yet'), el('p', null, filtered ? 'Clear the search or pick All mailboxes.' : 'Send a test mail from a site to see it here, for example:'));
-    if (!filtered) e.append(el('pre', 'code', "php artisan tinker --execute=\"Mail::raw('hi', fn($m) => $m->to('a@b.test'));\""));
-    l.append(e);
+    const filtered = $('q').value || $('mb').value;
+    if (filtered) l.append(teach({ icon: '\u2709', title: 'No messages match', body: 'Clear the search or pick All mailboxes.' }));
+    else { const e = teach({ icon: '\u2709', title: 'No messages yet', body: 'Send a test mail from any app, in any language, to see it here:' }); e.append(snippetTabs(MAIL_SNIPS)); l.append(e); }
   }
   for (const r of rows) {
-    const x = el('div', 'row' + (r.id === sel ? ' sel' : ''));
+    const x = el('div', 'row' + (r.id === sel ? ' sel' : ''), null, { tabindex: '0' });
     const l1 = el('div', 'l1'), l2 = el('div', 'l2');
-    l1.append(el('span', 'sub', r.subject || '(no subject)', { title: r.subject || '' }), el('span', 't', r.date || ''));
-    l2.append(el('span', 'who', r.from + ' to ' + r.to, { title: r.from + ' to ' + r.to }), el('span', 'badge', r.mailbox), el('span', 't', kb(r.size)));
+    l1.append(el('span', 'sub', r.subject || '(no subject)', { title: r.subject || '' }), el('span', 't', when(r.date) || ''));
+    l2.append(el('span', 'who', r.from + ' \u2192 ' + r.to, { title: r.from + ' to ' + r.to }), el('span', 'badge', r.mailbox), el('span', 't', kb(r.size)));
     x.append(l1, l2);
-    x.onclick = () => choose(r.id);
+    x.onclick = () => choose(r.id); x.onkeydown = e => { if (e.key === 'Enter') choose(r.id); };
     l.append(x);
   }
 }
@@ -82,8 +112,16 @@ function render() {
   const d = detail, p = $('det'); p.replaceChildren();
   if (!sel && !d) { p.append(emptyDet()); return; }
   if (!d || d.error) { p.append(el('div', 'bad', d ? d.error : 'gone')); return; }
-  p.append(el('h2', '', d.subject || '(no subject)'), el('div', 'dim', 'From ' + d.from + '  To ' + d.to + (d.cc ? '  Cc ' + d.cc : '') + '  ' + (d.date || '') + '  ' + kb(d.size)));
-  const bar = el('div', 'tabs'), seg = el('div', 'seg');
+  const meta = el('dl', 'meta card');
+  meta.append(el('dt', null, 'From'), el('dd', null, d.from), el('dt', null, 'To'), el('dd', null, d.to));
+  if (d.cc) meta.append(el('dt', null, 'Cc'), el('dd', null, d.cc));
+  if (d.date) meta.append(el('dt', null, 'Date'), el('dd', null, d.date));
+  const bd = el('div', 'badges'); bd.append(el('span', 'badge', d.mailbox), el('span', 'badge', kb(d.size)));
+  const ml = mailerLang(d); if (ml) bd.append(ml);
+  if (d.attachments.length) bd.append(el('span', 'badge info', d.attachments.length + ' attachment' + (d.attachments.length === 1 ? '' : 's')));
+  bd.append(d.checks.length ? el('span', 'badge warn', d.checks.length + ' check' + (d.checks.length === 1 ? '' : 's') + ' flagged') : el('span', 'badge ok', 'checks pass'));
+  p.append(el('h2', '', d.subject || '(no subject)'), bd, meta);
+  const bar = el('div', 'tabs'), seg = el('div', 'seg', null, { role: 'group', 'aria-label': 'Message view' });
   const names = [['html', 'HTML', d.has_html], ['text', 'Text', d.text !== null], ['headers', 'Headers', 1], ['raw', 'Source', 1],
     ['att', 'Attachments (' + d.attachments.length + ')', 1], ['links', 'Links (' + d.links.length + ')', 1], ['checks', 'Checks' + (d.checks.length ? ' (' + d.checks.length + ')' : ''), 1]];
   if (!names.find(n => n[0] === tab && n[2])) tab = names.find(n => n[2])[0];
@@ -99,7 +137,7 @@ function render() {
   } else if (tab === 'text') {
     p.append(el('pre', 'code', d.text + (d.text_truncated ? '\n[truncated]' : '')));
   } else if (tab === 'headers') {
-    const dl = el('dl', 'kv'); for (const [k, v] of d.headers) dl.append(el('dt', '', k), el('dd', '', v)); p.append(dl);
+    const dl = el('dl', 'kv card'); for (const [k, v] of d.headers) dl.append(el('dt', '', k), el('dd', '', v)); p.append(dl);
   } else if (tab === 'raw') {
     p.append(el('pre', 'code', d.raw + (d.raw_truncated ? '\n[truncated at 512 KB]' : '')));
   } else if (tab === 'att') {
@@ -111,7 +149,7 @@ function render() {
         if (!res.ok) { toast('Download needs the access token (open from the Paddock app).'); return; }
         const u = URL.createObjectURL(await res.blob()), l = el('a'); l.href = u; l.download = a.name; l.click(); setTimeout(() => URL.revokeObjectURL(u), 1000);
       };
-      r.append(b, el('span', 'grow', a.name, { title: a.name }), el('span', 'badge', a.mime), el('span', 't', kb(a.size) + (a.inline ? ' (inline)' : ''))); p.append(r);
+      r.append(b, el('span', 'grow', a.name, { title: a.name }), el('span', 'badge', a.mime), el('span', 'dimmer', kb(a.size) + (a.inline ? ' (inline)' : ''))); p.append(r);
     }
   } else if (tab === 'links') {
     const b = el('button', 'btn', 'Check local links'); b.disabled = !authed(); b.title = 'HEAD requests to your own sites only'; b.style.alignSelf = 'flex-start';
@@ -120,14 +158,17 @@ function render() {
     if (!d.links.length) p.append(el('div', 'dim', 'No links.'));
     const res = u => (linkRes || []).find(r => r.url === u);
     for (const u of d.links) {
-      const r = res(u), row = el('div', 'li' + (r && r.broken ? ' bad' : ''), u);
-      if (r) row.textContent = u + '  ' + (!r.local ? '(external, not checked)' : r.broken ? 'BROKEN ' + (r.status || r.error) : 'ok ' + r.status);
+      const r = res(u), row = el('div', 'li'), t = el('span', 'u'); let host = '', rest = u;
+      try { const x = new URL(u); host = x.origin; rest = u.slice(host.length); } catch {}
+      t.append(el('span', 'h', host), rest);
+      row.append(t);
+      if (r) row.append(!r.local ? el('span', 'badge', 'external') : r.broken ? el('span', 'badge bad', 'broken ' + (r.status || r.error)) : el('span', 'badge ok', r.status));
       p.append(row);
     }
     if (d.links_total > d.links.length) p.append(el('div', 'dim', d.links_total - d.links.length + ' more not shown'));
   } else {
     if (!d.checks.length) p.append(el('div', 'ok', 'No problems found.'));
-    for (const c of d.checks) p.append(el('div', 'warn', c));
+    for (const c of d.checks) { const r = el('div', 'chk'); r.append(el('span', 'badge warn', 'check'), el('span', null, c)); p.append(r); }
   }
 }
 
