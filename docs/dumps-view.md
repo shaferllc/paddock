@@ -34,51 +34,54 @@ client's clock is used, otherwise the daemon's receive times. Unmatched stops sh
 
 ## Client snippets
 
-PHP (any site; `DUMPS_HOST`/`DUMPS_PORT` are set by Paddock's php-fpm pools):
+Ready-made, dependency-free kits for Go, Rust, PHP, Node, Python and Ruby live in
+[`clients/`](../clients/README.md): dump, measure, query, request middleware,
+exception hooks and log forwarding. The one-liners below are the protocol with
+no kit at all (`DUMPS_HOST`/`DUMPS_PORT` are set by Paddock's php-fpm pools).
+
+PHP:
 
 ```php
-function paddock_dump($value, ?string $label = null, ?string $color = null, bool $pause = false, array $extra = []): void {
-    $body = json_encode(['type' => 'dump', 'site' => $_SERVER['HTTP_HOST'] ?? php_sapi_name(), 'request' => $_SERVER['REQUEST_URI'] ?? null,
-        'value' => $value, 'label' => $label, 'color' => $color, 'pause' => $pause] + $extra, JSON_PARTIAL_OUTPUT_ON_ERROR);
-    $ctx = stream_context_create(['http' => ['method' => 'POST', 'header' => "Content-Type: application/json\r\n", 'content' => $body,
-        'timeout' => $pause ? 65 : 1, 'ignore_errors' => true]]);
-    @file_get_contents('http://' . (getenv('DUMPS_HOST') ?: '127.0.0.1') . ':' . (getenv('DUMPS_PORT') ?: '9912') . '/', false, $ctx);
-}
-// paddock_dump($order, 'order', 'green'); paddock_dump($state, 'before save', 'red', pause: true);
-// paddock_dump(null, extra: ['type'=>'measure','name'=>'q','action'=>'start','time_ms'=>microtime(true)*1000,'memory'=>memory_get_usage()]);
+require 'clients/php/paddock.php';
+paddock_dump($order, 'order', 'green');            // paddock_dump($state, 'before save', 'red', pause: true);
+$stop = paddock_measure('checkout'); /* ... */ $stop();
 ```
 
 Node:
 
 ```js
-const dump = (value, o = {}) => fetch("http://127.0.0.1:9912/", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "dump", value, ...o }) }).catch(() => {});
-// await dump({ a: 1 }, { label: "state", color: "blue", pause: true });
+import { dump } from "./clients/node/paddock.mjs";
+dump({ a: 1 }, { label: "state", color: "blue", pause: true });
 ```
 
 Python:
 
 ```python
-import json, urllib.request
-def dump(value, **o):
-    req = urllib.request.Request("http://127.0.0.1:9912/", json.dumps({"type": "dump", "value": value, **o}, default=str).encode(), {"content-type": "application/json"})
-    try: urllib.request.urlopen(req, timeout=65 if o.get("pause") else 1)
-    except Exception: pass
+import paddock
+paddock.dump({"a": 1}, label="state", color="blue")
+with paddock.measure("q"): ...
 ```
 
 Ruby:
 
 ```ruby
-require "net/http"; require "json"
-def dump(value, **o) = (Net::HTTP.post(URI("http://127.0.0.1:9912/"), { type: "dump", value: value }.merge(o).to_json, "content-type" => "application/json") rescue nil)
+require_relative "clients/ruby/paddock"
+Paddock.dump({ a: 1 }, label: "state", color: "blue")
 ```
 
-Go:
+Go (module `paddock.local/paddock`; copy `clients/go/paddock` or use a `replace` directive):
 
 ```go
-func dump(value any, o map[string]any) {
-	m := map[string]any{"type": "dump", "value": value}
-	for k, v := range o { m[k] = v }
-	b, _ := json.Marshal(m)
-	http.Post("http://127.0.0.1:9912/", "application/json", bytes.NewReader(b)) // blocks while paused
-}
+paddock.Dump(order, paddock.Label("order"), paddock.Color("green"))
+defer paddock.Measure("checkout")()
 ```
+
+Rust (crate `paddock-client`, path dependency):
+
+```rust
+paddock_client::dump!(order, "order", "green");
+let _t = paddock_client::measure("checkout"); // stop is sent on drop
+```
+
+Raw protocol, any language: `POST http://127.0.0.1:9912/` with
+`{"type":"dump","value":...,"label":"..","color":"green"}` and no `Origin` header.
