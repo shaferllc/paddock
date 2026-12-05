@@ -121,14 +121,16 @@ function waterfall(g) {
 function kv(pairs) { const d = el('dl', 'kv'); for (const [k, v] of pairs) if (v) d.append(el('dt', null, k), el('dd', null, v)); return d; }
 function queryRow(r, dupN) {
   const d = el('div', 'row' + (r.slow ? ' slow' : '')), s = norm(sqlOf(r));
-  d.append(el('span', 'ms', fmt(num(r.time_ms))), el('span', 'sql', s, { title: s }));
+  const lb = langBadge(r.lang || langOfPath(r.file)), sp = el('span', 'sql', null, { title: s }); sp.append(hlSql(s.slice(0, 400)));
+  d.append(el('span', 'ms', fmt(num(r.time_ms))), ...(lb ? [lb] : []), sp);
   if (dupN > 1) d.append(el('span', 'badge bad', dupN + '×', { title: 'Same query shape ran ' + dupN + ' times in this request' }));
   d.append(el('span', 'site', r.site || ''));
   d.rowQ = r; d.dupN = dupN;
   return track('q' + r.id, d, () => {
     const x = el('div', 'stack'), a = el('div', 'acts');
     a.append(act('Copy as SQL', () => copy(full(r))), act('Copy for AI', () => copy(aiQuery(r, dupN))));
-    x.append(el('div', 'sec', 'SQL'), el('pre', 'code', full(r)), a, el('div', 'sec', 'Details'),
+    const pre = el('pre', 'code'); pre.append(hlSql(full(r)));
+    x.append(el('div', 'sec', 'SQL'), pre, a, el('div', 'sec', 'Details'),
       kv([['Time', fmt(num(r.time_ms))], ['Site', r.site], ['Route', routeOf(reqOf(r), r)], ['Called from', r.file ? r.file + ':' + r.line : ''], ['Connection', r.connection],
         ['Bindings', Array.isArray(r.bindings) ? String(r.bindings.length) : ''], ['Repeats', dupN > 1 ? dupN + '× in this request' : '']]));
     return x;
@@ -147,8 +149,10 @@ function renderRequests(vis) {
     return track('g' + g.id, d, () => {
       const x = el('div', 'stack'), a = el('div', 'acts');
       a.append(act('Copy for AI', () => copy(aiGroup(g))));
-      x.append(el('div', 'sec', 'Request'), el('div', 'mono', g.label), a, el('div', 'sec', `Waterfall · ${g.qs.length} queries · ${fmt(g.ms)}`), waterfall(g));
-      if (dups.length) { x.append(el('div', 'sec', 'Repeated')); for (const u of dups.slice(0, 10)) x.append(el('div', 'mono dim', `${u.n}× ${fmt(u.ms)}  ${u.key}`)); }
+      const slowest = Math.max(...g.qs.map(r => num(r.time_ms))), dupN = dups.reduce((a, u) => a + u.n, 0);
+      x.append(statStrip([{ label: 'Queries', value: String(g.qs.length) }, { label: 'DB time', value: fmt(g.ms) }, { label: 'Slowest', value: fmt(slowest), tone: slowest > 500 ? 'warn' : '' }, { label: 'Repeated', value: String(dupN), sub: dupN ? 'possible N+1' : 'none', tone: dupN ? 'bad' : 'ok' }]),
+        el('div', 'sec', 'Request'), el('div', 'mono', g.label), a, el('div', 'sec', `Waterfall · ${g.qs.length} queries · ${fmt(g.ms)}`), waterfall(g));
+      if (dups.length) { x.append(el('div', 'sec', 'Repeated')); for (const u of dups.slice(0, 10)) { const l = el('div', 'mono dim', `${u.n}× ${fmt(u.ms)}  `); l.append(hlSql(u.key)); x.append(l); } }
       return x;
     });
   });
@@ -161,7 +165,8 @@ function renderDups(vis) {
     return track('d' + g.key, d, () => {
       const x = el('div', 'stack'), a = el('div', 'acts');
       a.append(act('Copy as SQL', () => copy(full(last))), act('Copy for AI', () => copy(aiQuery(last, g.n))));
-      x.append(el('div', 'sec', 'Query shape'), el('pre', 'code', g.key), a, el('div', 'sec', 'Callers'));
+      const shp = el('pre', 'code'); shp.append(hlSql(g.key));
+      x.append(el('div', 'sec', 'Query shape'), shp, a, el('div', 'sec', 'Callers'));
       const locs = [...new Set(g.qs.map(loc).filter(Boolean))].slice(0, 8);
       if (locs.length) locs.forEach(l => x.append(el('div', 'mono dim', l))); else x.append(el('div', 'dimmer', 'No file info.'));
       x.append(el('div', 'sec', 'Totals'), kv([['Runs', String(g.n)], ['Total', fmt(g.ms)], ['Slowest', fmt(g.max)], ['Requests', String(g.reqs.size)], ['Site', g.site]]));
@@ -202,7 +207,7 @@ function render() {
   } else nodes = renderDups(qs);
   $('list').replaceChildren(...(nodes.length ? nodes : [rows.length ? emptyState('Nothing matches', 'No queries match the current filters.')
     : conn === 'connecting' ? emptyState('Connecting…', 'Opening the live query stream.')
-    : emptyState('No queries yet', 'This tool shows every SQL query your sites run, grouped per request, with slow queries and repeated (N+1) queries flagged. Load a page of a site Paddock serves and its queries appear here live.', 'paddock queries')]));
+      : teach({ icon: 'Q', title: 'No queries yet', body: 'Load a page of a PHP site Paddock serves and its SQL appears here live, grouped per request with slow and repeated (N+1) queries flagged. Any other language can post queries too:', kind: 'query', cmd: 'paddock queries' })]));
   select();
   $('stat').textContent = `${qs.length} queries · ${fmt(qs.reduce((a, r) => a + num(r.time_ms), 0))}${paused ? ` · +${pending.length} held` : ''}`;
   const lv = $('live'); lv.textContent = paused ? 'Paused' : conn === 'live' ? 'Live' : conn === 'down' ? 'Reconnecting…' : 'Connecting…';
