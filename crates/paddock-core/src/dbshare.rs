@@ -361,7 +361,16 @@ pub fn scan_dump(mut r: impl BufRead) -> Result<(), String> {
     let no_line = no_block.lines().map(|l| l.split(['#']).next().unwrap_or("").split("--").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
     // Whitespace-collapsed raw text; the same with /* */ comments replaced by a space; and with
     // line comments cut as well. Words the engines would still execute cannot hide behind a comment.
-    for v in [collapse(&text), collapse(&no_block), collapse(&no_line)] {
+    // MySQL/MariaDB execute the body of `/*! ... */` and `/*M! ... */`: a reading with those wrappers removed.
+    let unwrapped = {
+        let mut t = text.replace("/*m!", "/*!");
+        while let Some(i) = t.find("/*!") {
+            let end = t[i + 3..].find(|c: char| !c.is_ascii_digit()).map_or(t.len(), |j| i + 3 + j);
+            t.replace_range(i..end, " ");
+        }
+        t.replace("*/", " ")
+    };
+    for v in [collapse(&text), collapse(&no_block), collapse(&no_line), collapse(&unwrapped)] {
         if let Some(bad) = DENY.iter().find(|d| v.contains(*d)) {
             return Err(format!("`{bad}` is not allowed in an imported dump"));
         }
@@ -817,6 +826,10 @@ mod tests {
             assert!(ok(bad).is_err(), "{bad:?}");
         }
         assert!(ok("INSERT INTO t VALUES ('C:\\path', E'a\\nb');\n").is_ok());
+        for bad in ["select 1 /*!50000 into /* x */ outfile '/tmp/x' */;\n", "select 1 /*M!100000 into/**/dumpfile '/tmp/x' */;\n"] {
+            assert!(ok(bad).is_err(), "{bad:?}");
+        }
+        assert!(ok("/*!40101 SET NAMES utf8mb4 */;\nSELECT 1;\n").is_ok());
         for bad in ["copy t from/**/program 'x';\n", "copy t from --\nprogram 'x';\n", "select `a; \\! id\n", "select é$$a; \\! id\n"] {
             assert!(ok(bad).is_err(), "{bad:?}");
         }
