@@ -15,6 +15,11 @@
   pre.out{font:12px/1.5 var(--font-mono);background:var(--surface-3);border-radius:var(--r-sm);padding:8px 10px;margin:4px 0 8px;white-space:pre-wrap;word-break:break-all;max-height:280px;overflow:auto}
   .tbl td{font-size:12px}.tbl tr.f td:first-child{box-shadow:inset 3px 0 var(--bad)}.tbl tr.go{cursor:pointer}
   .num{white-space:nowrap}
+  .row .spk{flex:none;opacity:.9}.row .t{min-width:4.4em}
+  .stats{margin-top:12px}.stat .v.cd{font-family:var(--font-mono);font-size:18px}
+  .strip{display:flex;gap:2px;align-items:center;margin:2px 0 6px;height:18px}.strip i{flex:1;max-width:10px;height:100%;border-radius:2px;background:var(--ok);opacity:.8}.strip i.f{background:var(--bad);opacity:1}.strip i.e{background:var(--surface-3);opacity:1}
+  .hist{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 6px}.hist .spark{width:160px;height:34px}
+  .hdr{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.hdr h2{flex:1;min-width:0;overflow-wrap:anywhere}
   @media(max-width:760px){.split{grid-template-columns:1fr;grid-template-rows:minmax(160px,42%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}input[type=search]{min-width:120px;flex:1}}
 </style>
 <div class="topbar">
@@ -41,17 +46,30 @@ const rel = s => { const d = Math.round(s - now); if (d < 0) return ago(s * 1000
 const state = j => j.streak > 0 ? 'bad' : j.missed ? 'warn' : j.running ? 'run' : !j.last ? '' : !j.enabled ? '' : 'ok';
 const base = location.origin + '/cron/ping/';
 const find = id => jobs.find(j => j.id === id);
+// countdown to the next run: "in 7s", "in 3m 12s"; overdue shows "due now".
+const cd = t => { const d = Math.round(t - Date.now() / 1000 - skew); if (d <= 0) return 'due now'; const h = Math.floor(d / 3600), m = Math.floor(d % 3600 / 60), x = d % 60; return 'in ' + (h ? h + 'h ' + m + 'm' : m ? m + 'm ' + x + 's' : x + 's'); };
+let skew = 0; // daemon clock minus browser clock, seconds
+const CRON_SNIPS = {
+  go: `// at the end of your job\nhttp.Get("${location.origin}/cron/ping/nightly-backup")\n// failure: http.Get(".../nightly-backup/fail")`,
+  rust: `ureq::get("${location.origin}/cron/ping/nightly-backup").call()?;\n// failure: .../nightly-backup/fail`,
+  php: `// Laravel: $schedule->command('backup:run')->pingBefore(url)->thenPing(url);\nfile_get_contents('${location.origin}/cron/ping/nightly-backup');`,
+  node: `await fetch("${location.origin}/cron/ping/nightly-backup");\n// failure: await fetch(".../nightly-backup/fail");`,
+  python: `requests.get("${location.origin}/cron/ping/nightly-backup", timeout=5)\n# failure: requests.get(".../nightly-backup/fail")`,
+  ruby: `Net::HTTP.get(URI("${location.origin}/cron/ping/nightly-backup"))\n# failure: .../nightly-backup/fail`,
+};
 
 function row(j) {
   const r = el('div', 'row' + (j.streak > 0 ? ' fail' : j.missed ? ' miss' : '') + (j.id === sel ? ' sel' : ''));
   const p = el('div', 'p'), name = el('b', null, j.label), sub = el('small', null, j.last ? j.last.status + ' · ' + fmtMs(j.last.duration_ms ?? 0) + (j.last.exit != null ? ' · exit ' + j.last.exit : '') : 'no runs yet');
   p.append(name, sub);
   r.append(el('span', 'dot ' + state(j)), p);
-  if (j.ping_fed) r.append(el('span', 'badge info', 'ping', { title: 'Fed by ping URLs from a script' }));
+  const lb = j.kind === 'scheduler' ? langBadge('php') : null; if (lb) { lb.title = 'Laravel scheduler'; r.append(lb); }
+  if (j.ping_fed) r.append(el('span', 'badge info', 'ping', { title: 'Fed by ping URLs from a script (any language)' }));
   if (j.streak > 0) r.append(el('span', 'badge bad', j.streak > 1 ? j.streak + ' failing' : 'failed'));
   if (j.missed) r.append(el('span', 'badge warn', 'missed' + (j.missed.count > 1 ? ' ×' + j.missed.count : '')));
   if (j.kind === 'scheduler' && !j.enabled) r.append(el('span', 'badge', 'off'));
-  r.append(el('span', 't', j.last ? ago(j.last.at * 1000) + ' ago' : '–'));
+  const nx = el('span', 't', j.next_run ? cd(j.next_run) : j.last ? ago(j.last.at * 1000) + ' ago' : '–', { 'data-next': j.next_run || '', title: j.next_run ? 'Next run' : 'Last run' });
+  r.append(nx);
   r.onclick = () => select(j.id);
   return r;
 }
@@ -73,9 +91,8 @@ function empty() {
   const d = el('div', 'empty');
   if (!loaded) { d.append(el('b', null, 'Loading…')); return d; }
   if (jobs.length) { d.append(el('b', null, 'Nothing matches'), el('p', null, 'The filter hides every job.')); return d; }
-  d.append(el('b', null, 'No scheduled jobs yet'), el('p', null, 'A Laravel site shows up here once its scheduler is on:'), el('pre', 'code', 'paddock schedule on <site>'),
-    el('p', null, 'Anything else (a backup script, a cron entry) can report in with a ping URL:'), el('pre', 'code', 'curl ' + base + 'nightly-backup'));
-  return d;
+  const e = teach({ icon: '\u23F1', title: 'No scheduled jobs yet', body: 'A Laravel site shows up here once its scheduler is on. Anything else (Go, Rust, Node, Python, Ruby, a shell cron entry) reports in with a ping URL:', cmd: 'paddock schedule on <site>' });
+  e.append(snippetTabs(CRON_SNIPS)); return e;
 }
 
 function copyUrl(label, url) {
@@ -86,11 +103,18 @@ function copyUrl(label, url) {
 function detail() {
   const d = $('det'), j = find(sel);
   if (!j) { d.replaceChildren(el('div', 'empty', null)); d.firstChild.append(el('b', null, 'Select a job'), el('p', null, 'Its last 50 runs, tasks and ping URLs show here.')); return; }
-  const h = el('h2', null, j.label);
+  const h = el('h2', null, j.label), hdr = el('div', 'hdr'); 
   if (j.streak > 0) h.append(el('span', 'badge bad', j.streak + ' failing'));
   if (j.missed) h.append(el('span', 'badge warn', 'missed'));
   if (j.running) h.append(el('span', 'badge info', 'running'));
-  const nodes = [h];
+  const lbj = j.kind === 'scheduler' ? langBadge('php') : null;
+  hdr.append(h, ...(lbj ? [lbj] : []), el('span', 'badge', j.kind === 'scheduler' ? 'Laravel scheduler' : 'ping-fed'));
+  const nodes = [hdr];
+  const okRate = j.total ? Math.round((j.total - j.failed) / j.total * 100) : null, durs = runs.map(r => r.duration_ms).filter(v => v != null), avg = durs.length ? durs.reduce((a, b) => a + b, 0) / durs.length : null;
+  const nx = el('div', 'v cd', j.next_run ? cd(j.next_run) : '–', { 'data-next': j.next_run || '' });
+  const nxCard = el('div', 'stat'); nxCard.append(el('div', 'k', 'Next run'), nx, el('div', 's', j.next_run ? at(j.next_run) : j.expr ? 'waiting' : 'not watched'));
+  const st = statStrip([{ label: 'Success rate', value: okRate == null ? '–' : okRate + '%', sub: j.total + ' runs, ' + j.failed + ' failed', tone: okRate == null ? '' : okRate >= 99 ? 'ok' : okRate >= 90 ? 'warn' : 'bad' }, { label: 'Avg duration', value: avg == null ? '–' : fmtMs(avg), sub: 'last ' + durs.length + ' runs' }, { label: 'Last run', value: j.last ? ago(j.last.at * 1000) : '–', sub: j.last ? j.last.status : 'never', tone: j.streak > 0 ? 'bad' : '' }]);
+  st.prepend(nxCard); nodes.push(st);
   if (j.missed) nodes.push(el('div', 'alert warn', 'Expected run at ' + at(j.missed.slot) + ' did not happen' + (j.missed.count > 1 ? ' (' + j.missed.count + ' runs missed since)' : '') + '. Asleep, daemon down, or the job is stuck.'));
   if (j.last && j.last.status !== 'ok' && j.streak > 0) nodes.push(el('div', 'alert', 'Last run ' + j.last.status + (j.last.exit != null ? ' (exit ' + j.last.exit + ')' : '') + ' ' + ago(j.last.at * 1000) + ' ago.'));
   if (j.note) nodes.push(el('div', 'dimmer', j.note));
@@ -136,6 +160,9 @@ function detail() {
   nodes.push(el('div', 'sec', 'History (' + runs.length + ' of last ' + 50 + ')'));
   if (!runs.length) nodes.push(el('p', 'dimmer', 'No runs recorded yet.'));
   else {
+    const old = [...runs].reverse(), hs = el('div', 'hist'), sk = spark(old.map(r => r.duration_ms || 0), { w: 160, h: 34, tone: j.streak > 0 ? 'bad' : '' }), strip = el('div', 'strip', null, { role: 'img', 'aria-label': 'Run outcomes, oldest to newest' });
+    for (const r of old) strip.append(el('i', r.status === 'ok' ? '' : 'f', null, { title: at(r.at) + ' ' + r.status }));
+    const lg = el('div'); lg.append(el('div', 'dimmer', 'Duration, oldest to newest'), sk); hs.append(lg); const lg2 = el('div', 'grow'); lg2.append(el('div', 'dimmer', 'Outcome (green ok, red failed)'), strip); hs.append(lg2); nodes.push(hs);
     const t = el('table', 'tbl'), body = el('tbody');
     t.append(el('thead')); t.firstChild.append(...['When', 'Status', 'Duration', 'Source'].map(x => el('th', null, x)));
     for (const r of runs) {
@@ -168,7 +195,7 @@ async function loadRuns() {
 async function refresh() {
   try {
     const r = await api('/cron.json'); if (!r.ok) throw 0;
-    const j = await r.json(); jobs = j.jobs; now = j.now; down = false; loaded = true;
+    const j = await r.json(); jobs = j.jobs; now = j.now; skew = j.now - Date.now() / 1000; down = false; loaded = true;
     if (!sel && jobs.length) sel = jobs[0].id;
     if (sel && !find(sel)) sel = jobs.length ? jobs[0].id : null;
   } catch { down = true; loaded = true; }
@@ -183,5 +210,6 @@ document.addEventListener('keydown', e => {
   if (e.key === '/') { e.preventDefault(); $('q').focus(); } else if (e.key === 'r') refresh();
   else if (e.key === 'j' && v.length) select(v[Math.min(v.length - 1, i + 1)].id); else if (e.key === 'k' && v.length) select(v[Math.max(0, i - 1)].id);
 });
-refresh(); setInterval(refresh, 3000);
+const tick = () => document.querySelectorAll('[data-next]').forEach(n => { const t = Number(n.dataset.next); if (t) n.textContent = cd(t); });
+refresh(); setInterval(refresh, 3000); setInterval(tick, 1000);
 </script>

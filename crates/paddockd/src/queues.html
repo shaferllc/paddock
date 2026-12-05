@@ -15,6 +15,12 @@
   .job b{font-weight:600;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .job div{color:var(--text-3);font:11px var(--font-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   pre.code{max-height:320px}
+  #left{padding:14px 16px}#left .stats{margin-bottom:12px}#left table.tbl{border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden}
+  .qbar{display:inline-flex;height:6px;width:70px;border-radius:3px;overflow:hidden;background:var(--surface-3);vertical-align:middle;margin-left:8px}.qbar i{display:block;height:100%}
+  .qbar .p{background:var(--info)}.qbar .r{background:var(--accent)}.qbar .d{background:var(--warn)}.qbar .f{background:var(--bad)}
+  .bk{display:inline-flex;gap:8px;align-items:center}
+  .job b{font-family:var(--font-mono);font-size:12px}
+  th.num,td.c{width:1%;white-space:nowrap}
   .bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
   .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:5px}.dot.err{background:var(--bad)}
   @media(max-width:760px){.split{grid-template-columns:1fr;grid-template-rows:minmax(160px,40%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}.hint{display:none}}
@@ -27,7 +33,7 @@
 </div>
 <div class="toolbar">
   <select id="site" aria-label="Site"></select>
-  <span id="backend" class="badge" hidden></span>
+  <span id="backend" class="bk" hidden></span>
 </div>
 <div class="split">
   <div class="pane" id="left"></div>
@@ -39,6 +45,19 @@
 </div>
 <script>
 const STATES = ['pending', 'processing', 'delayed', 'failed'];
+// What each backend id means to the user, and the language it belongs to.
+const BACKENDS = { 'laravel-database': ['Laravel database queue', 'php'], 'laravel-redis': ['Laravel Horizon / Redis', 'php'], bullmq: ['BullMQ', 'node'], sidekiq: ['Sidekiq', 'ruby'] };
+const backendInfo = b => { const k = String(b || ''), i = BACKENDS[k] || (k.startsWith('laravel') ? BACKENDS['laravel-redis'] : null); return i ? { label: i[0], lang: i[1] } : { label: k, lang: null }; };
+const REDIS = '127.0.0.1:6379';
+const QUEUE_SNIPS = {
+  go: `srv := asynq.NewServer(asynq.RedisClientOpt{Addr: "${REDIS}"}, asynq.Config{Concurrency: 10})  // hibiken/asynq\nclient := asynq.NewClient(asynq.RedisClientOpt{Addr: "${REDIS}"})\nclient.Enqueue(asynq.NewTask("email:send", payload))`,
+  rust: `// apalis with the Redis storage\nlet storage = RedisStorage::new(apalis_redis::connect("redis://${REDIS}").await?);\nstorage.push(SendEmail { to }).await?;`,
+  php: `# .env (Laravel): Horizon is detected automatically when the queue is redis\nQUEUE_CONNECTION=redis\nREDIS_HOST=127.0.0.1\n# then: php artisan queue:work   (or: php artisan horizon)`,
+  node: `import { Queue } from "bullmq";\nconst queue = new Queue("emails", { connection: { host: "127.0.0.1", port: 6379 } });\nawait queue.add("send", { to });`,
+  python: `# RQ: queues live in Redis under rq:queue:*\nq = Queue("emails", connection=Redis(host="127.0.0.1", port=6379))\nq.enqueue(send_email, to)`,
+  ruby: `# config/initializers/sidekiq.rb\nSidekiq.configure_client { |c| c.redis = { url: "redis://${REDIS}/0" } }\nEmailJob.perform_async(to)`,
+};
+const queueTeach = (title, body, cmd) => { const e = teach({ icon: '\u2630', title, body, cmd }); e.append(snippetTabs(QUEUE_SNIPS)); return e; };
 let sites = [], cur = null, sel = { queue: null, state: null, id: null }, loaded = false, down = false;
 
 const q = o => '?' + Object.entries(o).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
@@ -46,15 +65,15 @@ const get = async (path, o) => { const r = await api(path + q(o)); const j = awa
 const post = async (path, o) => { const r = await api(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(o) }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.statusText); return j; };
 const note = (msg, bad) => { $('stat').className = bad ? 'bad' : ''; $('stat').textContent = msg; };
 const live = () => $('live').replaceChildren(el('span', 'dot' + (down ? ' err' : '')), document.createTextNode(down ? 'unreachable' : 'live'));
-const emptyBox = (title, text, code) => { const d = el('div', 'empty'); d.append(el('b', null, title)); if (text) d.append(el('p', null, text)); if (code) d.append(el('pre', 'code', code)); return d; };
+const emptyBox = (title, text, code) => teach({ title, body: text, cmd: code });
 const pickHint = () => emptyBox('Pick a count', 'Select a number in the table to list those jobs. Failed jobs can be retried or deleted once you open them.');
 
 async function loadSites() {
   try { sites = await (await api('/queues/sites.json')).json(); down = false; } catch (e) { down = true; live(); $('left').replaceChildren(emptyBox('Cannot reach the daemon', 'Retry with the Refresh button.')); throw e; }
   live(); loaded = true;
-  $('site').replaceChildren(...sites.map(s => { const o = el('option', '', s.site + (s.backend ? ' · ' + s.backend : '')); o.value = s.site; return o; }));
+  $('site').replaceChildren(...sites.map(s => { const o = el('option', '', s.site + (s.backend ? ' · ' + backendInfo(s.backend).label : '')); o.value = s.site; return o; }));
   if (!sites.length) {
-    $('left').replaceChildren(emptyBox('No sites yet', 'Add a site in Paddock. Paddock reads Laravel (database or redis) and BullMQ queues for each site.'));
+    $('left').replaceChildren(queueTeach('No sites yet', 'Add a site in Paddock. Paddock reads Laravel (Horizon or database), Sidekiq and BullMQ queues for each site, and Redis queues from Go, Rust, Python and others show up in the Redis browser.'));
     $('right').replaceChildren(); note('0 sites');
   } else pick();
 }
@@ -63,12 +82,13 @@ function pick() {
   sel = { queue: null, state: null, id: null };
   $('right').replaceChildren(pickHint());
   $('flush').disabled = !authed() || !cur || !cur.backend;
-  $('backend').hidden = !cur || !cur.backend; if (cur && cur.backend) { $('backend').textContent = cur.backend; $('backend').className = 'badge acc'; }
+  $('backend').hidden = !cur || !cur.backend; $('backend').replaceChildren();
+  if (cur && cur.backend) { const bi = backendInfo(cur.backend), lb = langBadge(bi.lang); $('backend').append(...(lb ? [lb] : []), el('span', 'badge acc', bi.label, { title: cur.backend })); }
   overview();
 }
 async function overview() {
   if (!cur) return;
-  if (!cur.backend) { $('left').replaceChildren(emptyBox('No queue backend detected', cur.note || 'Set QUEUE_CONNECTION to database or redis in the site .env, or use BullMQ with Redis.', 'QUEUE_CONNECTION=redis')); note(''); return; }
+  if (!cur.backend) { $('left').replaceChildren(queueTeach('Nothing to read yet', (cur.note || 'No queue backend detected.') + ' Paddock reads Laravel Horizon and database queues, Sidekiq and BullMQ. Point your worker at the local Redis:', null)); note(''); return; }
   let j;
   try { j = await get('/queues/overview.json', { site: cur.site }); down = false; } catch (e) { down = true; live(); $('left').replaceChildren(emptyBox('Could not read the queues', e.message)); return; }
   live();
@@ -77,7 +97,8 @@ async function overview() {
   hr.append(el('th', '', 'Queue'), ...STATES.map(h => el('th', 'num', h)));
   let failed = 0;
   for (const r of j.rows) {
-    const tr = t.insertRow(); tr.insertCell().append(el('span', 'qname', r.name));
+    const tr = t.insertRow(); const tn = tr.insertCell(), tt = STATES.reduce((a, k) => a + (r[k] || 0), 0), qb = el('span', 'qbar', null, { 'aria-hidden': 'true' });
+    tn.append(el('span', 'qname', r.name)); if (tt) { for (const [k, c] of [['pending', 'p'], ['processing', 'r'], ['delayed', 'd'], ['failed', 'f']]) { const i = el('i', c); i.style.width = ((r[k] || 0) / tt * 100) + '%'; qb.append(i); } tn.append(qb); }
     for (const s of STATES) {
       const c = tr.insertCell(), n = r[s]; if (s === 'failed' && n > 0) failed += n;
       c.className = 'c' + (s === 'failed' && n > 0 ? ' hot' : n === 0 ? ' zero' : '');
@@ -86,8 +107,9 @@ async function overview() {
       c.onclick = () => { sel = { queue: r.name, state: s, id: null }; overview(); jobs(); };
     }
   }
-  const out = [t];
-  if (!j.rows.length) out.push(emptyBox('No queues found yet', 'They appear once a job has been queued. Try dispatching one from the site:', "php artisan tinker --execute=\"dispatch(fn() => logger('hi'));\""));
+  const tot = STATES.map(k => j.rows.reduce((a, r) => a + (r[k] || 0), 0));
+  const out = [statStrip([{ label: 'Queues', value: String(j.rows.length), sub: backendInfo(j.backend).label }, { label: 'Pending', value: String(tot[0]), tone: tot[0] > 100 ? 'warn' : '' }, { label: 'Processing', value: String(tot[1]) }, { label: 'Delayed', value: String(tot[2]) }, { label: 'Failed', value: j.needs_token ? '–' : String(tot[3]), tone: tot[3] > 0 ? 'bad' : j.needs_token ? '' : 'ok' }]), t];
+  if (!j.rows.length) out.push(queueTeach('No queues found yet', 'They appear once a job has been queued. Dispatch one from your app, or try it from a Laravel site:', "php artisan tinker --execute=\"dispatch(fn() => logger('hi'));\""));
   if (j.needs_token) out.push(el('p', 'dimmer pad', 'Failed counts need the access token.'));
   $('left').replaceChildren(...out);
   note(j.rows.length + ' queues · ' + failed + ' failed · ' + j.backend + ' · ' + new Date().toLocaleTimeString(), failed > 0);
