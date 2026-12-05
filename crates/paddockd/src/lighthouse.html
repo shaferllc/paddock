@@ -19,10 +19,11 @@
   .up{color:var(--ok)}.down{color:var(--bad)}.flat{color:var(--text-3)}
   .hist{display:flex;gap:3px;align-items:flex-end;height:36px}.hist i{flex:1;min-width:4px;background:var(--accent);opacity:.55;border-radius:2px 2px 0 0}
   .head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.head h2{font-size:var(--fs-lg);font-weight:600}
-  @media(max-width:760px){.split{grid-template-columns:1fr;grid-template-rows:minmax(130px,34%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}#path{width:100%}}
+  .tile{box-shadow:0 1px 0 var(--line)}
+  @media(max-width:760px){.hide-s{display:none}.split{grid-template-columns:1fr;grid-template-rows:minmax(130px,34%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}#path{width:100%}}
 </style>
 <div class="topbar">
-  <span class="tool-ico">&#9728;</span><h1>Page speed</h1><span class="dimmer">A light audit through the local proxy, no Lighthouse needed</span>
+  <span class="tool-ico" aria-hidden="true">&#9728;</span><h1>Page speed</h1><span class="dimmer hide-s">A light audit through the local proxy, no Lighthouse needed</span>
   <span class="grow"></span>
   <span id="msg" class="dim"></span>
   <button class="btn" id="full" hidden title="Run the real Lighthouse headless (up to 90 s)">Run full Lighthouse</button>
@@ -53,10 +54,11 @@ function detail(r) {
   const meta = el('div'); meta.append(el('h2', null, r.site + r.path), el('div', 'dimmer', new Date(r.at_ms).toLocaleString() + ' · ' + (r.tls ? 'https' : 'http') + ' · HTTP ' + r.status + (r.title ? ' · “' + r.title + '”' : '')));
   sc.append(ring, meta); head.append(sc); out.push(head);
   const a = r.assets;
+  out.push(statStrip([{ label: 'TTFB', value: fmtMs(r.ttfb_ms), sub: 'median of 3', tone: r.ttfb_ms > 800 ? 'bad' : r.ttfb_ms > 300 ? 'warn' : 'ok' }, { label: 'HTML', value: fmtBytes(r.html_bytes), sub: r.compressed ? 'compressed' : 'uncompressed', tone: r.compressed ? '' : 'warn' },
+    { label: 'Requests', value: String(r.requests) }, { label: 'Transferred', value: fmtBytes(r.total_bytes), tone: r.total_bytes > 3e6 ? 'warn' : '' }]));
   const tiles = el('div', 'tiles');
-  tiles.append(tile(fmtMs(r.ttfb_ms), 'TTFB (median of 3)'), tile(fmtBytes(r.html_bytes), 'HTML' + (r.compressed ? ' (compressed on the wire)' : ' (uncompressed)')), tile(String(r.requests), 'requests'), tile(fmtBytes(r.total_bytes), 'transferred'),
-    tile(a.css.count + ' · ' + fmtBytes(a.css.bytes), 'CSS'), tile(a.js.count + ' · ' + fmtBytes(a.js.bytes), 'JS'), tile(a.img.count + ' · ' + fmtBytes(a.img.bytes), 'images'), tile(String(a.external), 'external (not fetched)'));
-  out.push(tiles);
+  tiles.append(tile(a.css.count + ' · ' + fmtBytes(a.css.bytes), 'CSS'), tile(a.js.count + ' · ' + fmtBytes(a.js.bytes), 'JS'), tile(a.img.count + ' · ' + fmtBytes(a.img.bytes), 'images'), tile(String(a.external), 'external (not fetched)'));
+  out.push(el('div', 'sec', 'Assets'), tiles);
   if (a.unmeasured) out.push(el('p', 'dimmer', a.unmeasured + ' more same-host assets were not measured (cap 30).'));
   const d = r.diff;
   if (d) {
@@ -93,7 +95,7 @@ function render() {
     p.append(el('b', null, x.path), el('small', null, ago(x.at_ms) + ' ago'));
     d.append(p, el('span', 'grow'), x.diff ? delta(x.diff.score, 'up', v => String(v)) : el('span'), el('span', 'badge ' + (tone(x.score) || 'ok') + ' n', String(x.score)));
     d.onclick = () => { pick = i; render(); }; return d;
-  }) : [(() => { const e = el('div', 'empty'); e.append(el('b', null, down ? 'Could not reach the daemon' : 'No audits yet'), el('p', null, ro ? NEED : 'Pick a site and press Run audit. The last 20 runs per site are kept.')); return e; })()]));
+  }) : [(() => { const e = el('div', 'empty'); e.append(el('b', null, down ? 'Could not reach the daemon' : 'No audits yet'), el('p', null, ro ? NEED : 'Pick a site and press Run audit. It fetches the page through the proxy, so it works for any stack (Go, Rust, PHP, Node, Python, Ruby) and checks TTFB, compression, caching headers, asset weight and SEO basics. The last 20 runs per site are kept.')); return e; })()]));
   $('det').replaceChildren(...(r ? detail(r) : []), fullBox());
   $('stat').textContent = list.length + ' run' + (list.length === 1 ? '' : 's') + ' for ' + (site() || 'no site');
 }

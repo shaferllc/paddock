@@ -25,10 +25,10 @@
   .hb .badge{min-width:3.2em;justify-content:center;font-family:var(--font-mono)}
   .tbl td:not(:first-child),.tbl th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
   .hint{display:flex;gap:12px}
-  @media(max-width:760px){.split{grid-template-columns:1fr;grid-template-rows:minmax(130px,34%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}.hint{display:none}#path{width:100%}}
+  @media(max-width:760px){.hide-s{display:none}.split{grid-template-columns:1fr;grid-template-rows:minmax(130px,34%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}.hint{display:none}#path{width:100%}}
 </style>
 <div class="topbar">
-  <span class="tool-ico">&#8593;</span><h1>Load test</h1><span class="dimmer">Up to 60 s, 64 connections, through the local proxy</span>
+  <span class="tool-ico" aria-hidden="true">&#8593;</span><h1>Load test</h1><span class="dimmer hide-s">Up to 60 s, 64 connections, through the local proxy</span>
   <span class="grow"></span>
   <span id="msg" class="dim"></span>
   <button class="btn primary" id="go" title="Start a run (Enter in a field)">Start run</button>
@@ -67,7 +67,7 @@ const tick = v => v >= 1000 ? fmt(v / 1000, v % 1000 ? 1 : 0) + 'k' : v < 10 && 
 // Line (+ optional bar) chart with real axes, grid, hover crosshair and tooltip.
 // lines: [{v:[], cls, dashed, name}]; bars: [{v:[], cls}]; unit labels the y axis.
 function chart(host, { lines, bars = [], unit, errs = [] }) {
-  const W = 640, Hh = 210, L = 44, R = 12, T = 10, B = 30, pw = W - L - R, ph = Hh - T - B;
+  const W = 640, Hh = 218, L = 44, R = 12, T = 18, B = 30, pw = W - L - R, ph = Hh - T - B;
   const n = Math.max(1, ...lines.concat(bars).map(l => l.v.length));
   const { step, top } = niceAxis(Math.max(0, ...lines.concat(bars).flatMap(l => l.v)));
   const x = i => L + (n > 1 ? i * pw / (n - 1) : pw / 2), y = v => T + ph - v / top * ph, bw = Math.max(3, Math.min(26, pw / n * .66));
@@ -75,7 +75,7 @@ function chart(host, { lines, bars = [], unit, errs = [] }) {
   for (let v = 0; v <= top + 1e-9; v += step) kids.push(sv('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: v === 0 ? 'axis' : 'grid' }), sv('text', { x: L - 6, y: y(v) + 3.5, 'text-anchor': 'end' }, tick(v)));
   const every = Math.max(1, Math.ceil(n / 10));
   for (let i = 0; i < n; i += every) kids.push(sv('line', { x1: x(i), x2: x(i), y1: T + ph, y2: T + ph + 4, class: 'axis' }), sv('text', { x: x(i), y: Hh - 14, 'text-anchor': 'middle' }, String(i + 1)));
-  kids.push(sv('text', { x: L + pw / 2, y: Hh - 1, 'text-anchor': 'middle' }, 'seconds into the run'), sv('text', { x: 4, y: 8 }, unit));
+  kids.push(sv('text', { x: L + pw / 2, y: Hh - 1, 'text-anchor': 'middle' }, 'seconds into the run'), sv('text', { x: 4, y: 9 }, unit));
   for (const b of bars) b.v.forEach((v, i) => kids.push(sv('rect', { x: x(i) - bw / 2, y: y(v), width: bw, height: Math.max(0, T + ph - y(v)), class: b.cls, rx: 1.5 })));
   for (const l of lines) if (l.v.length) {
     kids.push(sv('polyline', { points: l.v.map((v, i) => x(i) + ',' + y(v)).join(' '), class: 'l ' + l.cls + (l.dashed ? ' b' : '') }));
@@ -126,12 +126,11 @@ function runEmpty() {
 function renderDet() {
   const r = shown(), cmp = all().find(x => x.id === base && r && x.id !== r.id), d = $('det');
   if (!loaded) { d.replaceChildren(el('div', 'empty', 'Loading…')); return; }
-  if (!r) { const e = el('div', 'empty'); e.append(el('b', null, 'Run a test to see the graph'), el('p', null, 'You get latency percentiles per second, throughput, the status-code split and a run-versus-run comparison here. Runs are kept in memory only (last ' + (data.keep || 8) + ').')); d.replaceChildren(e); return; }
+  if (!r) { const e = el('div', 'empty'); e.append(el('b', null, 'Run a test to see the graph'), el('p', null, 'It hits your site through the proxy, so Go, Rust, PHP, Node, Python and Ruby servers all work. You get latency percentiles per second, throughput, the status-code split and a run-versus-run comparison here. Runs are kept in memory only (last ' + (data.keep || 8) + ').')); d.replaceChildren(e); return; }
   const head = el('div', 'head'); head.append(el('h2', null, 'Run #' + r.id), el('span', 'badge acc', r.site + r.path + (r.tls ? ' (https)' : '')), el('span', 'dim', r.concurrency + ' connections'), r.done ? el('span', 'badge ok', 'finished') : el('span', 'badge warn', 'running'));
   const prog = el('div', 'prog'), pi = el('i'); pi.style.width = Math.min(100, r.elapsed_ms / (r.duration * 1000) * 100) + '%'; prog.append(pi);
-  const tiles = el('div', 'tiles'), tile = (k, v, cls) => { const t = el('div', 'tile'); t.append(el('b', cls || '', v), el('span', null, k)); tiles.append(t); };
-  tile('requests/s', fmt(r.rps)); tile('p50 ms', fmt(r.p50)); tile('p95 ms', fmt(r.p95)); tile('p99 ms', fmt(r.p99)); tile('max ms', fmt(r.max)); tile('requests', String(r.requests));
-  tile('errors', String(r.errors), r.errors ? 'bad' : 'ok'); tile(r.done ? 'duration' : 'elapsed', fmt(r.elapsed_ms / 1000) + ' / ' + r.duration + ' s');
+  const tiles = statStrip([{ label: 'Requests/s', value: fmt(r.rps) }, { label: 'p50', value: fmt(r.p50), sub: 'ms' }, { label: 'p95', value: fmt(r.p95), sub: 'ms', tone: r.p95 > 1000 ? 'bad' : r.p95 > 300 ? 'warn' : '' }, { label: 'p99', value: fmt(r.p99), sub: 'ms' },
+    { label: 'Max', value: fmt(r.max), sub: 'ms' }, { label: 'Requests', value: r.requests.toLocaleString() }, { label: 'Errors', value: String(r.errors), tone: r.errors ? 'bad' : 'ok' }, { label: r.done ? 'Duration' : 'Elapsed', value: fmt(r.elapsed_ms / 1000) + ' s', sub: 'of ' + r.duration + ' s' }]);
   const s = r.series, sc = cmp ? cmp.series : [];
   const lat = el('div', 'chart'), rps = el('div', 'chart');
   chart(lat, { unit: 'ms', errs: s.map(p => p.errors), lines: [
@@ -166,7 +165,7 @@ function renderDet() {
 function render() {
   renderRuns(); renderDet();
   const r = data.running;
-  $('live').replaceChildren(el('span', 'dot' + (down ? ' err' : r ? ' run' : '')), document.createTextNode(down ? 'daemon unreachable' : r ? 'running #' + r.id : 'idle'));
+  $('live').className = 'live ' + (down ? 'down' : r ? 'paused' : 'on'); $('live').textContent = down ? 'daemon unreachable' : r ? 'running #' + r.id : 'idle';
   $('stat').textContent = all().length + ' run' + (all().length === 1 ? '' : 's') + ' kept (last ' + (data.keep || 8) + ')' + (ro ? ' · read-only' : '');
   $('go').disabled = ro || !!r || !data.sites.length; $('go').title = ro ? NEED : r ? 'A run is already in progress' : 'Start a run';
 }
