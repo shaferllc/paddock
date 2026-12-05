@@ -110,6 +110,21 @@ export const STEPS: Step[] = [
     actions: [{ id: "seed_traces", label: "Send a sample trace" }], checks: ["traces"],
   },
 
+  {
+    id: "golang", section: "A", tool: "Go", title: "A Go app, no PHP involved", openTool: "traces",
+    why: "Go apps send dumps, timers, queries, panics and OpenTelemetry traces (protobuf, the exporter default) straight to Paddock.",
+    do: ["Press \"Run the Go demo\" (the first run compiles and downloads modules).", "Open Traces: find GET /go-demo. Open Exceptions or Traces events: find the Go panic.", "Open Dumps for \"go order\" and Queries for the two Go queries."],
+    expect: ["A trace with a db.query child, from service demo-go.", "The panic carries a Go badge and a stack.", "The dump, the timer and both queries appear."],
+    actions: [{ id: "seed_go", label: "Run the Go demo" }], checks: ["golang"],
+  },
+  {
+    id: "rustlang", section: "A", tool: "Rust", title: "A Rust app, no PHP involved", openTool: "traces",
+    why: "Rust apps use the dependency-free paddock-client crate plus any OTLP exporter.",
+    do: ["Press \"Run the Rust demo\" (the first run compiles for a few minutes).", "Open Traces: find GET /rust-demo.", "Find the panic and the \"rust order\" dump."],
+    expect: ["A protobuf trace from the Rust OTLP exporter.", "The panic shows a Rust badge.", "The dump, timer and queries appear."],
+    actions: [{ id: "seed_rust", label: "Run the Rust demo" }], checks: ["rustlang"],
+  },
+
   /* ---- B. Fake and inspect the outside world ---- */
   {
     id: "webhooks", section: "B", tool: "Webhooks", title: "Capture, verify and replay webhooks", openTool: "webhooks",

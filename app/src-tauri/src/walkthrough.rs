@@ -148,6 +148,8 @@ pub enum Action {
     SnapshotCreate,
     RequestsCapture,
     LoadtestRun,
+    SeedGo,
+    SeedRust,
 }
 
 pub const ACTIONS: &[(&str, Action)] = &[
@@ -167,6 +169,8 @@ pub const ACTIONS: &[(&str, Action)] = &[
     ("snapshot_create", Action::SnapshotCreate),
     ("requests_capture", Action::RequestsCapture),
     ("loadtest_run", Action::LoadtestRun),
+    ("seed_go", Action::SeedGo),
+    ("seed_rust", Action::SeedRust),
 ];
 
 impl Action {
@@ -423,6 +427,28 @@ fn loadtest_run() -> Out {
     Ok(format!("Load test finished. {}", t.lines().find(|l| l.contains("rps") || l.contains("requests")).unwrap_or("").trim()))
 }
 
+/// Run a demo program in its fixed folder under the demos directory with a fixed command (no user input reaches argv).
+fn run_demo(dir: &str, prog: &str, args: &[&str], what: &str) -> Out {
+    let cwd = demos_dir()?.join(dir);
+    if !cwd.is_dir() {
+        return Err(format!("{} isn't there. Run \"Link demo sites\" / see docs/clients.md.", cwd.display()));
+    }
+    let mut child = std::process::Command::new(prog).args(args).current_dir(&cwd)
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
+        .spawn().map_err(|e| format!("couldn't start `{prog}` ({e}). Is it installed?"))?;
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(st) => {
+                let out = child.wait_with_output().map_err(|e| e.to_string())?;
+                return if st.success() { Ok(format!("{what} {}", String::from_utf8_lossy(&out.stdout).trim())) } else { Err(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("failed").to_string()) };
+            }
+            None if start.elapsed() > Duration::from_secs(420) => { let _ = child.kill(); return Err(format!("`{prog}` took over 7 minutes (the first build downloads crates); try again.")); }
+            None => std::thread::sleep(Duration::from_millis(300)),
+        }
+    }
+}
+
 pub fn run_action(a: Action, arg: Option<&str>) -> Value {
     let r = match a {
         Action::IngestSample => ingest_sample(),
@@ -441,6 +467,8 @@ pub fn run_action(a: Action, arg: Option<&str>) -> Value {
         Action::SnapshotCreate => snapshot_create(),
         Action::RequestsCapture => requests_capture(),
         Action::LoadtestRun => loadtest_run(),
+        Action::SeedGo => run_demo("demo-go", "go", &["run", "."], "Go demo:"),
+        Action::SeedRust => run_demo("demo-rust", "cargo", &["run", "-q"], "Rust demo:"),
     };
     match r {
         Ok(message) => json!({"ok": true, "message": message}),
@@ -509,6 +537,13 @@ pub fn eval_traces(v: &Value) -> Chk {
     chk(t >= 1 && e >= 1, "at least one trace and one Sentry error", format!("{t} traces, {e} errors"))
 }
 
+/// A language's demo shows up: an error event on `platform`, and a trace from its service.
+pub fn eval_lang(v: &Value, platform: &str, service: &str) -> Chk {
+    let errs = arr(&v["events"]).iter().filter(|x| x["platform"] == platform).count();
+    let traces = arr(&v["traces"]).iter().filter(|t| t.to_string().contains(service)).count();
+    chk(errs >= 1 && traces >= 1, "a panic event and a protobuf trace from the demo", format!("{errs} {platform} errors, {traces} traces from {service}"))
+}
+
 pub fn eval_mocks(v: &Value) -> Chk {
     let n = arr(v).iter().find(|m| m["name"] == "stripe").map(|m| m["count"].as_u64().unwrap_or(0));
     chk(n.is_some_and(|n| n >= 1), "the stripe mock has served 1 or more requests", match n { Some(n) => format!("stripe served {n}"), None => format!("no mock named stripe ({} mocks)", arr(v).len()) })
@@ -537,7 +572,7 @@ pub fn eval_flags_page(code: u16, body: &str) -> Chk {
 pub const CHECKS: &[&str] = &[
     "queries", "dumps", "exceptions", "requests", "timeline", "performance", "pulse", "traces", "webhooks", "mocks", "mail",
     "database", "redis", "snapshots", "flags", "lighthouse", "loadtest", "frontend", "tinker", "audit",
-    "logs", "cron", "processes", "outbound", "api",
+    "logs", "cron", "processes", "outbound", "api", "golang", "rustlang",
 ];
 
 fn run_check(id: &str) -> Result<Chk, String> {
@@ -566,6 +601,8 @@ fn run_check(id: &str) -> Result<Chk, String> {
         "processes" => eval_nonempty(&daemon_get("/processes.json")?, Some("procs"), "a process list", "processes"),
         "outbound" => eval_nonempty(&daemon_get("/outbound.json")?, Some("known"), "the outbound feed lists your sites", "sites"),
         "api" => eval_nonempty(&daemon_get("/api.json")?, Some("sites"), "the API client lists your sites", "sites"),
+        "golang" => eval_lang(&daemon_get("/traces.json")?, "go", "demo-go"),
+        "rustlang" => eval_lang(&daemon_get("/traces.json")?, "rust", "demo-rust"),
         "audit" => {
             let out = String::from_utf8_lossy(&run_audit()?).trim().to_string();
             chk(!out.is_empty(), "`paddock audit demo-audit` prints findings", format!("{} lines of output; first: {}", out.lines().count(), out.lines().next().unwrap_or("(none)")))

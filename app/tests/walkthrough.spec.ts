@@ -10,8 +10,8 @@ test.describe("debug walkthrough", () => {
     await page.getByRole("tab", { name: "Walkthrough" }).click();
     await expect(page.getByRole("heading", { name: "Walkthrough", level: 1 })).toBeVisible();
     for (const s of ["See what your app is doing", "Fake and inspect the outside world", "Data, workers, files", "Speed and load", "Run code"]) await expect(page.getByText(s, { exact: false }).first()).toBeVisible();
-    await expect(page.locator("[data-testid^=wt-step-]")).toHaveCount(27);
-    await expect(page.getByTestId("wt-count")).toHaveText("0 of 27 steps");
+    await expect(page.locator("[data-testid^=wt-step-]")).toHaveCount(29);
+    await expect(page.getByTestId("wt-count")).toHaveText("0 of 29 steps");
   });
 
   test("steps through, marks pass with the keyboard, and notes persist across a reload", async ({ page }) => {
@@ -30,20 +30,20 @@ test.describe("debug walkthrough", () => {
     await page.getByTestId("wt-works-5").click();
     await page.getByTestId("wt-useful-3").click();
     await page.getByTestId("wt-pass").click();
-    await expect(page.getByTestId("wt-count")).toHaveText("1 of 27 steps");
+    await expect(page.getByTestId("wt-count")).toHaveText("1 of 29 steps");
 
     // Keyboard: j moves on, f marks fail, k goes back.
     await page.locator("main").click({ position: { x: 5, y: 5 } });
     await page.keyboard.press("j");
     await expect(page.getByTestId("wt-card")).toContainText("Dumps");
     await page.keyboard.press("f");
-    await expect(page.getByTestId("wt-count")).toHaveText("2 of 27 steps");
+    await expect(page.getByTestId("wt-count")).toHaveText("2 of 29 steps");
     await page.keyboard.press("k");
     await expect(page.getByTestId("wt-card")).toContainText("Query inspector");
 
     await page.reload();
     await page.locator("main .view").waitFor();
-    await expect(page.getByTestId("wt-count")).toHaveText("2 of 27 steps");
+    await expect(page.getByTestId("wt-count")).toHaveText("2 of 29 steps");
     await expect(page.getByTestId("wt-card")).toContainText("Query inspector");
     await expect(page.getByTestId("wt-notes")).toHaveValue("N+1 badge was easy to spot");
     await expect(page.getByTestId("wt-looks-4")).toHaveAttribute("aria-pressed", "true");
@@ -69,13 +69,13 @@ test.describe("debug walkthrough", () => {
     expect(text).toContain("| Tool | Check | Result | Looks | Works | Useful | Notes |");
     expect(text).toMatch(/\| Query inspector \| not run \| pass \| 4 \| - \| - \| pipe \\\| and newline \|/);
     expect(text).toContain("| Web Tinker |");
-    expect(text).toContain("1 of 27 steps rated");
+    expect(text).toContain("1 of 29 steps rated");
   });
 
   test("Run all checks shows a summary table, and Reset clears everything", async ({ page }) => {
     await openApp(page, "walkthrough");
     await page.getByRole("button", { name: "Run all checks", exact: true }).click();
-    await expect(page.getByTestId("wt-summary-line")).toContainText("23 of 25 checks passed");
+    await expect(page.getByTestId("wt-summary-line")).toContainText("25 of 27 checks passed");
     await expect(page.getByTestId("wt-sum-queries")).toContainText("verified");
     await expect(page.getByTestId("wt-sum-loadtest")).toContainText("failed");
     await expect(page.getByTestId("wt-sum-queues")).toContainText("manual");
@@ -85,7 +85,7 @@ test.describe("debug walkthrough", () => {
     await page.getByTestId("wt-pass").click();
     await page.getByRole("button", { name: "Reset" }).click();
     await page.getByRole("button", { name: "Reset", exact: true }).last().click();
-    await expect(page.getByTestId("wt-count")).toHaveText("0 of 27 steps");
+    await expect(page.getByTestId("wt-count")).toHaveText("0 of 29 steps");
     await expect(page.locator(".wt-ver")).toHaveCount(0);
   });
 
