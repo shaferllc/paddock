@@ -65,30 +65,66 @@ impl Layout {
 /// a `wordpress/` subfolder (the `johnpbloch/wordpress` Composer layout).
 pub fn detect(project: &Path) -> Option<Layout> {
     let has = |p: &Path, f: &str| p.join(f).exists();
-    let finish = |docroot: PathBuf, core: PathBuf, config: PathBuf, content: PathBuf, bedrock: bool| {
-        let multisite = multisite_of(&[
-            std::fs::read_to_string(&config).unwrap_or_default(),
-            if bedrock { std::fs::read_to_string(project.join("config/application.php")).unwrap_or_default() } else { String::new() },
-        ]);
-        Layout { docroot, core, config, content, bedrock, multisite }
-    };
+    let finish =
+        |docroot: PathBuf, core: PathBuf, config: PathBuf, content: PathBuf, bedrock: bool| {
+            let multisite = multisite_of(&[
+                std::fs::read_to_string(&config).unwrap_or_default(),
+                if bedrock {
+                    std::fs::read_to_string(project.join("config/application.php"))
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                },
+            ]);
+            Layout {
+                docroot,
+                core,
+                config,
+                content,
+                bedrock,
+                multisite,
+            }
+        };
     // Bedrock
     let web = project.join("web");
-    if web.join("wp/wp-load.php").is_file() || (project.join("config/application.php").is_file() && web.join("app").is_dir()) {
-        return Some(finish(web.clone(), web.join("wp"), web.join("wp-config.php"), web.join("app"), true));
+    if web.join("wp/wp-load.php").is_file()
+        || (project.join("config/application.php").is_file() && web.join("app").is_dir())
+    {
+        return Some(finish(
+            web.clone(),
+            web.join("wp"),
+            web.join("wp-config.php"),
+            web.join("app"),
+            true,
+        ));
     }
     // Classic, at the root or in public/
     for base in [project.to_path_buf(), project.join("public")] {
-        if has(&base, "wp-config.php") || has(&base, "wp-load.php") || (has(&base, "wp-content") && has(&base, "wp-includes")) {
+        if has(&base, "wp-config.php")
+            || has(&base, "wp-load.php")
+            || (has(&base, "wp-content") && has(&base, "wp-includes"))
+        {
             let config = config_near(&base);
-            return Some(finish(base.clone(), base.clone(), config, base.join("wp-content"), false));
+            return Some(finish(
+                base.clone(),
+                base.clone(),
+                config,
+                base.join("wp-content"),
+                false,
+            ));
         }
     }
     // Core in a subfolder
     let sub = project.join("wordpress");
     if sub.join("wp-load.php").is_file() {
         let config = config_near(&sub);
-        return Some(finish(sub.clone(), sub.clone(), config, sub.join("wp-content"), false));
+        return Some(finish(
+            sub.clone(),
+            sub.clone(),
+            config,
+            sub.join("wp-content"),
+            false,
+        ));
     }
     None
 }
@@ -103,7 +139,11 @@ fn config_near(base: &Path) -> PathBuf {
 }
 
 fn multisite_of(texts: &[String]) -> Multisite {
-    let on = |name: &str| texts.iter().any(|t| define_value(t, name).is_some_and(|v| v.eq_ignore_ascii_case("true")));
+    let on = |name: &str| {
+        texts
+            .iter()
+            .any(|t| define_value(t, name).is_some_and(|v| v.eq_ignore_ascii_case("true")))
+    };
     if !on("MULTISITE") {
         return Multisite::No;
     }
@@ -133,7 +173,12 @@ const END: &str = "// END Paddock";
 const OFF: &str = "// [paddock] ";
 
 /// Constants written as PHP booleans when their value is `true`/`false`.
-const BOOLS: [&str; 4] = ["WP_DEBUG", "WP_DEBUG_LOG", "WP_DEBUG_DISPLAY", "DISABLE_WP_CRON"];
+const BOOLS: [&str; 4] = [
+    "WP_DEBUG",
+    "WP_DEBUG_LOG",
+    "WP_DEBUG_DISPLAY",
+    "DISABLE_WP_CRON",
+];
 
 /// How a constant's value is written in PHP: bare `true`/`false` for the boolean
 /// ones, else a quoted, escaped string.
@@ -149,14 +194,25 @@ pub fn php_literal(name: &str, value: &str) -> String {
 pub fn define_value(text: &str, name: &str) -> Option<String> {
     text.lines().find_map(|l| {
         let (n, rest) = define_head(l)?;
-        (n == name).then(|| rest.trim().trim_end_matches(';').trim_end_matches(')').trim().trim_matches(|c| c == '\'' || c == '"').to_string())
+        (n == name).then(|| {
+            rest.trim()
+                .trim_end_matches(';')
+                .trim_end_matches(')')
+                .trim()
+                .trim_matches(|c| c == '\'' || c == '"')
+                .to_string()
+        })
     })
 }
 
 /// If `line` is `define( 'NAME', ...` (not commented), `(NAME, text after the comma)`.
 fn define_head(line: &str) -> Option<(&str, &str)> {
     let t = line.trim_start();
-    let t = t.strip_prefix("define")?.trim_start().strip_prefix('(')?.trim_start();
+    let t = t
+        .strip_prefix("define")?
+        .trim_start()
+        .strip_prefix('(')?
+        .trim_start();
     let q = t.chars().next().filter(|c| *c == '\'' || *c == '"')?;
     let t = &t[1..];
     let end = t.find(q)?;
@@ -175,7 +231,12 @@ pub fn block_defines(text: &str) -> Vec<(String, String)> {
         } else if l.starts_with(END) {
             inside = false;
         } else if let (true, Some((name, rest))) = (inside, define_head(l)) {
-            let v = rest.trim().trim_end_matches(';').trim_end().trim_end_matches(')').trim();
+            let v = rest
+                .trim()
+                .trim_end_matches(';')
+                .trim_end()
+                .trim_end_matches(')')
+                .trim();
             let plain = match v.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')) {
                 Some(q) => q.replace("\\'", "'").replace("\\\\", "\\"),
                 None => v.to_string(),
@@ -220,7 +281,10 @@ pub fn apply_block(text: &str, defs: &[(String, String)]) -> Result<String, Stri
         .or_else(|| lines.iter().position(|l| l.trim_start().starts_with("require_once") && l.contains("wp-settings.php")))
         .ok_or("wp-config.php has no `That's all, stop editing` line or `require_once ABSPATH . 'wp-settings.php'` to insert before")?;
     let mut block = vec![BEGIN.to_string()];
-    block.extend(defs.iter().map(|(n, v)| format!("define( '{n}', {} );", php_literal(n, v))));
+    block.extend(
+        defs.iter()
+            .map(|(n, v)| format!("define( '{n}', {} );", php_literal(n, v))),
+    );
     block.push(END.to_string());
     block.push(String::new());
     lines.splice(at..at, block);
@@ -286,7 +350,10 @@ pub fn install_mu_plugin(layout: &Layout, site: &str, smtp_port: u16) -> Result<
     let path = layout.mu_plugin();
     if let Ok(old) = std::fs::read_to_string(&path) {
         if !old.contains(MU_MARK) {
-            return Err(format!("{} exists and is not Paddock's; not overwriting", path.display()));
+            return Err(format!(
+                "{} exists and is not Paddock's; not overwriting",
+                path.display()
+            ));
         }
     }
     std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
@@ -309,10 +376,15 @@ pub fn remove_mu_plugin(layout: &Layout) -> bool {
 /// passed one, and `--url` when the site is a multisite network (wp-cli needs it).
 pub fn wp_args(layout: &Layout, url: &str, args: &[String]) -> Vec<String> {
     let mut out: Vec<String> = args.to_vec();
-    if !args.iter().any(|a| a == "--path" || a.starts_with("--path=")) {
+    if !args
+        .iter()
+        .any(|a| a == "--path" || a.starts_with("--path="))
+    {
         out.push(format!("--path={}", layout.core.display()));
     }
-    if layout.multisite != Multisite::No && !args.iter().any(|a| a == "--url" || a.starts_with("--url=")) {
+    if layout.multisite != Multisite::No
+        && !args.iter().any(|a| a == "--url" || a.starts_with("--url="))
+    {
         out.push(format!("--url={url}"));
     }
     out
@@ -324,12 +396,18 @@ pub fn host_of(url: &str) -> &str {
     s.split(['/', ':', '?']).next().unwrap_or(s)
 }
 
-/// The static files a browser must never be handed from a WordPress tree:
-/// logs, backups and SQL dumps under the content directory.
-pub fn is_private_file(url_path: &str) -> bool {
-    let p = url_path.to_ascii_lowercase();
-    (p.starts_with("/wp-content/") || p.starts_with("/app/") || p.starts_with("/wp-config"))
-        && [".log", ".bak", ".sql", ".sql.gz", ".orig", ".swp"].iter().any(|e| p.ends_with(e))
+/// The static files a browser must never be handed from a WordPress tree: logs,
+/// backups and SQL dumps, wherever they sit under the docroot (`wp db export`
+/// with no file name writes into it). Decided on the file that resolved, not on
+/// the URL, so `/./wp-content/debug.log` and `/shop/wp-content/debug.log` count.
+pub fn is_private_file(file: &Path) -> bool {
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    [".log", ".bak", ".sql", ".sql.gz", ".orig", ".swp"]
+        .iter()
+        .any(|e| name.ends_with(e))
 }
 
 /// Subdirectory multisite: `/sub/wp-admin/x.php` -> `/wp-admin/x.php`. Returns
@@ -341,7 +419,12 @@ pub fn strip_subsite_prefix(docroot: &Path, url_path: &str) -> Option<String> {
     if first.is_empty() || first.starts_with("wp-") || first.contains('.') {
         return None;
     }
-    let core = tail.starts_with("wp-admin/") || tail.starts_with("wp-includes/") || tail.starts_with("wp-content/") || (tail.starts_with("wp-") && tail.ends_with(".php") && !tail.contains('/')) || tail == "xmlrpc.php" || tail == "wp-admin";
+    let core = tail.starts_with("wp-admin/")
+        || tail.starts_with("wp-includes/")
+        || tail.starts_with("wp-content/")
+        || (tail.starts_with("wp-") && tail.ends_with(".php") && !tail.contains('/'))
+        || tail == "xmlrpc.php"
+        || tail == "wp-admin";
     let rewritten = format!("/{tail}");
     (core && docroot.join(tail).exists()).then_some(rewritten)
 }
@@ -366,9 +449,16 @@ mod tests {
     fn detects_classic_bedrock_subfolder_and_multisite() {
         let d = tmp("classic");
         assert!(detect(&d).is_none());
-        touch(&d, "wp-config.php", "<?php\ndefine( 'MULTISITE', true );\ndefine( 'SUBDOMAIN_INSTALL', true );\n");
+        touch(
+            &d,
+            "wp-config.php",
+            "<?php\ndefine( 'MULTISITE', true );\ndefine( 'SUBDOMAIN_INSTALL', true );\n",
+        );
         let l = detect(&d).unwrap();
-        assert_eq!((l.docroot.clone(), l.bedrock, l.multisite), (d.clone(), false, Multisite::Subdomain));
+        assert_eq!(
+            (l.docroot.clone(), l.bedrock, l.multisite),
+            (d.clone(), false, Multisite::Subdomain)
+        );
         assert_eq!(l.content, d.join("wp-content"));
         assert_eq!(l.stack().as_deref(), Some("Multisite (subdomains)"));
 
@@ -377,7 +467,15 @@ mod tests {
         touch(&b, "web/wp-config.php", "<?php");
         touch(&b, "web/index.php", "<?php");
         let l = detect(&b).unwrap();
-        assert_eq!((l.docroot.clone(), l.core.clone(), l.content.clone(), l.bedrock), (b.join("web"), b.join("web/wp"), b.join("web/app"), true));
+        assert_eq!(
+            (
+                l.docroot.clone(),
+                l.core.clone(),
+                l.content.clone(),
+                l.bedrock
+            ),
+            (b.join("web"), b.join("web/wp"), b.join("web/app"), true)
+        );
         assert_eq!(l.stack().as_deref(), Some("Bedrock"));
 
         let s = tmp("sub");
@@ -393,33 +491,74 @@ mod tests {
     const CFG: &str = "<?php\ndefine( 'DB_NAME', 'old' );\ndefine( 'DB_HOST', 'localhost' );\n// define( 'WP_DEBUG', true );\ndefine( 'WP_DEBUG', false );\n\n/* That's all, stop editing! Happy publishing. */\nrequire_once ABSPATH . 'wp-settings.php';\n";
 
     fn defs() -> Vec<(String, String)> {
-        vec![("DB_NAME".into(), "demo".into()), ("WP_DEBUG".into(), "true".into()), ("WP_HOME".into(), "https://a.test".into())]
+        vec![
+            ("DB_NAME".into(), "demo".into()),
+            ("WP_DEBUG".into(), "true".into()),
+            ("WP_HOME".into(), "https://a.test".into()),
+        ]
     }
 
     #[test]
     fn block_replaces_defines_is_idempotent_and_reversible() {
         let once = apply_block(CFG, &defs()).unwrap();
         assert!(once.contains("define( 'DB_NAME', 'demo' );"));
-        assert!(once.contains("define( 'WP_DEBUG', true );"), "bools are bare");
+        assert!(
+            once.contains("define( 'WP_DEBUG', true );"),
+            "bools are bare"
+        );
         assert!(once.contains("// [paddock] define( 'DB_NAME', 'old' );"));
-        assert!(once.contains("// define( 'WP_DEBUG', true );\n"), "an already-commented line is left alone");
-        assert!(once.contains("define( 'DB_HOST', 'localhost' );\n"), "unmanaged constants untouched");
+        assert!(
+            once.contains("// define( 'WP_DEBUG', true );\n"),
+            "an already-commented line is left alone"
+        );
+        assert!(
+            once.contains("define( 'DB_HOST', 'localhost' );\n"),
+            "unmanaged constants untouched"
+        );
         assert!(once.find("BEGIN Paddock").unwrap() < once.find("stop editing").unwrap());
         assert_eq!(apply_block(&once, &defs()).unwrap(), once);
         // another wire target adds to the block and a repeated constant takes the new value
-        let more = apply_block(&once, &[("DB_NAME".into(), "other".into()), ("DB_HOST".into(), "127.0.0.1:3306".into())]).unwrap();
-        assert_eq!(block_defines(&more), vec![("DB_NAME".into(), "other".into()), ("WP_DEBUG".into(), "true".into()), ("WP_HOME".into(), "https://a.test".into()), ("DB_HOST".into(), "127.0.0.1:3306".into())]);
-        assert_eq!(remove_block(&more), CFG, "and one --remove undoes all of it");
+        let more = apply_block(
+            &once,
+            &[
+                ("DB_NAME".into(), "other".into()),
+                ("DB_HOST".into(), "127.0.0.1:3306".into()),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            block_defines(&more),
+            vec![
+                ("DB_NAME".into(), "other".into()),
+                ("WP_DEBUG".into(), "true".into()),
+                ("WP_HOME".into(), "https://a.test".into()),
+                ("DB_HOST".into(), "127.0.0.1:3306".into())
+            ]
+        );
+        assert_eq!(
+            remove_block(&more),
+            CFG,
+            "and one --remove undoes all of it"
+        );
         assert_eq!(remove_block(&once), CFG);
         assert!(has_block(&once) && !has_block(CFG));
-        assert_eq!(define_value(&once, "DB_NAME").as_deref(), Some("demo"), "the disabled original is a comment");
+        assert_eq!(
+            define_value(&once, "DB_NAME").as_deref(),
+            Some("demo"),
+            "the disabled original is a comment"
+        );
     }
 
     #[test]
     fn block_refuses_multiline_defines_and_files_with_no_anchor() {
-        let multi = "<?php\ndefine( 'DB_NAME',\n 'x' );\nrequire_once ABSPATH . 'wp-settings.php';\n";
-        assert!(apply_block(multi, &defs()).unwrap_err().contains("several lines"));
-        assert!(apply_block("<?php\necho 1;\n", &defs()).unwrap_err().contains("no `That's all"));
+        let multi =
+            "<?php\ndefine( 'DB_NAME',\n 'x' );\nrequire_once ABSPATH . 'wp-settings.php';\n";
+        assert!(apply_block(multi, &defs())
+            .unwrap_err()
+            .contains("several lines"));
+        assert!(apply_block("<?php\necho 1;\n", &defs())
+            .unwrap_err()
+            .contains("no `That's all"));
         let crlf = "<?php\r\nrequire_once ABSPATH . 'wp-settings.php';\r\n";
         let r = apply_block(crlf, &defs()).unwrap();
         assert!(r.contains("\r\n") && !r.replace("\r\n", "").contains('\n'));
@@ -428,7 +567,11 @@ mod tests {
 
     #[test]
     fn values_are_php_escaped() {
-        let r = apply_block("<?php\nrequire_once ABSPATH . 'wp-settings.php';\n", &[("DB_PASSWORD".into(), "it's\\x".into())]).unwrap();
+        let r = apply_block(
+            "<?php\nrequire_once ABSPATH . 'wp-settings.php';\n",
+            &[("DB_PASSWORD".into(), "it's\\x".into())],
+        )
+        .unwrap();
         assert!(r.contains(r"define( 'DB_PASSWORD', 'it\'s\\x' );"));
     }
 
@@ -439,7 +582,11 @@ mod tests {
         let l = detect(&d).unwrap();
         let p = install_mu_plugin(&l, "blog", 1025).unwrap();
         let body = std::fs::read_to_string(&p).unwrap();
-        assert!(body.contains("$m->Port = 1025;") && body.contains("$m->Username = 'blog';") && body.contains("X_FORWARDED_PROTO"));
+        assert!(
+            body.contains("$m->Port = 1025;")
+                && body.contains("$m->Username = 'blog';")
+                && body.contains("X_FORWARDED_PROTO")
+        );
         assert!(remove_mu_plugin(&l) && !p.exists());
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, "<?php // mine").unwrap();
@@ -448,13 +595,29 @@ mod tests {
         // php -l the real thing when php exists
         if let Ok(php) = which_php() {
             std::fs::write(&p, mu_plugin("blog", 1025)).unwrap();
-            let out = std::process::Command::new(php).arg("-l").arg(&p).output().unwrap();
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+            let out = std::process::Command::new(php)
+                .arg("-l")
+                .arg(&p)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stdout)
+            );
         }
     }
 
     fn which_php() -> Result<PathBuf, ()> {
-        ["/opt/homebrew/bin/php", "/usr/local/bin/php", "/usr/bin/php"].iter().map(PathBuf::from).find(|p| p.is_file()).ok_or(())
+        [
+            "/opt/homebrew/bin/php",
+            "/usr/local/bin/php",
+            "/usr/bin/php",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
+        .ok_or(())
     }
 
     #[test]
@@ -462,28 +625,46 @@ mod tests {
         let d = tmp("args");
         touch(&d, "wp-config.php", "<?php\ndefine('MULTISITE', true);\n");
         let l = detect(&d).unwrap();
-        let a = wp_args(&l, "https://a.test", &["option".into(), "get".into(), "home".into()]);
+        let a = wp_args(
+            &l,
+            "https://a.test",
+            &["option".into(), "get".into(), "home".into()],
+        );
         assert_eq!(a[3], format!("--path={}", d.display()));
         assert_eq!(a[4], "--url=https://a.test");
-        let b = wp_args(&l, "https://a.test", &["--path=/x".into(), "--url=https://b.a.test".into()]);
+        let b = wp_args(
+            &l,
+            "https://a.test",
+            &["--path=/x".into(), "--url=https://b.a.test".into()],
+        );
         assert_eq!(b.len(), 2);
         assert_eq!(host_of("https://a.test:8443/x"), "a.test");
     }
 
     #[test]
     fn private_files_and_subsite_prefixes() {
-        assert!(is_private_file("/wp-content/debug.log"));
-        assert!(is_private_file("/wp-content/uploads/dump.SQL"));
-        assert!(is_private_file("/wp-config.php.bak"));
-        assert!(!is_private_file("/wp-content/uploads/a.jpg"));
-        assert!(!is_private_file("/storage/app.log"));
+        assert!(is_private_file(Path::new("/s/wp-content/debug.log")));
+        assert!(is_private_file(Path::new("/s/wp-content/uploads/dump.SQL")));
+        assert!(is_private_file(Path::new("/s/wp-config.php.bak")));
+        assert!(is_private_file(Path::new("/s/demo-2026-12-05.sql.gz")));
+        assert!(!is_private_file(Path::new("/s/wp-content/uploads/a.jpg")));
+        assert!(!is_private_file(Path::new("/s/wp-config.php")));
         let d = tmp("prefix");
         touch(&d, "wp-admin/load-styles.php", "<?php");
         touch(&d, "wp-content/themes/x/s.css", "");
         touch(&d, "wp-login.php", "<?php");
-        assert_eq!(strip_subsite_prefix(&d, "/shop/wp-admin/load-styles.php").as_deref(), Some("/wp-admin/load-styles.php"));
-        assert_eq!(strip_subsite_prefix(&d, "/shop/wp-content/themes/x/s.css").as_deref(), Some("/wp-content/themes/x/s.css"));
-        assert_eq!(strip_subsite_prefix(&d, "/shop/wp-login.php").as_deref(), Some("/wp-login.php"));
+        assert_eq!(
+            strip_subsite_prefix(&d, "/shop/wp-admin/load-styles.php").as_deref(),
+            Some("/wp-admin/load-styles.php")
+        );
+        assert_eq!(
+            strip_subsite_prefix(&d, "/shop/wp-content/themes/x/s.css").as_deref(),
+            Some("/wp-content/themes/x/s.css")
+        );
+        assert_eq!(
+            strip_subsite_prefix(&d, "/shop/wp-login.php").as_deref(),
+            Some("/wp-login.php")
+        );
         assert_eq!(strip_subsite_prefix(&d, "/shop/some-post/"), None);
         assert_eq!(strip_subsite_prefix(&d, "/wp-admin/x.php"), None);
     }

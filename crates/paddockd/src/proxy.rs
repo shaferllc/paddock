@@ -530,7 +530,7 @@ async fn serve_site(
     let target = resolve_target(&route.docroot, on_disk.as_deref().unwrap_or(&path));
     let target = match target {
         // Logs, backups and dumps in a WordPress tree are never served.
-        Target::Static(_) if route.wp.is_some() && paddock_core::wordpress::is_private_file(&path) => Target::NotFound,
+        Target::Static(ref f) if route.wp.is_some() && paddock_core::wordpress::is_private_file(f) => Target::NotFound,
         t => t,
     };
 
@@ -1481,7 +1481,7 @@ mod tests {
         root.file("index.php").file("wp-content/debug.log").file("wp-admin/x.php");
         // resolve_target alone serves the log (other sites may want that); the guard lives in serve_site.
         assert!(matches!(resolve_target(&root.0, "/wp-content/debug.log"), Target::Static(_)));
-        assert!(paddock_core::wordpress::is_private_file("/wp-content/debug.log"));
+        assert!(paddock_core::wordpress::is_private_file(Path::new("/s/wp-content/debug.log")));
         let p = paddock_core::wordpress::strip_subsite_prefix(&root.0, "/shop/wp-admin/x.php").unwrap();
         assert!(matches!(resolve_target(&root.0, &p), Target::Php { .. }));
     }

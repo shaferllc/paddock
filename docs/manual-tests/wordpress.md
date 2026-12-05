@@ -18,7 +18,7 @@
 - Undo: `paddock wire demo-wordpress wordpress --remove` restores `wp-config.php` exactly as before the wire and deletes `wp-content/mu-plugins/paddock.php`.
 
 **Negative checks:**
-- `curl -sk -o /dev/null -w '%{http_code}' https://demo-wordpress.test/wp-content/debug.log` is 404; so is any `*.sql`, `*.bak` or `*.log` under `/wp-content/`, and `/wp-config.php.bak`.
+- `curl -sk -o /dev/null -w '%{http_code}' https://demo-wordpress.test/wp-content/debug.log` is 404; so is any `*.sql`, `*.bak` or `*.log` under `/wp-content/`, and `/wp-config.php.bak`, `/./wp-content/debug.log`, and a `backup.sql` dropped in the site root (on a subdirectory network also `/sub/wp-content/debug.log`).
 - A `wp-content/mu-plugins/paddock.php` you wrote yourself (no "Managed by Paddock" line) makes `wire ... mail --apply` fail and `--remove` leave it alone.
 - A `wp-config.php` with a multi-line `define( 'DB_NAME',\n 'x' );` makes `wire --apply` stop with a message naming the constant and write nothing.
 - `paddock wire demo-wordpress database` never picks a Postgres service, even when it is the only one running ("no such service").

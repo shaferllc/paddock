@@ -84,7 +84,11 @@ fn setup(label: &str, name: &str, config: &str) -> (Sandbox, Site) {
     }
     let log = sb.root.join("wp.log");
     sb.set_env("WPLOG", log.to_str().unwrap());
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
     sb.set_env("PATH", &path);
     let dir = sb.root.join("sites").join(name);
     let content = dir.join("wp-content");
@@ -101,39 +105,72 @@ fn setup(label: &str, name: &str, config: &str) -> (Sandbox, Site) {
     std::fs::write(dir.join("wp-config.php.bak"), "secret").unwrap();
     sb.start_daemon();
     sb.paddock_ok(&["link", dir.to_str().unwrap(), "--name", name]);
-    (sb, Site { dir, name: name.into(), log })
+    (
+        sb,
+        Site {
+            dir,
+            name: name.into(),
+            log,
+        },
+    )
 }
 
 /// One raw HTTP/1.1 request to the proxy: (status, lowercased header block, body bytes).
 fn raw(sb: &Sandbox, host: &str, method: &str, path: &str, extra: &str) -> (u16, String, Vec<u8>) {
     let mut s = TcpStream::connect(("127.0.0.1", sb.ports.http)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
-    write!(s, "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{extra}\r\n").unwrap();
+    write!(
+        s,
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{extra}\r\n"
+    )
+    .unwrap();
     let mut buf = Vec::new();
     let _ = s.read_to_end(&mut buf);
-    let split = buf.windows(4).position(|w| w == b"\r\n\r\n").unwrap_or(buf.len());
+    let split = buf
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .unwrap_or(buf.len());
     let head = String::from_utf8_lossy(&buf[..split]).to_lowercase();
-    let status = head.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
-    (status, head, buf.get(split + 4..).unwrap_or_default().to_vec())
+    let status = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
+    (
+        status,
+        head,
+        buf.get(split + 4..).unwrap_or_default().to_vec(),
+    )
 }
 
 fn page(sb: &Sandbox, host: &str, path: &str) -> Value {
     let (status, head, body) = raw(sb, host, "GET", path, "");
     assert_eq!(status, 200, "{head}\n{}", String::from_utf8_lossy(&body));
-    serde_json::from_slice(&body).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&body)))
+    serde_json::from_slice(&body)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&body)))
 }
 
 fn wp_calls(site: &Site) -> Vec<String> {
-    std::fs::read_to_string(&site.log).unwrap_or_default().lines().map(str::to_string).collect()
+    std::fs::read_to_string(&site.log)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
 }
 
 fn viewer(sb: &Sandbox, path: &str) -> Value {
     let mut s = TcpStream::connect(("127.0.0.1", sb.ports.dumps)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
-    write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n", sb.ports.dumps).unwrap();
+    write!(
+        s,
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+        sb.ports.dumps
+    )
+    .unwrap();
     let mut raw = String::new();
     let _ = s.read_to_string(&mut raw);
-    serde_json::from_str(raw.split("\r\n\r\n").nth(1).unwrap_or("null")).unwrap_or_else(|_| Value::String(raw.clone()))
+    serde_json::from_str(raw.split("\r\n\r\n").nth(1).unwrap_or("null"))
+        .unwrap_or_else(|_| Value::String(raw.clone()))
 }
 
 #[test]
@@ -144,7 +181,13 @@ fn wordpress_is_detected_gets_wp_sized_php_limits_and_https_without_mixed_conten
     let (sb, site) = setup("wp-limits", "wpl", WP_CONFIG);
     let host = "wpl.test";
     let sites = sb.json(&["sites"]);
-    let row = sites.as_array().unwrap().iter().find(|s| s["name"] == "wpl").cloned().unwrap_or_else(|| panic!("{sites}"));
+    let row = sites
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "wpl")
+        .cloned()
+        .unwrap_or_else(|| panic!("{sites}"));
     assert!(row.to_string().contains("WordPress"), "{row}");
 
     let v = page(&sb, host, "/");
@@ -154,24 +197,72 @@ fn wordpress_is_detected_gets_wp_sized_php_limits_and_https_without_mixed_conten
     assert_eq!(v["max_execution_time"], "120");
     // A pretty permalink reaches index.php with the original URI intact.
     let v = page(&sb, host, "/2026/12/hello-world/");
-    assert_eq!((v["uri"].as_str(), v["script"].as_str()), (Some("/2026/12/hello-world/"), Some("/index.php")));
+    assert_eq!(
+        (v["uri"].as_str(), v["script"].as_str()),
+        (Some("/2026/12/hello-world/"), Some("/index.php"))
+    );
 
     // Uploads: right MIME, ranges, 416, and nothing private.
     let (st, head, body) = raw(&sb, host, "GET", "/wp-content/uploads/clip.mp4", "");
     assert_eq!((st, body.len()), (200, 1000));
-    assert!(head.contains("content-type: video/mp4") && head.contains("accept-ranges: bytes"), "{head}");
-    let (st, head, body) = raw(&sb, host, "GET", "/wp-content/uploads/clip.mp4", "Range: bytes=10-19\r\n");
+    assert!(
+        head.contains("content-type: video/mp4") && head.contains("accept-ranges: bytes"),
+        "{head}"
+    );
+    let (st, head, body) = raw(
+        &sb,
+        host,
+        "GET",
+        "/wp-content/uploads/clip.mp4",
+        "Range: bytes=10-19\r\n",
+    );
     assert_eq!(st, 206, "{head}");
     assert!(head.contains("content-range: bytes 10-19/1000"), "{head}");
-    assert_eq!(body, (10..20u32).map(|i| (i % 251) as u8).collect::<Vec<_>>());
-    let (st, _, body) = raw(&sb, host, "GET", "/wp-content/uploads/clip.mp4", "Range: bytes=-5\r\n");
-    assert_eq!((st, body), (206, (995..1000u32).map(|i| (i % 251) as u8).collect::<Vec<_>>()));
-    let (st, head, _) = raw(&sb, host, "GET", "/wp-content/uploads/clip.mp4", "Range: bytes=5000-\r\n");
-    assert!(st == 416 && head.contains("content-range: bytes */1000"), "{head}");
+    assert_eq!(
+        body,
+        (10..20u32).map(|i| (i % 251) as u8).collect::<Vec<_>>()
+    );
+    let (st, _, body) = raw(
+        &sb,
+        host,
+        "GET",
+        "/wp-content/uploads/clip.mp4",
+        "Range: bytes=-5\r\n",
+    );
+    assert_eq!(
+        (st, body),
+        (
+            206,
+            (995..1000u32).map(|i| (i % 251) as u8).collect::<Vec<_>>()
+        )
+    );
+    let (st, head, _) = raw(
+        &sb,
+        host,
+        "GET",
+        "/wp-content/uploads/clip.mp4",
+        "Range: bytes=5000-\r\n",
+    );
+    assert!(
+        st == 416 && head.contains("content-range: bytes */1000"),
+        "{head}"
+    );
     let (_, head, _) = raw(&sb, host, "GET", "/wp-content/uploads/photo.avif", "");
     assert!(head.contains("content-type: image/avif"), "{head}");
-    for private in ["/wp-content/debug.log", "/wp-content/uploads/dump.sql", "/wp-config.php.bak"] {
-        assert_eq!(raw(&sb, host, "GET", private, "").0, 404, "{private} must not be served");
+    std::fs::write(site.dir.join("wpl-2026-12-05.sql"), "secret").unwrap();
+    for private in [
+        "/wp-content/debug.log",
+        "/./wp-content/debug.log",
+        "//wp-content/debug.log",
+        "/wp-content/uploads/dump.sql",
+        "/wp-config.php.bak",
+        "/wpl-2026-12-05.sql",
+    ] {
+        assert_eq!(
+            raw(&sb, host, "GET", private, "").0,
+            404,
+            "{private} must not be served"
+        );
     }
 
     // A 60 MB upload goes through (php.ini's stock 2M/8M limits would refuse it).
@@ -181,11 +272,25 @@ fn wordpress_is_detected_gets_wp_sized_php_limits_and_https_without_mixed_conten
         f.set_len(60 * 1024 * 1024).unwrap();
     }
     let out = std::process::Command::new("curl")
-        .args(["-s", "-m", "60", "-H", &format!("Host: {host}"), "-F", &format!("f=@{}", big.display()), &format!("http://127.0.0.1:{}/", sb.ports.http)])
+        .args([
+            "-s",
+            "-m",
+            "60",
+            "-H",
+            &format!("Host: {host}"),
+            "-F",
+            &format!("f=@{}", big.display()),
+            &format!("http://127.0.0.1:{}/", sb.ports.http),
+        ])
         .output()
         .unwrap();
-    let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stdout)));
-    assert_eq!((v["upload_error"].as_i64(), v["upload_bytes"].as_u64()), (Some(0), Some(60 * 1024 * 1024)), "{v}");
+    let v: Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stdout)));
+    assert_eq!(
+        (v["upload_error"].as_i64(), v["upload_bytes"].as_u64()),
+        (Some(0), Some(60 * 1024 * 1024)),
+        "{v}"
+    );
 
     // SPX (Paddock's profiler toggle) leaves a WordPress site and its limits working.
     let on = sb.paddock(&["profile", "on", &site.name]);
@@ -205,7 +310,10 @@ fn wire_writes_a_reversible_block_keeps_backups_out_of_the_docroot_and_installs_
 
     // Dry run touches nothing.
     let out = sb.paddock_ok(&["wire", "wpw", "wordpress"]);
-    assert!(out.contains("Would write to") && out.contains("Dry run"), "{out}");
+    assert!(
+        out.contains("Would write to") && out.contains("Dry run"),
+        "{out}"
+    );
     assert_eq!(std::fs::read_to_string(&cfg).unwrap(), WP_CONFIG);
 
     let out = sb.paddock_ok(&["wire", "wpw", "wordpress", "--apply"]);
@@ -223,28 +331,52 @@ fn wire_writes_a_reversible_block_keeps_backups_out_of_the_docroot_and_installs_
     }
     assert!(now.find("BEGIN Paddock").unwrap() < now.find("stop editing").unwrap());
     // The backup is private and outside the docroot (the docroot is served).
-    let bak = sb.paddock_dir().join("state/wire-backups/wpw-wp-config.php.bak");
+    let bak = sb
+        .paddock_dir()
+        .join("state/wire-backups/wpw-wp-config.php.bak");
     assert_eq!(std::fs::read_to_string(&bak).unwrap(), WP_CONFIG);
     assert!(!site.dir.join("wp-config.php.paddock.bak").exists());
     use std::os::unix::fs::PermissionsExt;
-    assert_eq!(std::fs::metadata(&bak).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(
+        std::fs::metadata(&bak).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
     // Applying again changes nothing.
     sb.paddock_ok(&["wire", "wpw", "wordpress", "--apply"]);
     assert_eq!(std::fs::read_to_string(&cfg).unwrap(), now);
     // WP_DEBUG_LOG on: the site still serves and WP's pseudo-cron is replaced by the scheduler.
     let sched = sb.json(&["schedule", "status", "wpw"]);
-    assert_eq!(sched["schedule"]["enabled"], true, "wire turned the scheduler on: {sched}");
+    assert_eq!(
+        sched["schedule"]["enabled"], true,
+        "wire turned the scheduler on: {sched}"
+    );
 
     // Mail: the mu-plugin points wp_mail at the catcher; removing it is clean.
     sb.paddock_ok(&["wire", "wpw", "mail", "--apply"]);
     let mu = site.dir.join("wp-content/mu-plugins/paddock.php");
     let body = std::fs::read_to_string(&mu).unwrap();
-    assert!(body.contains(&format!("$m->Port = {};", sb.ports.smtp)) && body.contains("$m->Username = 'wpw';"), "{body}");
-    let lint = std::process::Command::new("php").arg("-l").arg(&mu).output().unwrap();
-    assert!(lint.status.success(), "{}", String::from_utf8_lossy(&lint.stdout));
+    assert!(
+        body.contains(&format!("$m->Port = {};", sb.ports.smtp))
+            && body.contains("$m->Username = 'wpw';"),
+        "{body}"
+    );
+    let lint = std::process::Command::new("php")
+        .arg("-l")
+        .arg(&mu)
+        .output()
+        .unwrap();
+    assert!(
+        lint.status.success(),
+        "{}",
+        String::from_utf8_lossy(&lint.stdout)
+    );
 
     sb.paddock_ok(&["wire", "wpw", "wordpress", "--remove"]);
-    assert_eq!(std::fs::read_to_string(&cfg).unwrap(), WP_CONFIG, "the original is back byte for byte");
+    assert_eq!(
+        std::fs::read_to_string(&cfg).unwrap(),
+        WP_CONFIG,
+        "the original is back byte for byte"
+    );
     assert!(!mu.exists(), "the mu-plugin is gone");
     // A foreign mu-plugin with the same name is never overwritten or deleted.
     std::fs::create_dir_all(mu.parent().unwrap()).unwrap();
@@ -264,14 +396,45 @@ fn the_scheduler_runs_wordpress_cron_and_the_cron_monitor_lists_its_events() {
     sb.paddock_ok(&["schedule", "on", "wpc"]);
     let out = sb.paddock_ok(&["schedule", "run-now", "wpc"]);
     assert!(!out.is_empty());
-    assert!(wait_until(30, || wp_calls(&site).iter().any(|l| l.contains("cron event run --due-now"))), "{:?}", wp_calls(&site));
-    let call = wp_calls(&site).into_iter().find(|l| l.contains("cron event run --due-now")).unwrap();
-    assert!(call.starts_with(&format!("{}|", site.dir.canonicalize().unwrap().display())), "runs in the WordPress dir: {call}");
-    assert!(call.contains(&format!("--path={}", site.dir.canonicalize().unwrap().display())), "{call}");
+    assert!(
+        wait_until(30, || wp_calls(&site)
+            .iter()
+            .any(|l| l.contains("cron event run --due-now"))),
+        "{:?}",
+        wp_calls(&site)
+    );
+    let call = wp_calls(&site)
+        .into_iter()
+        .find(|l| l.contains("cron event run --due-now"))
+        .unwrap();
+    assert!(
+        call.starts_with(&format!("{}|", site.dir.canonicalize().unwrap().display())),
+        "runs in the WordPress dir: {call}"
+    );
+    assert!(
+        call.contains(&format!(
+            "--path={}",
+            site.dir.canonicalize().unwrap().display()
+        )),
+        "{call}"
+    );
     // The Cron monitor shows the run and the site's events (from `wp cron event list`).
-    let job = || viewer(&sb, "/cron.json")["jobs"].as_array().and_then(|j| j.iter().find(|j| j["id"] == "sched:wpc").cloned()).unwrap_or(Value::Null);
-    assert!(wait_until(30, || job()["last"]["status"] == "ok"), "{}", job());
-    assert!(wait_until(30, || job()["tasks"].to_string().contains("demo_hook")), "{}", job());
+    let job = || {
+        viewer(&sb, "/cron.json")["jobs"]
+            .as_array()
+            .and_then(|j| j.iter().find(|j| j["id"] == "sched:wpc").cloned())
+            .unwrap_or(Value::Null)
+    };
+    assert!(
+        wait_until(30, || job()["last"]["status"] == "ok"),
+        "{}",
+        job()
+    );
+    assert!(
+        wait_until(30, || job()["tasks"].to_string().contains("demo_hook")),
+        "{}",
+        job()
+    );
 }
 
 #[test]
@@ -293,16 +456,43 @@ fn debug_log_fatals_and_warnings_reach_the_exceptions_inbox_and_live_logs() {
     .unwrap();
     drop(f);
     let rows = || viewer(&sb, "/exceptions.json");
-    assert!(wait_until(40, || rows().to_string().contains("boom")), "{}", rows());
+    assert!(
+        wait_until(40, || rows().to_string().contains("boom")),
+        "{}",
+        rows()
+    );
     let rows = rows();
-    let fatal = rows.as_array().unwrap().iter().find(|r| r["message"] == "boom").unwrap();
-    assert_eq!((fatal["site"].as_str(), fatal["class"].as_str(), fatal["level"].as_str()), (Some("wpe"), Some("Exception"), Some("CRITICAL")));
+    let fatal = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["message"] == "boom")
+        .unwrap();
+    assert_eq!(
+        (
+            fatal["site"].as_str(),
+            fatal["class"].as_str(),
+            fatal["level"].as_str()
+        ),
+        (Some("wpe"), Some("Exception"), Some("CRITICAL"))
+    );
     assert!(rows.to_string().contains("Undefined variable $x"));
     // Live logs lists the file as a source and shows its lines at the right level.
     let src = viewer(&sb, "/logs/sources.json");
-    assert!(src.to_string().contains("app:wpe/wp-content/debug.log"), "{src}");
-    let tail = viewer(&sb, "/logs/tail.json?source=app%3Awpe%2Fwp-content%2Fdebug.log");
-    let levels: Vec<&str> = tail["lines"].as_array().unwrap().iter().map(|l| l["level"].as_str().unwrap()).collect();
+    assert!(
+        src.to_string().contains("app:wpe/wp-content/debug.log"),
+        "{src}"
+    );
+    let tail = viewer(
+        &sb,
+        "/logs/tail.json?source=app%3Awpe%2Fwp-content%2Fdebug.log",
+    );
+    let levels: Vec<&str> = tail["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["level"].as_str().unwrap())
+        .collect();
     assert_eq!(levels, ["WARNING", "CRITICAL"], "{tail}");
 }
 
@@ -313,14 +503,20 @@ fn paddock_wp_runs_wp_cli_in_the_right_dir_and_import_rewrites_urls() {
     }
     let (sb, site) = setup("wp-cli", "wpx", WP_CONFIG);
     // With and without `--`.
-    for args in [vec!["wp", "wpx", "--", "option", "get", "home"], vec!["wp", "wpx", "option", "get", "home"]] {
+    for args in [
+        vec!["wp", "wpx", "--", "option", "get", "home"],
+        vec!["wp", "wpx", "option", "get", "home"],
+    ] {
         sb.paddock_ok(&args);
     }
     let calls = wp_calls(&site);
     assert_eq!(calls.len(), 2, "{calls:?}");
     for c in &calls {
         let (cwd, rest) = c.split_once('|').unwrap();
-        assert!(Path::new(cwd).canonicalize().unwrap() == site.dir.canonicalize().unwrap(), "{c}");
+        assert!(
+            Path::new(cwd).canonicalize().unwrap() == site.dir.canonicalize().unwrap(),
+            "{c}"
+        );
         assert!(rest.starts_with("option get home --path="), "{c}");
         assert!(rest.contains("php="), "{c}");
     }
@@ -328,24 +524,80 @@ fn paddock_wp_runs_wp_cli_in_the_right_dir_and_import_rewrites_urls() {
     let plain = sb.static_site("plainsite", "hi");
     sb.paddock_ok(&["link", plain.to_str().unwrap(), "--name", "plainsite"]);
     let out = sb.paddock(&["wp", "plainsite", "--", "option", "get", "home"]);
-    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("not a WordPress site"));
+    assert!(
+        !out.status.success()
+            && String::from_utf8_lossy(&out.stderr).contains("not a WordPress site")
+    );
     assert_eq!(wp_calls(&site).len(), 2);
 
     // import: db check, import, old URL read from the table (not from `option get`), then replaces.
     std::fs::write(sb.root.join("dump.sql"), "-- dump").unwrap();
     let before = wp_calls(&site).len();
-    sb.paddock_ok(&["wp", "import", "wpx", sb.root.join("dump.sql").to_str().unwrap()]);
-    let calls: Vec<String> = wp_calls(&site)[before..].iter().map(|l| l.split_once('|').unwrap().1.to_string()).collect();
-    let find = |needle: &str| calls.iter().position(|c| c.contains(needle)).unwrap_or_else(|| panic!("no `{needle}` in {calls:#?}"));
-    assert!(find("db import") < find("option_name='home'") && find("option_name='home'") < find("search-replace"), "{calls:#?}");
-    assert!(calls.iter().any(|c| c.starts_with("search-replace http://old.example.com http://wpx.test ")), "{calls:#?}");
-    assert!(calls.iter().any(|c| c.starts_with("search-replace https://old.example.com http://wpx.test ")), "https variant: {calls:#?}");
-    assert!(calls.iter().any(|c| c.contains("--skip-columns=guid")), "{calls:#?}");
+    sb.paddock_ok(&[
+        "wp",
+        "import",
+        "wpx",
+        sb.root.join("dump.sql").to_str().unwrap(),
+    ]);
+    let calls: Vec<String> = wp_calls(&site)[before..]
+        .iter()
+        .map(|l| l.split_once('|').unwrap().1.to_string())
+        .collect();
+    let find = |needle: &str| {
+        calls
+            .iter()
+            .position(|c| c.contains(needle))
+            .unwrap_or_else(|| panic!("no `{needle}` in {calls:#?}"))
+    };
+    assert!(
+        find("db import") < find("option_name='home'")
+            && find("option_name='home'") < find("search-replace"),
+        "{calls:#?}"
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.starts_with("search-replace http://old.example.com http://wpx.test ")),
+        "{calls:#?}"
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.starts_with("search-replace https://old.example.com http://wpx.test ")),
+        "https variant: {calls:#?}"
+    );
+    assert!(
+        calls.iter().any(|c| c.contains("--skip-columns=guid")),
+        "{calls:#?}"
+    );
+    // A relative dump path is relative to where the command was run, not to the WordPress folder.
+    let before = wp_calls(&site).len();
+    sb.paddock_ok(&["wp", "import", "wpx", "dump.sql"]);
+    assert!(
+        wp_calls(&site)[before..]
+            .iter()
+            .any(|c| c.contains("db import") && c.contains("dump.sql")),
+        "{:?}",
+        wp_calls(&site)
+    );
     // --from skips the table lookup.
     let before = wp_calls(&site).len();
-    sb.paddock_ok(&["wp", "import", "wpx", sb.root.join("dump.sql").to_str().unwrap(), "--from", "https://live.example.org"]);
+    sb.paddock_ok(&[
+        "wp",
+        "import",
+        "wpx",
+        sb.root.join("dump.sql").to_str().unwrap(),
+        "--from",
+        "https://live.example.org",
+    ]);
     let calls = &wp_calls(&site)[before..];
-    assert!(!calls.iter().any(|c| c.contains("option_name='home'")) && calls.iter().any(|c| c.contains("search-replace https://live.example.org")), "{calls:#?}");
+    assert!(
+        !calls.iter().any(|c| c.contains("option_name='home'"))
+            && calls
+                .iter()
+                .any(|c| c.contains("search-replace https://live.example.org")),
+        "{calls:#?}"
+    );
 }
 
 #[test]
@@ -353,27 +605,69 @@ fn multisite_subdomains_reach_the_same_docroot_and_subdirectory_sites_resolve_co
     if !need() {
         return;
     }
-    let net = format!("{WP_CONFIG}").replace("$table_prefix", "define( 'MULTISITE', true );\ndefine( 'SUBDOMAIN_INSTALL', true );\n$table_prefix");
+    let net = format!("{WP_CONFIG}").replace(
+        "$table_prefix",
+        "define( 'MULTISITE', true );\ndefine( 'SUBDOMAIN_INSTALL', true );\n$table_prefix",
+    );
     let (sb, site) = setup("wp-ms", "wpm", &net);
     let sites = sb.json(&["sites"]);
-    assert!(sites.to_string().contains("Multisite (subdomains)"), "{sites}");
+    assert!(
+        sites.to_string().contains("Multisite (subdomains)"),
+        "{sites}"
+    );
     // Without wildcard a sub-site host is unknown; `wire` turns it on for a subdomain network.
     sb.paddock_ok(&["wire", "wpm", "wordpress", "--apply"]);
     // The sub-site host is routed to the site (a secured site answers http with a redirect to https)...
     let (st, head, _) = raw(&sb, "shop.wpm.test", "GET", "/", "");
-    assert!(st == 307 && head.contains("location: https://shop.wpm.test"), "{head}");
+    assert!(
+        st == 307 && head.contains("location: https://shop.wpm.test"),
+        "{head}"
+    );
     // ...and, plain http again for the test, it reaches the same docroot.
     sb.paddock_ok(&["unsecure", "wpm"]);
     let v = page(&sb, "shop.wpm.test", "/");
-    assert_eq!(v["host"], "shop.wpm.test", "the sub-site host reaches the same docroot: {v}");
+    assert_eq!(
+        v["host"], "shop.wpm.test",
+        "the sub-site host reaches the same docroot: {v}"
+    );
     let cfg = std::fs::read_to_string(site.dir.join("wp-config.php")).unwrap();
-    assert!(cfg.contains("DOMAIN_CURRENT_SITE") && !cfg.contains("define( 'WP_HOME'"), "networks pin only the main host: {cfg}");
+    assert!(
+        cfg.contains("DOMAIN_CURRENT_SITE") && !cfg.contains("define( 'WP_HOME'"),
+        "networks pin only the main host: {cfg}"
+    );
 
     // Subdirectory network: /shop/wp-admin/x.php is the core file.
-    let sub = WP_CONFIG.replace("$table_prefix", "define( 'MULTISITE', true );\ndefine( 'SUBDOMAIN_INSTALL', false );\n$table_prefix");
+    let sub = WP_CONFIG.replace(
+        "$table_prefix",
+        "define( 'MULTISITE', true );\ndefine( 'SUBDOMAIN_INSTALL', false );\n$table_prefix",
+    );
     let (sb2, site2) = setup("wp-ms2", "wpn", &sub);
     std::fs::create_dir_all(site2.dir.join("wp-admin")).unwrap();
-    std::fs::write(site2.dir.join("wp-admin/probe.php"), "<?php echo 'core:' . $_SERVER['REQUEST_URI'];").unwrap();
+    std::fs::write(
+        site2.dir.join("wp-admin/probe.php"),
+        "<?php echo 'core:' . $_SERVER['REQUEST_URI'];",
+    )
+    .unwrap();
     let (st, _, body) = raw(&sb2, "wpn.test", "GET", "/shop/wp-admin/probe.php", "");
-    assert_eq!((st, String::from_utf8_lossy(&body).to_string()), (200, "core:/shop/wp-admin/probe.php".to_string()));
+    assert_eq!(
+        (st, String::from_utf8_lossy(&body).to_string()),
+        (200, "core:/shop/wp-admin/probe.php".to_string())
+    );
+    // The private-file rule follows the file that resolved, not the URL spelling.
+    assert_eq!(
+        raw(&sb2, "wpn.test", "GET", "/shop/wp-content/debug.log", "").0,
+        404
+    );
+    assert_eq!(
+        raw(
+            &sb2,
+            "wpn.test",
+            "GET",
+            "/shop/wp-content/uploads/clip.mp4",
+            ""
+        )
+        .0,
+        200,
+        "ordinary uploads still resolve through the prefix"
+    );
 }
