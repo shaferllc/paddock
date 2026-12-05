@@ -368,7 +368,7 @@ pub fn scan_dump(mut r: impl BufRead) -> Result<(), String> {
             let end = t[i + 3..].find(|c: char| !c.is_ascii_digit()).map_or(t.len(), |j| i + 3 + j);
             t.replace_range(i..end, " ");
         }
-        t.replace("*/", " ")
+        strip_block_comments(&t).replace("*/", " ")
     };
     for v in [collapse(&text), collapse(&no_block), collapse(&no_line), collapse(&unwrapped)] {
         if let Some(bad) = DENY.iter().find(|d| v.contains(*d)) {
