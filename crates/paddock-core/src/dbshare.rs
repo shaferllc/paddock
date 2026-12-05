@@ -371,7 +371,18 @@ pub fn scan_dump(mut r: impl BufRead) -> Result<(), String> {
         strip_block_comments(&t).replace("*/", " ")
     };
     let unwrapped_no_line = unwrapped.lines().map(|l| l.split(['#']).next().unwrap_or("").split("--").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
-    for v in [collapse(&text), collapse(&no_block), collapse(&no_line), collapse(&unwrapped), collapse(&unwrapped_no_line)] {
+    // Every comment marker turned into a space and nothing removed: a stray `/*` in a string
+    // literal can't hide text from this reading (the stripping readings above can be fooled that way).
+    let markers_only = {
+        let mut t = text.replace("/*m!", "/*!");
+        while let Some(i) = t.find("/*!") {
+            let end = t[i + 3..].find(|c: char| !c.is_ascii_digit()).map_or(t.len(), |j| i + 3 + j);
+            t.replace_range(i..end, " ");
+        }
+        t.replace("/*", " ").replace("*/", " ")
+    };
+    let markers_no_line = markers_only.lines().map(|l| l.split(['#']).next().unwrap_or("").split("--").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+    for v in [collapse(&text), collapse(&no_block), collapse(&no_line), collapse(&unwrapped), collapse(&unwrapped_no_line), collapse(&markers_only), collapse(&markers_no_line)] {
         if let Some(bad) = DENY.iter().find(|d| v.contains(*d)) {
             return Err(format!("`{bad}` is not allowed in an imported dump"));
         }
@@ -831,6 +842,9 @@ mod tests {
             assert!(ok(bad).is_err(), "{bad:?}");
         }
         assert!(ok("/*!40101 SET NAMES utf8mb4 */;\nSELECT 1;\n").is_ok());
+        for bad in ["select '/*'; load/*!*/ data local infile '/etc/passwd' into table t;\n", "select '/*'; select 1 into/**/outfile '/tmp/x'; select '*/';\n"] {
+            assert!(ok(bad).is_err(), "{bad:?}");
+        }
         for bad in ["select 1 /*!50000 into -- x\n outfile '/tmp/x' */;\n", "select 1 /*!50000 into # x\n dumpfile '/tmp/x' */;\n", "select 1 /*!50000 into /**/ outfile '/tmp/x' */;\n"] {
             assert!(ok(bad).is_err(), "{bad:?}");
         }
