@@ -116,8 +116,18 @@ impl Services {
         // External engines (DBngin/Postgres.app/brew): on the default port, and
         // for the database engines a few ports above it, where a second
         // version usually lands.
-        for (e, port) in external_candidates() {
-            if !ports_taken.contains(&port) && port_open(port) {
+        // Probed concurrently: ~60 candidate ports, each up to 250 ms when the
+        // loopback is filtered (VPN/firewall), made `list()` take seconds.
+        let cands: Vec<_> = external_candidates()
+            .into_iter()
+            .filter(|(_, p)| !ports_taken.contains(p))
+            .collect();
+        let open: Vec<bool> = std::thread::scope(|s| {
+            let hs: Vec<_> = cands.iter().map(|(_, p)| s.spawn(move || port_open(*p))).collect();
+            hs.into_iter().map(|h| h.join().unwrap_or(false)).collect()
+        });
+        for ((e, port), open) in cands.into_iter().zip(open) {
+            if open && !ports_taken.contains(&port) {
                 ports_taken.insert(port);
                 out.push(ServiceInfo {
                     name: dbtools::external_name(e, port),

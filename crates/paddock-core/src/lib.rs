@@ -67,6 +67,7 @@ pub mod tools;
 pub mod update;
 pub mod wire;
 pub mod workers;
+pub mod wordpress;
 pub mod workflow;
 pub mod worktree;
 pub mod xdebug;

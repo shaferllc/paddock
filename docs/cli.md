@@ -96,6 +96,7 @@ Commands:
   trust         Trust the local HTTPS CA in the system keychain (needs sudo)
   untrust       Remove the local CA from the system keychain (needs sudo)
   services      List database/cache services and instances (`--json` adds the Laravel `.env` variables for each), or `create-db <service> <name>`
+  wp            Run wp-cli for a WordPress site with the site's own PHP, in the right directory: `paddock wp blog -- plugin list`. `paddock wp import <site> <dump.sql|.sql.gz|url> [--from <old URL>]` loads a dump and rewrites its URLs (serialized data included) to this site's
   wire          Point a site's .env at the running services and the mail catcher
   changelog     Print the changelog (embedded, works offline)
   update        Check for a newer release, or choose the update channel. Never downloads or installs anything
@@ -5311,6 +5312,23 @@ Options:
   -h, --help                     Print help
 ```
 
+### `paddock wp`
+
+```text
+Run wp-cli for a WordPress site with the site's own PHP, in the right directory: `paddock wp blog -- plugin list`. `paddock wp import <site> <dump.sql|.sql.gz|url> [--from <old URL>]` loads a dump and rewrites its URLs (serialized data included) to this site's
+
+Usage: paddock wp [OPTIONS] [ARGS]...
+
+Arguments:
+  [ARGS]...  `<site> [--] <wp-cli args...>` or `import <site> <dump> [--from URL]`
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
 ### `paddock wire`
 
 ```text
@@ -5325,7 +5343,7 @@ Arguments:
           Site name
 
   [TARGET]
-          mail | s3 | redis | cache | search | database | all (default), or the name of a `[[services.custom]]` service. `all` leaves out `cache`
+          mail | s3 | redis | cache | search | database | wordpress | all (default), or the name of a `[[services.custom]]` service. `all` leaves out `cache`
 
           [default: all]
 
@@ -5344,6 +5362,9 @@ Options:
 
       --config-dir <CONFIG_DIR>
           Override $HOME for config/socket resolution (testing / sandboxes)
+
+      --remove
+          WordPress: take Paddock's block out of wp-config.php and delete its mu-plugin (the original lines come back)
 
   -h, --help
           Print help (see a summary with '-h')

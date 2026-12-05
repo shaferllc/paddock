@@ -115,6 +115,18 @@ pub fn detect_project(project: &Path) -> ProjectMeta {
     let package = std::fs::read_to_string(project.join("package.json")).ok();
     let node_framework = package.as_deref().and_then(node_framework_from_package);
 
+    // WordPress before the Composer branch: a classic install with a dev
+    // `composer.json` is still WordPress, and Bedrock is one too.
+    if let Some(wp) = crate::wordpress::detect(project) {
+        return ProjectMeta {
+            framework: Some("WordPress".into()),
+            kind: ProjectKind::Php,
+            requires_php: composer.as_deref().and_then(required_php_from_composer),
+            node_framework,
+            stack: wp.stack(),
+        };
+    }
+
     if let Some(text) = composer {
         return ProjectMeta {
             framework: framework_from_composer(&text),
@@ -429,6 +441,10 @@ impl ResolvedSite {
 /// Choose a site's document root: `public/` when it exists, else the root.
 pub fn docroot_for(path: &Path) -> PathBuf {
     let public = path.join("public");
+    // Bedrock (`web/`) and core-in-`wordpress/` have their own docroots.
+    if let Some(root) = crate::wordpress::docroot(path) {
+        return root;
+    }
     if public.is_dir() {
         public
     } else {
@@ -880,5 +896,39 @@ mod tests {
             );
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    #[test]
+    fn wordpress_layouts_get_their_own_docroot_and_label_even_with_a_composer_json() {
+        let tmp = |n: &str| {
+            let d = std::env::temp_dir().join(format!("pdk-sites-wp-{n}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            d
+        };
+        // Bedrock: web/ is served, the label stays "WordPress", the stack says why.
+        let b = tmp("bedrock");
+        std::fs::create_dir_all(b.join("web/wp")).unwrap();
+        std::fs::write(b.join("web/wp/wp-load.php"), "<?php").unwrap();
+        std::fs::write(b.join("composer.json"), r#"{"require":{"roots/bedrock":"*","php":">=8.1"}}"#).unwrap();
+        assert_eq!(docroot_for(&b), b.join("web"));
+        let m = detect_project(&b);
+        assert_eq!((m.framework.as_deref(), m.stack.as_deref(), m.requires_php.is_some()), (Some("WordPress"), Some("Bedrock"), true));
+        // core in wordpress/ (johnpbloch): served from there
+        let s = tmp("sub");
+        std::fs::create_dir_all(s.join("wordpress")).unwrap();
+        std::fs::write(s.join("wordpress/wp-load.php"), "<?php").unwrap();
+        assert_eq!(docroot_for(&s), s.join("wordpress"));
+        // a classic install with a dev composer.json is WordPress, not "PHP (Composer)"
+        let c = tmp("classic");
+        std::fs::write(c.join("wp-config.php"), "<?php").unwrap();
+        std::fs::write(c.join("composer.json"), r#"{"require-dev":{"phpunit/phpunit":"*"}}"#).unwrap();
+        assert_eq!(detect_project(&c).framework.as_deref(), Some("WordPress"));
+        assert_eq!(docroot_for(&c), c);
+        // a Laravel app is untouched
+        let l = tmp("laravel");
+        std::fs::create_dir_all(l.join("public")).unwrap();
+        std::fs::write(l.join("composer.json"), r#"{"require":{"laravel/framework":"^12"}}"#).unwrap();
+        assert_eq!(docroot_for(&l), l.join("public"));
     }
 }

@@ -590,6 +590,62 @@ pub fn save_json<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+// ---- WordPress cron ----------------------------------------------------------
+
+/// `wp cron event list --format=json` as scheduler tasks (hook, recurrence,
+/// relative due time). PHP deprecation notices can precede the JSON on stdout,
+/// so the first line that starts a JSON array is the one parsed.
+pub fn parse_wp_cron_events(out: &str) -> Vec<ScheduleTask> {
+    let Some(line) = out.lines().map(str::trim).find(|l| l.starts_with('[')) else {
+        return Vec::new();
+    };
+    let Ok(serde_json::Value::Array(items)) = serde_json::from_str(line) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .map(|i| {
+            let s = |k: &str| i.get(k).and_then(|v| v.as_str()).map(str::to_string);
+            ScheduleTask {
+                expression: s("recurrence").unwrap_or_default(),
+                command: s("hook").unwrap_or_default(),
+                next_due: s("next_run_relative").or_else(|| s("next_run_gmt")),
+            }
+        })
+        .collect()
+}
+
+/// What the per-minute tick runs for a WordPress site: `wp cron event run
+/// --due-now` when wp-cli is installed, else `php wp-cron.php` (the file WP's
+/// own pseudo-cron requests). `(program, args, cwd)`; the caller puts the site's
+/// PHP first on `PATH` for the wp-cli case.
+pub fn wp_tick_command(
+    layout: &crate::wordpress::Layout,
+    php: &Path,
+    wp_cli: Option<&Path>,
+) -> (PathBuf, Vec<String>, PathBuf) {
+    match wp_cli {
+        Some(wp) => (
+            wp.to_path_buf(),
+            vec!["cron".into(), "event".into(), "run".into(), "--due-now".into(), format!("--path={}", layout.core.display())],
+            layout.core.clone(),
+        ),
+        None => (php.to_path_buf(), vec!["wp-cron.php".into()], layout.core.clone()),
+    }
+}
+
+/// `wp cron event list` arguments for the Cron monitor's task list.
+pub fn wp_list_args(layout: &crate::wordpress::Layout) -> Vec<String> {
+    vec![
+        "cron".into(),
+        "event".into(),
+        "list".into(),
+        "--fields=hook,recurrence,next_run_relative".into(),
+        "--format=json".into(),
+        format!("--path={}", layout.core.display()),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -824,5 +880,26 @@ mod tests {
             0
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn wp_cron_events_parse_past_php_notices() {
+        let out = "Deprecated: noise in x.php on line 9\n[{\"hook\":\"wp_version_check\",\"recurrence\":\"12 hours\",\"next_run_relative\":\"3 hours 2 mins\"},{\"hook\":\"my_job\",\"recurrence\":\"Non-repeating\",\"next_run_relative\":\"now\"}]\n";
+        let t = parse_wp_cron_events(out);
+        assert_eq!(t.len(), 2);
+        assert_eq!((t[0].command.as_str(), t[0].expression.as_str(), t[0].next_due.as_deref()), ("wp_version_check", "12 hours", Some("3 hours 2 mins")));
+        assert!(parse_wp_cron_events("Error: nope").is_empty());
+    }
+
+    #[test]
+    fn wp_tick_uses_wp_cli_when_present_else_wp_cron_php() {
+        let d = std::env::temp_dir().join(format!("pdk-wpt-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("wp-config.php"), "<?php").unwrap();
+        let l = crate::wordpress::detect(&d).unwrap();
+        let (prog, args, cwd) = wp_tick_command(&l, Path::new("/php"), Some(Path::new("/bin/wp")));
+        assert_eq!((prog, args[..4].join(" "), cwd), (PathBuf::from("/bin/wp"), "cron event run --due-now".to_string(), d.clone()));
+        let (prog, args, _) = wp_tick_command(&l, Path::new("/php"), None);
+        assert_eq!((prog, args), (PathBuf::from("/php"), vec!["wp-cron.php".to_string()]));
     }
 }

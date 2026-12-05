@@ -90,19 +90,41 @@ fn dry_run_then_apply_preserves_everything_else() {
 }
 
 #[test]
-fn wordpress_apply_is_refused() {
+fn wordpress_apply_writes_a_reversible_block_and_never_creates_an_env_file() {
     let home = scratch("wp");
     let proj = home.join("wp");
     std::fs::create_dir_all(&proj).unwrap();
-    std::fs::write(proj.join("wp-config.php"), "<?php").unwrap();
+    let cfg = "<?php\ndefine( 'WP_DEBUG', false );\n/* That's all, stop editing! */\nrequire_once ABSPATH . 'wp-settings.php';\n";
+    std::fs::write(proj.join("wp-config.php"), cfg).unwrap();
     std::fs::write(
         home.join(".paddock/config.toml"),
         format!("[links.wp]\npath = \"{}\"\n", proj.display()),
     )
     .unwrap();
-    let (_, ok) = paddock(&home, &["wire", "wp", "mail", "--apply"]);
-    assert!(!ok);
+    // Dry run changes nothing.
+    let (out, ok) = paddock(&home, &["wire", "wp", "wordpress"]);
+    assert!(ok && out.contains("Would write to"), "{out}");
+    assert_eq!(std::fs::read_to_string(proj.join("wp-config.php")).unwrap(), cfg);
+    // Apply (no daemon: the scheduler step warns instead of failing).
+    let (out, ok) = paddock(&home, &["wire", "wp", "wordpress", "--apply"]);
+    assert!(ok && out.contains("WARNING"), "{out}");
+    let now = std::fs::read_to_string(proj.join("wp-config.php")).unwrap();
+    assert!(now.contains("define( 'WP_DEBUG', true );") && now.contains("// [paddock] define( 'WP_DEBUG', false );"), "{now}");
     assert!(!proj.join(".env").exists());
+    assert!(!proj.join("wp-config.php.paddock.bak").exists() && !proj.join(".env.paddock.bak").exists());
+    assert!(home.join(".paddock/state/wire-backups/wp-wp-config.php.bak").exists());
+    let (_, ok) = paddock(&home, &["wire", "wp", "mail", "--apply"]);
+    assert!(ok);
+    assert!(proj.join("wp-content/mu-plugins/paddock.php").exists());
+    let (_, ok) = paddock(&home, &["wire", "wp", "wordpress", "--remove"]);
+    assert!(ok);
+    assert_eq!(std::fs::read_to_string(proj.join("wp-config.php")).unwrap(), cfg);
+    assert!(!proj.join("wp-content/mu-plugins/paddock.php").exists());
+    // A config with nowhere to insert is refused and left alone.
+    std::fs::write(proj.join("wp-config.php"), "<?php\necho 1;\n").unwrap();
+    let (_, ok) = paddock(&home, &["wire", "wp", "wordpress", "--apply"]);
+    assert!(!ok);
+    assert_eq!(std::fs::read_to_string(proj.join("wp-config.php")).unwrap(), "<?php\necho 1;\n");
     let _ = std::fs::remove_dir_all(&home);
 }
 

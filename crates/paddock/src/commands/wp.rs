@@ -1,0 +1,339 @@
+//! `paddock wp <site> [--] <wp-cli args>` and `paddock wp import <site> <dump|url>`.
+//!
+//! wp-cli runs with the site's own PHP (the same one the shims and the daemon
+//! pick: the site's pin, else the default) at the head of `PATH`, in the
+//! WordPress directory, with `--path` (and `--url` on a network) filled in.
+//! Nothing here talks to the daemon.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use anyhow::{bail, Context, Result};
+use paddock_core::wordpress::{self, Layout, Multisite};
+
+struct Ctx {
+    name: String,
+    url: String,
+    layout: Layout,
+    php_dir: Option<PathBuf>,
+    wp: PathBuf,
+}
+
+fn load(home: Option<&str>, site: &str) -> Result<Ctx> {
+    let cfg = paddock_core::config::LocalConfig::load(&paddock_core::paths::local_config(home)?)?;
+    let name = site
+        .trim_end_matches(&format!(".{}", cfg.primary_tld()))
+        .to_lowercase();
+    let resolved = paddock_core::sites::resolve_one(&cfg, &name)
+        .with_context(|| format!("no site named `{name}` (see `paddock sites`)"))?;
+    let layout = wordpress::detect(&resolved.path).with_context(|| {
+        format!(
+            "`{name}` is not a WordPress site (no wp-config.php or wp-content in {})",
+            resolved.path.display()
+        )
+    })?;
+    // The shim planner reads the current directory: ask it from inside the site.
+    std::env::set_current_dir(&layout.core).ok();
+    let php_dir = super::terminal::php_for(home).and_then(|p| p.parent().map(Path::to_path_buf));
+    let wp = paddock_core::tools::which("wp").or_else(|| paddock_core::tools::which("wp-cli")).context(
+        "wp-cli not found. Install it (`brew install wp-cli`, or https://wp-cli.org) and try again",
+    )?;
+    // The URL wire put in wp-config (https), else what the site is served on.
+    let url = std::fs::read_to_string(&layout.config)
+        .ok()
+        .and_then(|t| wordpress::define_value(&t, "WP_HOME"))
+        .filter(|u| u.starts_with("http"))
+        .unwrap_or_else(|| resolved.url());
+    Ok(Ctx {
+        name,
+        url,
+        layout,
+        php_dir,
+        wp,
+    })
+}
+
+impl Ctx {
+    fn command(&self, args: &[String]) -> Command {
+        let mut cmd = Command::new(&self.wp);
+        cmd.args(wordpress::wp_args(&self.layout, &self.url, args))
+            .current_dir(&self.layout.core);
+        if let Some(dir) = &self.php_dir {
+            // wp-cli is a phar with `#!/usr/bin/env php`: the first `php` on PATH runs it.
+            let mut paths = vec![dir.clone()];
+            paths.extend(std::env::split_paths(
+                &std::env::var_os("PATH").unwrap_or_default(),
+            ));
+            if let Ok(joined) = std::env::join_paths(paths) {
+                cmd.env("PATH", joined);
+            }
+        }
+        cmd
+    }
+
+    /// Run wp-cli and capture stdout; stderr passes through.
+    fn capture(&self, args: &[&str]) -> Result<String> {
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let out = self
+            .command(&args)
+            .stderr(Stdio::inherit())
+            .output()
+            .context("running wp-cli")?;
+        if !out.status.success() {
+            bail!("`wp {}` failed", args.join(" "));
+        }
+        Ok(answer(&String::from_utf8_lossy(&out.stdout)))
+    }
+
+    fn run(&self, args: &[&str]) -> Result<()> {
+        println!("$ wp {}", args.join(" "));
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let st = self.command(&args).status().context("running wp-cli")?;
+        if !st.success() {
+            bail!("`wp {}` failed ({st})", args.join(" "));
+        }
+        Ok(())
+    }
+}
+
+/// The answer in wp-cli's stdout: its last line that is not a PHP notice or a
+/// MySQL client warning (a new PHP makes the wp-cli phar print deprecations on
+/// stdout before the real output).
+fn answer(stdout: &str) -> String {
+    stdout
+        .lines()
+        .map(str::trim)
+        .filter(|l| {
+            !l.is_empty()
+                && !["Deprecated:", "Warning:", "WARNING:", "Notice:", "PHP "]
+                    .iter()
+                    .any(|p| l.starts_with(p))
+        })
+        .last()
+        .unwrap_or("")
+        .to_string()
+}
+
+pub fn run(home: Option<&str>, mut args: Vec<String>) -> Result<()> {
+    if args.first().map(String::as_str) == Some("import") {
+        args.remove(0);
+        return import(home, args);
+    }
+    // `paddock wp -- plugin list` (no site) means the site in the current directory.
+    let site = match args.first() {
+        Some(a) if !a.starts_with('-') => args.remove(0),
+        _ => super::queue::site_or_cwd(None)?,
+    };
+    if args.first().map(String::as_str) == Some("--") {
+        args.remove(0);
+    }
+    if args.is_empty() {
+        bail!("usage: paddock wp <site> [--] <wp-cli arguments>   e.g. paddock wp {site} -- plugin list");
+    }
+    let ctx = load(home, &site)?;
+    let st = ctx.command(&args).status().context("running wp-cli")?;
+    std::process::exit(st.code().unwrap_or(1));
+}
+
+/// The `search-replace` passes that turn a dump's URLs into this site's: the old
+/// URL, the other scheme of it, the JSON-escaped form block-editor content
+/// stores, and (a network) the bare host that `wp_blogs.domain` keeps.
+pub fn replacements(old: &str, new: &str, network: bool) -> Vec<(String, String)> {
+    let old = old.trim_end_matches('/');
+    let new = new.trim_end_matches('/');
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut push = |a: String, b: String| {
+        if a != b && !out.iter().any(|(x, _)| *x == a) {
+            out.push((a, b));
+        }
+    };
+    let other = match old.split_once("://") {
+        Some(("https", rest)) => Some(format!("http://{rest}")),
+        Some(("http", rest)) => Some(format!("https://{rest}")),
+        _ => None,
+    };
+    for u in std::iter::once(old.to_string()).chain(other) {
+        push(u.replace('/', "\\/"), new.replace('/', "\\/"));
+        push(u, new.to_string());
+    }
+    if network {
+        push(
+            wordpress::host_of(old).to_string(),
+            wordpress::host_of(new).to_string(),
+        );
+    }
+    // Longest first, so `https://a.com/blog` goes before `https://a.com`.
+    out.sort_by_key(|(a, _)| std::cmp::Reverse(a.len()));
+    out
+}
+
+fn import(home: Option<&str>, args: Vec<String>) -> Result<()> {
+    let mut from: Option<String> = None;
+    let mut pos: Vec<String> = Vec::new();
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--from" => from = Some(it.next().context("--from needs a URL")?),
+            s if s.starts_with("--from=") => from = Some(s["--from=".len()..].to_string()),
+            _ => pos.push(a),
+        }
+    }
+    let [site, src] = &pos[..] else {
+        bail!("usage: paddock wp import <site> <dump.sql | dump.sql.gz | https://...> [--from <old site URL>]");
+    };
+    // `load` moves into the WordPress directory: a relative dump path is the caller's.
+    let src = &absolute(src);
+    let ctx = load(home, site)?;
+    let work = std::env::temp_dir().join(format!("paddock-wp-import-{}", std::process::id()));
+    std::fs::create_dir_all(&work)?;
+    let dump = fetch(src, &work);
+    let result = dump.and_then(|dump| import_dump(&ctx, &dump, from));
+    let _ = std::fs::remove_dir_all(&work);
+    result
+}
+
+/// `src` made absolute against the current directory (URLs are left alone).
+fn absolute(src: &str) -> String {
+    if src.contains("://") || Path::new(src).is_absolute() {
+        return src.to_string();
+    }
+    std::env::current_dir()
+        .map(|d| d.join(src).to_string_lossy().into_owned())
+        .unwrap_or_else(|_| src.to_string())
+}
+
+/// A local path as is (a `.gz` unpacked), or a URL downloaded with curl.
+fn fetch(src: &str, work: &Path) -> Result<PathBuf> {
+    let local = if src.starts_with("http://") || src.starts_with("https://") {
+        let name = src
+            .split(['?', '#'])
+            .next()
+            .unwrap_or(src)
+            .rsplit('/')
+            .next()
+            .filter(|n| !n.is_empty())
+            .unwrap_or("dump.sql");
+        let dest = work.join(name);
+        println!("Downloading {src}");
+        let st = Command::new("curl")
+            .args(["-fsSL", "-o"])
+            .arg(&dest)
+            .arg(src)
+            .status()
+            .context("running curl")?;
+        if !st.success() {
+            bail!("could not download {src}");
+        }
+        dest
+    } else {
+        let p = PathBuf::from(src);
+        if !p.is_file() {
+            bail!("{src} is not a file");
+        }
+        p
+    };
+    if local.extension().and_then(|e| e.to_str()) == Some("gz") {
+        let out = work.join("dump.sql");
+        let f = std::fs::File::create(&out)?;
+        let st = Command::new("gzip")
+            .arg("-dc")
+            .arg(&local)
+            .stdout(f)
+            .status()
+            .context("running gzip")?;
+        if !st.success() {
+            bail!("could not unpack {}", local.display());
+        }
+        return Ok(out);
+    }
+    Ok(local)
+}
+
+fn import_dump(ctx: &Ctx, dump: &Path, from: Option<String>) -> Result<()> {
+    let dump_s = dump.to_string_lossy().into_owned();
+    // The database must exist; `wp db create` is only tried when a query fails.
+    if ctx.capture(&["db", "query", "SELECT 1"]).is_err() {
+        ctx.run(&["db", "create"]).context("the database does not exist and could not be created: run `paddock wire <site> database --apply` and check the service is running")?;
+    }
+    ctx.run(&["db", "import", &dump_s])?;
+    // Read the imported URL straight from the table: with WP_HOME defined in
+    // wp-config, `wp option get home` would answer with the new URL, not the old.
+    let old = match from {
+        Some(u) => u,
+        None => {
+            let prefix = ctx.capture(&["db", "prefix"])?;
+            if prefix.is_empty()
+                || !prefix
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                bail!("`wp db prefix` answered `{prefix}`, which is not a table prefix");
+            }
+            let q = format!(
+                "SELECT option_value FROM {prefix}options WHERE option_name='home' LIMIT 1"
+            );
+            let v = ctx
+                .capture(&["db", "query", &q, "--skip-column-names"])
+                .unwrap_or_default();
+            if v.is_empty() {
+                bail!("imported the dump, but could not read its site URL (a different table prefix?). Re-run the search-replace with `paddock wp import <site> <dump> --from <old URL>`");
+            }
+            v
+        }
+    };
+    let network = ctx.layout.multisite != Multisite::No;
+    println!("Replacing {old} with {}", ctx.url);
+    for (a, b) in replacements(&old, &ctx.url, network) {
+        let mut args = vec![
+            "search-replace",
+            a.as_str(),
+            b.as_str(),
+            "--all-tables",
+            "--skip-columns=guid",
+            "--report-changed-only",
+        ];
+        if network {
+            args.push("--network");
+        }
+        ctx.run(&args)?;
+    }
+    ctx.run(&["cache", "flush"]).ok();
+    ctx.run(&["rewrite", "flush"]).ok();
+    println!("Imported into `{}`. Serialized values were rewritten by wp-cli. Logins keep the dump's passwords; `paddock wp {} user update 1 --user_pass=...` resets one.", ctx.name, ctx.name);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn answers_skip_php_and_mysql_noise() {
+        assert_eq!(answer("Deprecated: x in y on line 3\n\nwp_\n"), "wp_");
+        assert_eq!(
+            answer("WARNING: option --ssl-verify-server-cert is disabled\nhttps://a.test\n"),
+            "https://a.test"
+        );
+        assert_eq!(answer("Deprecated: only noise"), "");
+    }
+
+    #[test]
+    fn replacements_cover_scheme_json_escapes_and_networks() {
+        let r = replacements("https://old.com/", "https://new.test", false);
+        let from: Vec<&str> = r.iter().map(|(a, _)| a.as_str()).collect();
+        assert!(from.contains(&"https://old.com") && from.contains(&"http://old.com"));
+        assert!(from.contains(&"https:\\/\\/old.com"));
+        assert!(r.iter().all(|(_, b)| b.contains("new.test")));
+        assert!(!from.contains(&"old.com"));
+        let n = replacements("http://old.com", "https://new.test", true);
+        assert_eq!(
+            n.last().unwrap(),
+            &("old.com".to_string(), "new.test".to_string()),
+            "bare host last"
+        );
+        // an unchanged URL needs no pass at all
+        assert!(replacements("https://a.test", "https://a.test", false)
+            .iter()
+            .all(|(a, _)| a != "https://a.test"));
+    }
+}

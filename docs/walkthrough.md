@@ -45,6 +45,7 @@ For each step: **Do** it, check **Expect**, then write a note in the table at th
 | **Feature flags** | `paddock flags on NEW_CHECKOUT demo-flags`, reload `https://demo-flags.test/` | Output flips to `'true'` on the very next request; try a `--branch` flag |
 | **Cron monitor** | Link `demo-cron`, enable its scheduler, wait a few minutes | Jobs with last/next run, failure streak, masked output tail; ping a job to `/fail` and it turns red |
 | **Storage (MinIO)** | `paddock service create minio`, `paddock minio bucket create demo`, `scripts/seed-storage.sh` | Buckets/objects browser, Load more after 200, secret masked without the token |
+| **WordPress** | `scripts/seed-wordpress.sh`, open `https://demo-wordpress.test/` and `/wp-admin/` (admin / password), `paddock wp demo-wordpress -- option get home` | https with no mixed content; uploads over 2 MB work and videos seek (206); the seeded PHP fatal/warning show in Exceptions and Live logs, the email in Mail, the WordPress events in Cron monitor; `wp-content/debug.log` answers 404. Full list: `docs/manual-tests/wordpress.md` |
 
 ## D. Speed and load
 | Tool | Do | Expect |

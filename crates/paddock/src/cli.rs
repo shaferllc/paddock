@@ -564,6 +564,15 @@ pub enum Command {
         #[command(subcommand)]
         cmd: Option<ServicesCmd>,
     },
+    /// Run wp-cli for a WordPress site with the site's own PHP, in the right
+    /// directory: `paddock wp blog -- plugin list`. `paddock wp import <site>
+    /// <dump.sql|.sql.gz|url> [--from <old URL>]` loads a dump and rewrites its
+    /// URLs (serialized data included) to this site's.
+    Wp {
+        /// `<site> [--] <wp-cli args...>` or `import <site> <dump> [--from URL]`.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, value_name = "ARGS")]
+        args: Vec<String>,
+    },
     /// Point a site's .env at the running services and the mail catcher.
     ///
     /// Shows a diff (secrets masked) and changes nothing unless you pass
@@ -571,7 +580,7 @@ pub enum Command {
     Wire {
         /// Site name.
         site: String,
-        /// mail | s3 | redis | cache | search | database | all (default), or the
+        /// mail | s3 | redis | cache | search | database | wordpress | all (default), or the
         /// name of a `[[services.custom]]` service. `all` leaves out `cache`.
         #[arg(default_value = "all")]
         target: String,
@@ -581,6 +590,10 @@ pub enum Command {
         /// Write the changes (after backing up .env).
         #[arg(long)]
         apply: bool,
+        /// WordPress: take Paddock's block out of wp-config.php and delete its
+        /// mu-plugin (the original lines come back).
+        #[arg(long, conflicts_with = "apply")]
+        remove: bool,
     },
     /// Print the changelog (embedded, works offline).
     Changelog {
