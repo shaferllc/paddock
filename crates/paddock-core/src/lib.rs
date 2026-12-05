@@ -31,6 +31,7 @@ pub mod deploy;
 pub mod domains;
 pub mod device;
 pub mod env;
+pub mod debugbar;
 pub mod flags;
 pub mod envprofile;
 pub mod error;

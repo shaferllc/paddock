@@ -66,6 +66,8 @@ struct Group {
     frames: Vec<Frame>,
     times: Vec<i64>,
     site: String,
+    /// `log` (read from a log file) or `sentry` (posted to the Sentry ingest).
+    source: &'static str,
     class: String,
     message: String,
     location: String,
@@ -280,7 +282,13 @@ fn now_ms() -> u64 {
 
 /// Record one entry; true when its fingerprint is new.
 fn record(site: &str, root: &Path, e: Entry) -> bool {
-    let key = fingerprint(site, &e);
+    record_src(site, site, root, e, "log")
+}
+
+/// `key_site` is what the fingerprint is built from: the site for log entries, `<site>|sentry` for
+/// Sentry ones, so the same failure seen both ways stays two groups with their own marks.
+fn record_src(site: &str, key_site: &str, root: &Path, e: Entry, source: &'static str) -> bool {
+    let key = fingerprint(key_site, &e);
     let ts = parse_ts(&e.timestamp);
     let frames = if e.frames.is_empty() { frames(&e.location, &e.trace, root) } else { e.frames.clone() };
     let mut groups = store().lock().unwrap();
@@ -311,6 +319,7 @@ fn record(site: &str, root: &Path, e: Entry) -> bool {
             frames,
             times: vec![ts],
             site: site.to_string(),
+            source,
             class: e.class,
             message: e.message,
             location: e.location,
@@ -494,6 +503,11 @@ pub(crate) fn hits_since(since_ms: u64) -> Vec<crate::timeline::ExcHit> {
     out
 }
 
+/// Groups of `site` that saw an occurrence at or after `since_ms` (cheap; for the debug bar).
+pub(crate) fn count_since(site: &str, since_ms: u64) -> u64 {
+    store().lock().unwrap().values().filter(|g| g.site == site && g.last_ms >= since_ms).count() as u64
+}
+
 /// The grouped exceptions, newest first, as JSON for the page.
 pub fn json() -> String {
     let mut v: Vec<Group> = store().lock().unwrap().values().cloned().collect();
@@ -516,7 +530,7 @@ pub fn json() -> String {
                 .iter()
                 .map(|f| json!({"file": f.file, "line": f.line, "call": f.call, "vendor": f.vendor, "in_app": !f.vendor, "open": f.open}))
                 .collect();
-            json!({"id": g.id, "site": g.site, "language": g.language, "level": g.level, "class": g.class, "message": g.message,
+            json!({"id": g.id, "site": g.site, "source": g.source, "language": g.language, "level": g.level, "class": g.class, "message": g.message,
                    "location": g.location, "trace": g.trace, "frames": fr, "count": g.count,
                    "first": g.first, "last": g.last, "spark": spark, "status": status_of(&m, g)})
         })
@@ -662,6 +676,102 @@ fn build_plan() -> LogPlan {
             (site, path, logs)
         })
         .collect()
+}
+
+// ---- Sentry events ----------------------------------------------------------------
+
+/// How often one failure may raise an alert again (matches `notify`'s cooldown).
+const ALERT_COOLDOWN: Duration = Duration::from_secs(300);
+const MAX_ALERT_KEYS: usize = 1000;
+
+fn language_of(platform: &str) -> &'static str {
+    match platform {
+        "php" => "php",
+        "python" => "python",
+        "go" => "go",
+        "rust" => "rust",
+        "ruby" => "ruby",
+        "node" | "javascript" => "node",
+        "java" => "java",
+        "csharp" => "dotnet",
+        _ => "other",
+    }
+}
+
+/// Turn a parsed Sentry error event (see `traces::parse_event`) into an inbox entry.
+/// `None` for transactions and for levels below warning.
+pub fn entry_from_sentry(ev: &Value) -> Option<Entry> {
+    if ev["kind"] != "error" {
+        return None;
+    }
+    let level = match ev["level"].as_str().unwrap_or("error") {
+        "fatal" => "CRITICAL",
+        "error" => "ERROR",
+        "warning" => "WARNING",
+        _ => return None,
+    };
+    // The cause chain runs oldest first; the last value is the one that was thrown.
+    let top = ev["exceptions"].as_array().and_then(|a| a.last());
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let frames: Vec<Frame> = top
+        .and_then(|e| e["frames"].as_array())
+        .into_iter()
+        .flatten()
+        .take(MAX_FRAMES)
+        .map(|f| Frame { file: text(&f["file"]), line: f["line"].as_u64().unwrap_or(0).min(u32::MAX as u64) as u32, call: text(&f["func"]), vendor: f["in_app"] == false, open: false })
+        .collect();
+    let class = top.map(|e| text(&e["type"])).filter(|c| !c.is_empty()).unwrap_or_else(|| format!("sentry.{level}"));
+    let message = top.map(|e| text(&e["value"])).filter(|m| !m.is_empty()).or_else(|| Some(text(&ev["message"])).filter(|m| !m.is_empty())).unwrap_or_else(|| text(&ev["title"]));
+    let at = frames.iter().find(|f| !f.vendor).or(frames.first());
+    let location = at.map(|f| format!("{}:{}", f.file, f.line)).unwrap_or_default();
+    let mut trace = String::new();
+    for (i, f) in frames.iter().enumerate() {
+        let l = format!("#{i} {}({}): {}\n", f.file, f.line, f.call);
+        if trace.len() + l.len() > MAX_TRACE {
+            break;
+        }
+        trace.push_str(&l);
+    }
+    use chrono::TimeZone;
+    let ms = ev["timestamp_ms"].as_i64().filter(|m| *m > 0).unwrap_or_else(|| now_ms() as i64);
+    let timestamp = chrono::Local.timestamp_millis_opt(ms).earliest().unwrap_or_else(chrono::Local::now).format("%Y-%m-%d %H:%M:%S").to_string();
+    Some(Entry { timestamp, level: level.into(), class, message, location, trace, language: language_of(ev["platform"].as_str().unwrap_or("")), frames })
+}
+
+/// True (and remembered) when `id` has not raised an alert within the cooldown.
+fn should_alert(seen: &mut HashMap<String, std::time::Instant>, id: &str, now: std::time::Instant) -> bool {
+    if seen.get(id).is_some_and(|t| now.duration_since(*t) < ALERT_COOLDOWN) {
+        return false;
+    }
+    if seen.len() >= MAX_ALERT_KEYS {
+        seen.retain(|_, t| now.duration_since(*t) < ALERT_COOLDOWN);
+        if seen.len() >= MAX_ALERT_KEYS {
+            seen.clear();
+        }
+    }
+    seen.insert(id.to_string(), now);
+    true
+}
+
+/// Record one Sentry error event as a group (`source: "sentry"`) and raise the same in-app alert
+/// the log path raises, at most once per [`ALERT_COOLDOWN`] per failure. `sink` is where alerts go.
+pub fn ingest_sentry(sink: Option<&crate::dumps::Dumps>, site: &str, ev: &Value) {
+    static SEEN: Mutex<Option<HashMap<String, std::time::Instant>>> = Mutex::new(None);
+    let Some(e) = entry_from_sentry(ev) else { return };
+    let key_site = format!("{site}|sentry");
+    let ignored = is_ignored(&key_site, &e);
+    let id = id_of(&fingerprint(&key_site, &e));
+    let (loud, class, message) = (e.level != "WARNING", e.class.clone(), e.message.clone());
+    let new = record_src(site, &key_site, Path::new(""), e, "sentry");
+    let go = loud && !ignored && {
+        let mut seen = SEEN.lock().unwrap_or_else(|p| p.into_inner());
+        should_alert(seen.get_or_insert_with(Default::default), &id, std::time::Instant::now())
+    };
+    if let (true, Some(d)) = (go, sink) {
+        let body: String = format!("{class}: {message}").chars().take(200).collect();
+        let title = if new { format!("New exception · {site}") } else { format!("Exception again · {site}") };
+        d.push_alert(json!({"type": "alert", "kind": "exception", "site": site, "title": title, "body": body}));
+    }
 }
 
 /// Poll every linked site's log forever.
@@ -817,5 +927,72 @@ mod tests {
         let v: Value = serde_json::from_str(&json()).unwrap();
         let row = v.as_array().unwrap().iter().find(|r| r["site"] == "test-site-x").unwrap();
         assert_eq!(row["count"], 2);
+    }
+
+    fn sentry_ev(platform: &str, level: &str, kind: &str, ty: &str, value: &str) -> Value {
+        json!({"kind": kind, "level": level, "platform": platform, "title": format!("{ty}: {value}"), "message": "",
+            "timestamp_ms": 1_796_000_000_000u64,
+            "exceptions": [{"type": ty, "value": value, "frames": [
+                {"file": "/srv/app/handlers.py", "line": 12, "func": "charge", "in_app": true},
+                {"file": "/usr/lib/python3/site-packages/flask/app.py", "line": 99, "func": "dispatch", "in_app": false}]}]})
+    }
+
+    #[test]
+    fn sentry_events_become_language_aware_entries() {
+        let e = entry_from_sentry(&sentry_ev("python", "error", "error", "ValueError", "bad amount 42")).unwrap();
+        assert_eq!((e.class.as_str(), e.message.as_str(), e.level.as_str(), e.language), ("ValueError", "bad amount 42", "ERROR", "python"));
+        assert_eq!(e.location, "/srv/app/handlers.py:12");
+        assert!(e.frames[1].vendor && !e.frames[0].vendor && e.frames.iter().all(|f| !f.open), "never an editor link: the site root is unknown");
+        assert!(e.trace.starts_with("#0 /srv/app/handlers.py(12): charge"));
+        for (platform, lang) in [("javascript", "node"), ("node", "node"), ("go", "go"), ("rust", "rust"), ("php", "php"), ("ruby", "ruby"), ("cobol", "other"), ("", "other")] {
+            assert_eq!(entry_from_sentry(&sentry_ev(platform, "error", "error", "E", "m")).unwrap().language, lang, "{platform}");
+        }
+        assert_eq!(entry_from_sentry(&sentry_ev("go", "fatal", "error", "E", "m")).unwrap().level, "CRITICAL");
+        assert_eq!(entry_from_sentry(&sentry_ev("go", "warning", "error", "E", "m")).unwrap().level, "WARNING");
+        assert!(entry_from_sentry(&sentry_ev("go", "info", "error", "E", "m")).is_none());
+        assert!(entry_from_sentry(&sentry_ev("go", "error", "transaction", "E", "m")).is_none());
+        // A message-only event (capture_message) still gets a class and text.
+        let m = entry_from_sentry(&json!({"kind": "error", "level": "error", "platform": "go", "message": "disk full", "title": "disk full", "exceptions": []})).unwrap();
+        assert_eq!((m.class.as_str(), m.message.as_str()), ("sentry.ERROR", "disk full"));
+    }
+
+    #[test]
+    fn alert_cooldown_dedupes_then_expires() {
+        let mut seen = HashMap::new();
+        let t0 = std::time::Instant::now();
+        assert!(should_alert(&mut seen, "a", t0));
+        assert!(!should_alert(&mut seen, "a", t0 + Duration::from_secs(299)));
+        assert!(should_alert(&mut seen, "b", t0 + Duration::from_secs(1)), "other failures are independent");
+        assert!(should_alert(&mut seen, "a", t0 + ALERT_COOLDOWN));
+        for i in 0..(MAX_ALERT_KEYS * 2) {
+            should_alert(&mut seen, &i.to_string(), t0);
+        }
+        assert!(seen.len() <= MAX_ALERT_KEYS, "bounded");
+    }
+
+    #[test]
+    fn sentry_errors_group_alert_once_and_are_marked_source_sentry() {
+        let sink = crate::dumps::Dumps::new();
+        let site = "sentry-unit-site";
+        let ev = |v: &str| sentry_ev("python", "error", "error", "KeyError", &format!("missing {v}"));
+        ingest_sentry(Some(&sink), site, &ev("7"));
+        ingest_sentry(Some(&sink), site, &ev("8")); // same failure, digits differ: cooled down
+        let alerts = || sink.snapshot().into_iter().filter(|p| p["type"] == "alert").collect::<Vec<_>>();
+        assert_eq!(alerts().len(), 1, "{:?}", alerts());
+        assert_eq!((alerts()[0]["kind"].as_str(), alerts()[0]["site"].as_str()), (Some("exception"), Some(site)));
+        assert!(alerts()[0]["title"].as_str().unwrap().starts_with("New exception"));
+        assert!(alerts()[0]["body"].as_str().unwrap().contains("KeyError"));
+        // A warning is recorded but never interrupts.
+        ingest_sentry(Some(&sink), site, &sentry_ev("python", "warning", "error", "UserWarning", "careful"));
+        assert_eq!(alerts().len(), 1);
+        let v: Value = serde_json::from_str(&json()).unwrap();
+        let rows: Vec<&Value> = v.as_array().unwrap().iter().filter(|r| r["site"] == site).collect();
+        assert_eq!(rows.len(), 2);
+        let key = rows.iter().find(|r| r["class"] == "KeyError").unwrap();
+        assert_eq!((key["source"].as_str(), key["language"].as_str(), key["count"].as_u64()), (Some("sentry"), Some("python"), Some(2)));
+        // Laravel-log groups say so.
+        assert!(record("log-source-site", Path::new("/p"), parse("[2026-12-04 08:00:00] local.ERROR: Boom {\"a\":1}\n").remove(0)));
+        let v: Value = serde_json::from_str(&json()).unwrap();
+        assert_eq!(v.as_array().unwrap().iter().find(|r| r["site"] == "log-source-site").unwrap()["source"], "log");
     }
 }

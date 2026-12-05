@@ -504,6 +504,12 @@ pub enum Command {
         #[command(subcommand)]
         command: FlagsCmd,
     },
+    /// A small opt-in toolbar the proxy adds to a site's HTML pages: request time,
+    /// status, queries (N+1, DB time) and exceptions, with links into the viewers.
+    Debugbar {
+        #[command(subcommand)]
+        command: DebugbarCmd,
+    },
     /// Capture, inspect and replay a site's proxied requests (off until enabled
     /// per site; secrets redacted unless `--raw`).
     Requests {
@@ -2401,6 +2407,21 @@ pub enum QueriesCmd {
         /// Only this site.
         #[arg(long)]
         site: Option<String>,
+    },
+}
+
+/// `paddock debugbar` subcommands.
+#[derive(Subcommand)]
+pub enum DebugbarCmd {
+    /// Show which sites have the bar on.
+    Status,
+    /// Inject the bar into the site's HTML pages (live on the next page load).
+    On { site: Option<String> },
+    /// Stop injecting it. `--all` is the kill-switch: every site, at once.
+    Off {
+        site: Option<String>,
+        #[arg(long, conflicts_with = "site")]
+        all: bool,
     },
 }
 

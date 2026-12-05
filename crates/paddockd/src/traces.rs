@@ -545,7 +545,25 @@ pub fn parse_event(p: &[u8], transaction: bool) -> Option<Value> {
 }
 
 /// Parse and store an envelope; returns the event id to echo back.
+#[cfg(test)]
 pub fn ingest_envelope(body: &[u8], st: &mut Store) -> Result<String, String> {
+    ingest_envelope_with(body, st, &mut |_| {})
+}
+
+/// The site an envelope belongs to: the DSN's public key (`SENTRY_DSN=http://<site>@127.0.0.1:PORT/1`),
+/// from the envelope header or `X-Sentry-Auth`. Anything that is not a valid site name is `sentry`.
+pub fn site_of(body: &[u8], auth: Option<&str>) -> String {
+    let hdr = body.split(|&c| c == b'\n').next().unwrap_or(&[]);
+    let from_dsn = serde_json::from_slice::<Value>(hdr).ok().and_then(|h| {
+        let dsn = h["dsn"].as_str()?;
+        Some(dsn.split_once("://")?.1.split_once('@')?.0.split(':').next()?.to_string())
+    });
+    let from_auth = auth.and_then(|a| a.split([',', ' ']).find_map(|p| p.trim().strip_prefix("sentry_key=")).map(str::to_string));
+    from_dsn.or(from_auth).map(|k| k.to_lowercase()).filter(|k| paddock_core::debugbar::valid_site(k)).unwrap_or_else(|| "sentry".into())
+}
+
+/// [`ingest_envelope`], calling `on_error` with each parsed error event (not transactions).
+pub fn ingest_envelope_with(body: &[u8], st: &mut Store, on_error: &mut dyn FnMut(&Value)) -> Result<String, String> {
     let items = parse_envelope(body)?;
     // The envelope header's event_id is what the SDK expects echoed back.
     let hdr = body.split(|&c| c == b'\n').next().unwrap_or(&[]);
@@ -559,6 +577,9 @@ pub fn ingest_envelope(body: &[u8], st: &mut Store) -> Result<String, String> {
         let Some(mut ev) = parse_event(&payload, tx) else { continue };
         if first.is_empty() {
             first = ev["event_id"].as_str().unwrap_or("").to_string();
+        }
+        if !tx {
+            on_error(&ev);
         }
         let spans = ev["_spans"].take();
         ev.as_object_mut().map(|m| m.remove("_spans"));
@@ -662,7 +683,9 @@ async fn ingest(req: Request<Incoming>) -> Result<Response<DumpsBody>, std::conv
             json!({})
         })
     } else {
-        ingest_envelope(&body, &mut store().lock().unwrap()).map(|id| json!({"id": id}))
+        let site = site_of(&body, hdr("x-sentry-auth"));
+        let sink = crate::dumps::global().map(|d| d.as_ref());
+        ingest_envelope_with(&body, &mut store().lock().unwrap(), &mut |ev| crate::exceptions::ingest_sentry(sink, &site, ev)).map(|id| json!({"id": id}))
     };
     Ok(match res {
         Ok(_) if proto => crate::tinker::reply(StatusCode::OK, "application/x-protobuf", ""),
@@ -948,5 +971,28 @@ mod tests {
         assert!(t.contains("9ec79c33ec9942ab8353589fcb2e04dc"));
         assert!(store().lock().unwrap().events.iter().any(|e| e["title"] == "route-test-event"));
         assert_eq!(post(addr, &h, "/api/1/envelope/", "", b"garbage").await.0, 400);
+    }
+
+    #[test]
+    fn the_site_comes_from_the_dsn_key_or_auth_header_and_is_validated() {
+        let env = |h: &str| format!("{h}\n{{\"type\":\"event\"}}\n{{}}\n").into_bytes();
+        assert_eq!(site_of(&env(r#"{"dsn":"http://Shop@127.0.0.1:9913/1"}"#), None), "shop");
+        assert_eq!(site_of(&env(r#"{"dsn":"http://shop:secret@127.0.0.1:9913/1"}"#), None), "shop");
+        assert_eq!(site_of(&env("{}"), Some("Sentry sentry_version=7, sentry_key=blog, sentry_client=x/1")), "blog");
+        // Header beats auth; junk and traversal fall back to `sentry`.
+        assert_eq!(site_of(&env(r#"{"dsn":"http://a@h/1"}"#), Some("Sentry sentry_key=b")), "a");
+        for bad in ["../x", "a b", "A/B", ""] {
+            assert_eq!(site_of(&env(&format!(r#"{{"dsn":"http://{bad}@h/1"}}"#)), None), "sentry", "{bad}");
+        }
+        assert_eq!(site_of(b"not json", None), "sentry");
+    }
+
+    #[test]
+    fn the_error_hook_sees_errors_but_not_transactions() {
+        let body = envelope(&[("event", &ERR.replace('\n', " ")), ("transaction", &TX.replace('\n', " "))], true);
+        let mut st = Store::default();
+        let mut seen = Vec::new();
+        ingest_envelope_with(&body, &mut st, &mut |ev| seen.push(ev["kind"].as_str().unwrap().to_string())).unwrap();
+        assert_eq!(seen, ["error"]);
     }
 }

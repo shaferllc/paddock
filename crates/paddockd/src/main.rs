@@ -28,6 +28,7 @@ mod cron;
 mod device;
 mod devserver;
 mod dns;
+mod debugbar;
 mod dumps;
 mod dumpview;
 mod events;
@@ -322,6 +323,7 @@ fn main() -> anyhow::Result<()> {
 
         // Dumps receiver (LaraDumps-style debugger).
         let dumps_buf = dumps::Dumps::new();
+        dumps::set_global(&dumps_buf);
         let exceptions_task = tokio::spawn(exceptions::watch(dumps_buf.clone()));
         tokio::spawn(pulse::run());
         tokio::spawn(procs::run());

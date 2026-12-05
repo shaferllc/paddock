@@ -143,7 +143,7 @@ pub(crate) async fn handle_boxed(
 
     // One lock: look up the site name, a reverse-proxy target, and a route.
     let upgrade = is_upgrade(req.headers());
-    let (site_name, proxy, route, interim, proxy_secure, reverb, gate) = {
+    let (site_name, proxy, route, interim, proxy_secure, reverb, gate, shared) = {
         let mut reg = registry.lock().await;
         match reg.site_for_host(&host) {
             Some(name) => {
@@ -172,9 +172,9 @@ pub(crate) async fn handle_boxed(
                 } else {
                     reg.gate(&name)
                 };
-                (Some(name), proxy, route, interim, secure, reverb, gate)
+                (Some(name), proxy, route, interim, secure, reverb, gate, shared)
             }
-            None => (None, None, None, None, false, None, None),
+            None => (None, None, None, None, false, None, None, false),
         }
     };
 
@@ -200,6 +200,14 @@ pub(crate) async fn handle_boxed(
             (!ok).then(crate::shareauth::challenge)
         }
         None => None,
+    };
+
+    // Debug bar (`paddock debugbar on <site>`): decided from the request, applied to the response.
+    let bar = match site_name.as_deref() {
+        Some(site) if !shared && lan.is_none() && !upgrade && crate::debugbar::wants_request(req.method(), req.headers()) && crate::debugbar::enabled(site) => {
+            Some(crate::debugbar::Ctx::new(site, &target))
+        }
+        _ => None,
     };
 
     // Request capture (`paddock requests on <site>`): off unless enabled per site.
@@ -256,6 +264,11 @@ pub(crate) async fn handle_boxed(
             Some(route) => serve_site(req, route, &host, server_port, https).await,
             None => fallback_index(&registry, &host).await,
         }
+    };
+
+    let response = match &bar {
+        Some(ctx) => crate::debugbar::apply(response, ctx).await,
+        None => response,
     };
 
     if let (Some(pre), Some(site)) = (pre, site_name.as_deref()) {
@@ -1061,6 +1074,10 @@ fn redirect_to(location: String) -> Response<ProxyBody> {
         resp.headers_mut().insert(hyper::header::LOCATION, value);
     }
     resp
+}
+
+pub(crate) fn bad_gateway() -> Response<ProxyBody> {
+    error_page(StatusCode::BAD_GATEWAY, "The response could not be read from the backend.")
 }
 
 fn error_page(status: StatusCode, message: &str) -> Response<ProxyBody> {

@@ -141,6 +141,11 @@ impl Dumps {
         id
     }
 
+    /// Read the ring in place (no copy), for per-request lookups on the proxy path.
+    pub(crate) fn scan<R>(&self, f: impl FnOnce(&VecDeque<Value>) -> R) -> R {
+        f(&self.ring.lock().unwrap())
+    }
+
     pub(crate) fn snapshot(&self) -> Vec<Value> {
         self.ring.lock().unwrap().iter().cloned().collect()
     }
@@ -148,6 +153,18 @@ impl Dumps {
     fn clear(&self) {
         self.ring.lock().unwrap().clear();
     }
+}
+
+static GLOBAL: std::sync::OnceLock<Arc<Dumps>> = std::sync::OnceLock::new();
+
+/// The daemon's one ring, for code that has no handle to it (the proxy's debug bar, the
+/// Sentry ingest's alerts). Set once at startup; `None` in unit tests.
+pub(crate) fn set_global(d: &Arc<Dumps>) {
+    let _ = GLOBAL.set(d.clone());
+}
+
+pub(crate) fn global() -> Option<&'static Arc<Dumps>> {
+    GLOBAL.get()
 }
 
 /// Serve the receiver forever.
