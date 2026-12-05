@@ -53,6 +53,7 @@ pub mod webhooks;
 pub mod wp;
 pub mod site_types;
 pub mod sms;
+pub mod studio;
 pub mod tags;
 pub mod terminal;
 pub mod tinker;

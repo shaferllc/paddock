@@ -573,6 +573,22 @@ pub enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, value_name = "ARGS")]
         args: Vec<String>,
     },
+    /// Detect a site's ORM / data tool and print the command (and env) that opens it on the
+    /// site's Paddock database: Prisma, Drizzle, Django, Rails, Laravel, Diesel/SeaORM/sqlx,
+    /// Go (migrate/sqlc/ent/gorm), Phoenix/Ecto.
+    ///
+    /// Prints by default. --run starts the tool in the site directory (only Prisma, Drizzle,
+    /// Django dbshell, Rails dbconsole and Laravel `artisan db`; migrations only ever print).
+    Studio {
+        /// Site name (default: the current directory).
+        site: Option<String>,
+        /// Which detected tool, when the project has several (e.g. prisma, rails, sqlx).
+        #[arg(long)]
+        tool: Option<String>,
+        /// Run the command instead of printing it.
+        #[arg(long)]
+        run: bool,
+    },
     /// Point a site's .env at the running services and the mail catcher.
     ///
     /// Shows a diff (secrets masked) and changes nothing unless you pass

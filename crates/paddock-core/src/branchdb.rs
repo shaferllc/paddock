@@ -49,7 +49,11 @@ pub fn env_database(project: &Path) -> Option<String> {
             return Some(value.to_string());
         }
     }
-    None
+    // A site configured only through DATABASE_URL.
+    let get = |k: &str| crate::snapshot::parse_env_key(&text, k);
+    crate::dburl::from_env(get)
+        .map(|(_, u)| u.database)
+        .filter(|d| !d.is_empty())
 }
 
 /// The parked database name for a branch: `<base>@<branch>`, kept within
@@ -143,6 +147,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(env_database(&dir), Some("my_app".into()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn database_url_only_sites_are_detected() {
+        let dir = project();
+        std::fs::write(
+            dir.join(".env"),
+            "APP=x\nDATABASE_URL=\"postgres://u:p%40w@127.0.0.1:5433/shop?sslmode=disable\"\n",
+        )
+        .unwrap();
+        assert_eq!(env_database(&dir), Some("shop".into()));
+        // DB_DATABASE still wins when both exist.
+        std::fs::write(dir.join(".env"), "DATABASE_URL=mysql://u@h/a\nDB_DATABASE=b\n").unwrap();
+        assert_eq!(env_database(&dir), Some("b".into()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
