@@ -14,17 +14,26 @@
   svg.sp{width:72px;height:18px;flex:none;margin-top:3px}svg.sp rect{fill:var(--bad)}
   .acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
   h2.big{font:600 15px var(--font-mono);color:var(--accent);word-break:break-all}
-  ol.fr{margin:0;padding:0;list-style:none;font:12px/1.6 var(--font-mono)}
-  ol.fr li{padding:1px 8px;border-radius:4px;word-break:break-all}ol.fr li:hover{background:var(--hover)}ol.fr li.vendor{color:var(--text-3)}
-  ol.fr a{color:var(--accent);text-decoration:none}ol.fr a:hover{text-decoration:underline}.fl{font-weight:600}
+  ol.frx{margin:0;padding:0;list-style:none;font:12px/1.6 var(--font-mono)}
+  ol.frx li{padding:1px 8px;border-radius:4px;word-break:break-all}ol.frx li:hover{background:var(--hover)}ol.frx li.vendor{color:var(--text-3)}
+  ol.frx a{color:var(--accent);text-decoration:none}ol.frx a:hover{text-decoration:underline}.fl{font-weight:600}
   details.raw summary{cursor:pointer;color:var(--text-3);font-size:var(--fs-sm)}details.raw pre{margin-top:8px}
   .live{display:inline-flex;align-items:center;gap:6px}.live::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--ok)}.live.down::before{background:var(--bad)}
   .empty code{background:var(--surface-3);padding:2px 6px;border-radius:4px}
+  #stats{padding:12px 16px 0;flex:none}#stats .stats{margin:0}
+  .row .lang{flex:none}.row .top .badge{flex:none}
+  .row.sel .cls{color:var(--text)}
+  .fh{display:flex;align-items:center;gap:8px;margin:18px 0 6px}.fh .sec{margin:0}
+  a.fa{display:block;color:inherit;text-decoration:none}a.fa .frame{transition:background .1s}a.fa:hover .frame{background:var(--hover);border-left-color:var(--accent)}
+  .frame{word-break:break-all}.frame.internal{border-left-style:dashed}
+  .vend{margin-top:6px}
+  .headc{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
   .note{color:var(--text-3);font-size:var(--fs-xs);padding:8px 16px;border-bottom:1px solid var(--line)}.note a{color:var(--accent)}
   @media(max-width:800px){.split{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,1fr)}.pane+.pane{border-left:0;border-top:1px solid var(--line)}.hint{display:none}svg.sp{display:none}}
 </style>
 <div class="topbar">
   <span class="tool-ico" aria-hidden="true">!</span><h1>Exceptions</h1>
+  <span id="live" class="live">Live</span>
   <span class="grow"></span>
   <label class="dim" for="ed">Open files in</label>
   <select id="ed" aria-label="Open files in"><option value="vscode">VS Code</option><option value="phpstorm">PhpStorm</option></select>
@@ -35,12 +44,13 @@
   <span class="seg" id="lvl" role="group" aria-label="Level"></span>
   <span class="seg" id="st" role="group" aria-label="Status"></span>
 </div>
-<div class="note">Reads each site's <code>storage/logs/laravel*.log</code>. php-fpm and nginx errors are not listed here: Paddock serves sites itself (no nginx), and php-fpm logs are per pool, not per site. Tail them on <a href="/logs">Live logs</a>.</div>
+<div id="stats"></div>
+<div class="note">Reads each site's <code>storage/logs/laravel*.log</code> and groups errors by class and message. Go, Rust, Python, Node and Ruby services show up here when they report to Paddock. php-fpm logs are per pool, not per site: tail them on <a href="/logs">Live logs</a>.</div>
 <div class="body"><div class="split">
   <div class="pane list" id="list"></div>
   <div class="pane pad" id="detail"></div>
 </div></div>
-<div class="statusbar"><span id="live" class="live">Live</span><span id="stat"></span><span class="grow"></span>
+<div class="statusbar"><span id="stat"></span><span class="grow"></span>
   <span class="hint"><kbd>/</kbd> search <kbd>j</kbd><kbd>k</kbd> move <kbd>r</kbd> resolve <kbd>i</kbd> ignore <kbd>a</kbd> copy for AI</span></div>
 <script>
 let rows = [], raw = '', selId = null, loaded = false, down = false, lvlV = '', stV = 'open';
@@ -64,7 +74,7 @@ function editorUrl(f) {
     ? 'phpstorm://open?file=' + encodeURIComponent(f.file) + '&line=' + f.line
     : 'vscode://file' + encodeURI(f.file) + ':' + f.line;
 }
-function spark(vals) {
+function bars(vals) {
   const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), max = Math.max(1, ...vals);
   s.setAttribute('viewBox', '0 0 72 18'); s.setAttribute('class', 'sp');
   vals.forEach((v, i) => {
@@ -76,7 +86,8 @@ function spark(vals) {
 }
 function aiPrompt(r) {
   const app = r.frames.filter(f => !f.vendor).slice(0, 8).map(f => `  ${f.file}:${f.line}  ${f.call}`).join('\n');
-  return `I'm debugging a Laravel app (site "${r.site}") and hit this ${r.level} ${r.count > 1 ? `(${r.count} occurrences, ${r.first} to ${r.last})` : `at ${r.last}`}.\n\n` +
+  const lg = LANGNAME[langOfGroup(r)] || 'application';
+  return `I'm debugging a ${lg} app (site "${r.site}") and hit this ${r.level} ${r.count > 1 ? `(${r.count} occurrences, ${r.first} to ${r.last})` : `at ${r.last}`}.\n\n` +
     `Exception: ${r.class}\nMessage: ${r.message}\nThrown at: ${r.location || 'unknown'}\n\nApplication frames:\n${app || '  (none)'}\n\n` +
     `Full log entry:\n${r.trace}\n\nExplain the likely root cause and suggest a fix. Ask for the files you need.`;
 }
@@ -86,37 +97,48 @@ async function mark(r, state) {
   if (!res.ok) return toast(res.status === 403 ? 'Access token refused (stale?).' : 'Could not save.');
   r.status = state; render();
 }
+const topFrame = r => (r.frames || []).find(f => !f.vendor && f.file);
+const langOfGroup = r => langOf(r.language) || langOfPath(topFrame(r) && topFrame(r).file) || langOfPath(r.location);
+const LANGNAME = { php: 'PHP', go: 'Go', rust: 'Rust', node: 'Node', python: 'Python', ruby: 'Ruby' };
 const lvlBadge = l => el('span', 'badge ' + (l === 'ERROR' ? 'warn' : 'bad'), l);
 function item(r) {
   const d = el('div', 'row' + (r.status !== 'open' ? ' gone' : '')), m = el('div', 'main'), top = el('div', 'top');
-  top.append(lvlBadge(r.level), el('span', 'cls', r.class, { title: r.class }));
+  const lb = langBadge(langOfGroup(r)); top.append(...(lb ? [lb] : []), lvlBadge(r.level), el('span', 'cls', r.class, { title: r.class }));
   if (r.status !== 'open') top.append(el('span', 'badge', r.status));
   m.append(top, el('span', 'msg', r.message, { title: r.message }), el('span', 'sub', r.site + ' · last ' + r.last, { title: r.site + ' · last ' + r.last }));
-  d.append(spark(r.spark), el('span', 'n', r.count + '×'), m);
+  d.append(bars(r.spark), el('span', 'n', r.count + '×'), m);
   d.nid = r.id; d.rec = r; d.onclick = () => { selId = r.id; select(); }; return d;
 }
 function detail(r) {
   const x = el('div', 'stack'), acts = el('div', 'acts'), b = (t, fn, cls) => { const y = el('button', 'btn sm' + (cls ? ' ' + cls : ''), t, { type: 'button' }); y.onclick = fn; acts.append(y); return y; };
   b('Copy for AI', async e => { try { await navigator.clipboard.writeText(aiPrompt(r)); e.target.textContent = 'Copied'; setTimeout(() => e.target.textContent = 'Copy for AI', 1500); } catch { e.target.textContent = 'Copy failed'; } });
   if (r.status === 'open') { b('Resolve', () => mark(r, 'resolved'), 'primary'); b('Ignore', () => mark(r, 'ignored')); } else b('Reopen', () => mark(r, 'open'));
-  const fr = el('ol', 'fr'), vend = r.frames.filter(f => f.vendor).length, sv = showVendor.has(r.id);
-  for (const f of r.frames) {
-    if (f.vendor && !sv) continue;
-    const li = el('li', f.vendor ? 'vendor' : ''), where = f.file ? f.file + ':' + f.line : '[internal]';
-    if (f.open) { const a = el('a', 'fl', where); a.href = editorUrl(f); li.append(a); } else li.append(el('span', 'fl', where));
-    li.append(' ' + f.call); fr.append(li);
-  }
+  const fr = el('div', 'frames'), vend = r.frames.filter(f => f.vendor).length, sv = showVendor.has(r.id);
+  const mk = f => { const w = f.open ? el('a', 'fa', null, { href: editorUrl(f), title: 'Open in ' + $('ed').selectedOptions[0].text }) : el('div', 'fa'); w.append(frameLine({ file: f.file || '[internal]', line: f.line, fn: f.call, vendor: f.vendor })); return w; };
+  for (const f of r.frames) if (!f.vendor || sv) fr.append(mk(f));
+  if (!fr.children.length) fr.append(el('p', 'dimmer', 'No application frames in this entry.'));
   if (vend) b(sv ? 'Hide ' + vend + ' vendor frames' : 'Show ' + vend + ' vendor frames', () => { sv ? showVendor.delete(r.id) : showVendor.add(r.id); select(); }, 'ghost');
   const rawD = el('details', 'raw'); rawD.append(el('summary', null, 'Raw log entry'), el('pre', 'code', r.trace));
   const head = el('div'); head.append(el('h2', 'big', r.class), el('p', 'dim', r.message));
   x.append(head, el('div', 'acts'), acts,
-    el('dl', 'kv'), el('div', 'sec', 'Stack frames'), fr, rawD);
+    el('dl', 'kv'), el('div', 'sec', 'Stack frames' + (vend && !sv ? ' (' + vend + ' vendor collapsed)' : '')), fr, rawD);
   const dl = x.children[3], pairs = [['Level', r.level], ['Site', r.site], ['Status', r.status], ['Occurrences', String(r.count)], ['First seen', r.first], ['Last seen', r.last], ['Thrown at', r.location]];
   for (const [k, v] of pairs) if (v) dl.append(el('dt', null, k), el('dd', null, v));
-  const bd = x.children[1]; bd.append(lvlBadge(r.level), el('span', 'badge', r.count + '×'), el('span', 'dimmer', 'sparkline: last 24h'), spark(r.spark));
+  const bd = x.children[1]; bd.append(...(langOfGroup(r) ? [langBadge(langOfGroup(r))] : []), lvlBadge(r.level), el('span', 'badge', r.count + '×'), el('span', 'dimmer', 'last 24h'), bars(r.spark));
   return x;
 }
-function emptyState(title, text, code) { const e = el('div', 'empty'); e.append(el('b', null, title), el('p', null, text)); if (code) e.append(el('code', null, code)); return e; }
+function emptyState(title, text) { const e = el('div', 'empty'); e.append(el('b', null, title), el('p', null, text)); return e; }
+function stats(vis) {
+  const open = rows.filter(r => r.status === 'open'), day = r => (r.spark || []).reduce((a, b) => a + b, 0);
+  const langs = new Set(rows.map(langOfGroup).filter(Boolean));
+  $('stats').replaceChildren(statStrip([
+    { label: 'Open groups', value: String(open.length), sub: rows.length + ' total', tone: open.length ? 'bad' : 'ok' },
+    { label: 'Occurrences', value: String(vis.reduce((a, r) => a + r.count, 0)), sub: 'in current view' },
+    { label: 'Last 24h', value: String(rows.reduce((a, r) => a + day(r), 0)), sub: 'across all sites', tone: rows.some(r => day(r)) ? 'warn' : '' },
+    { label: 'Sites', value: String(new Set(rows.map(r => r.site)).size), sub: langs.size ? [...langs].map(l => LANGNAME[l]).join(' · ') : 'no language detected' },
+  ]));
+  $('stats').hidden = !rows.length;
+}
 let flat = [];
 function select() {
   const n = flat.find(x => x.nid === selId) || flat[0];
@@ -137,8 +159,8 @@ function render() {
   flat = vis.map(item);
   list.replaceChildren(...(flat.length ? flat : [!loaded ? emptyState('Loading…', 'Reading the sites\' Laravel logs.')
     : rows.length ? emptyState('Nothing matches', 'No exceptions match the current filters.')
-    : emptyState('No exceptions', 'Exceptions are read from each site\'s Laravel log and grouped by class and message, with a 24h sparkline. Trigger an error in a site and it shows up here within a few seconds.', 'storage/logs/laravel.log')]));
-  select();
+    : teach({ icon: '!', title: 'No exceptions', body: 'Laravel sites are read from storage/logs/laravel.log. Services in other languages can report through any Sentry SDK pointed at Paddock. Errors are grouped by class and message.', kind: 'error' })]));
+  select(); stats(vis);
   $('stat').textContent = vis.length + ' distinct · ' + vis.reduce((a, r) => a + r.count, 0) + ' total';
   $('live').textContent = down ? 'Reconnecting…' : 'Live'; $('live').className = 'live' + (down ? ' down' : '');
 }

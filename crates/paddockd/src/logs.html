@@ -20,27 +20,37 @@
   .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:5px}.dot.off{background:var(--text-3)}.dot.err{background:var(--bad)}
   .hint{display:flex;gap:12px;align-items:center}
   select{max-width:260px}
+  #stats{padding:8px 16px 0;flex:none}#stats .stats{margin:0;gap:8px}#stats .stat{padding:5px 12px;display:flex;align-items:baseline;gap:10px}#stats .stat .v{font-size:15px;margin:0;order:2}#stats .stat .s{order:3}#stats .stat .k{order:1}
+  .l .sr{display:inline-flex;gap:5px;align-items:center}.l .lang{height:15px;font-size:10px}
+  .l.err .tx{color:var(--text)}
+  .lv.bad{min-width:5.6em}
+  .lst{display:inline-flex;align-items:center;font-size:var(--fs-sm);color:var(--text-2)}
+  .tx .tl{font-size:11.5px;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;padding-left:12px;border-left:2px solid var(--line-2);margin-left:2px}.tx .tl.vnd{color:var(--text-3);opacity:.8}
+  .tx .tl .no{color:var(--text-3);margin-right:6px}.tx .hd{overflow:hidden;text-overflow:ellipsis}
+  .l .tx{display:block}body.wrap .tx .tl{white-space:pre-wrap}
   @media(max-width:760px){.hint{display:none}input[type=search]{min-width:120px;flex:1}.l .ts{display:none}}
 </style>
 <div class="topbar">
-  <span class="tool-ico">&#9776;</span><h1>Live logs</h1>
+  <span class="tool-ico" aria-hidden="true">&#9776;</span><h1>Live logs</h1>
+  <span id="live" class="lst"></span>
   <span class="grow"></span>
   <button class="btn" id="copyb" title="Copy the visible lines">Copy</button>
   <button class="btn" id="pause" title="Pause tailing (p)">Pause</button>
   <button class="btn danger" id="clear" title="Clear this view (the files are not touched)">Clear</button>
 </div>
 <div class="toolbar">
-  <select id="src" aria-label="Log source"></select>
+  <select id="src" aria-label="Log source"></select><span id="srclang"></span>
   <span id="mergepick" title="Pick several sources to see them merged by time"></span>
   <div class="seg" id="lvl" role="group" aria-label="Level"></div>
   <input id="q" type="search" placeholder="Search lines" aria-label="Search">
   <label class="switch"><input type="checkbox" id="follow" checked> Follow</label>
   <label class="switch"><input type="checkbox" id="wrap"> Wrap</label>
 </div>
+<div id="stats"></div>
 <div id="note" class="note" hidden></div>
 <div class="body"><div class="pane list" id="pane" style="flex:1"><div id="log"></div></div></div>
 <div class="statusbar">
-  <span id="live"></span><span id="stat"></span><span class="grow"></span>
+  <span id="stat"></span><span class="grow"></span>
   <span class="hint"><span><kbd>/</kbd> search</span><span><kbd>p</kbd> pause</span><span><kbd>f</kbd> follow</span><span><kbd>w</kbd> wrap</span></span>
 </div>
 <script>
@@ -50,6 +60,33 @@ let merged = new Set(), maxMerge = 8, paused = false, loading = false, down = fa
 const RANK = { DEBUG: 0, LOG: 0, INFO: 0, NOTICE: 0, WARNING: 1, WARN: 1, ERROR: 2, CRITICAL: 2, ALERT: 2, EMERGENCY: 2 };
 const TONE = l => (RANK[l] ?? 0) >= 2 ? 'bad' : (RANK[l] ?? 0) === 1 ? 'warn' : l === 'DEBUG' ? '' : 'info';
 const pane = $('pane');
+// Stack-trace continuation lines (PHP "#3 file(12): call", JS "at fn (file:1:2)", Python "File ..., line N") render as frames, vendor ones dimmed.
+const FRAME_RE = /^\s*#(\d+)\s+(.*?)\((\d+)\):\s*(.*)$/, JS_RE = /^\s+at\s+(?:(.*?)\s+\()?(.*?):(\d+)(?::\d+)?\)?$/, PY_RE = /^\s+File "(.*?)", line (\d+)(?:, in (.*))?$/;
+const isVendor = p => /(\/vendor\/|node_modules|site-packages|\/gems\/|\/\.cargo\/|\/go\/pkg\/|^internal\/)/.test(p);
+function traceParts(t) {
+  let m = FRAME_RE.exec(t); if (m) return { n: m[1], file: m[2], line: m[3], fn: m[4] };
+  m = JS_RE.exec(t); if (m) return { n: '', file: m[2], line: m[3], fn: m[1] || '' };
+  m = PY_RE.exec(t); if (m) return { n: '', file: m[1], line: m[2], fn: m[3] || '' };
+  return /^\[stacktrace\]$|^\s*Stack trace:?$/i.test(t) ? { n: '', file: '', head: true } : null;
+}
+function traceNodes(p) {
+  if (p.head) return [el('span', 'dimmer', t0(p))];
+  const i = p.file.lastIndexOf('/'), out = [];
+  if (p.n !== '') out.push(el('span', 'no', '#' + p.n));
+  out.push(el('span', 'ff-dir', i >= 0 ? p.file.slice(0, i + 1) : ''), el('span', 'ff-file', i >= 0 ? p.file.slice(i + 1) : p.file), el('span', 'ff-line', ':' + p.line));
+  if (p.fn) out.push(el('span', 'ff-fn', '  ' + p.fn));
+  return out;
+}
+const t0 = () => 'stack trace';
+const langOfSrc = id => { const l = labels[id] || id, parts = l.split(/[\s·\/]+/); for (const p of parts) { const k = langOf(p); if (k) return k; } return langOfPath(l) || (/^site:/.test(id) ? 'php' : null); };
+const LOG_SNIPS = {
+  go: `f, _ := os.OpenFile("log/app.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)\nlog.New(f, "", log.LstdFlags).Println("ERROR checkout failed: card declined")`,
+  rust: `// tracing-appender: one file per day under log/\nlet (w, _g) = tracing_appender::non_blocking(tracing_appender::rolling::never("log", "app.log"));\ntracing_subscriber::fmt().with_writer(w).init();`,
+  php: `// Laravel writes storage/logs/laravel.log already. Plain PHP:\nerror_log("ERROR checkout failed\\n", 3, __DIR__ . '/log/app.log');`,
+  node: `// pino to a file Paddock can tail\nconst logger = pino(pino.destination("log/app.log"));\nlogger.error("checkout failed");`,
+  python: `logging.basicConfig(filename="log/app.log", level=logging.INFO)\nlogging.error("checkout failed: card declined")`,
+  ruby: `# Rails writes log/development.log already. Plain Ruby:\nLogger.new("log/app.log").error("checkout failed")`,
+};
 
 function drawLvl() {
   $('lvl').replaceChildren(...[[0, 'All'], [1, 'Warning+'], [2, 'Error+']].map(([v, t]) => {
@@ -64,15 +101,29 @@ function mark(text, q) {
   return [document.createTextNode(text.slice(0, i)), el('mark', null, text.slice(i, i + q.length)), document.createTextNode(text.slice(i + q.length))];
 }
 
+function logsTeach() { const t = teach({ icon: '\u2630', title: 'No log files found yet', body: 'Paddock tails Laravel, php-fpm, dev-server, worker, app (log/*.log and friends) and daemon logs. Append a line to log/app.log in any project and it appears in the source list.', cmd: "echo 'ERROR hello from paddock' >> log/app.log" }); t.append(snippetTabs(LOG_SNIPS)); return t; }
 function empty() {
-  const d = el('div', 'empty'), code = el('pre', 'code', 'tail -f storage/logs/laravel.log');
-  if (noSources) d.append(el('b', null, 'No log files found yet'), el('p', null, 'Paddock tails Laravel, php-fpm, dev-server, worker, app (log/*.log and friends) and daemon logs. Once a site writes one it shows up in the source list. To make one appear, log something from the site, for example:'), el('pre', 'code', "php artisan tinker --execute=\"logger('hello from paddock');\""));
+  const d = el('div', 'empty');
+  const code = el('pre', 'code', 'tail -f storage/logs/laravel.log');
+  if (noSources) return logsTeach();
   else if (!loaded) d.append(el('b', null, 'Loading…'));
   else if (buf.length) d.append(el('b', null, 'Nothing matches'), el('p', null, 'Every buffered line is hidden by the level or search filter.'));
   else d.append(el('b', null, 'Waiting for new lines'), el('p', null, 'Tailing starts at the end of the file, so only lines written from now on appear. Trigger one from the site, or:'), code);
   return d;
 }
 
+function srcBadge(id) { const b = el('span', 'badge sr'), lb = langBadge(langOfSrc(id)); if (lb) b.append(lb); b.append(document.createTextNode(labels[id] || id)); b.title = id; return b; }
+function stats(vis) {
+  const n = lv => vis.filter(l => lv(RANK[l.level] ?? 0)).length, e = n(r => r >= 2), w = n(r => r === 1), srcs = merged.size || ($('src').value ? 1 : 0);
+  $('stats').replaceChildren(statStrip([
+    { label: 'Lines', value: String(vis.length), sub: 'of ' + buf.length + ' buffered' },
+    { label: 'Errors', value: String(e), sub: 'ERROR and above', tone: e ? 'bad' : 'ok' },
+    { label: 'Warnings', value: String(w), tone: w ? 'warn' : '' },
+    { label: 'Sources', value: String(srcs), sub: merged.size ? 'merged by time' : 'single file' },
+  ]));
+  $('stats').hidden = noSources;
+  const lb = langBadge(langOfSrc($('src').value)); $('srclang').replaceChildren(...(lb && !merged.size ? [lb] : []));
+}
 function render() {
   drawLvl();
   const q = $('q').value.toLowerCase(), log = $('log');
@@ -80,9 +131,12 @@ function render() {
   const vis = buf.filter(l => (RANK[l.level] ?? 0) >= min && (!q || (l.level + ' ' + l.text).toLowerCase().includes(q)));
   log.replaceChildren(...(vis.length ? vis.map(l => {
     const r = RANK[l.level] ?? 0, d = el('div', 'l' + (r >= 2 ? ' err' : r === 1 ? ' wrn' : l.level === 'DEBUG' ? ' dbg' : ''));
-    const tx = el('span', 'tx', null, { title: l.text.length > 160 ? l.text.slice(0, 600) : '' }); tx.append(...mark(l.text, q));
-    d.append(el('span', 'ts', l.ts), ...(merged.size ? [el('span', 'badge sr', labels[l.src] || l.src, { title: l.src })] : []), el('span', 'badge lv ' + TONE(l.level), l.level), ...(l.json ? [el('span', 'jn', '{}', { title: 'JSON line' })] : []), tx); return d;
+    const tx = el('span', 'tx', null, { title: l.text.length > 160 ? l.text.slice(0, 600) : '' }), ls = l.text.split('\n');
+    if (ls.length === 1) tx.append(...mark(l.text, q));
+    else { const h = el('div', 'hd'); h.append(...mark(ls[0], q)); tx.append(h); for (const t of ls.slice(1)) { const tp = q ? null : traceParts(t), row = el('div', 'tl' + (tp && tp.file && isVendor(tp.file) ? ' vnd' : '')); if (tp) row.append(...traceNodes(tp)); else row.append(...mark(t, q)); tx.append(row); } }
+    d.append(el('span', 'ts', l.ts), ...(merged.size ? [srcBadge(l.src)] : []), el('span', 'badge lv ' + TONE(l.level), l.level), ...(l.json ? [el('span', 'jn', '{}', { title: 'JSON line' })] : []), tx); return d;
   }) : [empty()]));
+  stats(vis);
   $('stat').textContent = vis.length + ' / ' + buf.length + ' lines' + (buf.length >= MAX ? ' (oldest dropped past ' + MAX + ')' : '');
   $('live').replaceChildren(el('span', 'dot' + (down ? ' err' : paused ? ' off' : '')), document.createTextNode(down ? 'unreachable' : paused ? 'paused' : 'tailing'));
   if (stick && vis.length) pane.scrollTop = pane.scrollHeight;

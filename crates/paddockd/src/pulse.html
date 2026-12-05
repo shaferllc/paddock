@@ -5,8 +5,12 @@
 <!--paddock-ui-->
 <style>
   .wrap{max-width:1100px;margin:0 auto;padding:14px 16px 40px}
-  .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-bottom:6px}
-  .tile{border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);padding:8px 11px}.tile b{display:block;white-space:nowrap;font:600 18px var(--font-mono);font-variant-numeric:tabular-nums}.tile span{color:var(--text-3);font-size:var(--fs-xs)}
+  .lst{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-sm);color:var(--text-2)}.lst::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--ok)}.lst.down::before{background:var(--bad)}
+  .cell{display:flex;flex-direction:column;align-items:flex-end;gap:3px}.meter{display:block;width:64px;height:3px;border-radius:2px;background:var(--surface-3);overflow:hidden}.meter i{display:block;height:100%;background:var(--accent);opacity:.7}.meter.warn i{background:var(--warn)}.meter.bad i{background:var(--bad)}
+  .tbl td.name .hlq{display:block;overflow:hidden;text-overflow:ellipsis}
+  .tbl td.sitec{color:var(--text-2);white-space:nowrap}.tbl td.sitec .lang{margin-right:6px}
+  .site .num{font-variant-numeric:tabular-nums}
+  .site.warn{border-color:color-mix(in srgb,var(--warn) 40%,var(--line))}.site.bad{border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}
   .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:10px}
   .site{border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);padding:10px 12px}
   .site h3{font-size:var(--fs-md);font-weight:600;display:flex;gap:8px;align-items:center}.site h3 .grow{flex:1}
@@ -17,11 +21,12 @@
   .tbl td.name{font:12px var(--font-mono);max-width:0;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .tbl td.num,.tbl th.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
   .up{color:var(--bad)}.down{color:var(--ok)}.flat{color:var(--text-3)}
-  @media(max-width:760px){.tbl th:nth-child(n+5),.tbl td:nth-child(n+5){display:none}}
+  @media(max-width:760px){.hide-s{display:none}.tbl th:nth-child(n+5),.tbl td:nth-child(n+5){display:none}}
 </style>
 <div class="topbar">
   <span class="tool-ico">&#9829;</span><h1>Pulse</h1>
-  <span class="dimmer">Performance over time, hourly buckets kept for 7 days</span>
+  <span id="live" class="lst">live</span>
+  <span class="dimmer hide-s">Performance over time, hourly buckets kept for 7 days</span>
   <span class="grow"></span>
   <button class="btn" id="refresh" title="Refresh now (r)">Refresh</button>
 </div>
@@ -49,7 +54,7 @@ function trend(now, prev, fmt) {
 }
 
 // Request-rate bars with the p95 as a line; one point per hour.
-function spark(series) {
+function rateChart(series) {
   const W = 240, H = 46, n = series.length, bw = W / n;
   const maxC = Math.max(1, ...series.map(s => s.count)), maxP = Math.max(1, ...series.map(s => s.p95));
   const svg = sv('svg', { class: 'spark', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': 'Requests per hour with p95' });
@@ -58,7 +63,8 @@ function spark(series) {
     r.append(sv('title', {}, new Date(s.t).toLocaleString([], { weekday: 'short', hour: 'numeric' }) + ': ' + s.count + ' req, p95 ' + ms(s.p95) + (s.errors ? ', ' + s.errors + ' 5xx' : '')));
     svg.append(r);
   });
-  svg.append(sv('polyline', { class: 'ln', points: series.map((s, i) => (i * bw + bw / 2) + ',' + (H - 2 - s.p95 / maxP * (H - 6))).join(' '), 'vector-effect': 'non-scaling-stroke' }));
+  let run = []; const flush = () => { if (run.length > 1) svg.append(sv('polyline', { class: 'ln', points: run.join(' '), 'vector-effect': 'non-scaling-stroke' })); run = []; };
+  series.forEach((x, i) => { if (x.count) run.push((i * bw + bw / 2) + ',' + (H - 2 - x.p95 / maxP * (H - 6))); else flush(); }); flush();
   return svg;
 }
 
@@ -71,18 +77,20 @@ function mix(status) {
 }
 
 function siteCard(s) {
-  const c = el('div', 'site'), h = el('h3', null, s.site), kv = el('div', 'kv');
+  const c = el('div', 'site' + (s.err_rate >= .05 ? ' bad' : s.err_rate > 0 ? ' warn' : '')), h = el('h3', null, s.site), kv = el('div', 'kv');
+  const lb = langBadge(s.language); if (lb) h.append(lb);
   h.append(el('span', 'grow'), el('span', 'badge ' + (s.err_rate >= .05 ? 'bad' : s.err_rate > 0 ? 'warn' : 'ok'), pct(s.err_rate) + ' 5xx'));
   const row = (k, ...v) => { const d = el('span'); d.append(...v); kv.append(el('span', 'dimmer', k), d); };
   row('Requests', document.createTextNode(s.count + '  '), trend(s.now.count, s.prev.count, String));
   row('p95', document.createTextNode(ms(s.p95) + '  '), trend(s.now.p95, s.prev.p95, ms));
   row('Avg', document.createTextNode(ms(s.avg)));
-  c.append(h, spark(s.series), kv, mix(s.status)); return c;
+  c.append(h, rateChart(s.series), kv, mix(s.status)); return c;
 }
 
-function table(title, rows, cols) {
+function table(title, rows, cols, sql) {
   const out = [el('div', 'sec', title)];
   if (!rows.length) { out.push(el('p', 'dimmer', 'Nothing in this range.')); return out; }
+  const mx = { p95: Math.max(1, ...rows.map(r => r.p95 || 0)), total: Math.max(1, ...rows.map(r => r.total || 0)) };
   const t = el('table', 'tbl'), hr = el('tr'), th = el('thead'), tb = el('tbody');
   for (const [, label, num] of cols) hr.append(el('th', num ? 'num' : '', label));
   th.append(hr); t.append(th);
@@ -91,8 +99,12 @@ function table(title, rows, cols) {
     for (const [k, , num] of cols) {
       const td = el('td', num ? 'num' : k === 'name' ? 'name' : '');
       if (k === 'trend') td.append(trend(r.now && r.now.p95, r.prev && r.prev.p95, ms));
-      else if (k === 'name') { td.textContent = r.name; td.title = r.site + '  ' + r.name; }
-      else td.textContent = ['avg', 'p50', 'p95', 'max', 'total'].includes(k) ? ms(r[k]) : r[k];
+      else if (k === 'name') { if (sql) { const q = el('span', 'hlq'); q.append(hlSql(r.name)); td.append(q); } else td.textContent = r.name; td.title = r.site + '  ' + r.name; }
+      else if (k === 'site') { td.className = 'sitec'; const lb = langBadge(r.language); if (lb) td.append(lb); td.append(document.createTextNode(r.site)); }
+      else if (k === 'p95' || k === 'total') {
+        const w = el('span', 'cell'), tone = k === 'p95' ? (r.p95 >= 1000 ? 'bad' : r.p95 >= 500 ? 'warn' : '') : '', m = el('span', 'meter ' + tone), i = el('i');
+        i.style.width = Math.max(2, r[k] / mx[k] * 100) + '%'; m.append(i); w.append(el('span', tone, ms(r[k])), m); td.append(w);
+      } else td.textContent = ['avg', 'p50', 'max'].includes(k) ? ms(r[k]) : r[k];
       tr.append(td);
     }
     tb.append(tr);
@@ -107,24 +119,30 @@ function render() {
   const keep = r => !fSites.size || fSites.has(r.site);
   const sites = data.sites.filter(keep), total = sites.reduce((a, s) => a + s.count, 0);
   if (!data.sites.length && !data.slowest.length && !data.queries.length) {
-    const d = el('div', 'empty'); d.append(el('b', null, 'No history yet'), el('p', null, 'Pulse counts every request and query event the dumps receiver sees, per hour. Seed some, or browse a site.'), el('pre', 'code', 'scripts/seed-pulse.sh'));
-    w.replaceChildren(d); $('stat').textContent = data.hours_stored + ' hours stored'; return;
+    w.replaceChildren(teach({ icon: '\u2665', title: 'No history yet', body: 'Pulse counts every request and query event the dumps receiver sees, per hour, from any language. Post query events with a request id, or seed some demo data.', cmd: 'scripts/seed-pulse.sh', kind: 'query' })); $('stat').textContent = data.hours_stored + ' hours stored'; return;
   }
   const st = {}; for (const s of sites) for (const k in s.status) st[k] = (st[k] || 0) + s.status[k];
   const err = (st['5xx'] || 0) / Math.max(1, Object.values(st).reduce((a, b) => a + b, 0));
-  const tile = (v, l) => { const t = el('div', 'tile'); t.append(el('b', null, v), el('span', null, l)); return t; };
-  const tiles = el('div', 'tiles'); tiles.append(tile(String(total), 'requests (' + range + ')'), tile(String(sites.length), 'sites'), tile(pct(err), '5xx rate'), tile(data.hours_stored + ' h', 'history stored'));
+  const p95 = sites.length ? Math.max(...sites.map(x => x.p95)) : 0;
+  const tiles = statStrip([
+    { label: 'Requests', value: total.toLocaleString(), sub: range + ' window' },
+    { label: 'Sites', value: String(sites.length), sub: data.sites.length + ' seen' },
+    { label: '5xx rate', value: pct(err), sub: 'server errors', tone: err >= .05 ? 'bad' : err > 0 ? 'warn' : 'ok' },
+    { label: 'Worst p95', value: sites.length ? ms(p95) : '–', sub: 'slowest site', tone: p95 >= 1000 ? 'bad' : p95 >= 500 ? 'warn' : '' },
+    { label: 'History', value: data.hours_stored + ' h', sub: 'kept up to 7 days' },
+  ]);
   const cards = el('div', 'cards'); sites.forEach(s => cards.append(siteCard(s)));
   const rc = [['name', 'Route'], ['site', 'Site'], ['count', 'Count', 1], ['p95', 'p95', 1], ['trend', 'vs prev hour', 1], ['avg', 'Avg', 1], ['total', 'Total', 1]];
   w.replaceChildren(tiles, el('div', 'sec', 'Sites'), cards,
     ...table('Slowest routes (p95)', data.slowest.filter(keep), rc),
     ...table('Heaviest endpoints (total time)', data.heaviest.filter(keep), rc),
-    ...table('Costliest queries (total time)', data.queries.filter(keep), [['name', 'Query'], ['site', 'Site'], ['count', 'Count', 1], ['p95', 'p95', 1], ['avg', 'Avg', 1], ['max', 'Max', 1], ['total', 'Total', 1]]));
+    ...table('Costliest queries (total time)', data.queries.filter(keep), [['name', 'Query'], ['site', 'Site'], ['count', 'Count', 1], ['p95', 'p95', 1], ['avg', 'Avg', 1], ['max', 'Max', 1], ['total', 'Total', 1]], true));
   $('stat').textContent = sites.length + ' sites · ' + data.hours_stored + ' hours stored · updated ' + new Date().toLocaleTimeString();
 }
 
 async function load() {
   try { const r = await api('/pulse.json?range=' + range); if (!r.ok) throw 0; data = await r.json(); down = false; picker.set(data.sites.map(s => s.site)); } catch { down = true; }
+  $('live').textContent = down ? 'unreachable' : 'live'; $('live').className = 'lst' + (down ? ' down' : '');
   render();
 }
 $('refresh').onclick = load;

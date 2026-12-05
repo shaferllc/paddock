@@ -17,16 +17,21 @@
   .meta .sp{margin-left:auto}.meta time{font-variant-numeric:tabular-nums}
   .req{max-width:40ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .val{font:12px/1.5 var(--font-mono);margin-top:6px;word-break:break-all;white-space:pre-wrap}
-  .val details{margin-left:14px}.val summary{cursor:pointer;margin-left:-14px}.k{color:var(--accent)}.s{color:var(--ok)}.n{color:var(--warn)}.z{color:var(--text-3)}
+  .val details{margin-left:14px}.val summary{cursor:pointer;margin-left:-14px}.val .k{color:var(--accent)}.val .s{color:var(--ok)}.val .n{color:var(--warn)}.val .z{color:var(--text-3)}
   .paused{margin-top:8px;padding:6px 8px;border-radius:var(--r-sm);background:var(--warn-soft);display:flex;gap:8px;align-items:center}
   .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:5px}.dot.off{background:var(--text-3)}.dot.err{background:var(--bad)}
   .sw{width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:5px;background:var(--text-3)}
   .sw.red{background:var(--bad)}.sw.green{background:var(--ok)}.sw.blue{background:var(--info)}.sw.orange{background:var(--warn)}.sw.purple{background:var(--purple)}
   .seg button{display:inline-flex;align-items:center}
+  #stats{padding:12px 16px 0;flex:none}#stats .stats{margin:0}
+  .lst{display:inline-flex;align-items:center;font-size:var(--fs-sm);color:var(--text-2)}
+  .src{font:11px var(--font-mono);color:var(--text-3);max-width:34ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .card .lab{font-size:var(--fs-md)}
   @media(max-width:760px){.hint{display:none}input[type=search]{min-width:120px;flex:1}}
 </style>
 <div class="topbar">
-  <span class="tool-ico">&#9679;</span><h1>Dumps</h1>
+  <span class="tool-ico" aria-hidden="true">&#9679;</span><h1>Dumps</h1>
+  <span id="live" class="lst"></span>
   <span class="grow"></span>
   <button class="btn" id="pause" title="Pause the view (p)">Pause</button>
   <button class="btn danger" id="clear" title="Empty the dump buffer">Clear</button>
@@ -38,9 +43,10 @@
   <div class="seg" id="group" role="group" aria-label="Group by"></div>
   <label class="switch"><input type="checkbox" id="older"> Earlier screens</label>
 </div>
+<div id="stats"></div>
 <main id="list"></main>
 <div class="statusbar">
-  <span id="live"></span><span id="stat"></span><span class="grow"></span>
+  <span id="stat"></span><span class="grow"></span>
   <span class="hint"><span><kbd>/</kbd> search</span><span><kbd>p</kbd> pause</span></span>
 </div>
 <script>
@@ -54,6 +60,8 @@ const site = () => [...picker.selected()][0] || '';
 const val = p => { for (const k of ['value', 'data', 'payload', 'dump', 'message']) if (p[k] !== undefined) return p[k]; const o = {}; for (const k in p) if (!SKIP.has(k)) o[k] = p[k]; return Object.keys(o).length ? o : undefined; };
 const reqOf = p => p.request == null ? '' : typeof p.request === 'object' ? JSON.stringify(p.request) : String(p.request);
 const bytes = n => (n < 0 ? '-' : '+') + (Math.abs(n) >= 1048576 ? (Math.abs(n) / 1048576).toFixed(2) + ' MB' : Math.abs(n) >= 1024 ? (Math.abs(n) / 1024).toFixed(1) + ' KB' : Math.round(Math.abs(n)) + ' B');
+const langOfDump = p => langOf(p.language || p.lang || p.platform || p.runtime) || langOfPath(p.file || p.source);
+const srcOf = p => p.file ? p.file + (p.line ? ':' + p.line : '') : '';
 const text = p => { if (p._t === undefined) { try { p._t = JSON.stringify(p).toLowerCase(); } catch { p._t = ''; } } return p._t; };
 
 function segs() {
@@ -103,6 +111,8 @@ function card(p) {
   if (p.label) m.append(el('span', 'lab', String(p.label)));
   if (p.type && p.type !== 'dump') m.append(el('span', 'badge', String(p.type)));
   if (p.site) m.append(el('span', 'badge', String(p.site)));
+  const lb = langBadge(langOfDump(p)); if (lb) m.append(lb);
+  if (srcOf(p)) m.append(el('span', 'src', srcOf(p), { title: srcOf(p) }));
   if (reqOf(p)) m.append(el('span', 'req', reqOf(p).slice(0, 80), { title: reqOf(p) }));
   m.append(el('time', null, new Date(p.received_at).toLocaleTimeString()));
   const cp = el('button', 'btn sm ghost sp', 'Copy JSON'); cp.onclick = () => copyJson(val(p) !== undefined && p.type !== 'measure' ? val(p) : p); m.append(cp);
@@ -125,10 +135,19 @@ function card(p) {
 }
 
 function empty(filtered) {
-  const d = el('div', 'empty');
-  if (filtered) d.append(el('b', null, 'No dumps match'), el('p', null, 'Every buffered dump is hidden by the search, site, or color filter.'));
-  else d.append(el('b', null, seen || conn ? 'No dumps yet' : 'Connecting…'), el('p', null, 'Dumps are values your code sends here instead of printing them. Call dumps() in a site, or see docs/dumps-view.md for other languages:'), el('pre', 'code', "dumps($user)->red();\ndumps(['status' => 'ok'])->label('checkout');"));
-  return d;
+  if (filtered) { const d = el('div', 'empty'); d.append(el('b', null, 'No dumps match'), el('p', null, 'Every buffered dump is hidden by the search, site, or color filter.')); return d; }
+  if (!seen && !conn) { const d = el('div', 'empty'); d.append(el('b', null, 'Connecting…')); return d; }
+  return teach({ icon: '\u25CF', title: 'No dumps yet', body: 'Dumps are values your code sends here instead of printing them. POST JSON to Paddock from any language; PHP sites can call dumps($value)->red() with the dumps package.', kind: 'dump' });
+}
+function stats(shown) {
+  const sites = new Set(shown.map(p => p.site).filter(Boolean)), langs = new Set(shown.map(langOfDump).filter(Boolean)), reds = shown.filter(p => p.color === 'red').length;
+  $('stats').replaceChildren(statStrip([
+    { label: 'Dumps', value: String(shown.length), sub: rows.length + ' buffered' },
+    { label: 'Sites', value: String(sites.size) },
+    langs.size ? { label: 'Languages', value: String(langs.size), sub: [...langs].map(l => LANGS[l].label).join(' · ') } : { label: 'Timers', value: String(shown.filter(p => p.type === 'measure').length), sub: 'measure start/stop' },
+    { label: 'Red', value: String(reds), tone: reds ? 'bad' : '', sub: held.size ? held.size + ' paused' : 'errors flagged' },
+  ]));
+  $('stats').hidden = !rows.length;
 }
 
 function draw() {
@@ -150,6 +169,7 @@ function draw() {
     const g = new Map(); for (const p of shown) { const k = gb === 'site' ? (p.site || '(no site)') : (reqOf(p) || '(no request)'); (g.get(k) || g.set(k, []).get(k)).push(p); }
     for (const [k, ps] of g) { list.append(el('div', 'grp', k.slice(0, 120) + ' (' + ps.length + ')')); ps.forEach(put); }
   } else shown.forEach(put);
+  stats(shown);
   $('stat').textContent = shown.length + ' shown / ' + rows.length + ' buffered' + (held.size ? ' / ' + held.size + ' paused' : '');
   $('live').replaceChildren(el('span', 'dot' + (paused ? ' off' : conn ? '' : ' err')), document.createTextNode(paused ? 'paused' : conn ? 'streaming' : 'reconnecting'));
 }

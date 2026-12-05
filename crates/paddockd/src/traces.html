@@ -4,77 +4,121 @@
 <title>Traces</title>
 <!--paddock-ui-->
 <style>
-  .acts{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+  .acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
   .sub{color:var(--text-3);font-size:var(--fs-xs)}
-  .row .d{min-width:5em;text-align:right;color:var(--text-3);font-size:var(--fs-xs);font-variant-numeric:tabular-nums}
+  #stats{padding:12px 16px 0;flex:none}#stats .stats{margin:0}
+  .lst{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-sm);color:var(--text-2)}
+  .lst::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--ok)}.lst.down::before{background:var(--bad)}
+  /* service chips: a fixed hue palette keyed by service name */
+  .svc{--hue:#6fa8ff;display:inline-flex;align-items:center;gap:5px;height:18px;padding:0 7px 0 6px;border-radius:999px;font:600 10.5px var(--font-sans);color:color-mix(in srgb,var(--hue) 62%,var(--text));background:color-mix(in srgb,var(--hue) 13%,transparent);border:1px solid color-mix(in srgb,var(--hue) 30%,transparent);flex:none;max-width:12em;white-space:nowrap}
+  .svc i{width:6px;height:6px;border-radius:50%;background:var(--hue);flex:none}.svc span{overflow:hidden;text-overflow:ellipsis}
+  .row{flex-wrap:nowrap}.row .p{font-family:var(--font-mono);font-size:12.5px}
+  .row .chips{display:flex;gap:4px;flex:none;align-items:center}
   .row.err .p{color:var(--bad)}
-  .wf{border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden;margin-bottom:12px}
-  .wr{display:grid;grid-template-columns:minmax(120px,32%) 1fr;align-items:center;gap:8px;padding:3px 10px;cursor:pointer;border-bottom:1px solid var(--line);font-size:12px}
-  .wr:last-child{border-bottom:0}.wr:hover{background:var(--hover)}.wr.sel{background:var(--accent-soft)}
-  .wl{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-family:var(--font-mono)}
-  .wl i{font-style:normal;color:var(--text-3);margin-right:4px}
-  .lane{position:relative;height:16px;background:var(--surface)}
-  .bar{position:absolute;top:2px;height:12px;min-width:2px;border-radius:3px;background:var(--accent);opacity:.85}
-  .bar.bad{background:var(--bad);opacity:1}
-  .bar.s1{background:var(--ok)}.bar.s2{background:var(--warn)}.bar.s3{background:var(--info,#4a8fd8)}
-  .bar span{position:absolute;left:100%;margin-left:4px;color:var(--text-3);font-size:11px;white-space:nowrap}
-  .key{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;font-size:var(--fs-xs)}
-  .key b{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:-1px;background:var(--accent)}
-  .key b.s1{background:var(--ok)}.key b.s2{background:var(--warn)}.key b.s3{background:var(--info,#4a8fd8)}
+  .row .d{min-width:4.8em;text-align:right;color:var(--text-2);font-size:var(--fs-xs);font-variant-numeric:tabular-nums}
+  .row .t{min-width:5.2em;text-align:right}
+  .wf{border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden;margin-bottom:12px;background:var(--surface)}
+  .wh{display:grid;grid-template-columns:minmax(150px,34%) 1fr;gap:8px;padding:5px 10px;background:var(--surface-2);border-bottom:1px solid var(--line);font-size:var(--fs-xs);color:var(--text-3);font-variant-numeric:tabular-nums}
+  .wh .sc{display:flex;justify-content:space-between}
+  .wr{display:grid;grid-template-columns:minmax(150px,34%) 1fr;align-items:center;gap:8px;padding:4px 10px;cursor:pointer;border-bottom:1px solid var(--line);font-size:12px}
+  .wr:last-child{border-bottom:0}.wr:hover{background:var(--hover)}.wr.sel{background:var(--accent-soft);box-shadow:inset 3px 0 var(--accent)}
+  .wr.erow{background:var(--bad-soft)}
+  .wl{display:flex;align-items:center;gap:6px;min-width:0;font-family:var(--font-mono)}
+  .wl .nm{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
+  .wl .tw{color:var(--text-3);flex:none;width:10px;text-align:center}
+  .wl .sd{width:7px;height:7px;border-radius:50%;background:var(--hue);flex:none}
+  .wl .cp{flex:none;font:600 9.5px var(--font-sans);letter-spacing:.04em;color:var(--warn);border:1px solid color-mix(in srgb,var(--warn) 40%,transparent);border-radius:4px;padding:0 4px}
+  .lane{position:relative;height:18px;background:repeating-linear-gradient(90deg,transparent 0 24.9%,var(--line) 24.9% 25%)}
+  .bar{position:absolute;top:3px;height:12px;min-width:3px;border-radius:3px;background:var(--hue);opacity:.9}
+  .bar.crit{opacity:1;box-shadow:0 0 0 2px color-mix(in srgb,var(--warn) 55%,transparent)}
+  .bar.bad{background:repeating-linear-gradient(135deg,var(--bad) 0 4px,color-mix(in srgb,var(--bad) 65%,#000) 4px 8px);opacity:1}
+  .bar span{position:absolute;left:100%;margin-left:5px;top:-2px;color:var(--text-2);font:11px var(--font-mono);white-space:nowrap;font-variant-numeric:tabular-nums}
+  .bar.rt span{left:auto;right:100%;margin:0 5px 0 0}
+  .key{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center;font-size:var(--fs-xs);color:var(--text-3)}
+  .key .ck{display:inline-flex;align-items:center;gap:5px;margin-left:6px}.key .ck i{width:16px;height:8px;border-radius:2px;background:var(--bad)}.key .ck.w i{background:transparent;box-shadow:0 0 0 2px color-mix(in srgb,var(--warn) 55%,transparent);background:var(--text-3)}
   .tbl td:first-child{color:var(--text-3);white-space:nowrap;font-family:var(--font-mono);font-size:12px;width:1%}.tbl td:last-child{font-family:var(--font-mono);font-size:12px;word-break:break-all}
-  .fr{font:12px var(--font-mono);padding:2px 0;word-break:break-all}.fr.lib{color:var(--text-3)}.fr b{font-weight:600}
-  .exc{font:600 13px var(--font-mono);margin:6px 0 2px;word-break:break-all}
+  .exc{font:600 13px var(--font-mono);margin:6px 0 6px;word-break:break-all;color:var(--bad)}
   .url{font:13px var(--font-mono);word-break:break-all;margin:8px 0 10px}
   .setup{display:grid;gap:6px;margin:10px 0}
-  @media(max-width:760px){.split{grid-template-columns:1fr;grid-template-rows:minmax(160px,42%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}}
+  .frame{word-break:break-all}
+  @media(max-width:760px){.split{grid-template-columns:1fr;grid-template-rows:minmax(160px,42%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}.row .chips{display:none}.wr,.wh{grid-template-columns:minmax(110px,40%) 1fr}}
 </style>
 <div class="topbar">
-  <span class="tool-ico">&#8779;</span><h1>Traces</h1>
+  <span class="tool-ico" aria-hidden="true">&#8779;</span><h1>Traces</h1>
+  <span id="live" class="lst">live</span>
   <div class="seg" id="mode" role="group" aria-label="View"></div>
   <span class="grow"></span>
   <button class="btn" id="eps" title="Show where to send data">Endpoints</button>
   <button class="btn danger" id="clear">Clear</button>
 </div>
+<div id="stats"></div>
 <div class="split">
   <div class="pane list" id="list"></div>
   <div class="pane pad" id="det"></div>
 </div>
 <div class="statusbar"><span id="stat"></span><span class="grow"></span><span><kbd>j</kbd> <kbd>k</kbd> move</span><span><kbd>t</kbd> switch view</span></div>
 <script>
-let D = { traces: [], events: [], otlp: '', dsn: '', ring: 500 }, mode = 'traces', sel = null, seq = 0, spanSel = null, down = false;
-const ro = !authed();
+let DATA = { traces: [], events: [], otlp: '', dsn: '', ring: 500 }, mode = 'traces', sel = null, seq = 0, spanSel = null, down = false, loaded = false, auto = false;
+const ro = !authed(), vendorOpen = new Set();
 const when = ms => new Date(ms).toLocaleTimeString();
 const codeBox = text => { const w = el('div', 'stack'), p = el('pre', 'code', text), b = el('button', 'btn sm', 'Copy', { type: 'button' }); b.onclick = () => copy(text); w.append(p, b); return w; };
-const hue = s => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 4; };
-const cls = s => hue(s) ? ' s' + hue(s) : '';
+// Service colors: a fixed palette, hashed from the service name so a service keeps its color everywhere.
+const PALETTE = ['#6fa8ff', '#c5f24f', '#ff8a4c', '#b07ae8', '#3fd18f', '#f2c94c', '#ff6b9a', '#00add8'];
+const hueOf = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return PALETTE[h % PALETTE.length]; };
+function svcChip(name) { const c = el('span', 'svc', null, { title: name }); c.style.setProperty('--hue', hueOf(name)); c.append(el('i'), el('span', null, name)); return c; }
+const PLATFORM = { javascript: 'node' };
+const platBadge = p => langBadge(PLATFORM[p] || p) || (p ? el('span', 'badge', p) : null);
+const spanErr = x => x.error;
 
 function setupBox() {
   const d = el('div', 'setup');
-  d.append(el('div', 'sec', 'OTLP/HTTP (JSON)'), codeBox(D.otlp), el('div', 'sub', 'OTEL_EXPORTER_OTLP_PROTOCOL=http/json  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=' + D.otlp + '. Protobuf is not supported.'),
-    el('div', 'sec', 'Sentry DSN (any SDK)'), codeBox(D.dsn), el('div', 'sub', 'Errors, breadcrumbs and transactions. Disable SDK compression if it is on.'));
+  d.append(el('div', 'sec', 'OTLP/HTTP (JSON)'), codeBox(DATA.otlp), el('div', 'sub', 'OTEL_EXPORTER_OTLP_PROTOCOL=http/json  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=' + DATA.otlp + '. Protobuf is not supported.'),
+    el('div', 'sec', 'Sentry DSN (any SDK)'), codeBox(DATA.dsn), el('div', 'sub', 'Errors, breadcrumbs and transactions. Disable SDK compression if it is on.'));
   return d;
 }
 function emptyState() {
-  const d = el('div', 'empty'); d.append(el('b', null, mode === 'traces' ? 'No traces yet' : 'No events yet'), el('p', null, 'Point an OTLP exporter or a Sentry DSN at this machine:'), setupBox()); return d;
+  if (!loaded) { const d = el('div', 'empty'); d.append(el('b', null, 'Loading…')); return d; }
+  return mode === 'traces'
+    ? teach({ icon: '≋', title: 'No traces yet', body: 'Point an OpenTelemetry exporter at this machine, from any language. Spans from every service of one request join into a single waterfall.', kind: 'trace' })
+    : teach({ icon: '!', title: 'No events yet', body: 'Any Sentry SDK works: set its DSN to this machine and errors, breadcrumbs and transactions land here.', kind: 'error' });
 }
 
 function renderMode() {
-  $('mode').replaceChildren(...[['traces', 'Traces (' + D.traces.length + ')'], ['events', 'Events (' + D.events.length + ')']].map(([k, label]) => {
+  $('mode').replaceChildren(...[['traces', 'Traces (' + DATA.traces.length + ')'], ['events', 'Events (' + DATA.events.length + ')']].map(([k, label]) => {
     const b = el('button', null, label, { type: 'button', 'aria-pressed': String(mode === k) }); b.onclick = () => { mode = k; sel = null; renderList(); show(); renderMode(); }; return b;
   }));
 }
-const items = () => mode === 'traces' ? D.traces : D.events;
+const items = () => mode === 'traces' ? DATA.traces : DATA.events;
 const key = r => mode === 'traces' ? r.trace_id : r.id;
+
+function stats() {
+  const tErr = DATA.traces.filter(t => t.errors).length, eErr = DATA.events.filter(e => e.kind === 'error').length;
+  const svcs = new Set(DATA.traces.flatMap(t => t.services || [])), slow = DATA.traces.reduce((m, t) => Math.max(m, t.duration_ms), 0);
+  $('stats').replaceChildren(statStrip([
+    { label: 'Traces', value: String(DATA.traces.length), sub: tErr + ' with errors', tone: tErr ? 'bad' : '' },
+    { label: 'Services', value: String(svcs.size), sub: [...svcs].slice(0, 4).join(' · ') || 'none seen' },
+    { label: 'Error events', value: String(eErr), sub: DATA.events.length + ' events', tone: eErr ? 'bad' : 'ok' },
+    { label: 'Slowest trace', value: DATA.traces.length ? fmtMs(slow) : '–', sub: 'of ' + DATA.traces.length },
+  ]));
+  $('stats').hidden = !(DATA.traces.length || DATA.events.length);
+}
 
 function renderList() {
   const rows = items();
   $('list').replaceChildren(...(rows.length ? rows.map(r => {
-    const d = el('div', 'row' + (key(r) === sel ? ' sel' : '') + ((mode === 'traces' ? r.errors : r.kind === 'error') ? ' err' : ''));
-    if (mode === 'traces') d.append(el('span', 'badge acc', r.services.length + ' svc'), el('span', 'p', r.name, { title: r.name }), r.errors ? el('span', 'badge bad', r.errors + ' err') : el('span'), el('span', 'd', fmtMs(r.duration_ms)), el('span', 't', when(r.start_ms)));
-    else d.append(el('span', 'badge ' + (r.kind === 'transaction' ? 'info' : r.level === 'warning' ? 'warn' : 'bad'), r.kind === 'transaction' ? 'tx' : r.level), el('span', 'p', r.title || r.message || '(no message)', { title: r.title }), r.duration_ms != null ? el('span', 'd', fmtMs(r.duration_ms)) : el('span'), el('span', 't', when(r.received_ms)));
-    d.onclick = () => pick(key(r)); d._k = key(r); return d;
+    const d = el('div', 'row' + (key(r) === sel ? ' sel' : '') + ((mode === 'traces' ? r.errors : r.kind === 'error') ? ' err' : ''), null, { tabindex: '0' });
+    if (mode === 'traces') {
+      const ch = el('span', 'chips'), sv = r.services || []; sv.slice(0, 2).forEach(s => ch.append(svcChip(s))); if (sv.length > 2) ch.append(el('span', 'badge', '+' + (sv.length - 2)));
+      d.append(el('span', 'p', r.name, { title: r.name }), ch, r.errors ? el('span', 'badge bad', r.errors + ' err') : el('span'), el('span', 'd', fmtMs(r.duration_ms)), el('span', 't', when(r.start_ms)));
+    } else {
+      const pb = platBadge(r.platform);
+      d.append(el('span', 'badge ' + (r.kind === 'transaction' ? 'info' : r.level === 'warning' ? 'warn' : 'bad'), r.kind === 'transaction' ? 'tx' : r.level), ...(pb ? [pb] : []), el('span', 'p', r.title || r.message || '(no message)', { title: r.title }), r.duration_ms != null ? el('span', 'd', fmtMs(r.duration_ms)) : el('span'), el('span', 't', when(r.received_ms)));
+    }
+    d.onclick = () => pick(key(r)); d.onkeydown = e => { if (e.key === 'Enter') pick(key(r)); }; d._k = key(r); return d;
   }) : [emptyState()]));
-  $('stat').textContent = (down ? 'daemon unreachable · ' : '') + D.traces.length + ' traces · ' + D.events.length + ' events · up to ' + D.ring + ' kept each' + (ro ? ' · read-only' : '');
+  stats();
+  $('stat').textContent = (down ? 'daemon unreachable · ' : '') + DATA.traces.length + ' traces · ' + DATA.events.length + ' events · up to ' + DATA.ring + ' kept each' + (ro ? ' · read-only' : '');
+  $('live').textContent = down ? 'unreachable' : 'live'; $('live').className = 'lst' + (down ? ' down' : '');
 }
 
 function pick(k) { sel = k; spanSel = null; renderList(); show(); }
@@ -83,7 +127,7 @@ function placeholder(t, p) { const d = el('div', 'empty'); d.append(el('b', null
 
 async function show() {
   const d = $('det'), s = ++seq;
-  if (sel === null) { d.replaceChildren(mode === 'traces' && !D.traces.length ? setupBox() : placeholder('Select a ' + (mode === 'traces' ? 'trace' : 'event'), 'Use j / k to move.')); return; }
+  if (sel === null) { d.replaceChildren(!items().length ? setupBox() : placeholder('Select a ' + (mode === 'traces' ? 'trace' : 'event'), 'Use j / k to move.')); return; }
   try {
     const res = await api('/traces.json?' + (mode === 'traces' ? 'trace=' : 'event=') + encodeURIComponent(sel)); if (s !== seq) return;
     if (!res.ok) { d.replaceChildren(placeholder('That item has aged out')); return; }
@@ -92,39 +136,57 @@ async function show() {
   } catch { if (s === seq) d.replaceChildren(placeholder('Could not load')); }
 }
 
+// Critical path: from the root, repeatedly follow the child that finishes last. That chain is what the trace's end time waited on.
+function critical(kids, roots) {
+  const set = new Set(); let cur = roots.slice().sort((a, b) => b.end_ns - a.end_ns)[0];
+  while (cur) { set.add(cur); const ch = kids[cur.span_id] || []; cur = ch.slice().sort((a, b) => b.end_ns - a.end_ns)[0]; }
+  return set;
+}
+
 function traceView(spans) {
   if (!spans.length) return [placeholder('Trace aged out')];
   const t0 = Math.min(...spans.map(x => x.start_ns)), t1 = Math.max(...spans.map(x => x.end_ns)), total = Math.max(1, t1 - t0);
   const ids = new Set(spans.map(x => x.span_id)), kids = {};
   for (const x of spans) { const p = ids.has(x.parent) ? x.parent : ''; (kids[p] = kids[p] || []).push(x); }
-  const order = [], walk = (p, depth) => { for (const x of kids[p] || []) { order.push([x, depth]); walk(x.span_id, depth + 1); } }; walk('', 0);
-  const services = [...new Set(spans.map(x => x.service))];
-  const head = el('div', 'acts'); head.append(el('span', 'badge acc', spans.length + ' spans'), el('span', 'dim', fmtMs(total / 1e6)), spans.some(x => x.error) ? el('span', 'badge bad', 'errors') : el('span'), el('span', 'dimmer', sel));
-  const keyRow = el('div', 'key'); for (const sv of services) { const k = el('span'); k.append(el('b', 'sw' + cls(sv)), document.createTextNode(sv)); keyRow.append(k); }
-  const wf = el('div', 'wf'), panel = el('div');
-  const showSpan = x => { panel.replaceChildren(el('div', 'sec', x.name), table([['service', x.service], ['duration', fmtMs((x.end_ns - x.start_ns) / 1e6)], ['offset', fmtMs((x.start_ns - t0) / 1e6)], ['span id', x.span_id], ['parent', x.parent || '(root)'], ...(x.error ? [['status', x.status || 'error']] : []), ...x.attrs])); };
+  const order = [], walk = (p, depth) => { for (const x of (kids[p] || []).sort((a, b) => a.start_ns - b.start_ns)) { order.push([x, depth]); walk(x.span_id, depth + 1); } }; walk('', 0);
+  const crit = critical(kids, kids[''] || []), services = [...new Set(spans.map(x => x.service))], errs = spans.filter(spanErr).length;
+  const head = el('div', 'acts'); head.append(el('span', 'badge acc', spans.length + ' spans'), el('span', null, fmtMs(total / 1e6), { style: 'font-weight:600;font-variant-numeric:tabular-nums' }), ...(errs ? [el('span', 'badge bad', errs + (errs > 1 ? ' errors' : ' error'))] : []), el('span', 'dimmer mono', sel.slice(0, 16)));
+  const keyRow = el('div', 'key'); services.forEach(s => keyRow.append(svcChip(s)));
+  const k1 = el('span', 'ck'); k1.append(el('i'), document.createTextNode('error')); const k2 = el('span', 'ck w'); k2.append(el('i'), document.createTextNode('critical path')); keyRow.append(k1, k2);
+  const wf = el('div', 'wf'), panel = el('div'), wh = el('div', 'wh'), sc = el('span', 'sc');
+  sc.append(el('span', null, '0'), el('span', null, fmtMs(total / 4e6)), el('span', null, fmtMs(total / 2e6)), el('span', null, fmtMs(total * 3 / 4e6)), el('span', null, fmtMs(total / 1e6)));
+  wh.append(el('span', null, 'Span · service'), sc); wf.append(wh);
+  const showSpan = x => { panel.replaceChildren(el('div', 'sec', x.name), table([['service', x.service], ['duration', fmtMs((x.end_ns - x.start_ns) / 1e6) + ' (' + Math.round((x.end_ns - x.start_ns) / total * 100) + '% of trace)'], ['offset', fmtMs((x.start_ns - t0) / 1e6)], ['span id', x.span_id], ['parent', x.parent || '(root)'], ...(x.error ? [['status', x.status || 'error']] : []), ...x.attrs])); };
   for (const [x, depth] of order) {
-    const r = el('div', 'wr' + (x === spanSel ? ' sel' : '')), l = el('div', 'wl', null, { title: x.service + ' · ' + x.name });
-    l.style.paddingLeft = Math.min(depth, 12) * 10 + 'px'; l.append(el('i', null, x.service), document.createTextNode(x.name));
-    const lane = el('div', 'lane'), bar = el('div', 'bar' + (x.error ? ' bad' : cls(x.service)));
-    bar.style.left = ((x.start_ns - t0) / total * 100) + '%'; bar.style.width = Math.max(0.3, (x.end_ns - x.start_ns) / total * 100) + '%';
+    const r = el('div', 'wr' + (x === spanSel ? ' sel' : '') + (x.error ? ' erow' : ''), null, { tabindex: '0', title: x.service + ' · ' + x.name }), l = el('div', 'wl');
+    l.style.setProperty('--hue', hueOf(x.service)); l.style.paddingLeft = Math.min(depth, 10) * 12 + 'px';
+    l.append(el('i', 'sd'), el('span', 'nm', x.name));
+    if (x.error) l.append(el('span', 'badge bad', 'error'));
+    else if (crit.has(x) && spans.length > 1) l.append(el('span', 'cp', 'CP'));
+    const lane = el('div', 'lane'), left = (x.start_ns - t0) / total * 100, w = Math.max(0.3, (x.end_ns - x.start_ns) / total * 100);
+    const bar = el('div', 'bar' + (x.error ? ' bad' : '') + (crit.has(x) && !x.error && spans.length > 1 ? ' crit' : '') + (left + w > 78 ? ' rt' : ''));
+    bar.style.setProperty('--hue', hueOf(x.service)); bar.style.left = left + '%'; bar.style.width = w + '%';
     bar.append(el('span', null, fmtMs((x.end_ns - x.start_ns) / 1e6))); lane.append(bar); r.append(l, lane);
-    r.onclick = () => { spanSel = x; wf.querySelectorAll('.wr').forEach(n => n.classList.remove('sel')); r.classList.add('sel'); showSpan(x); }; wf.append(r);
+    const go = () => { spanSel = x; wf.querySelectorAll('.wr').forEach(n => n.classList.remove('sel')); r.classList.add('sel'); showSpan(x); };
+    r.onclick = go; r.onkeydown = e => { if (e.key === 'Enter') go(); }; wf.append(r);
   }
   panel.append(el('div', 'dimmer', 'Click a span to see its attributes.'));
   return [head, keyRow, wf, panel];
 }
 
 function eventView(e) {
-  const out = [], head = el('div', 'acts');
-  head.append(el('span', 'badge ' + (e.kind === 'transaction' ? 'info' : 'bad'), e.kind === 'transaction' ? 'transaction' : e.level), e.duration_ms != null ? el('span', 'dim', fmtMs(e.duration_ms)) : el('span'), el('span', 'dimmer', when(e.received_ms)));
+  const out = [], head = el('div', 'acts'), pb = platBadge(e.platform);
+  head.append(el('span', 'badge ' + (e.kind === 'transaction' ? 'info' : 'bad'), e.kind === 'transaction' ? 'transaction' : e.level), ...(pb ? [pb] : []), e.duration_ms != null ? el('span', 'dim', fmtMs(e.duration_ms)) : el('span'), el('span', 'dimmer', when(e.received_ms)));
   out.push(head, el('div', 'url', e.title || e.message || '(no message)'));
   const meta = [['environment', e.environment], ['release', e.release], ['platform', e.platform], ['server', e.server_name], ['transaction', e.transaction], ['trace id', e.trace_id], ['event id', e.event_id]].filter(p => p[1]);
   out.push(table(meta));
   if (e.trace_id && e.kind === 'transaction') { const b = el('button', 'btn', 'Open trace', { type: 'button' }); b.onclick = () => { mode = 'traces'; renderMode(); poll().then(() => pick(e.trace_id)); }; out.push(b); }
   for (const x of e.exceptions || []) {
     out.push(el('div', 'sec', 'Exception'), el('div', 'exc', x.type + (x.value ? ': ' + x.value : '')));
-    for (const f of x.frames) { const r = el('div', 'fr' + (f.in_app ? '' : ' lib')); r.append(el('b', null, f.file + (f.line ? ':' + f.line : '')), document.createTextNode(f.func ? '  in ' + f.func : '')); out.push(r); }
+    const vk = e.id + ':' + x.type, open = vendorOpen.has(vk), vend = x.frames.filter(f => !f.in_app).length, box = el('div');
+    for (const f of x.frames) if (f.in_app || open) box.append(frameLine({ file: f.file, line: f.line, fn: f.func, vendor: !f.in_app }));
+    out.push(box);
+    if (vend) { const b = el('button', 'btn sm ghost', open ? 'Hide ' + vend + ' library frames' : 'Show ' + vend + ' library frames', { type: 'button', 'aria-pressed': String(open) }); b.onclick = () => { open ? vendorOpen.delete(vk) : vendorOpen.add(vk); show(); }; out.push(b); }
   }
   if ((e.breadcrumbs || []).length) { out.push(el('div', 'sec', 'Breadcrumbs (newest first)')); out.push(table(e.breadcrumbs.map(b => [when(b.ts_ms) + ' ' + (b.category || b.type), (b.level ? '[' + b.level + '] ' : '') + b.message]))); }
   if ((e.tags || []).length) out.push(el('div', 'sec', 'Tags'), table(e.tags));
@@ -132,8 +194,9 @@ function eventView(e) {
 }
 
 async function poll() {
-  try { const r = await api('/traces.json'); if (!r.ok) throw 0; D = await r.json(); down = false; } catch { down = true; }
-  renderMode(); renderList(); if (sel === null) show();
+  try { const r = await api('/traces.json'); if (!r.ok) throw 0; DATA = await r.json(); down = false; } catch { down = true; }
+  loaded = true; renderMode();
+  if (sel === null && !auto && items().length) { auto = true; pick(key(items().find(r => r.errors) || items()[0])); } else { renderList(); if (sel === null) show(); }
 }
 $('eps').onclick = () => { sel = null; $('det').replaceChildren(setupBox()); renderList(); };
 $('clear').disabled = ro; $('clear').title = ro ? 'Open this page from the Paddock app (needs the access token)' : '';
