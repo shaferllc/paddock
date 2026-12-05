@@ -337,6 +337,9 @@ fn pb_any(b: &[u8]) -> Result<Value, String> {
 }
 
 fn pb_attrs(b: &[u8], into: &mut Vec<Value>) -> Result<(), String> {
+    if into.len() >= MAX_ATTRS {
+        return Ok(()); // bound allocation while decoding, not after
+    }
     let (mut key, mut val) = (String::new(), json!({}));
     for (f, x) in pb_fields(b)? {
         match (f, x) {
@@ -351,7 +354,7 @@ fn pb_attrs(b: &[u8], into: &mut Vec<Value>) -> Result<(), String> {
 
 /// Decode an `ExportTraceServiceRequest` into the OTLP/JSON shape `parse_otlp_value` reads.
 pub fn pb_to_json(body: &[u8]) -> Result<Value, String> {
-    let mut rspans = Vec::new();
+    let (mut rspans, mut total) = (Vec::new(), 0usize);
     for (f, x) in pb_fields(body)? {
         let (1, Pb::Bytes(rs)) = (f, x) else { continue };
         let (mut res_attrs, mut spans) = (Vec::new(), Vec::new());
@@ -367,6 +370,10 @@ pub fn pb_to_json(body: &[u8]) -> Result<Value, String> {
                 (2, Pb::Bytes(ss)) => {
                     for (f, x) in pb_fields(ss)? {
                         let (2, Pb::Bytes(sp)) = (f, x) else { continue };
+                        total += 1;
+                        if total > RING {
+                            break; // the store keeps RING spans anyway
+                        }
                         let mut s = json!({});
                         let mut attrs = Vec::new();
                         for (f, x) in pb_fields(sp)? {
