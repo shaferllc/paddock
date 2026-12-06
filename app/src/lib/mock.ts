@@ -177,7 +177,7 @@ export async function mockPick() { await sleep(350); return "/Users/tom/Projects
 const toolsMissing = params.get("tools") === "missing";
 const flag = (a: string[], f: string) => (a.includes(f) ? a[a.indexOf(f) + 1] : undefined);
 const STACK_LABEL: Record<string, string> = { laravel: "Laravel", "laravel-go": "Laravel Go", "laravel-rust": "Laravel Rust", wordpress: "WordPress", php: "PHP", static: "Static site", node: "Node / Vite" };
-const machine = () => ({ composer: !toolsMissing, laravel_installer: !toolsMissing, laravel_cli: "/Users/tom/.laravel/bin/laravel", wp_cli: false, php: true, node: !toolsMissing, npm: !toolsMissing, git: true, go: true, cargo: true });
+const machine = () => ({ composer: !toolsMissing, laravel_installer: !toolsMissing, laravel_cli: "/Users/tom/.laravel/bin/laravel", wp_cli: false, rails: true, php: true, node: !toolsMissing, npm: !toolsMissing, git: true, go: true, cargo: true });
 function newPlan(args: string[]): Row {
   const name = args[1];
   const stack = flag(args, "--stack") ?? "laravel";
