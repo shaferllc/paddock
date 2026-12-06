@@ -87,11 +87,14 @@ Commands:
   device        Test on a phone: LAN URL, QR code, and the CA certificate. Off by default. `paddock device [site]` shows status; `on [site]` starts the LAN helper (auto-off after 15 minutes); `off` stops it; `url <site>` prints a site's LAN URL
   flags         Local feature flags per site and git branch, injected into the site's PHP requests as `PADDOCK_FLAG_<NAME>` (stored in ~/.paddock, never in the project's .env)
   debugbar      A small opt-in toolbar the proxy adds to a site's HTML pages: request time, status, queries (N+1, DB time) and exceptions, with links into the viewers
+  errorpage     The Paddock error page the proxy shows for a failed page load with no body of its own (on by default; opt a site out here, or everything with PADDOCK_ERRORPAGE=0)
   requests      Capture, inspect and replay a site's proxied requests (off until enabled per site; secrets redacted unless `--raw`)
   loadtest      Load-test a local site through the proxy (capped at 60 s and 64 connections), or a real staging/production site with `--url` and `--i-own-this` (capped at 30 s, 16 connections, 100 req/s)
+  lighthouse    Page-speed audit of a local site, or of a real staging/production site: `--env staging|production` audits the site's link from `paddock links`, `--url` a typed one. Real sites need `--i-own-this`; they get at most 4 runs a minute, about 40 requests each, public addresses only
   ingest        Let a staging or production app send events here, through a tunnel you run yourself
   outbound      See what your local apps send to third parties (Stripe, Mailgun, ...)
   queries       Query diagnostics from the daemon's recent query events
+  debug         Step-debug PHP in the browser (http://127.0.0.1:9912/debugger): the daemon listens for Xdebug on loopback while `on`. PHP only
   xdebug        Control Xdebug per site: step debugging, profiling, tracing
   resolution    Choose how .test resolves: `hosts` (Private-Relay-safe) or `resolver`
   takeover      Take over ports 80/443 from Valet/Apache so paddock serves .test (sudo)
@@ -795,16 +798,14 @@ List installed PHP versions, or manage them (install/uninstall/repair)
 Usage: paddock php [OPTIONS] [COMMAND]
 
 Commands:
-  available      List all installable PHP versions with their status
-  install        Install a PHP version via Homebrew, e.g. `paddock php install 8.3`
-  upgrade        Upgrade a PHP version to the newest patch via Homebrew
-  uninstall      Uninstall a PHP version via Homebrew
-  repair         Repair a broken PHP install (reinstall keg and/or disable broken extensions), e.g. `paddock php repair 7.4`
-  fix            Disable extensions that fail to load (missing `.so`) without a reinstall
-  ext-available  List extensions installable for a version (shivammathur/extensions tap)
-  ext-install    Install an extension for a version, e.g. `paddock php ext-install 8.3 swoole`
-  ext-uninstall  Uninstall an extension for a version
-  help           Print this message or the help of the given subcommand(s)
+  available  List all installable PHP versions with their status
+  install    Install a PHP version via Homebrew, e.g. `paddock php install 8.3`
+  upgrade    Upgrade a PHP version to the newest patch via Homebrew
+  uninstall  Uninstall a PHP version via Homebrew
+  repair     Repair a broken PHP install (reinstall keg and/or disable broken extensions), e.g. `paddock php repair 7.4`
+  fix        Disable extensions that fail to load (missing `.so`) without a reinstall
+  ext        PHP extensions: list, install, enable/disable (globally or per site), doctor
+  help       Print this message or the help of the given subcommand(s)
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
@@ -912,15 +913,21 @@ Options:
   -h, --help                     Print help
 ```
 
-#### `paddock php ext-available`
+#### `paddock php ext`
 
 ```text
-List extensions installable for a version (shivammathur/extensions tap)
+PHP extensions: list, install, enable/disable (globally or per site), doctor
 
-Usage: paddock php ext-available [OPTIONS] <VERSION>
+Usage: paddock php ext [OPTIONS] <COMMAND>
 
-Arguments:
-  <VERSION>  PHP version, e.g. 8.3
+Commands:
+  list     What is loaded, what is installed but off, and what can be installed
+  install  Install an extension through Homebrew's shivammathur/extensions tap (allow-listed names only). Prints the commands first and asks
+  enable   Load an extension: in every pool of that PHP, or only for one site
+  disable  Stop loading an extension: in every pool of that PHP, or only for one site
+  reset    Clear a site's override so it follows the global setting again
+  doctor   Explain missing system libraries and broken extensions, with Homebrew hints
+  help     Print this message or the help of the given subcommand(s)
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
@@ -929,37 +936,109 @@ Options:
   -h, --help                     Print help
 ```
 
-#### `paddock php ext-install`
+##### `paddock php ext list`
 
 ```text
-Install an extension for a version, e.g. `paddock php ext-install 8.3 swoole`
+What is loaded, what is installed but off, and what can be installed
 
-Usage: paddock php ext-install [OPTIONS] <VERSION> <NAME>
-
-Arguments:
-  <VERSION>  PHP version, e.g. 8.3
-  <NAME>     Extension name, e.g. redis, swoole, mongodb
+Usage: paddock php ext list [OPTIONS]
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --php <PHP>                PHP version, e.g. 8.3
       --json                     Emit raw JSON instead of tables (dply commands)
+      --site <SITE>              Show this site's overrides (and use its PHP pin)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help
 ```
 
-#### `paddock php ext-uninstall`
+##### `paddock php ext install`
 
 ```text
-Uninstall an extension for a version
+Install an extension through Homebrew's shivammathur/extensions tap (allow-listed names only). Prints the commands first and asks
 
-Usage: paddock php ext-uninstall [OPTIONS] <VERSION> <NAME>
+Usage: paddock php ext install [OPTIONS] <NAME>
 
 Arguments:
-  <VERSION>  PHP version, e.g. 8.3
-  <NAME>     Extension name
+  <NAME>  redis, imagick, swoole, mongodb, apcu, memcached, igbinary, msgpack, pcov, grpc, protobuf, yaml, ssh2, sqlsrv, pdo_sqlsrv, xdebug
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --php <PHP>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --yes                      Do not ask for confirmation
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --dry-run                  Print what would run and stop
+  -h, --help                     Print help
+```
+
+##### `paddock php ext enable`
+
+```text
+Load an extension: in every pool of that PHP, or only for one site
+
+Usage: paddock php ext enable [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --php <PHP>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --site <SITE>              Only this site (it gets its own php-fpm pool)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock php ext disable`
+
+```text
+Stop loading an extension: in every pool of that PHP, or only for one site
+
+Usage: paddock php ext disable [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --php <PHP>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --site <SITE>              Only this site (it gets its own php-fpm pool)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock php ext reset`
+
+```text
+Clear a site's override so it follows the global setting again
+
+Usage: paddock php ext reset [OPTIONS] --site <SITE> <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --php <PHP>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --site <SITE>
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock php ext doctor`
+
+```text
+Explain missing system libraries and broken extensions, with Homebrew hints
+
+Usage: paddock php ext doctor [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --php <PHP>
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help
@@ -2332,6 +2411,7 @@ Commands:
   url      Print the local capture URL to give a webhook sender
   open     Open the inbox in the browser (carries the access token needed to replay)
   trigger  Send a realistic, signed sample event (Stripe, GitHub, Shopify) to a local site, like `stripe trigger`. Events: stripe payment_intent.succeeded, charge.refunded, checkout.session.completed, invoice.paid, customer.subscription.updated; github push, pull_request, issues; shopify orders/create, products/update
+  replay   Replay a captured webhook to a local site (the default) or, with --env/--url, to a real staging or production URL. A real target needs `--confirm-host <its host>`; cookies, authorization and forwarding headers are dropped, and signatures only kept with `--keep-signatures`. `--preview` prints the exact request and sends nothing
   share    Expose ONLY the webhook capture port through a public tunnel, in the foreground. Cloudflare quick tunnel by default (random URL); `--label` uses a Jetty subdomain you have reserved. Append `/h/<name>` to the URL
   help     Print this message or the help of the given subcommand(s)
 
@@ -2406,6 +2486,30 @@ Options:
       --path <PATH>              Path on the site to POST to [default: /webhook]
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help
+```
+
+#### `paddock webhooks replay`
+
+```text
+Replay a captured webhook to a local site (the default) or, with --env/--url, to a real staging or production URL. A real target needs `--confirm-host <its host>`; cookies, authorization and forwarding headers are dropped, and signatures only kept with `--keep-signatures`. `--preview` prints the exact request and sends nothing
+
+Usage: paddock webhooks replay [OPTIONS] <ID>
+
+Arguments:
+  <ID>  Capture id (see `paddock webhooks`)
+
+Options:
+      --host <HOST>                  Target a specific dply host for this invocation (else the stored default)
+      --site <SITE>                  Linked site name (local replay), or the site whose staging/production link to use
+      --env <ENV>                    staging | production: send to the site's link of that name
+      --json                         Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>      Override $HOME for config/socket resolution (testing / sandboxes)
+      --url <URL>                    Send to this http(s) URL (needs --env to name the environment)
+      --path <PATH>                  Path (and query) on the target; a real target never defaults to the capture's own `/h/..` path
+      --confirm-host <CONFIRM_HOST>  Type the target's host to confirm a real send (e.g. shop.example.com)
+      --keep-signatures              Keep the captured signature headers (Stripe-Signature, X-Hub-Signature-256, ...) on a real send
+      --preview                      Show the exact request that would be sent, then stop
+  -h, --help                         Print help
 ```
 
 #### `paddock webhooks share`
@@ -5315,6 +5419,74 @@ Options:
   -h, --help                     Print help
 ```
 
+### `paddock errorpage`
+
+```text
+The Paddock error page the proxy shows for a failed page load with no body of its own (on by default; opt a site out here, or everything with PADDOCK_ERRORPAGE=0)
+
+Usage: paddock errorpage [OPTIONS] <COMMAND>
+
+Commands:
+  status  Show which sites opted out
+  off     Stop showing the error page for this site
+  on      Show it again
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock errorpage status`
+
+```text
+Show which sites opted out
+
+Usage: paddock errorpage status [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock errorpage off`
+
+```text
+Stop showing the error page for this site
+
+Usage: paddock errorpage off [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock errorpage on`
+
+```text
+Show it again
+
+Usage: paddock errorpage on [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
 ### `paddock requests`
 
 ```text
@@ -5483,6 +5655,28 @@ Options:
       --duration <DURATION>        Seconds to run, 1-60 [default: 10]
       --concurrency <CONCURRENCY>  Parallel connections, 1-64 [default: 8]
   -h, --help                       Print help
+```
+
+### `paddock lighthouse`
+
+```text
+Page-speed audit of a local site, or of a real staging/production site: `--env staging|production` audits the site's link from `paddock links`, `--url` a typed one. Real sites need `--i-own-this`; they get at most 4 runs a minute, about 40 requests each, public addresses only
+
+Usage: paddock lighthouse [OPTIONS] [SITE] [PATH]
+
+Arguments:
+  [SITE]  A site from `paddock sites`
+  [PATH]  Path (and query) to audit; a real site's query string is never stored [default: /]
+
+Options:
+      --env <ENV>                staging | production (the site's link), or the environment name to label a --url run with
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --url <URL>                Audit this http(s) URL instead of the site's link. No credentials in the URL; needs --env
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --i-own-this               Required for a real site: you own it or have permission to test it
+      --full                     Run the real Lighthouse (headless Chrome, up to 90 s) instead of the light audit
+  -h, --help                     Print help
 ```
 
 ### `paddock ingest`
@@ -5697,6 +5891,84 @@ Usage: paddock queries findings [OPTIONS]
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
       --site <SITE>              Only this site
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock debug`
+
+```text
+Step-debug PHP in the browser (http://127.0.0.1:9912/debugger): the daemon listens for Xdebug on loopback while `on`. PHP only
+
+Usage: paddock debug [OPTIONS] <COMMAND>
+
+Commands:
+  on      Start listening for Xdebug (127.0.0.1 only). Takes the IDE port, so quit the IDE's listener first, or choose another port
+  off     Stop listening and give the port back to the IDE
+  status  Show whether the debugger listens and what is paused
+  open    Open the debugger page in the browser (carries the access token)
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock debug on`
+
+```text
+Start listening for Xdebug (127.0.0.1 only). Takes the IDE port, so quit the IDE's listener first, or choose another port
+
+Usage: paddock debug on [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --port <PORT>              Port to listen on; default is `paddock xdebug port` (9003)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock debug off`
+
+```text
+Stop listening and give the port back to the IDE
+
+Usage: paddock debug off [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock debug status`
+
+```text
+Show whether the debugger listens and what is paused
+
+Usage: paddock debug status [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock debug open`
+
+```text
+Open the debugger page in the browser (carries the access token)
+
+Usage: paddock debug open [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help

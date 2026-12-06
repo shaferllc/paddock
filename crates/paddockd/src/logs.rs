@@ -10,6 +10,10 @@
 //! polled by the page with a byte offset. Plain-text sources get timestamp, level
 //! and JSON-lines detection ([`json_line`]); every line is secret-masked.
 //!
+//! * lines a staging or production app posts to the token-authenticated remote ingest
+//!   (`remote:<environment>/<site>`, see [`RemoteLogs`]): held in memory only, secret-masked on
+//!   arrival, tagged with the environment the *token* belongs to.
+//!
 //! The request names a source *id*, never a path: ids are re-derived from the
 //! site config, `~/.paddock/logs` and `~/.paddock/php/*/fpm-*/fpm.log` on every
 //! discovery, and app log files must canonicalize to inside their site's root (a
@@ -358,6 +362,149 @@ fn cached_sources() -> Vec<Source> {
     }
 }
 
+// ---- logs from real apps (remote ingest) --------------------------------------------------------
+
+/// Lines kept across every environment; the oldest go first.
+const REMOTE_RING: usize = 5000;
+/// Lines accepted in one post.
+pub(crate) const REMOTE_PER_POST: usize = 100;
+/// Lines accepted per environment per minute; the rest are counted and dropped.
+pub(crate) const REMOTE_LINES_PER_MIN: usize = 3000;
+/// Distinct `(environment, site)` sources; a site label comes from a header, so this keeps a token holder
+/// from minting unlimited entries in the source list.
+const REMOTE_SOURCES: usize = 32;
+/// Lines handed back on a source's first poll, so a page opened after the event still sees it.
+const REMOTE_BACKFILL: usize = 200;
+
+#[derive(Clone)]
+struct RemoteLine {
+    seq: u64,
+    env: String,
+    site: String,
+    t: i64,
+    level: String,
+    text: String,
+}
+
+#[derive(Default)]
+struct RemoteInner {
+    next: u64,
+    lines: std::collections::VecDeque<RemoteLine>,
+    /// environment -> (start of the minute, lines taken in it)
+    budget: std::collections::HashMap<String, (Instant, usize)>,
+}
+
+#[derive(Default)]
+pub(crate) struct RemoteLogs(Mutex<RemoteInner>);
+
+fn remote_logs() -> &'static RemoteLogs {
+    static R: std::sync::OnceLock<RemoteLogs> = std::sync::OnceLock::new();
+    R.get_or_init(RemoteLogs::default)
+}
+
+/// `(accepted, dropped)`: lines from a remote app into the ring. `env` and `site` come from the
+/// token, never the payload. Accepts one line object or `{"lines":[...]}`.
+pub(crate) fn push_remote(env: &str, site: &str, body: &Value) -> Result<(usize, usize), String> {
+    remote_logs().push(env, site, body, chrono::Utc::now().timestamp_millis())
+}
+
+impl RemoteLogs {
+    pub(crate) fn push(&self, env: &str, site: &str, body: &Value, now_ms: i64) -> Result<(usize, usize), String> {
+        let list: Vec<&Value> = match body.get("lines") {
+            Some(Value::Array(a)) => a.iter().collect(),
+            Some(_) => return Err("`lines` must be an array".into()),
+            None if body.is_object() => vec![body],
+            None => return Err("expected a JSON object".into()),
+        };
+        if list.len() > REMOTE_PER_POST {
+            return Err(format!("at most {REMOTE_PER_POST} lines per post"));
+        }
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        let b = g.budget.entry(env.to_string()).or_insert((now, 0));
+        if now.duration_since(b.0) >= Duration::from_secs(60) {
+            *b = (now, 0);
+        }
+        let mut room = REMOTE_LINES_PER_MIN.saturating_sub(b.1);
+        // A new site past the cap is filed under `other`, so the list stays bounded.
+        let known = g.lines.iter().map(|l| (l.env.as_str(), l.site.as_str())).collect::<std::collections::HashSet<_>>();
+        let site = if known.contains(&(env, site)) || known.len() < REMOTE_SOURCES { site } else { "other" }.to_string();
+        let (mut accepted, mut dropped) = (0, 0);
+        let mut taken = vec![];
+        for v in list {
+            let msg = ["message", "msg", "text"].iter().find_map(|k| v.get(*k)).map(|m| m.as_str().map_or_else(|| m.to_string(), str::to_string)).unwrap_or_default();
+            if msg.trim().is_empty() {
+                continue;
+            }
+            if room == 0 {
+                dropped += 1;
+                continue;
+            }
+            room -= 1;
+            accepted += 1;
+            let level = match v.get("level") {
+                Some(Value::String(s)) => norm_level(s),
+                Some(Value::Number(n)) => n.as_i64().map_or("LOG", num_level).to_string(),
+                _ => "LOG".into(),
+            };
+            let t = v.get("time").and_then(|t| t.as_str().map_or_else(|| Some(t.to_string()), |s| Some(s.to_string()))).and_then(|t| parse_ts(&t)).unwrap_or(now_ms);
+            let logger = v.get("logger").and_then(Value::as_str).map(|l| l.chars().filter(|c| !c.is_control()).take(64).collect::<String>()).filter(|l| !l.is_empty());
+            // Bound first, then mask: the secret patterns never see more than MAX_TEXT characters.
+            let bounded: String = msg.chars().take(MAX_TEXT).collect();
+            // Two maskers with different strengths: key=value / Bearer / long opaque runs, and well-known token shapes (sk_live_, ghp_, AKIA, JWT).
+            let text = crate::cron::mask_tail(&crate::exceptions::mask(&bounded));
+            let text = match logger {
+                Some(l) => format!("[{l}] {text}"),
+                None => text,
+            };
+            taken.push((t, level, text));
+        }
+        if let Some(b) = g.budget.get_mut(env) {
+            b.1 += accepted;
+        }
+        for (t, level, text) in taken {
+            g.next += 1;
+            let seq = g.next;
+            g.lines.push_back(RemoteLine { seq, env: env.to_string(), site: site.clone(), t, level, text });
+            if g.lines.len() > REMOTE_RING {
+                g.lines.pop_front();
+            }
+        }
+        Ok((accepted, dropped))
+    }
+
+    /// `(id, label, environment)` of each source currently in the ring, stable order.
+    fn sources(&self) -> Vec<(String, String, String)> {
+        let g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut v: Vec<(String, String)> = g.lines.iter().map(|l| (l.env.clone(), l.site.clone())).collect();
+        v.sort();
+        v.dedup();
+        v.into_iter().map(|(e, s)| (format!("remote:{e}/{s}"), format!("{s} · {e} (remote)"), e)).collect()
+    }
+
+    /// Lines of `id` after sequence `after` (the last 200 on a first poll) and the new offset.
+    fn tail(&self, id: &str, after: Option<u64>) -> Option<(Vec<Value>, u64, bool)> {
+        let (env, site) = id.strip_prefix("remote:")?.split_once('/')?;
+        let g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mine: Vec<&RemoteLine> = g.lines.iter().filter(|l| l.env == env && l.site == site && after.is_none_or(|a| l.seq > a)).collect();
+        let skip = if after.is_none() { mine.len().saturating_sub(REMOTE_BACKFILL) } else { 0 };
+        let lines = mine[skip..]
+            .iter()
+            .map(|l| {
+                let ts = chrono::DateTime::from_timestamp_millis(l.t).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_default();
+                json!({"ts": ts, "level": l.level, "text": l.text, "t": l.t, "json": false, "environment": l.env, "site": l.site})
+            })
+            .collect();
+        // A sequence ahead of ours means the daemon restarted: tell the page to start over.
+        Some((lines, g.next, after.is_some_and(|a| a > g.next)))
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn route_for_tests(path: &str, query: &str) -> Option<Value> {
+    route(path, query)
+}
+
 pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
     let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
     if !same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
@@ -382,7 +529,9 @@ fn route(path: &str, query: &str) -> Option<Value> {
     let srcs = cached_sources();
     match path {
         "/logs/sources.json" => Some(json!({
-            "sources": srcs.iter().map(|s| json!({"id": s.id, "label": s.label})).collect::<Vec<_>>(),
+            "sources": srcs.iter().map(|s| json!({"id": s.id, "label": s.label}))
+                .chain(remote_logs().sources().into_iter().map(|(id, label, env)| json!({"id": id, "label": label, "environment": env})))
+                .collect::<Vec<_>>(),
             "notes": ["nginx: Paddock serves sites itself, so there is no nginx log to tail."],
             "max_merge": MAX_MERGE,
         })),
@@ -393,8 +542,11 @@ fn route(path: &str, query: &str) -> Option<Value> {
                     (k == n).then(|| percent_encoding::percent_decode_str(v).decode_utf8_lossy().into_owned())
                 })
             };
-            let src = srcs.iter().find(|s| Some(s.id.as_str()) == param("source").as_deref())?;
             let after = param("after").and_then(|a| a.parse::<u64>().ok());
+            if let Some((lines, next, reset)) = param("source").and_then(|id| remote_logs().tail(&id, after)) {
+                return Some(json!({"lines": lines, "next": next, "reset": reset}));
+            }
+            let src = srcs.iter().find(|s| Some(s.id.as_str()) == param("source").as_deref())?;
             let (text, next, _) = crate::exceptions::read_new(&src.path, after).unwrap_or((String::new(), after.unwrap_or(0), false));
             let lines: Vec<Value> = parse(&text, src.kind)
                 .into_iter()
@@ -522,6 +674,87 @@ mod tests {
         // A root that does not exist has no logs.
         assert!(app_logs(&base.join("nope"), None).is_empty());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn rl() -> RemoteLogs {
+        RemoteLogs::default()
+    }
+
+    #[test]
+    fn remote_lines_are_masked_normalised_and_filed_under_the_given_environment() {
+        let r = rl();
+        let body = json!({"level": "warn", "message": "charge failed password=hunter2 Authorization: Bearer abc.def.ghi sk_live_abcdefghij", "logger": "billing\u{1b}[31m",
+            "environment": "local", "site": "evil", "time": "2026-12-04T08:12:01Z"});
+        assert_eq!(r.push("production", "shop", &body, 5).unwrap(), (1, 0));
+        let (lines, next, reset) = r.tail("remote:production/shop", None).unwrap();
+        assert_eq!((lines.len(), next, reset), (1, 1, false));
+        let l = &lines[0];
+        assert_eq!((l["level"].as_str(), l["environment"].as_str(), l["site"].as_str()), (Some("WARNING"), Some("production"), Some("shop")));
+        let text = l["text"].as_str().unwrap();
+        assert!(text.starts_with("[billing") && !text.contains("hunter2") && !text.contains("abc.def") && !text.contains("sk_live"), "{text}");
+        assert_eq!(l["t"], 1796371921000i64, "the line's own time, not arrival");
+        // Time falls back to arrival; numeric levels and a message under `msg` work.
+        r.push("staging", "shop", &json!({"level": 50, "msg": "boom"}), 777).unwrap();
+        let (lines, _, _) = r.tail("remote:staging/shop", None).unwrap();
+        assert_eq!((lines[0]["level"].as_str(), lines[0]["t"].as_i64()), (Some("ERROR"), Some(777)));
+        // Nothing to say is not a line.
+        assert_eq!(r.push("staging", "shop", &json!({"level": "info", "message": "  "}), 1).unwrap(), (0, 0));
+        assert!(r.push("staging", "shop", &json!([1]), 1).is_err() && r.push("staging", "shop", &json!({"lines": 3}), 1).is_err());
+    }
+
+    #[test]
+    fn remote_logs_are_bounded() {
+        let r = rl();
+        let many = json!({"lines": (0..REMOTE_PER_POST + 1).map(|i| json!({"message": format!("m{i}")})).collect::<Vec<_>>()});
+        assert!(r.push("production", "a", &many, 1).unwrap_err().contains("per post"));
+        // One line is cut to MAX_TEXT characters.
+        r.push("production", "a", &json!({"message": "x".repeat(MAX_TEXT * 3)}), 1).unwrap();
+        assert_eq!(r.tail("remote:production/a", None).unwrap().0[0]["text"].as_str().unwrap().chars().count(), MAX_TEXT);
+        // The per-minute budget is per environment: the rest are dropped and counted.
+        let batch = json!({"lines": (0..REMOTE_PER_POST).map(|i| json!({"message": format!("m{i}")})).collect::<Vec<_>>()});
+        let (mut ok, mut dropped) = (1, 0);
+        for _ in 0..REMOTE_LINES_PER_MIN / REMOTE_PER_POST + 2 {
+            let (a, d) = r.push("production", "a", &batch, 1).unwrap();
+            ok += a;
+            dropped += d;
+        }
+        assert_eq!(ok, REMOTE_LINES_PER_MIN, "{ok} accepted, {dropped} dropped");
+        assert!(dropped > 0);
+        assert_eq!(r.push("staging", "a", &batch, 1).unwrap(), (REMOTE_PER_POST, 0), "another environment has its own budget");
+        // The ring never holds more than REMOTE_RING lines, oldest first out.
+        let r = rl();
+        for i in 0..(REMOTE_RING / 50 + 40) {
+            r.0.lock().unwrap().budget.clear();
+            r.push("staging", "a", &json!({"lines": (0..50).map(|j| json!({"message": format!("{i}-{j}")})).collect::<Vec<_>>()}), 1).unwrap();
+        }
+        assert_eq!(r.0.lock().unwrap().lines.len(), REMOTE_RING);
+    }
+
+    #[test]
+    fn site_labels_cannot_mint_unlimited_sources() {
+        let r = rl();
+        for i in 0..REMOTE_SOURCES + 10 {
+            r.push("production", &format!("site{i}"), &json!({"message": "x"}), 1).unwrap();
+        }
+        let ids: Vec<String> = r.sources().into_iter().map(|s| s.0).collect();
+        assert_eq!(ids.len(), REMOTE_SOURCES + 1, "capped, plus `other`");
+        assert!(ids.contains(&"remote:production/other".to_string()));
+        assert_eq!(r.sources()[0].2, "production");
+    }
+
+    #[test]
+    fn tailing_follows_a_sequence_and_resets_after_a_restart() {
+        let r = rl();
+        r.push("staging", "a", &json!({"lines": [{"message": "one"}, {"message": "two"}]}), 1).unwrap();
+        r.push("staging", "b", &json!({"message": "other site"}), 1).unwrap();
+        let (l, next, _) = r.tail("remote:staging/a", None).unwrap();
+        assert_eq!((l.len(), next), (2, 3), "backfill, and the offset is the ring's");
+        r.push("staging", "a", &json!({"message": "three"}), 1).unwrap();
+        let (l, next, reset) = r.tail("remote:staging/a", Some(3)).unwrap();
+        assert_eq!((l.len(), l[0]["text"].as_str(), next, reset), (1, Some("three"), 4, false));
+        assert_eq!(r.tail("remote:staging/a", Some(4)).unwrap().0.len(), 0);
+        assert!(r.tail("remote:staging/a", Some(99)).unwrap().2, "an offset ahead of the ring: start over");
+        assert!(r.tail("site:a", None).is_none() && r.tail("remote:nope", None).is_none());
     }
 
     #[test]

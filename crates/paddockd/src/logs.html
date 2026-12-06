@@ -55,6 +55,8 @@
 </div>
 <script>
 const MAX = 2000, buf = [];
+// Lines from a staging or production app (remote ingest) carry `environment`; files are `local`.
+const envf = envFilter('logs', () => render());
 const offsets = {}, labels = {}, byLabel = new Map();
 let merged = new Set(), maxMerge = 8, paused = false, loading = false, down = false, loaded = false, min = 0, noSources = false;
 const RANK = { DEBUG: 0, LOG: 0, INFO: 0, NOTICE: 0, WARNING: 1, WARN: 1, ERROR: 2, CRITICAL: 2, ALERT: 2, EMERGENCY: 2 };
@@ -101,7 +103,7 @@ function mark(text, q) {
   return [document.createTextNode(text.slice(0, i)), el('mark', null, text.slice(i, i + q.length)), document.createTextNode(text.slice(i + q.length))];
 }
 
-function logsTeach() { const t = teach({ icon: '\u2630', title: 'No log files found yet', body: 'Paddock tails Laravel, php-fpm, dev-server, worker, app (log/*.log and friends) and daemon logs. Append a line to log/app.log in any project and it appears in the source list.', cmd: "echo 'ERROR hello from paddock' >> log/app.log" }); t.append(snippetTabs(LOG_SNIPS)); return t; }
+function logsTeach() { const t = teach({ icon: '\u2630', title: 'No log files found yet', body: 'Paddock tails Laravel, php-fpm, dev-server, worker, app (log/*.log and friends) and daemon logs. Append a line to log/app.log in any project and it appears in the source list. A staging or production app can ship lines here too: run paddock ingest enable --env production, then use a client kit log handler.', cmd: "echo 'ERROR hello from paddock' >> log/app.log" }); t.append(snippetTabs(LOG_SNIPS)); return t; }
 function empty() {
   const d = el('div', 'empty');
   const code = el('pre', 'code', 'tail -f storage/logs/laravel.log');
@@ -128,13 +130,14 @@ function render() {
   drawLvl();
   const q = $('q').value.toLowerCase(), log = $('log');
   const stick = $('follow').checked;
-  const vis = buf.filter(l => (RANK[l.level] ?? 0) >= min && (!q || (l.level + ' ' + l.text).toLowerCase().includes(q)));
+  envf.update(buf);
+  const vis = buf.filter(l => envf.ok(l) && (RANK[l.level] ?? 0) >= min && (!q || (l.level + ' ' + l.text).toLowerCase().includes(q)));
   log.replaceChildren(...(vis.length ? vis.map(l => {
     const r = RANK[l.level] ?? 0, d = el('div', 'l' + (r >= 2 ? ' err' : r === 1 ? ' wrn' : l.level === 'DEBUG' ? ' dbg' : ''));
     const tx = el('span', 'tx', null, { title: l.text.length > 160 ? l.text.slice(0, 600) : '' }), ls = l.text.split('\n');
     if (ls.length === 1) tx.append(...mark(l.text, q));
     else { const h = el('div', 'hd'); h.append(...mark(ls[0], q)); tx.append(h); for (const t of ls.slice(1)) { const tp = q ? null : traceParts(t), row = el('div', 'tl' + (tp && tp.file && isVendor(tp.file) ? ' vnd' : '')); if (tp) row.append(...traceNodes(tp)); else row.append(...mark(t, q)); tx.append(row); } }
-    d.append(el('span', 'ts', l.ts), ...(merged.size ? [srcBadge(l.src)] : []), el('span', 'badge lv ' + TONE(l.level), l.level), ...(l.json ? [el('span', 'jn', '{}', { title: 'JSON line' })] : []), tx); return d;
+    d.append(el('span', 'ts', l.ts), ...(merged.size ? [srcBadge(l.src)] : []), el('span', 'badge lv ' + TONE(l.level), l.level), ...(l.environment ? [envBadge(l)] : []), ...(l.json ? [el('span', 'jn', '{}', { title: 'JSON line' })] : []), tx); return d;
   }) : [empty()]));
   stats(vis);
   $('stat').textContent = vis.length + ' / ' + buf.length + ' lines' + (buf.length >= MAX ? ' (oldest dropped past ' + MAX + ')' : '');
@@ -170,17 +173,23 @@ async function poll() {
 
 function reset() { buf.length = 0; for (const k in offsets) delete offsets[k]; loaded = false; render(); poll(); }
 
-async function init() {
+async function loadSources(first) {
   try {
-    const j = await (await api('/logs/sources.json')).json();
+    const j = await (await api('/logs/sources.json')).json(), cur = $('src').value;
     $('src').replaceChildren(...j.sources.map(s => new Option(s.label, s.id)));
+    if (!first && j.sources.some(s => s.id === cur)) $('src').value = cur;
     maxMerge = j.max_merge || 8;
     for (const s of j.sources) { labels[s.id] = s.label; byLabel.set(s.label, s.id); }
     picker.set(j.sources.map(s => s.label));
-    noSources = !j.sources.length; loaded = noSources;
+    const was = noSources; noSources = !j.sources.length; if (first) loaded = noSources;
     const note = j.notes.join(' '); $('note').textContent = note; $('note').hidden = !note;
-  } catch { down = true; loaded = true; }
+    if (!first && was && !noSources) { reset(); }
+  } catch { if (first) { down = true; loaded = true; } }
+}
+async function init() {
+  await loadSources(true);
   render(); poll(); setInterval(poll, 1500);
+  setInterval(() => { if (!document.hidden) loadSources(false); }, 8000);
 }
 
 const picker = sitePicker({ label: 'Merge…', multi: true, onChange: sel => {
