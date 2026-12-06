@@ -12,13 +12,13 @@ Needs a running daemon. Use a throwaway token; never paste real production crede
 
 ## Remote ingest
 
-1. `paddock ingest status` says it is off; `nc -z 127.0.0.1 9913` fails.
-2. `paddock ingest enable --env staging --tunnel https://example.test`. Within a few seconds `curl -i 127.0.0.1:9913/health -H "Authorization: Bearer <token>"` returns 200 `{"ok":true,"environment":"staging"}`. `~/.paddock/state/ingest.json` is mode 600.
-3. `curl -i -XPOST 127.0.0.1:9913/ingest/dumps -H "Authorization: Bearer <token>" -d '{"type":"dump","label":"remote","environment":"local","site":"x"}'` is 200; the dump appears under staging, site `remote` (the body's claims are ignored).
+1. `paddock ingest status` says it is off; `nc -z 127.0.0.1 9915` fails.
+2. `paddock ingest enable --env staging --tunnel https://example.test`. Within a few seconds `curl -i 127.0.0.1:9915/health -H "Authorization: Bearer <token>"` returns 200 `{"ok":true,"environment":"staging"}`. `~/.paddock/state/ingest.json` is mode 600.
+3. `curl -i -XPOST 127.0.0.1:9915/ingest/dumps -H "Authorization: Bearer <token>" -d '{"type":"dump","label":"remote","environment":"local","site":"x"}'` is 200; the dump appears under staging, site `remote` (the body's claims are ignored).
 4. Refusals: no token 401; wrong token 401; `GET /traces.json`, `/tinker`, `/exceptions.json` with a valid token 404; `Origin: https://evil.test` 403; a 200 KB body 413.
 5. `paddock ingest rotate --env staging`: the old token gets 401 on the next request, the new one 200. `paddock ingest disable --all`: 401 for all.
 6. Point a Sentry SDK at `https://<token>@host/ingest/1` (or `curl` an envelope with `X-Sentry-Auth: Sentry sentry_key=<token>`): the event appears in Traces/Exceptions with the staging badge, site `remote`.
-7. Clients: `PADDOCK_ENV=staging PADDOCK_INGEST_URL=http://127.0.0.1:9913/ingest PADDOCK_INGEST_TOKEN=<token> php clients/php/exercise.php` (or any kit) lands under staging.
+7. Clients: `PADDOCK_ENV=staging PADDOCK_INGEST_URL=http://127.0.0.1:9915/ingest PADDOCK_INGEST_TOKEN=<token> php clients/php/exercise.php` (or any kit) lands under staging.
 
 ## Probing
 

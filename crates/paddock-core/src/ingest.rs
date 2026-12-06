@@ -12,6 +12,12 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 pub const LOCAL: &str = "local";
+/// Loopback port of the remote-ingest listener. 9912 dumps, 9913 webhooks, 9914 outbound, 4318 traces.
+pub const DEFAULT_PORT: u16 = 9915;
+
+pub fn port() -> u16 {
+    crate::env::var("PADDOCK_INGEST_PORT").and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_PORT)
+}
 
 /// Normalise a user-supplied environment name: `prod` -> `production`,
 /// `stage` -> `staging`, `dev`/`development`/`testing`/empty -> `local`; anything
@@ -65,13 +71,22 @@ impl Config {
     }
 
     pub fn save(&self, p: &Path) -> anyhow::Result<()> {
-        use std::os::unix::fs::PermissionsExt;
+        use std::io::Write;
         if let Some(d) = p.parent() {
             std::fs::create_dir_all(d)?;
+            #[cfg(unix)]
+            std::fs::set_permissions(d, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
         }
         let tmp = p.with_extension("tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+        let _ = std::fs::remove_file(&tmp);
+        // Born 0600: the token is never on disk with wider permissions, not even briefly.
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        let mut f = o.open(&tmp)?;
+        f.write_all(&serde_json::to_vec_pretty(self)?)?;
+        f.sync_all()?;
         std::fs::rename(&tmp, p)?;
         Ok(())
     }
@@ -189,6 +204,7 @@ mod tests {
         assert_eq!(presented_token(None, None, None), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn file_roundtrip_is_private() {
         use std::os::unix::fs::PermissionsExt;

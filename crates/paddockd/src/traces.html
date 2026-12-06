@@ -115,7 +115,7 @@ function renderList() {
       d.append(nm, ch, r.errors ? el('span', 'badge bad', r.errors + ' err') : el('span'), el('span', 'd', fmtMs(r.duration_ms)), el('span', 't', when(r.start_ms)));
     } else {
       const pb = platBadge(r.platform);
-      d.append(el('span', 'badge ' + (r.kind === 'transaction' ? 'info' : r.level === 'warning' ? 'warn' : 'bad'), r.kind === 'transaction' ? 'tx' : r.level), ...(pb ? [pb] : []), el('span', 'p', r.title || r.message || '(no message)', { title: r.title }), r.duration_ms != null ? el('span', 'd', fmtMs(r.duration_ms)) : el('span'), el('span', 't', when(r.received_ms)));
+      d.append(el('span', 'badge ' + (r.kind === 'transaction' ? 'info' : r.level === 'warning' ? 'warn' : 'bad'), r.kind === 'transaction' ? 'tx' : r.level), ...(pb ? [pb] : []), (() => { const t = el('span', 'p', r.title || r.message || '(no message)', { title: r.title }); t.prepend(envBadge(r), ' '); return t; })(), r.duration_ms != null ? el('span', 'd', fmtMs(r.duration_ms)) : el('span'), el('span', 't', when(r.received_ms)));
     }
     d.onclick = () => pick(key(r)); d.onkeydown = e => { if (e.key === 'Enter') pick(key(r)); }; d._k = key(r); return d;
   }) : [emptyState()]));

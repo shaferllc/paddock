@@ -10,9 +10,7 @@ use serde_json::json;
 
 use crate::cli::IngestCmd;
 
-fn port() -> u16 {
-    paddock_core::env::var("PADDOCK_INGEST_PORT").and_then(|s| s.parse().ok()).unwrap_or(9913)
-}
+use paddock_core::ingest::port;
 
 fn mask(t: &str) -> String {
     format!("{}…", t.chars().take(8).collect::<String>())
@@ -27,7 +25,7 @@ fn print_recipe(t: &Token, tunnel: Option<&str>) {
     println!("  Sentry SDK     SENTRY_DSN={}", ingest::dsn(&t.token, &format!("{base}/ingest")));
     println!("  Paddock kits   PADDOCK_ENV={} PADDOCK_INGEST_URL={base}/ingest PADDOCK_INGEST_TOKEN={}", t.env, t.token);
     println!(
-        "  OpenTelemetry  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT={base}/ingest/v1/traces OTEL_EXPORTER_OTLP_HEADERS=\"Authorization=Bearer {}\"",
+        "  OpenTelemetry  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT={base}/ingest/v1/traces OTEL_EXPORTER_OTLP_HEADERS=x-paddock-token={}",
         t.token
     );
     println!();

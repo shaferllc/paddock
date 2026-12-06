@@ -142,6 +142,8 @@ pub struct Built {
     /// `Some((dns name, port))` for a real http(s) site reached directly (staging/production),
     /// `None` for a local site reached through this daemon's proxy.
     pub remote: Option<(String, u16)>,
+    /// The user explicitly allowed a remote name that resolves to a private or loopback address.
+    pub allow_private: bool,
     pub method: String,
     pub target: String,
     pub headers: Vec<(String, String)>,
@@ -228,6 +230,9 @@ pub fn build_with(req: &Req, vars: &Vars, sites: &[(String, String)], allow_remo
         Some((_, site)) => (site.clone(), None),
         None if allow_remote => {
             let t = paddock_core::target::Target::parse(&url)?;
+            if t.is_local() {
+                return Err(format!("`{}` is a local name that is not one of your Paddock sites; link it as a site instead", t.host));
+            }
             ("remote".to_string(), Some((t.host, t.port)))
         }
         None => {
@@ -276,7 +281,7 @@ pub fn build_with(req: &Req, vars: &Vars, sites: &[(String, String)], allow_remo
     if !has(&out, "user-agent") {
         out.push(("user-agent".into(), "paddock-api".into()));
     }
-    Ok(Built { site, https, host, remote, method, target, headers: out, body })
+    Ok(Built { site, https, host, remote, allow_private: false, method, target, headers: out, body })
 }
 
 fn sh(s: &str) -> String {
@@ -313,7 +318,9 @@ pub async fn exchange(b: &Built) -> Result<Resp, String> {
     let start = Instant::now();
     let run = async {
         let (tcp, tls, sni) = if let Some((name, port)) = &b.remote {
-            let tcp = tokio::net::TcpStream::connect((name.as_str(), *port)).await?;
+            // Resolve once, check the answer, and connect to that very address (no second lookup to rebind).
+            let addr = checked_addr(name, *port, b.allow_private).await?;
+            let tcp = tokio::net::TcpStream::connect(addr).await?;
             (tcp, b.https.then(crate::loadtest::public_tls_connector), name.clone())
         } else {
             let (port, tls) = if b.https {
@@ -361,6 +368,13 @@ pub async fn exchange(b: &Built) -> Result<Resp, String> {
             Ok(Resp { status, headers, body, truncated, ms: start.elapsed().as_millis() as u64 })
         }
     }
+}
+
+/// The first address `name` resolves to, refused unless public (or `allow_private`).
+pub(crate) async fn checked_addr(name: &str, port: u16, allow_private: bool) -> anyhow::Result<std::net::SocketAddr> {
+    let addrs: Vec<_> = tokio::net::lookup_host((name, port)).await?.collect();
+    let addr = addrs.iter().find(|a| allow_private || paddock_core::target::is_public_ip(a.ip())).copied();
+    addr.ok_or_else(|| anyhow::anyhow!("{name} resolves to a private, loopback or link-local address; refusing (tick \"Allow private addresses\" if that is intended)"))
 }
 
 async fn send<IO>(io: IO, req: Request<Full<Bytes>>) -> anyhow::Result<Response<Incoming>>
@@ -652,7 +666,8 @@ async fn action(path: &str, v: &Value) -> Result<Value, String> {
             let (coll, env) = (s("collection"), s("env"));
             let vars = store.envs(&coll).remove(&env).unwrap_or_default();
             let allow_remote = v["allow_remote"].as_bool() == Some(true);
-            let built = build_with(&req, &vars, &sites(), allow_remote)?;
+            let mut built = build_with(&req, &vars, &sites(), allow_remote)?;
+            built.allow_private = allow_remote && v["allow_private"].as_bool() == Some(true);
             let shown = mask(&built.url(), &vars);
             let curl = curl(&built, &vars);
             let r = exchange(&built).await;
@@ -747,6 +762,17 @@ mod tests {
         assert_eq!(mask("x abcdef y abc plain", &v), "x {{b}} y {{a}} plain");
     }
 
+    #[tokio::test]
+    async fn names_that_resolve_privately_are_refused_unless_explicitly_allowed() {
+        // `localhost` resolves to loopback: refused by default, connectable address when allowed.
+        let e = checked_addr("localhost", 80, false).await.unwrap_err().to_string();
+        assert!(e.contains("private, loopback"), "{e}");
+        assert!(checked_addr("localhost", 80, true).await.unwrap().ip().is_loopback());
+        assert!(checked_addr("127.0.0.1", 80, false).await.is_err());
+        assert!(checked_addr("169.254.169.254", 80, false).await.is_err());
+        assert!(checked_addr("8.8.8.8", 443, false).await.is_ok());
+    }
+
     #[test]
     fn a_real_site_is_reachable_only_when_allowed_and_never_with_credentials() {
         let no = Vars::new();
@@ -757,6 +783,10 @@ mod tests {
         assert_eq!(b.url(), "https://staging.example.com:8443/api/ping?a=1");
         assert!(build_with(&get("https://u:p@staging.example.com/"), &no, &sites_(), true).unwrap_err().contains("user:password"));
         assert!(build_with(&get("ftp://staging.example.com/"), &no, &sites_(), true).is_err());
+        // Local names that are not registered sites are not "real sites" either.
+        for local in ["http://localhost:8080/", "http://127.0.0.1/", "http://other.test/"] {
+            assert!(build_with(&get(local), &no, &sites_(), true).unwrap_err().contains("local name"), "{local}");
+        }
         // A local site keeps going through the proxy, flag or not.
         assert!(build_with(&get("https://demo-api.test/ok"), &no, &sites_(), true).unwrap().remote.is_none());
     }

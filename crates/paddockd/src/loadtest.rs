@@ -239,7 +239,8 @@ async fn worker(t: Arc<Target>, run: Arc<Mutex<Run>>, t0: Instant, deadline: Ins
                 Ok(Ok(s)) => tx = Some(s),
                 _ => {
                     run.lock().unwrap().record(t0.elapsed().as_millis() as u64, 0, 0);
-                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    // A failed connect still counts against the rate cap.
+                    tokio::time::sleep(t.gap.unwrap_or_default().max(Duration::from_millis(50))).await;
                     continue;
                 }
             }
@@ -400,12 +401,11 @@ pub async fn start_url(url: &str, secs: u64, conc: u64, confirm: bool, rps: Opti
 }
 
 async fn remote_target(t: &paddock_core::target::Target, path: &str, conc: u64, rps: u64) -> Result<Target, String> {
-    let addr = timeout(Duration::from_secs(5), tokio::net::lookup_host((t.host.as_str(), t.port)))
+    // Resolve once, require a public address, and connect to exactly that address.
+    let addr = timeout(Duration::from_secs(5), crate::apiclient::checked_addr(&t.host, t.port, false))
         .await
         .map_err(|_| format!("DNS lookup for {} timed out", t.host))?
-        .map_err(|e| format!("could not resolve {}: {e}", t.host))?
-        .next()
-        .ok_or_else(|| format!("{} has no address", t.host))?;
+        .map_err(|e| e.to_string())?;
     let tls = if t.https {
         let name = rustls::pki_types::ServerName::try_from(t.host.clone()).map_err(|e| e.to_string())?;
         Some((public_tls_connector(), name))
