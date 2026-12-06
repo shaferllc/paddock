@@ -68,6 +68,31 @@ fn env(k: &str, d: &str) -> String {
     std::env::var(k).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| d.to_string())
 }
 
+/// PADDOCK_ENV, else APP_ENV, normalised: local | staging | production | custom.
+pub fn environment() -> String {
+    let e = std::env::var("PADDOCK_ENV").or_else(|_| std::env::var("APP_ENV")).unwrap_or_default().trim().to_lowercase();
+    let e = match e.as_str() {
+        "prod" => "production".to_string(),
+        "stage" => "staging".into(),
+        "" | "dev" | "development" | "testing" => "local".into(),
+        _ => e,
+    };
+    if e.len() <= 32 && e.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b)) { e } else { "local".into() }
+}
+
+/// (host, port, path prefix) of PADDOCK_INGEST_URL when it and PADDOCK_INGEST_TOKEN are set.
+/// Plain `http://` only: this kit has no TLS, so point it at a local tunnel endpoint.
+fn remote() -> Option<(String, String, String)> {
+    let (u, _) = (std::env::var("PADDOCK_INGEST_URL").ok()?, std::env::var("PADDOCK_INGEST_TOKEN").ok().filter(|t| !t.is_empty())?);
+    let rest = u.strip_prefix("http://")?;
+    let (auth, path) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
+    let (h, port) = auth.rsplit_once(':').unwrap_or((auth, "80"));
+    if auth.contains('@') {
+        return None; // no credentials in the URL
+    }
+    Some((h.to_string(), port.to_string(), if path.trim_matches('/').is_empty() { String::new() } else { format!("/{}", path.trim_matches('/')) }))
+}
+
 fn site() -> String {
     std::env::var("PADDOCK_SITE").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| {
         std::env::current_exe()
@@ -117,13 +142,27 @@ fn ms(d: Duration) -> f64 {
 
 // ---- transport ---------------------------------------------------------------------
 
+/// Post to the local receiver, or, when remote ingest is configured, to `<prefix><remote_path>` there.
+fn post_to(host: &str, port: &str, path: &str, remote_path: &str, ctype: &str, body: &str, read: Duration) {
+    match remote() {
+        Some((h, p, prefix)) => post_raw(&h, &p, &format!("{prefix}{remote_path}"), ctype, body, read),
+        None => post_raw(host, port, path, ctype, body, read),
+    }
+}
+
 fn post_raw(host: &str, port: &str, path: &str, ctype: &str, body: &str, read: Duration) {
     let Some(addr) = format!("{host}:{port}").to_socket_addrs().ok().and_then(|mut a| a.next()) else { return };
     let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(1)) else { return };
     let _ = s.set_read_timeout(Some(read));
     let _ = s.set_write_timeout(Some(Duration::from_secs(1)));
+    // The token only goes out when this post is bound for the configured remote.
+    let auth = match (remote(), std::env::var("PADDOCK_INGEST_TOKEN")) {
+        (Some((h, p, _)), Ok(t)) if h == host && p == port => format!("Authorization: Bearer {t}\r\n"),
+        _ => String::new(),
+    };
     let req = format!(
-        "POST {path} HTTP/1.1\r\nHost: {host}:{port}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST {path} HTTP/1.1\r\nHost: {host}:{port}\r\nContent-Type: {ctype}\r\nX-Paddock-Env: {}\r\n{auth}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        environment(),
         body.len()
     );
     if s.write_all(req.as_bytes()).is_ok() {
@@ -134,9 +173,13 @@ fn post_raw(host: &str, port: &str, path: &str, ctype: &str, body: &str, read: D
 fn send(pairs: Vec<(&'static str, String)>, read: Duration, bg: bool) {
     let mut p = pairs;
     p.push(("site", jstr(&site())));
+    p.push(("environment", jstr(&environment())));
+    if let Ok(r) = std::env::var("PADDOCK_RELEASE") {
+        p.push(("release", jstr(&r)));
+    }
     let body = obj(&p);
     run(
-        Box::new(move || post_raw(&env("DUMPS_HOST", "127.0.0.1"), &env("DUMPS_PORT", "9912"), "/", "application/json", &body, read)),
+        Box::new(move || post_to(&env("DUMPS_HOST", "127.0.0.1"), &env("DUMPS_PORT", "9912"), "/", "/dumps", "application/json", &body, read)),
         bg,
     );
 }
@@ -314,11 +357,12 @@ fn post_event(typ: &str, value: &str, level: &str, frames: String) {
         ("timestamp", ts.clone()),
         ("platform", jstr("rust")),
         ("level", jstr(level)),
+        ("environment", jstr(&environment())),
         ("server_name", jstr(&site())),
         ("exception", obj(&[("values", format!("[{ex}]"))])),
     ]);
     let body = format!("{}\n{{\"type\":\"event\"}}\n{event}\n", obj(&[("event_id", jstr(&id)), ("sent_at", ts)]));
-    post_raw(&env("DUMPS_HOST", "127.0.0.1"), &env("PADDOCK_TRACES_PORT", "4318"), "/api/1/envelope/", "application/x-sentry-envelope", &body, Duration::from_secs(1));
+    post_to(&env("DUMPS_HOST", "127.0.0.1"), &env("PADDOCK_TRACES_PORT", "4318"), "/api/1/envelope/", "/api/1/envelope/", "application/x-sentry-envelope", &body, Duration::from_secs(1));
 }
 
 /// Report an error (with this call's backtrace) to the Errors page.

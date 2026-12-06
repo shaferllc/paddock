@@ -9,13 +9,15 @@
     logging.getLogger().addHandler(paddock.Handler())
 
 Env: DUMPS_HOST / DUMPS_PORT (default 127.0.0.1:9912), PADDOCK_TRACES_PORT
-(4318, errors), PADDOCK_SITE (default: script name). Calls are synchronous with
+(4318, errors), PADDOCK_SITE (default: script name), PADDOCK_ENV / APP_ENV
+(environment tag), PADDOCK_RELEASE, PADDOCK_INGEST_URL + PADDOCK_INGEST_TOKEN (remote). Calls are synchronous with
 a 1s timeout; wrap in a thread if the daemon may hang.
 """
 import contextvars
 import json
 import logging
 import os
+import re
 import sys
 import time
 import traceback
@@ -35,9 +37,25 @@ def _site():
     return os.environ.get("PADDOCK_SITE") or os.path.basename(sys.argv[0] or "") or "python"
 
 
+def _env():
+    """PADDOCK_ENV, else APP_ENV/FLASK_ENV, normalised: local | staging | production | custom."""
+    e = (os.environ.get("PADDOCK_ENV") or os.environ.get("APP_ENV") or os.environ.get("FLASK_ENV") or "").strip().lower()
+    e = {"prod": "production", "stage": "staging", "": "local", "dev": "local", "development": "local", "testing": "local"}.get(e, e)
+    return e if re.fullmatch(r"[a-z0-9._-]{1,32}", e) else "local"
+
+
+def _remote():
+    """(base URL, token) when PADDOCK_INGEST_URL + PADDOCK_INGEST_TOKEN are both set."""
+    u, t = os.environ.get("PADDOCK_INGEST_URL"), os.environ.get("PADDOCK_INGEST_TOKEN")
+    return (u.rstrip("/"), t) if u and t else None
+
+
 def _post(url, body, ctype, timeout):
     try:
-        req = urllib.request.Request(url, body, {"content-type": ctype})
+        hdr = {"content-type": ctype, "x-paddock-env": _env()}
+        if _remote():
+            hdr["authorization"] = "Bearer " + _remote()[1]
+        req = urllib.request.Request(url, body, hdr)
         urllib.request.urlopen(req, timeout=timeout).read()
     except Exception:
         pass
@@ -45,9 +63,12 @@ def _post(url, body, ctype, timeout):
 
 def _send(payload, timeout=1):
     payload.setdefault("site", _site())
+    payload.setdefault("environment", _env())
+    if os.environ.get("PADDOCK_RELEASE"):
+        payload.setdefault("release", os.environ["PADDOCK_RELEASE"])
     if payload.get("request") is None and _request.get():
         payload["request"] = _request.get()
-    url = "http://%s:%s/" % (_host(), os.environ.get("DUMPS_PORT") or "9912")
+    url = _remote()[0] + "/dumps" if _remote() else "http://%s:%s/" % (_host(), os.environ.get("DUMPS_PORT") or "9912")
     try:
         body = json.dumps(payload, default=str).encode()
     except Exception:
@@ -139,10 +160,12 @@ def capture_exception(exc=None, level="error"):
                   for f in traceback.extract_tb(exc.__traceback__)]  # oldest first
         eid = uuid.uuid4().hex
         now = datetime.now(timezone.utc).isoformat()
-        event = {"event_id": eid, "timestamp": now, "platform": "python", "level": level, "server_name": _site(),
+        event = {"event_id": eid, "timestamp": now, "platform": "python", "level": level, "environment": _env(),
+                 "release": os.environ.get("PADDOCK_RELEASE"), "server_name": _site(),
                  "exception": {"values": [{"type": type(exc).__name__, "value": str(exc), "stacktrace": {"frames": frames}}]}}
         body = "%s\n{\"type\":\"event\"}\n%s\n" % (json.dumps({"event_id": eid, "sent_at": now}), json.dumps(event, default=str))
-        _post("http://%s:%s/api/1/envelope/" % (_host(), os.environ.get("PADDOCK_TRACES_PORT") or "4318"),
+        _post(_remote()[0] + "/api/1/envelope/" if _remote() else
+              "http://%s:%s/api/1/envelope/" % (_host(), os.environ.get("PADDOCK_TRACES_PORT") or "4318"),
               body.encode(), "application/x-sentry-envelope", 1)
     except Exception:
         pass

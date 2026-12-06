@@ -9,7 +9,8 @@
 #   Paddock.install_exception_hook          # at_exit: report the exception that killed the process
 #
 # Env: DUMPS_HOST / DUMPS_PORT (default 127.0.0.1:9912), PADDOCK_TRACES_PORT
-# (4318, errors), PADDOCK_SITE (default: script name).
+# (4318, errors), PADDOCK_SITE (default: script name), PADDOCK_ENV / APP_ENV
+# (environment tag), PADDOCK_RELEASE, PADDOCK_INGEST_URL + PADDOCK_INGEST_TOKEN (remote).
 require "net/http"
 require "json"
 require "securerandom"
@@ -26,22 +27,41 @@ module Paddock
     ENV["PADDOCK_SITE"] || File.basename($PROGRAM_NAME)
   end
 
+  def environment
+    e = (ENV["PADDOCK_ENV"] || ENV["APP_ENV"] || ENV["RAILS_ENV"] || ENV["RACK_ENV"]).to_s.strip.downcase
+    e = { "prod" => "production", "stage" => "staging", "dev" => "local", "development" => "local", "testing" => "local" }.fetch(e, e)
+    e.match?(/\A[a-z0-9._-]{1,32}\z/) ? e : "local"
+  end
+
+  # Remote ingest (PADDOCK_INGEST_URL + PADDOCK_INGEST_TOKEN): a URI, else nil.
+  def remote
+    u = ENV["PADDOCK_INGEST_URL"]
+    u && ENV["PADDOCK_INGEST_TOKEN"] ? URI(u.chomp("/")) : nil
+  end
+
   def post(port, path, body, type, timeout = 1)
+    hdr = { "content-type" => type, "x-paddock-env" => environment }
+    if (r = remote)
+      hdr["authorization"] = "Bearer #{ENV['PADDOCK_INGEST_TOKEN']}"
+      opts = { open_timeout: timeout, read_timeout: timeout, write_timeout: timeout, use_ssl: r.scheme == "https" }
+      return Net::HTTP.start(r.host, r.port, **opts) { |h| h.post(r.path + path, body, hdr) }
+    end
     Net::HTTP.start(host, port.to_i, open_timeout: timeout, read_timeout: timeout, write_timeout: timeout) do |h|
-      h.post(path, body, "content-type" => type)
+      h.post(path, body, hdr)
     end
   rescue StandardError, Timeout::Error
     nil
   end
 
   def send_event(payload, timeout = 1)
-    payload = { site: site }.merge(payload)
+    payload = { site: site, environment: environment }.merge(payload)
+    payload[:release] ||= ENV["PADDOCK_RELEASE"] if ENV["PADDOCK_RELEASE"]
     body = begin
       payload.to_json
     rescue StandardError
       payload.merge(value: payload[:value].inspect).to_json
     end
-    post(ENV["DUMPS_PORT"] || 9912, "/", body, "application/json", timeout)
+    post(ENV["DUMPS_PORT"] || 9912, remote ? "/dumps" : "/", body, "application/json", timeout)
   end
 
   def dump(value, label: nil, color: nil, pause: false, screen: nil, **extra)
@@ -100,7 +120,7 @@ module Paddock
     end.compact.reverse # oldest first
     id = SecureRandom.hex(16)
     now = Time.now.utc.iso8601(3)
-    event = { event_id: id, timestamp: now, platform: "ruby", level: level, server_name: site,
+    event = { event_id: id, timestamp: now, platform: "ruby", level: level, environment: environment, release: ENV["PADDOCK_RELEASE"], server_name: site,
               exception: { values: [{ type: e.class.name, value: e.message, stacktrace: { frames: frames } }] } }
     body = "#{{ event_id: id, sent_at: now }.to_json}\n{\"type\":\"event\"}\n#{event.to_json}\n"
     post(ENV["PADDOCK_TRACES_PORT"] || 4318, "/api/1/envelope/", body, "application/x-sentry-envelope")

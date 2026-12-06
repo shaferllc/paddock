@@ -11,6 +11,16 @@ envelope to the traces receiver (`PADDOCK_TRACES_PORT`, default `4318`,
 `/api/1/envelope/`) and show in Errors. `PADDOCK_SITE` overrides the site name
 (default: program or host name). Paddock's php-fpm pools set `DUMPS_*` for you.
 
+Environments: every event carries `environment` (and an `X-Paddock-Env` header),
+from `PADDOCK_ENV`, else `APP_ENV` (Node also `NODE_ENV`, Ruby `RAILS_ENV`/`RACK_ENV`,
+Python `FLASK_ENV`), normalised to `local` (default), `staging`, `production` or a
+custom lowercase name. `PADDOCK_RELEASE` adds a `release`. To send from a real
+staging/production app, set `PADDOCK_INGEST_URL` (an https tunnel URL, e.g.
+`https://x.example.com/ingest`) and `PADDOCK_INGEST_TOKEN`: dumps go to
+`<url>/dumps` and errors to `<url>/api/1/envelope/` with `Authorization: Bearer`.
+The token is never logged. The Rust kit has no TLS, so remote ingest needs an
+`http://` URL there (a local forwarder).
+
 | | Go | Rust | PHP | Node | Python | Ruby |
 |---|---|---|---|---|---|---|
 | File | `go/paddock/paddock.go` | `rust/` (crate `paddock-client`) | `php/paddock.php` | `node/paddock.mjs` | `python/paddock.py` | `ruby/paddock.rb` |
