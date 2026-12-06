@@ -603,6 +603,7 @@ const TOOLS: &[(&str, &str, &str, bool)] = &[
     ("mocks", "API mocks", "/mocks", false),
     ("requests", "Requests", "/requests", true),
     ("timeline", "Request timeline", "/timeline", false),
+    ("debugger", "Debugger", "/debugger", true),
     ("queues", "Queues", "/queues", true),
     ("dumps-view", "Dumps", "/dumps-view", true),
     ("mail", "Mail", "/mail", true),

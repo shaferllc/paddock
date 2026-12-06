@@ -150,6 +150,7 @@ pub enum Action {
     LoadtestRun,
     SeedGo,
     SeedRust,
+    DebuggerOn,
 }
 
 pub const ACTIONS: &[(&str, Action)] = &[
@@ -171,6 +172,7 @@ pub const ACTIONS: &[(&str, Action)] = &[
     ("loadtest_run", Action::LoadtestRun),
     ("seed_go", Action::SeedGo),
     ("seed_rust", Action::SeedRust),
+    ("debugger_on", Action::DebuggerOn),
 ];
 
 impl Action {
@@ -398,6 +400,13 @@ fn link_demos() -> Out {
     if failed.is_empty() { Ok(format!("Linked {ok} demo sites.")) } else { Err(format!("Linked {ok} of {}. Failed: {}", dirs.len(), failed.join("; "))) }
 }
 
+/// Step debugging on for the demo site, and the daemon's Xdebug listener started (loopback only).
+fn debugger_on() -> Out {
+    run_raw(&["xdebug", "on", "demo-xdebug"].map(String::from))?;
+    run_raw(&["debug", "on"].map(String::from))?;
+    Ok("Listening for Xdebug. Now load https://demo-xdebug.test/ in a browser; the request pauses until you step. Turn the listener off with `paddock debug off`.".into())
+}
+
 fn flags(on: bool) -> Out {
     run_raw(&["flags".into(), if on { "on" } else { "off" }.into(), FLAG.into(), DEMO_SITE.into()])?;
     Ok(format!("{FLAG} is now {} for {DEMO_SITE}. Reload https://{DEMO_SITE}.test/.", if on { "on" } else { "off" }))
@@ -462,6 +471,7 @@ pub fn run_action(a: Action, arg: Option<&str>) -> Value {
         Action::WebhookTrigger => webhook_trigger(),
         Action::MockSample => mock_sample(),
         Action::LinkDemos => link_demos(),
+        Action::DebuggerOn => debugger_on(),
         Action::FlagsOn => flags(true),
         Action::FlagsOff => flags(false),
         Action::SnapshotCreate => snapshot_create(),
@@ -571,6 +581,12 @@ pub fn eval_lighthouse(v: &Value) -> Chk {
     chk(n >= 1, "an audit run for demo-static", format!("{n} runs for demo-static"))
 }
 
+pub fn eval_debugger(v: &Value) -> Chk {
+    let listening = v["listening"] == true;
+    let sessions = arr(&v["events"]).iter().filter(|e| e["m"].as_str().is_some_and(|m| m.starts_with("session from"))).count();
+    chk(listening && sessions >= 1, "the debugger listens and an Xdebug session has connected", format!("listening: {listening}, sessions seen: {sessions}"))
+}
+
 pub fn eval_flags_page(code: u16, body: &str) -> Chk {
     let line = body.lines().find(|l| l.contains(FLAG)).unwrap_or("(no NEW_CHECKOUT line)");
     chk(code == 200 && line.contains("NEW_CHECKOUT = 'true'"), "the demo-flags page shows NEW_CHECKOUT = 'true'", format!("HTTP {code}: {}", line.trim()))
@@ -579,7 +595,7 @@ pub fn eval_flags_page(code: u16, body: &str) -> Chk {
 pub const CHECKS: &[&str] = &[
     "queries", "dumps", "exceptions", "requests", "timeline", "performance", "pulse", "traces", "webhooks", "mocks", "mail",
     "database", "redis", "snapshots", "flags", "lighthouse", "loadtest", "frontend", "tinker", "audit",
-    "logs", "cron", "processes", "outbound", "api", "golang", "rustlang", "wordpress",
+    "logs", "cron", "processes", "outbound", "api", "golang", "rustlang", "wordpress", "debugger",
 ];
 
 fn run_check(id: &str) -> Result<Chk, String> {
@@ -608,6 +624,7 @@ fn run_check(id: &str) -> Result<Chk, String> {
         "processes" => eval_nonempty(&daemon_get("/processes.json")?, Some("procs"), "a process list", "processes"),
         "outbound" => eval_nonempty(&daemon_get("/outbound.json")?, Some("known"), "the outbound feed lists your sites", "sites"),
         "api" => eval_nonempty(&daemon_get("/api.json")?, Some("sites"), "the API client lists your sites", "sites"),
+        "debugger" => eval_debugger(&daemon_get("/debugger.json")?),
         "golang" => eval_lang(&daemon_get("/traces.json")?, "go", "demo-go"),
         "rustlang" => eval_lang(&daemon_get("/traces.json")?, "rust", "rust-demo"),
         "wordpress" => {
@@ -766,6 +783,9 @@ mod tests {
         assert!(eval_lighthouse(&json!({"runs":{"demo-static":[{}]}})).pass);
         assert!(!eval_lighthouse(&json!({"runs":{}})).pass);
         assert!(eval_timeline(&json!({"requests":[{"counts":{"dup":11}}]})).pass);
+        assert!(eval_debugger(&json!({"listening":true,"events":[{"m":"session from /a.php"}]})).pass);
+        assert!(!eval_debugger(&json!({"listening":true,"events":[{"m":"listening on 127.0.0.1:9003"}]})).pass);
+        assert!(!eval_debugger(&json!({"listening":false,"events":[{"m":"session from /a.php"}]})).pass);
         assert!(eval_traces(&json!({"traces":[{}],"events":[{"kind":"error"}]})).pass);
         assert!(!eval_traces(&json!({"traces":[],"events":[]})).pass);
         assert!(eval_snapshots(&json!({"rows":[{"site":"demo-branchdb"}]})).pass);

@@ -24,6 +24,7 @@ For each step: **Do** it, check **Expect**, then write a note in the table at th
 | **Timeline** | Run `scripts/seed-timeline.sh`, open Timeline | One request with queries, a dump, a job and a timer on one waterfall; Copy for AI has no bindings |
 | **Performance** | Open after the demo-performance traffic | Slowest routes and queries, percentiles |
 | **Pulse** | Run `scripts/seed-pulse.sh` | Routes ranked over time, error rate, per-site sparkline |
+| **Debugger** | `paddock xdebug on demo-xdebug`, `paddock debug on`, open Debugger, load `https://demo-xdebug.test/` | The request pauses with source, stack and variables; step, set a breakpoint, add a watch. PHP only. See `docs/manual-tests/debugger.md` |
 | **Traces** | Run `scripts/seed-traces.sh` | A multi-service trace with a red failing span; Sentry error with stack and breadcrumbs. Point a real SDK at `paddock traces url` |
 
 ## B. Fake and inspect the outside world

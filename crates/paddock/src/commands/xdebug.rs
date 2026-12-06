@@ -147,7 +147,7 @@ fn send(home: Option<&str>, request: Request) -> Result<()> {
 
 /// The shared IDE settings, straight from the config file (the daemon has no
 /// verb to read them back, and they're not secret).
-fn load_settings(home: Option<&str>) -> Result<paddock_core::xdebug::Settings> {
+pub(crate) fn load_settings(home: Option<&str>) -> Result<paddock_core::xdebug::Settings> {
     let path = paddock_core::paths::local_config(home)?;
     Ok(paddock_core::config::LocalConfig::load(&path)?.xdebug)
 }

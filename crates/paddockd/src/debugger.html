@@ -1,0 +1,247 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Debugger</title>
+<!--paddock-ui-->
+<style>
+  .acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  .live{display:inline-flex;align-items:center;gap:6px}.live::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--text-3)}
+  .live.on::before{background:var(--ok)}.live.running::before{background:var(--warn)}.live.break::before{background:var(--accent)}
+  .dbg{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr)}
+  .src{overflow:auto;min-width:0;min-height:0;background:var(--bg);font:12px/1.6 var(--font-mono)}
+  .srchead{position:sticky;top:0;z-index:2;padding:6px 14px;background:var(--surface);border-bottom:1px solid var(--line);color:var(--text-2);display:flex;gap:10px;align-items:center}
+  .ln{display:flex;white-space:pre;min-height:19px}
+  .ln .g{flex:none;width:58px;display:flex;align-items:center;justify-content:flex-end;gap:6px;padding-right:8px;color:var(--text-3);cursor:pointer;user-select:none;position:sticky;left:0;background:var(--bg)}
+  .ln .g:hover{color:var(--text)}
+  .ln .dot{width:9px;height:9px;border-radius:50%;background:transparent;flex:none}.ln:hover .dot{background:var(--bad-soft)}
+  .ln.bp .dot{background:var(--bad)}.ln.bp.cond .dot{background:var(--warn)}.ln.bp.err .dot{background:var(--text-3)}
+  .ln .c{padding-right:24px}
+  .ln.cur{background:var(--accent-soft);box-shadow:inset 3px 0 var(--accent)}.ln.cur .g{color:var(--accent);background:transparent}
+  .side{overflow:auto;min-width:0;min-height:0;border-left:1px solid var(--line);padding:12px 14px}
+  .side .sec{margin-top:16px}.side .sec:first-child{margin-top:0}
+  .frame2{display:flex;gap:8px;padding:3px 6px;border-radius:5px;cursor:pointer;font:12px var(--font-mono)}.frame2:hover{background:var(--hover)}.frame2.sel{background:var(--accent-soft)}
+  .frame2 .fl{color:var(--text-3);margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:55%;direction:rtl}
+  .var{font:12px var(--font-mono)}
+  .var .vr{display:flex;gap:8px;align-items:baseline;padding:1px 0;min-height:20px}
+  .var .tg{width:14px;flex:none;color:var(--text-3);cursor:pointer;user-select:none;text-align:center}
+  .var .vn{color:var(--info);flex:none}.var .vt{color:var(--text-3);flex:none;font-size:11px}.var .vv{color:var(--text);overflow-wrap:anywhere;min-width:0}
+  .var .kids{margin-left:14px;border-left:1px solid var(--line);padding-left:6px}
+  .var .more{color:var(--accent);cursor:pointer;padding:1px 0}
+  .watchin{display:flex;gap:6px;margin-bottom:6px}.watchin input{flex:1;min-width:0}
+  .con{font:11.5px/1.5 var(--font-mono);color:var(--text-2);max-height:200px;overflow:auto}.con .t{color:var(--text-3);margin-right:8px}
+  .banner{padding:8px 16px;background:var(--warn-soft);color:var(--warn);border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center}
+  .setup code{background:var(--surface-3);padding:2px 6px;border-radius:4px}
+  @media(max-width:800px){.dbg{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,1fr)}.side{border-left:0;border-top:1px solid var(--line)}.hint{display:none}}
+</style>
+<div class="topbar">
+  <span class="tool-ico" aria-hidden="true">B</span><h1>Debugger</h1>
+  <span id="live" class="live dim"></span>
+  <span class="grow"></span>
+  <span class="acts" id="ctl" role="group" aria-label="Step controls"></span>
+  <button class="btn" id="listen"></button>
+</div>
+<div id="banner" class="banner" hidden></div>
+<div class="body" id="main"></div>
+<div class="statusbar"><span id="stat"></span><span class="grow"></span>
+  <span class="hint"><kbd>c</kbd> continue <kbd>n</kbd> step over <kbd>i</kbd> step into <kbd>o</kbd> step out <kbd>s</kbd> stop · click a line number for a breakpoint, shift-click for a condition</span>
+  <span class="dimmer" title="Variables are looked up with property_get; no code is evaluated">PHP only · read-only lookups</span></div>
+<script>
+const ro = !authed();
+let lastSeq = -1, S = null, srcFile = '', srcText = null, srcErr = '', srcSite = '', frameSel = 0, rev = '', kidCache = new Map(), openSet = new Set(), watchVals = new Map();
+const WKEY = 'paddock-debugger-watches';
+let watches = [];
+try { watches = JSON.parse(localStorage.getItem(WKEY) || '[]').filter(w => typeof w === 'string').slice(0, 20); } catch {}
+const saveWatches = () => { try { localStorage.setItem(WKEY, JSON.stringify(watches)); } catch {} };
+const hhmmss = ms => new Date(ms).toTimeString().slice(0, 8);
+
+async function post(path, body) {
+  try {
+    const r = await api(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) return { ok: false, error: r.status === 403 ? 'Needs the access token: open this page from the Paddock app or `paddock debug open`.' : 'request failed (' + r.status + ')' };
+    return await r.json();
+  } catch { return { ok: false, error: 'the daemon did not answer' }; }
+}
+
+// ---- variables
+function varNode(p, ctx, depth) {
+  const box = el('div', 'var'), row = el('div', 'vr'), key = ctx + ':' + p.full + ':' + depth;
+  const kids = el('div', 'kids'), tg = el('span', 'tg', p.num > 0 ? '▸' : '');
+  const render = list => { kids.replaceChildren(...list.map(c => varNode(c, ctx, depth)));
+    const have = list.length;
+    if (p.num > have && p.full) { const m = el('div', 'more', 'load more (' + (p.num - have) + ')'); m.onclick = () => loadKids(have); kids.append(m); } };
+  let loaded = p.children || [];
+  const loadKids = async (have) => {
+    if (!p.full) return;
+    if (ro) return toast('Needs the access token');
+    const r = await post('/debugger/prop', { name: p.full, ctx, depth: depth, page: have ? Math.floor(have / 32) : 0 });
+    if (!r.ok) return toast(r.error || 'lookup failed');
+    const got = (r.props[0] && r.props[0].children) || [];
+    loaded = have ? loaded.concat(got) : got; kidCache.set(key, loaded); render(loaded);
+  };
+  tg.onclick = async () => {
+    if (!(p.num > 0)) return;
+    if (openSet.has(key)) { openSet.delete(key); tg.textContent = '▸'; kids.hidden = true; return; }
+    openSet.add(key); tg.textContent = '▾'; kids.hidden = false;
+    if (kidCache.has(key)) { loaded = kidCache.get(key); render(loaded); }
+    else if (loaded.length < Math.min(p.num, 32) || !loaded.length) await loadKids(0); else render(loaded);
+  };
+  const val = p.type === 'array' ? 'array(' + p.num + ')' : p.type === 'object' ? (p.class || 'object') : p.type === 'string' ? JSON.stringify(p.value) : p.value;
+  row.append(tg, el('span', 'vn', p.name), el('span', 'vt', p.type + (p.type === 'object' || p.type === 'array' ? '' : '')), el('span', 'vv', val));
+  box.append(row, kids);
+  if (openSet.has(key)) { tg.textContent = '▾'; render(kidCache.get(key) || loaded); } else kids.hidden = true;
+  return box;
+}
+function varList(list, ctx, none) {
+  const d = el('div');
+  if (!list || !list.length) d.append(el('div', 'dimmer', none));
+  else list.forEach(p => d.append(varNode(p, ctx, 0)));
+  return d;
+}
+
+// ---- source
+async function loadSource(file) {
+  if (file === srcFile) return;
+  srcFile = file; srcText = null; srcErr = ''; srcSite = '';
+  if (!file || !file.startsWith('/')) { srcErr = 'No source for this frame.'; return; }
+  if (ro) { srcErr = 'Open this page from the Paddock app (or `paddock debug open`) to read source and set breakpoints.'; return; }
+  try {
+    const r = await api('/debugger/source?file=' + encodeURIComponent(file));
+    const j = await r.json();
+    if (file !== srcFile) return;
+    if (j.ok) { srcText = j.text; srcSite = j.site; } else srcErr = j.error || 'Source is not available.';
+  } catch { srcErr = 'The daemon did not answer.'; }
+}
+function bpFor(file, line) { return (S.breakpoints || []).find(b => b.file === file && b.line === line); }
+async function toggleBp(file, line, cond) {
+  const b = bpFor(file, line);
+  const r = b && !cond ? await post('/debugger/breakpoint', { op: 'remove', id: b.id }) : await post('/debugger/breakpoint', { op: 'add', file, line, cond });
+  if (!r.ok) toast(r.error || 'breakpoint failed');
+  await poll();
+}
+function sourceView(cur) {
+  const wrap = el('div', 'src');
+  const head = el('div', 'srchead'); head.append(el('span', 'mono', srcFile || '—'));
+  if (srcSite) head.append(el('span', 'badge', srcSite));
+  wrap.append(head);
+  if (srcText === null) { wrap.append(el('div', 'pad dim', srcErr || 'Loading…')); return wrap; }
+  const lines = srcText.split('\n'), N = 4000, curLine = cur && cur.file === srcFile ? cur.line : 0;
+  const start = Math.max(0, Math.min(lines.length - N, curLine - N / 2)), end = Math.min(lines.length, start + N);
+  if (start > 0) wrap.append(el('div', 'pad dimmer', '… ' + start + ' earlier lines not shown'));
+  let curEl = null;
+  for (let i = start; i < end; i++) {
+    const n = i + 1, b = bpFor(srcFile, n);
+    const row = el('div', 'ln' + (b ? ' bp' + (b.cond ? ' cond' : '') + (b.error ? ' err' : '') : '') + (n === curLine ? ' cur' : ''));
+    const g = el('span', 'g', String(n)); g.prepend(el('i', 'dot'));
+    g.title = b ? ('Breakpoint' + (b.cond ? ' if ' + b.cond : '') + (b.error ? ' (not accepted: ' + b.error + ')' : '')) : 'Click for a breakpoint, shift-click for a condition';
+    g.onclick = e => {
+      if (ro) return toast('Needs the access token');
+      let cond = '';
+      if (e.shiftKey) { cond = prompt('Break only when (one comparison, e.g. $i == 3):', b && b.cond || ''); if (cond === null) return; }
+      toggleBp(srcFile, n, cond.trim());
+    };
+    row.append(g, el('span', 'c', lines[i]));
+    if (n === curLine) curEl = row;
+    wrap.append(row);
+  }
+  if (end < lines.length) wrap.append(el('div', 'pad dimmer', '… ' + (lines.length - end) + ' more lines not shown'));
+  if (curEl) setTimeout(() => curEl.scrollIntoView({ block: 'center' }), 0);
+  return wrap;
+}
+
+// ---- render
+const CTL = [['continue', 'Continue', 'c'], ['over', 'Step over', 'n'], ['into', 'Step into', 'i'], ['out', 'Step out', 'o'], ['stop', 'Stop', 's']];
+async function act(cmd) {
+  const r = await post('/debugger/action', { cmd });
+  if (!r.ok) toast(r.error || 'failed');
+  await poll();
+}
+for (const [cmd, label, k] of CTL) {
+  const b = el('button', 'btn' + (cmd === 'continue' ? ' primary' : cmd === 'stop' ? ' danger' : ''), label, { type: 'button', title: label + ' (' + k + ')' });
+  b.dataset.cmd = cmd; b.onclick = () => act(cmd); $('ctl').append(b);
+}
+function setupHelp() {
+  const e = el('div', 'empty setup');
+  e.append(el('b', null, S && S.listening ? 'Waiting for a PHP request' : 'The debugger is off'));
+  e.append(el('p', null, S && S.listening
+    ? 'Xdebug connects here when a request runs on a site with step debugging on. Set a breakpoint after the first stop, or run the request now.'
+    : 'Press Listen (or run the command below). While it is on, Paddock owns the Xdebug port; turn it off to give the port back to your IDE.'));
+  for (const c of ['paddock xdebug on <site>', 'paddock debug on', 'paddock debug open']) {
+    const l = el('div', 'cmdline'); l.append(el('code', null, c)); const b = el('button', 'btn sm', 'Copy', { type: 'button' }); b.onclick = () => copy(c); l.append(b); e.append(l);
+  }
+  return e;
+}
+async function renderAll() {
+  const ses = S.session, live = $('live');
+  const state = !S.listening ? 'off' : ses ? ses.state : 'waiting';
+  live.textContent = { off: 'Off', waiting: 'Listening on ' + S.port, starting: 'Connecting…', break: 'Paused', running: 'Running…', ended: 'Finished' }[state] || state;
+  live.className = 'live ' + (state === 'break' ? 'break' : state === 'running' ? 'running' : S.listening ? 'on' : 'dim');
+  const lb = $('listen'); lb.textContent = S.listening ? 'Stop listening' : 'Listen'; lb.className = 'btn' + (S.listening ? '' : ' primary'); lb.disabled = ro;
+  lb.title = ro ? 'Needs the access token' : S.listening ? 'Release the port' : 'Listen for Xdebug on 127.0.0.1';
+  for (const b of $('ctl').children) b.disabled = ro || state !== 'break' && !(state === 'running' && b.dataset.cmd === 'stop');
+  const bn = $('banner');
+  bn.hidden = !ro; if (ro) bn.textContent = 'Read-only: open this page from the Paddock app, or run `paddock debug open`, to step, set breakpoints and read source.';
+  $('stat').textContent = (S.queue ? S.queue + ' queued · ' : '') + (S.breakpoints || []).length + ' breakpoints' + (ses && ses.reason ? ' · ' + ses.reason : '');
+  const key = [state, ses && ses.since, ses && ses.seq, ses && ses.file, ses && ses.line, ses && ses.stack.length, (S.breakpoints || []).map(b => b.id + (b.applied ? 'a' : '') + (b.error ? 'e' : '')).join(), S.events.length, frameSel].join('|');
+  if (key === rev) return; rev = key;
+  if (ses && ses.seq !== lastSeq) { lastSeq = ses.seq; kidCache.clear(); frameSel = 0; }
+  if (!ses || !ses.stack.length && ses.state !== 'break') {
+    if (!ses) { kidCache.clear(); }
+    $('main').replaceChildren(setupHelp(), consoleBox(true)); return;
+  }
+  const fr = ses.stack[Math.min(frameSel, ses.stack.length - 1)] || { file: ses.file, line: ses.line };
+  await loadSource(fr.file);
+  const dbg = el('div', 'dbg'), side = el('div', 'side');
+  dbg.append(sourceView({ file: fr.file, line: fr.line }), side);
+  side.append(el('div', 'sec', 'Call stack'));
+  ses.stack.forEach((f, i) => { const r = el('div', 'frame2' + (i === frameSel ? ' sel' : '')); r.append(el('span', null, f.where || '{main}'), el('span', 'fl', f.file.split('/').slice(-2).join('/') + ':' + f.line)); r.title = f.file + ':' + f.line; r.onclick = () => { frameSel = i; renderAll(); }; side.append(r); });
+  side.append(el('div', 'sec', 'Variables' + (frameSel ? ' (innermost frame)' : '')), varList(ses.locals, 0, 'No local variables here.'));
+  side.append(el('div', 'sec', 'Superglobals'), varList(ses.globals, 1, 'None.'));
+  side.append(el('div', 'sec', 'Watch'), watchBox(ses), el('div', 'sec', 'Console'), consoleBox(false));
+  $('main').replaceChildren(dbg);
+}
+function consoleBox(wide) {
+  const c = el('div', 'con' + (wide ? ' pad' : ''));
+  for (const e of (S.events || []).slice(-60)) c.append(el('div', null, null)), c.lastChild.append(el('span', 't', hhmmss(e.t)), document.createTextNode(e.m));
+  setTimeout(() => { c.scrollTop = c.scrollHeight; }, 0);
+  return c;
+}
+function watchBox(ses) {
+  const box = el('div'), f = el('div', 'watchin'), inp = el('input', null, null, { type: 'text', placeholder: "$var, $obj->prop, $arr['key']", 'aria-label': 'Add a watch' });
+  const add = el('button', 'btn sm', 'Add', { type: 'button' });
+  const go = () => { const v = inp.value.trim(); if (v && !watches.includes(v) && watches.length < 20) { watches.push(v); saveWatches(); watchVals.clear(); rev = ''; renderAll(); } };
+  add.onclick = go; inp.onkeydown = e => { if (e.key === 'Enter') go(); e.stopPropagation(); };
+  f.append(inp, add); box.append(f);
+  watches.forEach(w => {
+    const row = el('div', 'var'), r = el('div', 'vr'), x = el('span', 'tg', '×', { title: 'Remove', role: 'button' });
+    x.onclick = () => { watches = watches.filter(v => v !== w); saveWatches(); rev = ''; renderAll(); };
+    const out = el('span', 'vv dimmer', ses.state === 'break' ? '…' : '');
+    r.append(x, el('span', 'vn', w), out); row.append(r); box.append(row);
+    if (ses.state !== 'break' || ro) return;
+    const k = ses.since + ':' + ses.seq + ':' + w;
+    const show = res => { if (res.error) { out.textContent = res.error; out.className = 'vv bad'; } else if (!res.p) { out.textContent = 'not set'; } else { out.textContent = ''; row.replaceChildren(r); r.replaceChildren(x, el('span', 'vn', w)); row.append(varNode(Object.assign({}, res.p, { name: '=', full: w }), 0, 0)); } };
+    if (watchVals.has(k)) return show(watchVals.get(k));
+    post('/debugger/prop', { name: w, ctx: 0, depth: 0, page: 0 }).then(r2 => { const res = r2.ok ? { p: r2.props[0] } : { error: r2.error }; watchVals.set(k, res); if (watchVals.size > 200) watchVals.clear(); if (document.contains(out)) show(res); });
+  });
+  return box;
+}
+async function poll() {
+  try { const r = await fetch('/debugger.json'); if (!r.ok) throw 0; S = await r.json(); } catch { $('live').textContent = 'Daemon unreachable'; return; }
+  await renderAll();
+}
+$('listen').onclick = async () => {
+  const on = !S.listening;
+  const r = await post('/debugger/listen', { on, port: S.port || S.default_port });
+  if (!r.ok) {
+    toast(r.error || 'failed', 6000);
+    if (r.suggested && confirm(r.error + '\n\nListen on port ' + r.suggested + ' instead? (Also run: paddock xdebug port ' + r.suggested + ')')) {
+      const r2 = await post('/debugger/listen', { on: true, port: r.suggested }); if (!r2.ok) toast(r2.error || 'failed');
+    }
+  }
+  rev = ''; await poll();
+};
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  const hit = CTL.find(c => c[2] === e.key); if (hit && S && S.session && S.session.state === 'break' && !ro) act(hit[0]);
+});
+poll(); setInterval(poll, 800);
+</script>

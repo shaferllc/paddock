@@ -10,6 +10,8 @@
 | App | `cd app && npx tsc --noEmit && npm run build` and `(cd src-tauri && cargo test)` | Debug tools tab, tool allow-list, token fragment |
 | Live smoke | `scripts/smoke-tools.sh` | against the running daemon: every page 200, design system expanded, feeds answer, guard holds |
 
+Step debugger: `cargo test -p paddockd dbgp` and `cargo test -p paddockd --test e2e_debugger` (a fake Xdebug over TCP); checklist in `docs/manual-tests/debugger.md`.
+
 Debug bar and Sentry-to-Exceptions: `cargo test -p paddockd --test e2e_debugbar` and `cargo test -p paddockd debugbar`; checklist in `docs/manual-tests/debugbar.md`.
 
 Error page (proxy-rendered for empty 5xx navigations; not a viewer page): `cargo test -p paddockd errorpage` and `cargo test -p paddockd --test e2e_errorpage`; checklist in `docs/manual-tests/errorpage.md`.
