@@ -88,7 +88,8 @@ Commands:
   flags         Local feature flags per site and git branch, injected into the site's PHP requests as `PADDOCK_FLAG_<NAME>` (stored in ~/.paddock, never in the project's .env)
   debugbar      A small opt-in toolbar the proxy adds to a site's HTML pages: request time, status, queries (N+1, DB time) and exceptions, with links into the viewers
   requests      Capture, inspect and replay a site's proxied requests (off until enabled per site; secrets redacted unless `--raw`)
-  loadtest      Load-test a local site through the proxy (capped at 60 s and 64 connections)
+  loadtest      Load-test a local site through the proxy (capped at 60 s and 64 connections), or a real staging/production site with `--url` and `--i-own-this` (capped at 30 s, 16 connections, 100 req/s)
+  ingest        Let a staging or production app send events here, through a tunnel you run yourself
   outbound      See what your local apps send to third parties (Stripe, Mailgun, ...)
   queries       Query diagnostics from the daemon's recent query events
   xdebug        Control Xdebug per site: step debugging, profiling, tracing
@@ -5342,21 +5343,110 @@ Options:
 ### `paddock loadtest`
 
 ```text
-Load-test a local site through the proxy (capped at 60 s and 64 connections)
+Load-test a local site through the proxy (capped at 60 s and 64 connections), or a real staging/production site with `--url` and `--i-own-this` (capped at 30 s, 16 connections, 100 req/s)
 
-Usage: paddock loadtest [OPTIONS] <SITE> [PATH]
+Usage: paddock loadtest [OPTIONS] [SITE] [PATH]
 
 Arguments:
-  <SITE>  A site from `paddock sites`
+  [SITE]  A site from `paddock sites` (omit when using --url)
   [PATH]  Path (and query) to request [default: /]
 
 Options:
-      --duration <DURATION>        Seconds to run, 1-60 [default: 10]
       --host <HOST>                Target a specific dply host for this invocation (else the stored default)
-      --concurrency <CONCURRENCY>  Parallel connections, 1-64 [default: 8]
+      --url <URL>                  Test a real http(s) site instead, e.g. https://staging.example.com/health. No credentials in the URL
+      --i-own-this                 Required for a non-local --url: you own this site or have permission to load-test it
       --json                       Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>    Override $HOME for config/socket resolution (testing / sandboxes)
+      --rps <RPS>                  Requests per second ceiling for a --url run (default 20, max 100)
+      --duration <DURATION>        Seconds to run, 1-60 [default: 10]
+      --concurrency <CONCURRENCY>  Parallel connections, 1-64 [default: 8]
   -h, --help                       Print help
+```
+
+### `paddock ingest`
+
+```text
+Let a staging or production app send events here, through a tunnel you run yourself
+
+Usage: paddock ingest [OPTIONS] <COMMAND>
+
+Commands:
+  enable   Issue (or show) the token for an environment and print how to point an app at it
+  status   Show enabled environments; add --show-tokens to print the secrets
+  rotate   Replace an environment's token; the old one stops working immediately
+  disable  Remove one environment's token (or every token with --all); remote ingest then refuses it
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock ingest enable`
+
+```text
+Issue (or show) the token for an environment and print how to point an app at it
+
+Usage: paddock ingest enable [OPTIONS]
+
+Options:
+      --env <ENV>                production, staging, or a name of your own (not local) [default: production]
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --site <SITE>              Label events from this environment with a fixed site name
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --tunnel <TUNNEL>          Public base URL of your tunnel, used only to print the DSN (e.g. https://paddock.example.com)
+  -h, --help                     Print help
+```
+
+#### `paddock ingest status`
+
+```text
+Show enabled environments; add --show-tokens to print the secrets
+
+Usage: paddock ingest status [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --show-tokens
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --tunnel <TUNNEL>
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock ingest rotate`
+
+```text
+Replace an environment's token; the old one stops working immediately
+
+Usage: paddock ingest rotate [OPTIONS]
+
+Options:
+      --env <ENV>                [default: production]
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --tunnel <TUNNEL>
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock ingest disable`
+
+```text
+Remove one environment's token (or every token with --all); remote ingest then refuses it
+
+Usage: paddock ingest disable [OPTIONS]
+
+Options:
+      --env <ENV>
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --all
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
 ```
 
 ### `paddock outbound`

@@ -88,7 +88,8 @@ function renderMode() {
     const b = el('button', null, label, { type: 'button', 'aria-pressed': String(mode === k) }); b.onclick = () => { mode = k; sel = null; renderList(); show(); renderMode(); }; return b;
   }));
 }
-const items = () => mode === 'traces' ? DATA.traces : DATA.events;
+const envf = envFilter('traces', () => { sel = null; renderList(); show(); });
+const items = () => (mode === 'traces' ? DATA.traces : DATA.events).filter(envf.ok);
 const key = r => mode === 'traces' ? r.trace_id : r.id;
 
 function stats() {
@@ -104,12 +105,14 @@ function stats() {
 }
 
 function renderList() {
+  envf.update([...DATA.traces, ...DATA.events]);
   const rows = items();
   $('list').replaceChildren(...(rows.length ? rows.map(r => {
     const d = el('div', 'row' + (key(r) === sel ? ' sel' : '') + ((mode === 'traces' ? r.errors : r.kind === 'error') ? ' err' : ''), null, { tabindex: '0' });
     if (mode === 'traces') {
       const ch = el('span', 'chips'), sv = r.services || []; sv.slice(0, 2).forEach(s => ch.append(svcChip(s))); if (sv.length > 2) ch.append(el('span', 'badge', '+' + (sv.length - 2)));
-      d.append(el('span', 'p', r.name, { title: r.name }), ch, r.errors ? el('span', 'badge bad', r.errors + ' err') : el('span'), el('span', 'd', fmtMs(r.duration_ms)), el('span', 't', when(r.start_ms)));
+      const nm = el('span', 'p', r.name, { title: r.name }); nm.prepend(envBadge(r), ' ');
+      d.append(nm, ch, r.errors ? el('span', 'badge bad', r.errors + ' err') : el('span'), el('span', 'd', fmtMs(r.duration_ms)), el('span', 't', when(r.start_ms)));
     } else {
       const pb = platBadge(r.platform);
       d.append(el('span', 'badge ' + (r.kind === 'transaction' ? 'info' : r.level === 'warning' ? 'warn' : 'bad'), r.kind === 'transaction' ? 'tx' : r.level), ...(pb ? [pb] : []), el('span', 'p', r.title || r.message || '(no message)', { title: r.title }), r.duration_ms != null ? el('span', 'd', fmtMs(r.duration_ms)) : el('span'), el('span', 't', when(r.received_ms)));

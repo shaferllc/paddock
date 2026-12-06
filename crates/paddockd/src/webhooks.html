@@ -108,6 +108,7 @@ function urlView(https, host, target) {
   const d = el('div', 'urlv'), i = String(target).indexOf('?'), p = i < 0 ? target : target.slice(0, i);
   d.append(el('span', 'h', (https ? 'https://' : 'http://') + host), el('span', 'p', p)); if (i >= 0) d.append(el('span', 'q', target.slice(i))); return d;
 }
+const envf = envFilter('webhooks', () => renderList());
 let rows = [], sel = null, sites = [], hooks = new Set(), paused = false, down = false, loaded = false, fMethod = '', detSeq = 0;
 const ro = !authed();
 const NEED = 'Open with `paddock webhooks open` to enable this';
@@ -220,9 +221,10 @@ async function showDiff(a, bid) {
 // ---- list ------------------------------------------------------------------------
 function visible() {
   const f = $('hook').value, sig = $('fsig').checked;
-  return rows.filter(r => (!f || r.hook === f) && (!fMethod || r.method === fMethod) && (!sig || r.sig));
+  return rows.filter(r => (!f || r.hook === f) && (!fMethod || r.method === fMethod) && (!sig || r.sig) && envf.ok(r));
 }
 function renderList() {
+  envf.update(rows);
   const f = $('hook').value, vis = visible();
   const names = [...hooks].sort(), o = $('hook');
   if (names.join() !== [...o.options].slice(1).map(x => x.value).join()) {
@@ -238,6 +240,7 @@ function renderList() {
     const d = el('div', 'row' + (r.id === sel ? ' sel' : '') + (isPin ? ' pin' : '')), path = '/h/' + r.hook + (r.path === '/' ? '' : r.path);
     d.setAttribute('tabindex', '0'); d.onkeydown = e => { if (e.key === 'Enter') d.click(); };
     const p = el('span', 'p', null, { title: path }); p.append(el('span', 'd', '/h/'), el('b', null, r.hook), el('span', 'd', r.path === '/' ? '' : r.path));
+    p.prepend(envBadge(r), ' ');
     d.append(mchip(r.method), p, el('span', 'dimmer', fmtBytes(r.body_len || 0)));
     if (r.sig) d.append(el('span', 'badge info', r.sig));
     d.append(el('span', 't', (isPin ? '\u{1F4CC} ' : '') + when(r.received_at)));

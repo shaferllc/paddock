@@ -151,6 +151,7 @@ pub enum Action {
     SeedGo,
     SeedRust,
     DebuggerOn,
+    SeedEnvs,
 }
 
 pub const ACTIONS: &[(&str, Action)] = &[
@@ -173,6 +174,7 @@ pub const ACTIONS: &[(&str, Action)] = &[
     ("seed_go", Action::SeedGo),
     ("seed_rust", Action::SeedRust),
     ("debugger_on", Action::DebuggerOn),
+    ("seed_envs", Action::SeedEnvs),
 ];
 
 impl Action {
@@ -233,6 +235,19 @@ fn seed_pulse() -> Out {
     for i in 1..=15 { req("demo-blog", format!("/posts/{i}"), 200, (20 + i) as f64)?; }
     for i in 1..=10 { post_ingest(json!({"type":"query","site":"demo-pulse","sql":format!("select * from reports where owner_id = {i}"),"time_ms":90 + i}))?; }
     Ok("Sent 76 requests (one slow report route, some 404s and 500s) and 10 slow queries for demo-pulse.".into())
+}
+
+/// One dump per environment, written the way a real app might (`Staging`, `prod`, nothing at all):
+/// the daemon normalises them, and the viewers filter on the result.
+fn seed_envs() -> Out {
+    for (env, color) in [(None, "blue"), (Some("Staging"), "orange"), (Some("prod"), "red")] {
+        let mut v = json!({"type":"dump","site":"demo-envs","label":"env demo","color":color,"value":{"from":env.unwrap_or("(no environment)")}});
+        if let Some(e) = env {
+            v["environment"] = json!(e);
+        }
+        post_ingest(v)?;
+    }
+    Ok("Sent three \"env demo\" dumps: one untagged (local), one Staging, one prod.".into())
 }
 
 fn seed_traces() -> Out {
@@ -478,6 +493,7 @@ pub fn run_action(a: Action, arg: Option<&str>) -> Value {
         Action::RequestsCapture => requests_capture(),
         Action::LoadtestRun => loadtest_run(),
         Action::SeedGo => run_demo("demo-go", "go", &["run", "."], "Go demo:"),
+        Action::SeedEnvs => seed_envs(),
         Action::SeedRust => run_demo("demo-rust", "cargo", &["run", "-q"], "Rust demo:"),
     };
     match r {
@@ -525,6 +541,13 @@ pub fn eval_dumps(events: &[Value]) -> Chk {
     let dumps: Vec<&Value> = events.iter().filter(|e| e["type"] == "dump").collect();
     let pass = dumps.iter().any(|d| d["label"] == "order" && d["color"] == "green");
     chk(pass, "a green dump labelled \"order\"", format!("{} dumps, labels: {}", dumps.len(), dumps.iter().filter_map(|d| d["label"].as_str()).take(5).collect::<Vec<_>>().join(", ")))
+}
+
+/// The three "env demo" dumps landed under local, staging and production (names normalised).
+pub fn eval_envs(events: &[Value]) -> Chk {
+    let envs: Vec<&str> = events.iter().filter(|e| e["label"] == "env demo").filter_map(|e| e["environment"].as_str()).collect();
+    let has = |n: &str| envs.contains(&n);
+    chk(has("local") && has("staging") && has("production"), "\"env demo\" dumps filed under local, staging and production", format!("environments seen: {}", if envs.is_empty() { "none".to_string() } else { envs.join(", ") }))
 }
 
 pub fn eval_exceptions(v: &Value) -> Chk {
@@ -595,13 +618,14 @@ pub fn eval_flags_page(code: u16, body: &str) -> Chk {
 pub const CHECKS: &[&str] = &[
     "queries", "dumps", "exceptions", "requests", "timeline", "performance", "pulse", "traces", "webhooks", "mocks", "mail",
     "database", "redis", "snapshots", "flags", "lighthouse", "loadtest", "frontend", "tinker", "audit",
-    "logs", "cron", "processes", "outbound", "api", "golang", "rustlang", "wordpress", "debugger",
+    "logs", "cron", "processes", "outbound", "api", "golang", "rustlang", "wordpress", "debugger", "environments",
 ];
 
 fn run_check(id: &str) -> Result<Chk, String> {
     Ok(match id {
         "queries" => eval_queries(&stream_events()?),
         "dumps" => eval_dumps(&stream_events()?),
+        "environments" => eval_envs(&stream_events()?),
         "exceptions" => eval_exceptions(&daemon_get("/exceptions.json")?),
         "requests" => eval_nonempty(&daemon_get("/requests.json")?, Some("rows"), "at least one captured request (turn capture on for a site first)", "captured requests"),
         "timeline" => eval_timeline(&daemon_get("/timeline.json")?),
@@ -775,6 +799,9 @@ mod tests {
     fn feed_checks() {
         assert!(eval_dumps(&[json!({"type":"dump","label":"order","color":"green"})]).pass);
         assert!(!eval_dumps(&[json!({"type":"dump","label":"order","color":"red"})]).pass);
+        let tagged = |e: &str| json!({"label":"env demo","environment":e});
+        assert!(eval_envs(&[tagged("local"), tagged("staging"), tagged("production")]).pass);
+        assert!(!eval_envs(&[tagged("local"), tagged("Staging")]).pass, "an un-normalised name must not pass");
         assert!(eval_mocks(&json!([{"name":"stripe","count":2}])).pass);
         assert!(!eval_mocks(&json!([{"name":"stripe","count":0}])).pass);
         assert!(!eval_mocks(&json!([])).pass);

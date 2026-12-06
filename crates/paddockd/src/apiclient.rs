@@ -139,6 +139,9 @@ pub struct Built {
     pub site: String,
     pub https: bool,
     pub host: String,
+    /// `Some((dns name, port))` for a real http(s) site reached directly (staging/production),
+    /// `None` for a local site reached through this daemon's proxy.
+    pub remote: Option<(String, u16)>,
     pub method: String,
     pub target: String,
     pub headers: Vec<(String, String)>,
@@ -147,7 +150,11 @@ pub struct Built {
 
 impl Built {
     pub fn url(&self) -> String {
-        format!("{}://{}{}", if self.https { "https" } else { "http" }, self.host, self.target)
+        let host = match &self.remote {
+            Some((h, p)) if *p != if self.https { 443 } else { 80 } => format!("{h}:{p}"),
+            _ => self.host.clone(),
+        };
+        format!("{}://{}{}", if self.https { "https" } else { "http" }, host, self.target)
     }
 }
 
@@ -172,6 +179,11 @@ fn header_ok(k: &str, v: &str) -> bool {
 
 /// Resolve variables and check everything; `sites` is `(host, name)` for the registry.
 pub fn build(req: &Req, vars: &Vars, sites: &[(String, String)]) -> Result<Built, String> {
+    build_with(req, vars, sites, false)
+}
+
+/// [`build`], optionally allowing a real http(s) site that is not in the registry (`allow_remote`).
+pub fn build_with(req: &Req, vars: &Vars, sites: &[(String, String)], allow_remote: bool) -> Result<Built, String> {
     let method = req.method.to_ascii_uppercase();
     if !METHODS.contains(&method.as_str()) {
         return Err(format!("method must be one of {}", METHODS.join(", ")));
@@ -209,12 +221,24 @@ pub fn build(req: &Req, vars: &Vars, sites: &[(String, String)]) -> Result<Built
     if auth.as_str().contains('@') {
         return Err("no user:password@ in the URL; use an Authorization header".into());
     }
-    if auth.port().is_some() {
-        return Err("no port: requests reach a site by name through Paddock's proxy".into());
-    }
     let host = auth.host().to_ascii_lowercase();
-    let Some((_, site)) = sites.iter().find(|(h, _)| *h == host) else {
-        return Err(format!("`{host}` is not one of your Paddock sites; only local sites can be called from here"));
+    let local = sites.iter().find(|(h, _)| *h == host);
+    let (site, remote) = match local {
+        Some(_) if auth.port().is_some() => return Err("no port: requests reach a site by name through Paddock's proxy".into()),
+        Some((_, site)) => (site.clone(), None),
+        None if allow_remote => {
+            let t = paddock_core::target::Target::parse(&url)?;
+            ("remote".to_string(), Some((t.host, t.port)))
+        }
+        None => {
+            return Err(format!(
+                "`{host}` is not one of your Paddock sites; only local sites can be called from here (to call a real staging or production site, turn on \"Allow a real site\")"
+            ))
+        }
+    };
+    let host = match &remote {
+        Some((h, p)) if *p != if https { 443 } else { 80 } => format!("{h}:{p}"),
+        _ => host,
     };
     let mut target = uri.path().to_string();
     let mut q: Vec<String> = uri.query().filter(|q| !q.is_empty()).map(str::to_string).into_iter().collect();
@@ -252,7 +276,7 @@ pub fn build(req: &Req, vars: &Vars, sites: &[(String, String)]) -> Result<Built
     if !has(&out, "user-agent") {
         out.push(("user-agent".into(), "paddock-api".into()));
     }
-    Ok(Built { site: site.clone(), https, host, method, target, headers: out, body })
+    Ok(Built { site, https, host, remote, method, target, headers: out, body })
 }
 
 fn sh(s: &str) -> String {
@@ -288,16 +312,21 @@ pub struct Resp {
 pub async fn exchange(b: &Built) -> Result<Resp, String> {
     let start = Instant::now();
     let run = async {
-        let (port, tls) = if b.https {
-            let port = crate::tls::https_port();
-            if port == 0 {
-                anyhow::bail!("the daemon's https listener is not running; use an http:// URL");
-            }
-            (port, Some(crate::loadtest::tls_connector()?))
+        let (tcp, tls, sni) = if let Some((name, port)) = &b.remote {
+            let tcp = tokio::net::TcpStream::connect((name.as_str(), *port)).await?;
+            (tcp, b.https.then(crate::loadtest::public_tls_connector), name.clone())
         } else {
-            (crate::webhooks::http_port(), None)
+            let (port, tls) = if b.https {
+                let port = crate::tls::https_port();
+                if port == 0 {
+                    anyhow::bail!("the daemon's https listener is not running; use an http:// URL");
+                }
+                (port, Some(crate::loadtest::tls_connector()?))
+            } else {
+                (crate::webhooks::http_port(), None)
+            };
+            (tokio::net::TcpStream::connect(("127.0.0.1", port)).await?, tls, b.host.clone())
         };
-        let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
         let mut rb = Request::builder().method(Method::from_bytes(b.method.as_bytes())?).uri(&b.target).header("host", &b.host);
         for (k, v) in &b.headers {
             rb = rb.header(hyper::header::HeaderName::from_bytes(k.as_bytes())?, hyper::header::HeaderValue::from_str(v)?);
@@ -306,7 +335,7 @@ pub async fn exchange(b: &Built) -> Result<Resp, String> {
         let resp = match tls {
             None => send(TokioIo::new(tcp), req).await?,
             Some(c) => {
-                let name = rustls::pki_types::ServerName::try_from(b.host.clone())?;
+                let name = rustls::pki_types::ServerName::try_from(sni)?;
                 send(TokioIo::new(c.connect(name, tcp).await?), req).await?
             }
         };
@@ -326,6 +355,7 @@ pub async fn exchange(b: &Built) -> Result<Resp, String> {
     };
     match tokio::time::timeout(TIMEOUT, run).await {
         Err(_) => Err("timed out after 30 s".into()),
+        Ok(Err(e)) if b.remote.is_some() => Err(format!("could not reach {}: {e}", b.url().split('?').next().unwrap_or(""))),
         Ok(Err(e)) => Err(format!("the proxy did not answer: {e}")),
         Ok(Ok((status, headers, body, truncated))) => {
             Ok(Resp { status, headers, body, truncated, ms: start.elapsed().as_millis() as u64 })
@@ -621,7 +651,8 @@ async fn action(path: &str, v: &Value) -> Result<Value, String> {
             let req: Req = serde_json::from_value(v["request"].clone()).map_err(|_| "bad request")?;
             let (coll, env) = (s("collection"), s("env"));
             let vars = store.envs(&coll).remove(&env).unwrap_or_default();
-            let built = build(&req, &vars, &sites())?;
+            let allow_remote = v["allow_remote"].as_bool() == Some(true);
+            let built = build_with(&req, &vars, &sites(), allow_remote)?;
             let shown = mask(&built.url(), &vars);
             let curl = curl(&built, &vars);
             let r = exchange(&built).await;
@@ -714,6 +745,20 @@ mod tests {
     fn secrets_are_masked_longest_first() {
         let v = vars(&[("a", "abc", true), ("b", "abcdef", true), ("c", "plain", false), ("e", "", true)]);
         assert_eq!(mask("x abcdef y abc plain", &v), "x {{b}} y {{a}} plain");
+    }
+
+    #[test]
+    fn a_real_site_is_reachable_only_when_allowed_and_never_with_credentials() {
+        let no = Vars::new();
+        let r = get("https://staging.example.com:8443/api/ping?a=1");
+        assert!(build(&r, &no, &sites_()).unwrap_err().contains("Allow a real site"));
+        let b = build_with(&r, &no, &sites_(), true).unwrap();
+        assert_eq!((b.site.as_str(), b.remote.clone(), b.host.as_str()), ("remote", Some(("staging.example.com".into(), 8443)), "staging.example.com:8443"));
+        assert_eq!(b.url(), "https://staging.example.com:8443/api/ping?a=1");
+        assert!(build_with(&get("https://u:p@staging.example.com/"), &no, &sites_(), true).unwrap_err().contains("user:password"));
+        assert!(build_with(&get("ftp://staging.example.com/"), &no, &sites_(), true).is_err());
+        // A local site keeps going through the proxy, flag or not.
+        assert!(build_with(&get("https://demo-api.test/ok"), &no, &sites_(), true).unwrap().remote.is_none());
     }
 
     #[test]

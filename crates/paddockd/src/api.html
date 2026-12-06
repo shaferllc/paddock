@@ -58,6 +58,7 @@
       <div class="urlbar">
         <select id="method" aria-label="Method"></select>
         <input id="url" type="text" placeholder="{{base}}/api/users" aria-label="URL" autocomplete="off" spellcheck="false">
+        <label class="dim" title="Off: only your Paddock sites. On: any http(s) URL, such as staging or production, is called directly from this machine."><input type="checkbox" id="remote"> Allow a real site</label>
         <button class="btn primary" id="send">Send</button>
       </div>
       <div class="urlbar" style="margin-top:8px">
@@ -276,7 +277,7 @@ $('rname').oninput = () => { S.name = $('rname').value; };
 async function doSend() {
   if (ro) return;
   $('send').disabled = true; $('send').textContent = 'Sending…';
-  const d = await call('/api/send', { collection: S.coll || '', env: S.env || '', request: S.draft });
+  const d = await call('/api/send', { collection: S.coll || '', env: S.env || '', request: S.draft, allow_remote: $('remote').checked });
   $('send').disabled = false; $('send').textContent = 'Send';
   S.resp = d; drawResp();
   const h = await (await fetch('/api.json')).json(); S.hist = h.history || []; drawHist();

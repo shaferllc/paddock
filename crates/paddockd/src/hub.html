@@ -71,7 +71,7 @@ const GROUPS = [
   ]],
   ['Build and load', [
     ['/frontend', '⚙', 'Frontend', 'Dev server status, parsed Vite/webpack/esbuild errors, and production bundle sizes.', 'fe'],
-    ['/traces', '≋', 'Traces', 'OTLP traces and Sentry events from your apps, as a waterfall. Local ingest on port 4318, no code change for Sentry SDKs.', 'tr'],
+    ['/traces', '≋', 'Traces', 'OTLP traces and Sentry events from your apps, as a waterfall. Local ingest on port 4318, no code change for Sentry SDKs. Tag events local, staging or production; staging and production apps can send here through your own tunnel after `paddock ingest enable`.', 'tr'],
     ['/lighthouse', '☀', 'Page speed', 'A light page-speed audit of a local site (TTFB, assets, headers, SEO basics) with run history. Running it needs the token.'],
     ['/processes', '⚙', 'Processes', 'CPU, memory and threads of every process Paddock runs, a /metrics scrape view, and profiler commands (py-spy, pprof, node inspector, Xdebug/SPX). Captures need the token.', 'proc'],
     ['/loadtest', '↑', 'Load test', 'Hammer a local site through the proxy (up to 60 s, 64 connections): latency graph, percentiles, run compare.', 'lt'],
@@ -83,7 +83,7 @@ const KIND_NOTE = { dump: 'POST JSON to the dump port. Shows up in Dumps with a 
 let kind = 'dump';
 function hero() {
   const lede = el('div', 'lede'), langs = el('div', 'langs');
-  lede.append(el('h2', null, 'Send data from Go, Rust, PHP, Node, Python, Ruby'), el('p', null, 'Paddock listens on localhost for dumps, queries, errors and traces from any stack. Nothing leaves your machine, and no account is needed.'), langs);
+  lede.append(el('h2', null, 'Send data from Go, Rust, PHP, Node, Python, Ruby'), el('p', null, 'Paddock listens on localhost for dumps, queries, errors and traces from any stack. Nothing leaves your machine, and no account is needed. Every event carries an environment (local, staging, production), and each viewer can filter on it.'), langs);
   for (const k of Object.keys(LANGS)) langs.append(langBadge(k));
   const conn = el('div', 'conn'), hd = el('div', 'hd'), seg = el('div', 'seg', null, { role: 'group', 'aria-label': 'What to send' }), body = el('div');
   const draw1 = () => { for (const b of seg.children) b.setAttribute('aria-pressed', String(b.dataset.k === kind)); body.replaceChildren(el('p', 's', KIND_NOTE[kind]), snippetTabs(SNIPPETS[kind])); };

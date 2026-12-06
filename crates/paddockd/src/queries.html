@@ -65,6 +65,7 @@ function inlineSql(sql, bindings) {
 }
 const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
 // </pure>
+const envf = envFilter('queries', () => render());
 let rows = [], pending = [], reqInfo = new Map(), paused = false, view = '1', selId = null, flat = [], conn = 'connecting', siteKey = '';
 const picker = sitePicker({ label: 'All sites', onChange: () => render() });
 $('sitepick').append(picker.el);
@@ -101,7 +102,7 @@ function dupGroups(qs) {
 }
 function visible() {
   const f = $('q').value.toLowerCase(), sites = picker.selected(), route = $('route').value, slow = $('slow').checked;
-  return rows.filter(r => (!sites.size || sites.has(r.site)) && (!slow || r.slow) && (!route || routeOf(reqOf(r), r) === route)
+  return rows.filter(r => envf.ok(r) && (!sites.size || sites.has(r.site)) && (!slow || r.slow) && (!route || routeOf(reqOf(r), r) === route)
     && (!f || (norm(sqlOf(r)) + ' ' + (r.site || '') + ' ' + routeOf(reqOf(r), r) + ' ' + loc(r)).toLowerCase().includes(f)));
 }
 function track(id, node, detail) { node.nid = id; node.detail = detail; node.onclick = () => { selId = id; select(); }; flat.push(node); return node; }
@@ -124,7 +125,7 @@ function queryRow(r, dupN) {
   const lb = langBadge(r.lang || langOfPath(r.file)), sp = el('span', 'sql', null, { title: s }); sp.append(hlSql(s.slice(0, 400)));
   d.append(el('span', 'ms', fmt(num(r.time_ms))), ...(lb ? [lb] : []), sp);
   if (dupN > 1) d.append(el('span', 'badge bad', dupN + '×', { title: 'Same query shape ran ' + dupN + ' times in this request' }));
-  d.append(el('span', 'site', r.site || ''));
+  d.append(envBadge(r), el('span', 'site', r.site || ''));
   d.rowQ = r; d.dupN = dupN;
   return track('q' + r.id, d, () => {
     const x = el('div', 'stack'), a = el('div', 'acts');
@@ -190,6 +191,7 @@ function siteChip(chosen) {
   x.onclick = () => { picker.clear(); render(); }; c.append(x); return c;
 }
 function render() {
+  envf.update(rows);
   const qs = visible(), counts = new Map();
   flat = [];
   const sites = [...new Set(rows.map(r => r.site).filter(Boolean))].sort(), routes = [...new Set(rows.map(r => routeOf(reqOf(r), r)).filter(Boolean))].sort().slice(0, 200);

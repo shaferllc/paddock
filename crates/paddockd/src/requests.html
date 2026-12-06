@@ -108,6 +108,7 @@ function urlView(https, host, target) {
   d.append(el('span', 'h', (https ? 'https://' : 'http://') + host), el('span', 'p', p)); if (i >= 0) d.append(el('span', 'q', target.slice(i))); return d;
 }
 const MAX = 1000;
+const envf = envFilter('requests', () => renderList());
 let rows = [], sel = null, sites = [], ringCap = 0, reveal = false, tab = 'headers', paused = false, down = false, loaded = false, curl = '', fStatus = '', fMethod = '', fSites = new Set(), detSeq = 0;
 const when = ms => new Date(ms).toLocaleTimeString();
 const tone = s => s >= 500 ? 'bad' : s >= 400 ? 'warn' : s >= 300 ? 'info' : 'ok';
@@ -128,7 +129,7 @@ function seg(id, opts, get, set) {
 
 function visible() {
   const q = $('q').value.toLowerCase(), slow = $('fslow').checked;
-  return rows.filter(r => (!fSites.size || fSites.has(r.site)) && (!fStatus || String(r.status)[0] === fStatus) && (!fMethod || r.method === fMethod)
+  return rows.filter(r => envf.ok(r) && (!fSites.size || fSites.has(r.site)) && (!fStatus || String(r.status)[0] === fStatus) && (!fMethod || r.method === fMethod)
     && (!slow || r.duration_ms >= 500) && (!q || (r.host + r.target + ' ' + r.status).toLowerCase().includes(q)));
 }
 
@@ -177,6 +178,7 @@ function renderStrip(vis) {
     { label: 'Slow', value: String(slow), sub: '≥ 500 ms', tone: slow ? 'warn' : '' }]));
 }
 function renderList() {
+  envf.update(rows);
   const vis = visible();
   const ms = [...new Set(rows.map(r => r.method))].sort();
   if (fMethod && !ms.includes(fMethod)) fMethod = '';
@@ -186,7 +188,7 @@ function renderList() {
   const top = Math.max(100, ...vis.map(r => r.duration_ms));
   $('list').replaceChildren(...(!loaded ? [el('div', 'empty', 'Loading…')] : vis.length ? vis.slice(0, 500).map(r => {
     const d = el('div', 'row' + (r.id === sel?.id && r.site === sel?.site ? ' sel' : ''), null, { tabindex: '0' }), p = el('span', 'p', null, { title: r.host + r.target });
-    p.append(el('span', 'h', r.host), el('span', 'tg', r.target));
+    p.append(envBadge(r), ' ', el('span', 'h', r.host), el('span', 'tg', r.target));
     const bar = el('span', 'bar'), fill = el('i', r.status >= 500 ? 'err' : r.duration_ms >= 500 ? 'slow' : ''); fill.style.width = Math.max(4, r.duration_ms / top * 100) + '%'; bar.append(fill);
     d.append(mchip(r.method), el('span', 'badge st ' + tone(r.status), String(r.status)), p, bar,
       el('span', 'd' + (r.duration_ms >= 500 ? ' slow' : ''), fmtMs(r.duration_ms)), el('span', 't', when(r.at_ms)));
