@@ -19,4 +19,4 @@
 - With `RUSTUP_TOOLCHAIN=nightly` exported, `cargo` from a site pinned to a managed Rust runs without it (`env | grep RUSTUP` inside `paddock-run`/a build script prints nothing).
 - `paddock runtime beacon fpm` (the PHP form) still works with the daemon up.
 
-**Automated:** `cargo test -p paddock-core runtimes shims`; `cargo test -p paddock --test runtimes_cli` (two sites, five languages, concurrent shims, fake installs); `cargo test -p paddockd --test e2e_runtimes` (a scratch daemon supervising two sites with different Go/Python/Ruby pins); `cd app && npx playwright test tests/runtimes.spec.ts`.
+**Automated:** `cargo test -p paddock-core` (runtimes, shims); `cargo test -p paddock --test runtimes_cli` (two sites, five languages, concurrent shims, fake installs); `cargo test -p paddockd --test e2e_runtimes` (a scratch daemon supervising two sites with different Go/Python/Ruby pins); `cd app && npx playwright test tests/runtimes.spec.ts`.

@@ -900,6 +900,14 @@ pub struct LangChoice {
     pub why: Option<Why>,
 }
 
+/// Should a managed Node run instead of the user's fnm/nvm? The same rule the
+/// terminal shim uses: when it satisfies the pin (no warning) or there is no
+/// manager to defer to. A pin Paddock cannot satisfy goes to the manager, so
+/// the daemon and the terminal never disagree.
+pub fn managed_node_wins(warnings: &[String], manager_present: bool) -> bool {
+    warnings.is_empty() || !manager_present
+}
+
 /// Everything a supervised process of `project` should run with.
 #[derive(Debug, Clone, Default)]
 pub struct SiteEnv {
@@ -941,6 +949,7 @@ pub fn site_env(
         cwd,
         top,
         base_path,
+        crate::node::detect_manager().is_some(),
         &|lang| installed(home, lang),
         &|lang| default_of(home, lang),
     )
@@ -951,6 +960,7 @@ pub fn site_env_with(
     cwd: &Path,
     top: Option<&Path>,
     base_path: Option<&std::ffi::OsStr>,
+    node_manager: bool,
     managed: &dyn Fn(Lang) -> Vec<Installed>,
     defaults: &dyn Fn(Lang) -> Option<String>,
 ) -> SiteEnv {
@@ -971,7 +981,12 @@ pub fn site_env_with(
             continue;
         }
         let r = resolve(lang, cwd, top, &all, defaults(lang).as_deref());
+        // A Node pin Paddock cannot satisfy stays with the user's fnm/nvm.
+        let defer = lang == Lang::Node && !managed_node_wins(&r.warnings, node_manager);
         out.warnings.extend(r.warnings);
+        if defer {
+            continue;
+        }
         if let Some(i) = r.install {
             delta.merge(delta_for(&i));
             out.chosen.push(LangChoice {
@@ -3082,6 +3097,37 @@ not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
         );
         assert_eq!(r.installed, ["1.23.4", "1.21.9"]);
         assert!(r.detected);
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn a_node_pin_paddock_cannot_satisfy_stays_with_the_users_manager() {
+        let h = scratch("nodedefer");
+        fake_install(&h, Lang::Node, "22.11.0");
+        set_default(h.to_str(), Lang::Node, Some("22")).unwrap();
+        let site = h.join("s");
+        std::fs::create_dir_all(&site).unwrap();
+        std::fs::write(site.join(".nvmrc"), "18\n").unwrap();
+        let managed = |l| installed(h.to_str(), l);
+        let defaults = |l| default_of(h.to_str(), l);
+        let with = |mgr| site_env_with(&site, Some(&site), None, mgr, &managed, &defaults);
+        // fnm/nvm present: the daemon leaves Node to it, as the shim does.
+        assert!(with(true).chosen.is_empty());
+        assert!(!with(true)
+            .path
+            .as_deref()
+            .unwrap_or("")
+            .contains("node/22.11.0"));
+        // No manager: the managed default is better than nothing.
+        assert_eq!(with(false).chosen[0].install.version, "22.11.0");
+        // A satisfied pin wins either way.
+        std::fs::write(site.join(".nvmrc"), "22\n").unwrap();
+        assert_eq!(with(true).chosen[0].install.version, "22.11.0");
+        assert!(
+            managed_node_wins(&[], true)
+                && !managed_node_wins(&["w".into()], true)
+                && managed_node_wins(&["w".into()], false)
+        );
         let _ = std::fs::remove_dir_all(&h);
     }
 }

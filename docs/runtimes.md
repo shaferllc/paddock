@@ -140,6 +140,15 @@ installs and then pins the site to it.
   supported for the new languages yet (the installer targets macOS and Linux
   x86_64/aarch64).
 
+## Known gaps
+
+- A pin Paddock has no install for (a `.python-version` or `.java-version`
+  naming a version you did not install) warns and falls to Paddock's default.
+  Only Node defers to a user's fnm/nvm in that case (the daemon and the shims
+  follow the same rule); pyenv, jenv and SDKMAN are not consulted.
+- Windows is not supported for the new languages; .NET and Elixir are skipped.
+- No `.tool-versions` (asdf/mise) reader yet.
+
 ## Audit of what existed
 
 Findings that shaped this change (the commit before it, `b1dd8f6`):
@@ -176,7 +185,7 @@ mkdir app && cd app && echo 3.12 > .python-version
 paddock runtime which python
 ```
 
-Tests: `cargo test -p paddock-core runtimes shims`, `cargo test -p paddock
+Tests: `cargo test -p paddock-core runtimes` and `cargo test -p paddock-core shims`, `cargo test -p paddock
 --test runtimes_cli`, `cargo test -p paddockd --test e2e_runtimes`, and
 `cd app && npx playwright test tests/runtimes.spec.ts`. Manual checklist:
 `docs/manual-tests/runtimes.md`.

@@ -728,12 +728,19 @@ fn managed_plan(
         ),
     };
     let mut prefix: Vec<String> = vec![];
-    let own = if tool == "bunx" {
+    let mut own = if tool == "bunx" {
         prefix.push("x".into());
         inst.tool("bun")
     } else {
         inst.tool(tool)
     };
+    // `gem install rails` puts its executable in the per-Ruby GEM_HOME.
+    if lang == Lang::Ruby && !own.is_file() {
+        let gem_bin = inst.dir.join("gems-home/bin").join(tool);
+        if gem_bin.is_file() {
+            own = gem_bin;
+        }
+    }
     let corepack = inst.tool("corepack");
     // A project that names its package manager (`"packageManager": "pnpm@9"`)
     // gets exactly that, through the Node's own corepack.
@@ -1483,6 +1490,28 @@ mod tests {
         let p = run_managed(&c, &site, "pnpm", node, None).unwrap();
         assert_eq!(p.program, root.join("node/22.11.0/bin/corepack"));
         assert_eq!(p.prefix, ["pnpm"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_gem_installed_into_the_per_ruby_gem_home_is_found() {
+        let d = scratch("gemhome");
+        let root = d.join("rt");
+        let ruby = vec![managed_install(&root, Lang::Ruby, "3.3.0", &["ruby"])];
+        let site = d.join("app");
+        std::fs::create_dir_all(&site).unwrap();
+        std::fs::write(site.join(".ruby-version"), "3.3\n").unwrap();
+        let c = linked(&site, "app", None);
+        assert!(run_managed(&c, &site, "rails", ruby.clone(), None).is_err());
+        // `gem install rails` with GEM_HOME set puts the executable here.
+        std::fs::create_dir_all(root.join("ruby/3.3.0/gems-home/bin")).unwrap();
+        std::fs::write(root.join("ruby/3.3.0/gems-home/bin/rails"), "#!/bin/sh\n").unwrap();
+        let p = run_managed(&c, &site, "rails", ruby, None).unwrap();
+        assert_eq!(p.program, root.join("ruby/3.3.0/gems-home/bin/rails"));
+        assert!(p
+            .env
+            .iter()
+            .any(|(k, v)| k == "GEM_HOME" && v.ends_with("ruby/3.3.0/gems-home")));
         let _ = std::fs::remove_dir_all(&d);
     }
 

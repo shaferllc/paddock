@@ -55,7 +55,7 @@ fn supervised_site_processes_run_with_each_sites_own_runtimes() {
         sb.paddock_dir().join("config.toml"),
         r#"[adapters.probe]
 label = "probe"
-command = "echo \"$GOROOT|$GEM_HOME|$PATH|$$|done\" > seen.txt; echo ready; exec sleep 300"
+command = "echo \"$GOROOT|$GEM_HOME|$PATH|$$|done\" > seen.txt; echo ready; exec sleep 25"
 ready = "log:ready"
 idle_timeout = 0
 "#,
