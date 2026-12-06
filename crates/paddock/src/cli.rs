@@ -540,6 +540,12 @@ pub enum Command {
         #[command(subcommand)]
         command: QueriesCmd,
     },
+    /// Step-debug PHP in the browser (http://127.0.0.1:9912/debugger): the daemon
+    /// listens for Xdebug on loopback while `on`. PHP only.
+    Debug {
+        #[command(subcommand)]
+        cmd: DebugCmd,
+    },
     /// Control Xdebug per site: step debugging, profiling, tracing.
     Xdebug {
         #[command(subcommand)]
@@ -1440,6 +1446,23 @@ pub enum TagsCmd {
 /// Sharing is opt-in per site. Every provider has the same verbs: `on`, `off`,
 /// `restart`, `status`, `logs`. Add `--auth` to put a password in front of the
 /// site, and `--expires 2h` to have it switch itself off.
+#[derive(Subcommand)]
+pub enum DebugCmd {
+    /// Start listening for Xdebug (127.0.0.1 only). Takes the IDE port, so quit the
+    /// IDE's listener first, or choose another port.
+    On {
+        /// Port to listen on; default is `paddock xdebug port` (9003).
+        #[arg(long)]
+        port: Option<u16>,
+    },
+    /// Stop listening and give the port back to the IDE.
+    Off,
+    /// Show whether the debugger listens and what is paused.
+    Status,
+    /// Open the debugger page in the browser (carries the access token).
+    Open,
+}
+
 #[derive(Subcommand)]
 pub enum TracesCmd {
     /// Print the OTLP/HTTP (JSON) endpoint and the Sentry DSN to point an app at.

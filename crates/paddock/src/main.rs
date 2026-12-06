@@ -301,6 +301,7 @@ fn run() -> Result<()> {
         Command::Runtime { site, runtime } => {
             commands::local::set_runtime(home.as_deref(), site, runtime)
         }
+        Command::Debug { cmd } => commands::debug::run(home.as_deref(), cmd, args.json),
         Command::Traces { cmd } => commands::traces::run(home.as_deref(), cmd, args.json),
         Command::Webhooks { cmd } => commands::webhooks::run(home.as_deref(), cmd, args.json),
         Command::Share { command } => {

@@ -90,6 +90,7 @@ All are `POST`, JSON body, header `x-paddock-tinker: <token>`. Without the token
 | `/frontend/restart` | `{site}` | restart a site's dev server. | |
 | `/frontend/baseline` | `{site}` | save the bundle report as baseline. | |
 | `/traces/clear` | | empty traces and events. | |
+| `/debugger/listen`, `/debugger/action`, `/debugger/breakpoint`, `/debugger/prop` | `{on, port?}` / `{cmd:continue\|over\|into\|out\|stop\|detach}` / `{op:add\|remove, file, line, cond?, id?}` / `{name, ctx, depth, page}` | PHP step debugger (Xdebug DBGp). `prop` is `property_get` on a validated variable path, never eval. `GET /debugger/source?file=` also needs the token and stays inside linked sites. `GET /debugger.json` is read-only. | 16 KB |
 | `/dumps-view/continue?id=<n>` | | release a paused breakpoint. | |
 | `/mail/delete`, `/mail/clear`, `/mail/links` | `{id}` / `{mailbox}` | delete one, clear a mailbox, check a message's links. `GET /mail/attachment` also needs the token. | 4 KB |
 | `/redis/del` | `{port, key}` | delete a key. `{deleted}`. | |
@@ -126,6 +127,7 @@ All are `POST`, JSON body, header `x-paddock-tinker: <token>`. Without the token
 | Snapshots | `paddock snapshot create\|list\|restore ...` |
 | Load test | `paddock loadtest <site> [path] --duration --concurrency` |
 | Traces | `paddock traces url\|open` |
+| Debugger (PHP, Xdebug) | `paddock debug on\|off\|status\|open` |
 | Mail | `paddock mail list\|show\|latest\|wait\|clear ...` |
 | Redis | `paddock redis ...` |
 | Site logs | `paddock logs <site> -n 100` |

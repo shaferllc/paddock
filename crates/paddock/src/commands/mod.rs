@@ -42,6 +42,7 @@ pub mod queue;
 pub mod queries;
 pub mod loadtest;
 pub mod outbound;
+pub mod debug;
 pub mod debugbar;
 pub mod flags;
 pub mod requests;

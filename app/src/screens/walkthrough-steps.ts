@@ -89,6 +89,13 @@ export const STEPS: Step[] = [
     actions: [{ id: "seed_timeline", label: "Seed a timeline request" }], checks: ["timeline"],
   },
   {
+    id: "debugger", section: "A", tool: "Debugger", title: "Step through PHP in the browser", openTool: "debugger",
+    why: "Break on a line, step over, into and out, and read variables without an IDE. PHP only (Xdebug).",
+    do: ["Press \"Turn on step debugging\" (demo-xdebug, listener on 127.0.0.1).", "Open the Debugger, then load https://demo-xdebug.test/ in a browser.", "Click a line number for a breakpoint, press Step over a few times, then expand $cart and add $customer->name as a watch."],
+    expect: ["The request pauses and the page shows the source with the current line marked.", "Call stack, variables and watches fill in; Continue lets the page finish.", "`paddock debug off` gives the port back to your IDE."],
+    actions: [{ id: "debugger_on", label: "Turn on step debugging" }], checks: ["debugger"],
+  },
+  {
     id: "performance", section: "A", tool: "Performance", title: "Slowest routes and queries", openTool: "performance",
     why: "A ranked list of what is slow right now, with percentiles.",
     do: ["Press \"Send sample queries\" and \"Visit demo-performance\".", "Open Performance.", "Sort by p95."],
