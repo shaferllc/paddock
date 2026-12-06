@@ -34,7 +34,7 @@ async function runtimesHub(): Promise<Node> {
       desc: node ? `Managed with ${node.manager ?? "nvm"} · ${pinned} of ${sites.length} projects pinned` : "Couldn't check" }),
     listRow({ icon: "box", tone: rust ? (rust.tone === "ok" ? "on" : rust.tone) : undefined, title: "Rust", go: () => app.go("rt-rust"), desc: sum(rust) }),
     listRow({ icon: "terminal", tone: go ? (go.tone === "ok" ? "on" : go.tone) : undefined, title: "Go", go: () => app.go("rt-go"), desc: sum(go) }),
-    ...["python", "ruby", "java", "bun", "deno"].map(managedRow),
+    ...["python", "ruby", "java", "bun", "deno", "dotnet", "elixir"].map(managedRow),
   ];
   return h("div", {},
     heroHead("cpu", "Runtimes", "The languages your sites run on. Pick one to install it or choose which version to use. Each site can pin its own."),
@@ -143,13 +143,15 @@ async function laravelDetail(): Promise<Node> {
     footerCard(icon(s.installed ? "check" : "info", 16), h("span", { class: "grow" }, s.installed ? `The Laravel Installer is installed. ${s.text}.` : "Not installed yet. One click sets it up.")));
 }
 
-/* ========================== Ruby / Python / Java / Bun / Deno ========================== */
+/* ========================== Ruby / Python / Java / Bun / Deno / .NET / Elixir ========================== */
 const BLURB: Record<string, string> = {
   python: "Install Python versions and pin one per project with .python-version. A project's own .venv always wins when it has one.",
   ruby: "Ruby is built from source (or with ruby-build when you have it), so the first install takes a few minutes. Each version gets its own gems.",
   java: "Temurin JDKs from Adoptium. Pin one per project with .java-version, .sdkmanrc or a Gradle toolchain; JAVA_HOME follows it.",
   bun: "Bun from its official releases. Pin one per project with .bun-version or packageManager in package.json.",
   deno: "Deno from its official releases. Pin one per project with .dvmrc.",
+  dotnet: "The .NET SDK from Microsoft's own release metadata, checked against its published sha512. Pin one per project with global.json; DOTNET_ROOT follows it. The dotnet-install script is never run.",
+  elixir: "Elixir's precompiled release plus a matching Erlang/OTP build (macOS), both checksummed. Pin one per project with mix.exs (elixir: \"~> 1.17\") or paddock.toml; MIX_HOME and HEX_HOME live inside each install.",
 };
 const managedDetail = (lang: string) => async (): Promise<Node> => {
   const m = LANGS[lang];
@@ -219,7 +221,7 @@ export const runtimeScreens: Screen[] = [
   { id: "rt-node", title: "Node.js", home: "runtimes", parent: "runtimes", icon: "node", keywords: "fnm nvm npm pnpm versions", render: nodeDetail },
   { id: "rt-rust", title: "Rust", home: "runtimes", parent: "runtimes", icon: "box", keywords: "cargo rustup ruskit renox", render: rustDetail },
   { id: "rt-go", title: "Go", home: "runtimes", parent: "runtimes", icon: "terminal", keywords: "golang air goravel", render: goDetail },
-  ...(["python", "ruby", "java", "bun", "deno"] as const).map((lang): Screen => ({ id: `rt-${lang}`, title: LANGS[lang].label, home: "runtimes", parent: "runtimes", icon: LANGS[lang].icon, keywords: `${lang} versions install pin`, render: managedDetail(lang) })),
+  ...(["python", "ruby", "java", "bun", "deno", "dotnet", "elixir"] as const).map((lang): Screen => ({ id: `rt-${lang}`, title: LANGS[lang].label, home: "runtimes", parent: "runtimes", icon: LANGS[lang].icon, keywords: `${lang} versions install pin`, render: managedDetail(lang) })),
   { id: "rt-laravel", title: "Laravel Installer", home: "runtimes", parent: "runtimes", icon: "sparkle", keywords: "laravel new installer cli update", render: laravelDetail },
   { id: "tuning", title: "Performance", home: "settings", parent: "advanced", icon: "gauge", keywords: "fpm octane xdebug profiler preload dev servers workers", render: tuningScreen },
 ];

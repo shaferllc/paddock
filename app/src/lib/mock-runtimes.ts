@@ -7,17 +7,17 @@ const params = new URLSearchParams(location.search);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const RUNTIME_VERBS = ["list", "which", "use", "install", "default", "remove"];
-const LABEL: Record<string, string> = { go: "Go", rust: "Rust", ruby: "Ruby", node: "Node.js", python: "Python", bun: "Bun", deno: "Deno", java: "Java" };
-const PIN_FILE: Record<string, string> = { go: "paddock.toml", rust: "rust-toolchain.toml", ruby: ".ruby-version", node: ".nvmrc", python: ".python-version", bun: ".bun-version", deno: ".dvmrc", java: ".java-version" };
+const LABEL: Record<string, string> = { go: "Go", rust: "Rust", ruby: "Ruby", node: "Node.js", python: "Python", bun: "Bun", deno: "Deno", java: "Java", dotnet: ".NET SDK", elixir: "Elixir" };
+const PIN_FILE: Record<string, string> = { go: "paddock.toml", rust: "rust-toolchain.toml", ruby: ".ruby-version", node: ".nvmrc", python: ".python-version", bun: ".bun-version", deno: ".dvmrc", java: ".java-version", dotnet: "global.json", elixir: "paddock.toml" };
 const LANGS = Object.keys(LABEL);
 
 const installed: Record<string, string[]> = {
-  go: ["1.23.4", "1.21.9"], rust: ["1.82.0"], ruby: ["3.3.0"], node: ["22.11.0", "20.18.1"], python: ["3.12.7", "3.11.9"], bun: [], deno: [], java: ["21.0.5"],
+  go: ["1.23.4", "1.21.9"], rust: ["1.82.0"], ruby: ["3.3.0"], node: ["22.11.0", "20.18.1"], python: ["3.12.7", "3.11.9"], bun: [], deno: [], java: ["21.0.5"], dotnet: [], elixir: ["1.17.3"],
 };
-const defaults: Record<string, string | null> = { go: "1.23.4", rust: "1.82.0", ruby: "3.3.0", node: "22.11.0", python: "3.12.7", bun: null, deno: null, java: "21.0.5" };
+const defaults: Record<string, string | null> = { go: "1.23.4", rust: "1.82.0", ruby: "3.3.0", node: "22.11.0", python: "3.12.7", bun: null, deno: null, java: "21.0.5", dotnet: null, elixir: "1.17.3" };
 const available: Record<string, string[]> = {
   go: ["1.24.1", "1.23.4", "1.22.9", "1.21.9"], rust: ["1.83.0"], ruby: ["3.4.1", "3.3.0", "3.2.4"], node: ["24.0.0", "22.11.0", "20.18.1", "18.20.4"],
-  python: ["3.13.1", "3.12.7", "3.11.9", "3.10.15"], bun: ["1.4.5", "1.4.4", "1.3.9"], deno: ["2.9.8", "2.9.7"], java: ["25", "21", "17", "11", "8"],
+  python: ["3.13.1", "3.12.7", "3.11.9", "3.10.15"], bun: ["1.4.5", "1.4.4", "1.3.9"], deno: ["2.9.8", "2.9.7"], java: ["25", "21", "17", "11", "8"], dotnet: ["9.0.321", "8.0.420"], elixir: ["1.18.4", "1.17.3", "1.16.3"],
 };
 const VENDOR_FULL: Record<string, (v: string) => string> = { java: (v) => `${v}.0.5`, rust: (v) => v };
 const exact = (lang: string, v: string) => (VENDOR_FULL[lang] && !/\./.test(v) ? VENDOR_FULL[lang](v) : v);
@@ -28,9 +28,9 @@ const uses: Record<string, Record<string, Use>> = {
   beacon: { node: { pin: "22", file: ".nvmrc" } },
   ledger: { go: { pin: "1.21", file: "go.mod", at_least: true } },
   quarry: { rust: { pin: "1.82.0", file: "rust-toolchain.toml" } },
-  ballast: { rust: { pin: "1.80.0", file: "rust-toolchain.toml" } },
+  ballast: { rust: { pin: "1.80.0", file: "rust-toolchain.toml" }, dotnet: { pin: "9.0.300", file: "global.json" } },
   fathom: { node: { pin: "20", file: ".nvmrc" }, python: { pin: ">=3.10,<3.12", file: "pyproject.toml", range: true, venv: true } },
-  mast: { node: {}, bun: {} },
+  mast: { node: {}, bun: {}, elixir: { pin: "~> 1.17", file: "mix.exs", range: true } },
 };
 
 const dir = (lang: string, v: string) => `/Users/tom/.paddock/runtimes/${lang}/${v}`;

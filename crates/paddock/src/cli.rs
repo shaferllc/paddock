@@ -316,7 +316,7 @@ pub enum Command {
     /// Set a linked site's PHP runtime (fpm or an already-installed Octane
     /// server): `paddock runtime <site> <runtime>`. Or manage the language
     /// runtimes Paddock installs itself (Go, Rust, Ruby, Node, Python, Bun, Deno,
-    /// Java): `paddock runtime list|install|use|default|remove|which`.
+    /// Java, .NET, Elixir): `paddock runtime list|install|use|default|remove|which`.
     #[command(args_conflicts_with_subcommands = true)]
     Runtime {
         #[command(subcommand)]
@@ -1584,7 +1584,7 @@ pub enum RuntimeCmd {
     /// Installed versions of every language (or one), and with --available what
     /// the vendor offers.
     List {
-        /// go | rust | ruby | node | python | bun | deno | java
+        /// go | rust | ruby | node | python | bun | deno | java | dotnet | elixir
         lang: Option<String>,
         /// Also ask the vendor which versions can be installed (needs network).
         #[arg(long)]

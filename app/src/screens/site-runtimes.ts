@@ -1,5 +1,5 @@
 /* Per-site language versions. The Runtimes section of a site's Server tab lists each language the project uses
- * (found by its files: go.mod, pyproject.toml, package.json, pom.xml...), the version it resolves to and why, and
+ * (found by its files: go.mod, pyproject.toml, package.json, pom.xml, global.json, mix.exs...), the version it resolves to and why, and
  * a picker to pin another installed version or install one first. Pinning is `paddock runtime use`, which writes the
  * language's own pin file (.python-version, .nvmrc, ...) in the project. Installing asks first and says where it
  * comes from. Also exports the managed-versions list the Runtimes screens share. */
@@ -18,6 +18,8 @@ export const LANGS: Record<string, { label: string; icon: string; from: string; 
   bun: { label: "Bun", icon: "bolt", from: "github.com/oven-sh/bun", pins: ".bun-version" },
   deno: { label: "Deno", icon: "box", from: "github.com/denoland/deno", pins: ".dvmrc" },
   java: { label: "Java (Temurin JDK)", icon: "cog", from: "Adoptium (github.com/adoptium)", pins: ".java-version" },
+  dotnet: { label: ".NET SDK", icon: "cpu", from: "builds.dotnet.microsoft.com (Microsoft's release metadata, sha512)", pins: "global.json" },
+  elixir: { label: "Elixir", icon: "gauge", from: "github.com/elixir-lang/elixir, with Erlang/OTP from github.com/erlef/otp_builds (macOS)", pins: "mix.exs or paddock.toml" },
 };
 
 const INSTALL_MORE = "__install__";

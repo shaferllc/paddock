@@ -2,7 +2,7 @@ import { test, expect, openApp } from "./fixtures";
 import type { Page } from "@playwright/test";
 
 /* Language runtimes in mock mode (fixtures in src/lib/mock-runtimes.ts):
- *  Runtimes hub          Python, Ruby, Java, Bun and Deno next to PHP, Node, Rust and Go
+ *  Runtimes hub          Python, Ruby, Java, Bun, Deno, .NET and Elixir next to PHP, Node, Rust and Go
  *  a language screen     installed versions, make default, remove, install from the picker
  *  a site's Server tab   the Runtimes section: each language the project uses, the version, why, a picker
  * `?runtime=fail` fails every install. */
@@ -22,11 +22,32 @@ const topDialog = (page: Page) => page.locator("dialog.dlg[open]").last();
 test.describe("Runtimes hub and language screens", () => {
   test("lists every language Paddock manages", async ({ page }) => {
     await openApp(page, "runtimes");
-    for (const name of ["PHP", "Node.js", "Rust", "Go", "Python", "Ruby", "Java", "Bun", "Deno"]) {
+    for (const name of ["PHP", "Node.js", "Rust", "Go", "Python", "Ruby", "Java", "Bun", "Deno", ".NET SDK", "Elixir"]) {
       await expect(page.getByRole("button", { name: new RegExp(`^${name}`) }).first()).toBeVisible();
     }
     await expect(page.locator(".lrow", { hasText: "Python" })).toContainText("2 installed");
     await expect(page.locator(".lrow", { hasText: "Bun" })).toContainText("Not installed yet");
+    await expect(page.locator(".lrow", { hasText: ".NET SDK" })).toContainText("Not installed yet");
+    await expect(page.locator(".lrow", { hasText: "Elixir" })).toContainText("1 installed");
+  });
+
+  test(".NET installs from Microsoft's metadata and says so before it does", async ({ page }) => {
+    await openApp(page, "rt-dotnet");
+    await expect(page.getByTestId("managed-dotnet")).toContainText("No .NET SDK installed");
+    await page.getByRole("button", { name: "Install a version" }).first().click();
+    await topDialog(page).getByRole("button", { name: "Install", exact: true }).click();
+    const confirm = topDialog(page);
+    await expect(confirm).toContainText("builds.dotnet.microsoft.com");
+    await confirm.getByRole("button", { name: "Download and install" }).click();
+    await expect(page.getByTestId("managed-dotnet").locator(".lrow", { hasText: ".NET SDK 9.0.321" })).toContainText("Default");
+  });
+
+  test("Elixir names the Erlang/OTP source it brings along", async ({ page }) => {
+    await openApp(page, "rt-elixir");
+    await expect(page.getByTestId("managed-elixir").locator(".lrow", { hasText: "Elixir 1.17.3" })).toContainText("Default");
+    await page.getByRole("button", { name: "Install a version" }).first().click();
+    await topDialog(page).getByRole("button", { name: "Install", exact: true }).click();
+    await expect(topDialog(page)).toContainText("github.com/erlef/otp_builds");
   });
 
   test("a language screen makes a default and removes a version", async ({ page }) => {
@@ -89,6 +110,18 @@ test.describe("A site's Runtimes section", () => {
     const rust = row(panel, "Rust");
     await expect(rust).toContainText("1.82.0");
     await expect(rust).toContainText("rust-toolchain.toml says 1.80.0, which isn't installed");
+  });
+
+  test("shows a mix.exs requirement", async ({ page }) => {
+    const { panel } = await openSite(page, "mast");
+    await expect(row(panel, "Elixir")).toContainText("1.17.3");
+    await expect(row(panel, "Elixir")).toContainText("mix.exs says ~> 1.17");
+  });
+
+  test("a .NET pin that is not installed says so", async ({ page }) => {
+    const { panel } = await openSite(page, "ballast");
+    await expect(row(panel, ".NET SDK")).toContainText("global.json says 9.0.300, which isn't installed");
+    await expect(row(panel, ".NET SDK")).toContainText("none");
   });
 
   test("a language with nothing installed says so, and the picker offers to install it", async ({ page }) => {

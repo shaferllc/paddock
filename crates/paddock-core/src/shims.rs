@@ -58,6 +58,9 @@ pub const BUN_TOOLS: &[&str] = &["bun", "bunx"];
 pub const DENO_TOOLS: &[&str] = &["deno"];
 /// Tools whose binary is chosen by Java version.
 pub const JAVA_TOOLS: &[&str] = &["java", "javac", "jar", "jshell"];
+pub const DOTNET_TOOLS: &[&str] = &["dotnet"];
+/// Elixir's own tools; the bundled Erlang (`erl`, `escript`) leads `PATH` for them.
+pub const ELIXIR_TOOLS: &[&str] = &["elixir", "iex", "mix", "elixirc"];
 
 /// Which version axis a tool follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,6 +74,8 @@ pub enum Family {
     Bun,
     Deno,
     Java,
+    Dotnet,
+    Elixir,
 }
 
 impl Family {
@@ -86,6 +91,8 @@ impl Family {
             Family::Bun => Some(Lang::Bun),
             Family::Deno => Some(Lang::Deno),
             Family::Java => Some(Lang::Java),
+            Family::Dotnet => Some(Lang::Dotnet),
+            Family::Elixir => Some(Lang::Elixir),
         }
     }
 }
@@ -110,6 +117,10 @@ pub fn family(tool: &str) -> Option<Family> {
         Some(Family::Deno)
     } else if JAVA_TOOLS.contains(&tool) {
         Some(Family::Java)
+    } else if DOTNET_TOOLS.contains(&tool) {
+        Some(Family::Dotnet)
+    } else if ELIXIR_TOOLS.contains(&tool) {
+        Some(Family::Elixir)
     } else {
         None
     }
@@ -127,6 +138,8 @@ pub fn all_tools() -> impl Iterator<Item = &'static str> {
         .chain(BUN_TOOLS.iter())
         .chain(DENO_TOOLS.iter())
         .chain(JAVA_TOOLS.iter())
+        .chain(DOTNET_TOOLS.iter())
+        .chain(ELIXIR_TOOLS.iter())
         .copied()
 }
 
@@ -467,6 +480,8 @@ pub fn plan(tool: &str, cwd: &Path, env: &Env) -> Result<Plan> {
         Some(Family::Bun) => plan_managed(Lang::Bun, tool, cwd, env),
         Some(Family::Deno) => plan_managed(Lang::Deno, tool, cwd, env),
         Some(Family::Java) => plan_managed(Lang::Java, tool, cwd, env),
+        Some(Family::Dotnet) => plan_managed(Lang::Dotnet, tool, cwd, env),
+        Some(Family::Elixir) => plan_managed(Lang::Elixir, tool, cwd, env),
         None => Err(CoreError::Message(format!(
             "`{tool}` is not a tool Paddock shims (try: {})",
             all_tools().collect::<Vec<_>>().join(", ")
@@ -1450,6 +1465,24 @@ mod tests {
             .env
             .iter()
             .any(|(k, v)| k == "JAVA_HOME" && v.ends_with("java/21.0.5")));
+
+        // Elixir: the bundled Erlang leads PATH, Mix and Hex live in the install.
+        let ex = vec![managed_install(&root, Lang::Elixir, "1.18.4", &["elixir", "mix", "iex"])];
+        std::fs::write(site.join("mix.exs"), "[elixir: \"~> 1.17\"]").unwrap();
+        let p = run_managed(&c, &site, "mix", ex, None).unwrap();
+        assert_eq!(p.program, root.join("elixir/1.18.4/bin/mix"));
+        assert!(p.env.iter().any(|(k, v)| k == "MIX_HOME" && v.ends_with("elixir/1.18.4/mix-home")));
+        let path = &p.env.iter().find(|(k, _)| k == "PATH").unwrap().1;
+        assert!(path.contains("elixir/1.18.4/otp/bin"), "{path}");
+        assert_eq!(family("iex").and_then(Family::lang), Some(Lang::Elixir));
+
+        // .NET: global.json picks the SDK; DOTNET_ROOT follows it.
+        let net = vec![managed_install(&root, Lang::Dotnet, "9.0.321", &["dotnet"])];
+        std::fs::write(site.join("global.json"), r#"{"sdk": {"version": "9.0.321"}}"#).unwrap();
+        let p = run_managed(&c, &site, "dotnet", net, None).unwrap();
+        assert_eq!(p.version.as_deref(), Some("9.0.321"));
+        assert!(p.env.iter().any(|(k, _)| k == "DOTNET_ROOT"));
+        assert!(p.env_remove.contains(&"DOTNET_ROOT_ARM64".to_string()));
 
         // Rust and Ruby drop the variables that would point another toolchain at it.
         let rust = vec![managed_install(&root, Lang::Rust, "1.82.0", &["cargo"])];

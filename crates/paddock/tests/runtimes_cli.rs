@@ -374,7 +374,7 @@ fn use_default_remove_and_list_round_trip() {
     let o = sb.paddock(&sb.root, &["runtime", "default", "node", "--clear"]);
     assert!(out(&o).contains("(none)"), "{}", out(&o));
     // Unknown languages never reach the network.
-    let o = sb.paddock(&sb.root, &["runtime", "install", "elixir", "1.17"]);
+    let o = sb.paddock(&sb.root, &["runtime", "install", "cobol", "1.17"]);
     assert!(
         !o.status.success() && err(&o).contains("not a managed runtime"),
         "{}",

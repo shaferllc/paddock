@@ -57,7 +57,7 @@ Commands:
   health        Compare each site's environment with what its project declares: PHP and extensions, Node, Go, Rust, database service, .env, vendor
   parity        Diff a local site against the dply site it deploys to: PHP, extensions, env key names, branch, and document root. Never reads env values
   setup         One-time privileged setup: trust the CA, route .test, claim :80/:443
-  runtime       Set a linked site's PHP runtime (fpm or an already-installed Octane server): `paddock runtime <site> <runtime>`. Or manage the language runtimes Paddock installs itself (Go, Rust, Ruby, Node, Python, Bun, Deno, Java): `paddock runtime list|install|use|default|remove|which`
+  runtime       Set a linked site's PHP runtime (fpm or an already-installed Octane server): `paddock runtime <site> <runtime>`. Or manage the language runtimes Paddock installs itself (Go, Rust, Ruby, Node, Python, Bun, Deno, Java, .NET, Elixir): `paddock runtime list|install|use|default|remove|which`
   webhooks      Webhook inbox: capture Stripe/GitHub/... webhooks locally, inspect and replay them (viewer at http://127.0.0.1:9912/webhooks)
   traces        Receive OpenTelemetry traces and Sentry SDK events locally (viewer at http://127.0.0.1:9912/traces)
   share         Give a site a permanent public URL through a Jetty tunnel
@@ -2183,7 +2183,7 @@ Options:
 ### `paddock runtime`
 
 ```text
-Set a linked site's PHP runtime (fpm or an already-installed Octane server): `paddock runtime <site> <runtime>`. Or manage the language runtimes Paddock installs itself (Go, Rust, Ruby, Node, Python, Bun, Deno, Java): `paddock runtime list|install|use|default|remove|which`
+Set a linked site's PHP runtime (fpm or an already-installed Octane server): `paddock runtime <site> <runtime>`. Or manage the language runtimes Paddock installs itself (Go, Rust, Ruby, Node, Python, Bun, Deno, Java, .NET, Elixir): `paddock runtime list|install|use|default|remove|which`
 
 Usage: paddock runtime [OPTIONS] [SITE] [RUNTIME]
        paddock runtime <COMMAND>
@@ -2216,7 +2216,7 @@ Installed versions of every language (or one), and with --available what the ven
 Usage: paddock runtime list [OPTIONS] [LANG]
 
 Arguments:
-  [LANG]  go | rust | ruby | node | python | bun | deno | java
+  [LANG]  go | rust | ruby | node | python | bun | deno | java | dotnet | elixir
 
 Options:
       --available                Also ask the vendor which versions can be installed (needs network)
