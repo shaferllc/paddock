@@ -4,11 +4,13 @@ import { json, run, toArray, lines, friendly, type Row } from "../lib/api";
 import { act, app } from "../lib/ctx";
 import type { Screen } from "../lib/types";
 
-const LABEL: Record<string, string> = { postgres: "PostgreSQL", mysql: "MySQL", mariadb: "MariaDB", mongodb: "MongoDB", valkey: "Valkey", redis: "Redis", meilisearch: "Meilisearch", typesense: "Typesense", rustfs: "RustFS", opensearch: "OpenSearch", memcached: "Memcached" };
-const KIND: Record<string, string> = { postgres: "Database", mysql: "Database", mariadb: "Database", mongodb: "Database", valkey: "Cache", redis: "Cache", memcached: "Cache", meilisearch: "Search", typesense: "Search", opensearch: "Search", rustfs: "Storage" };
+const LABEL: Record<string, string> = { postgres: "PostgreSQL", mysql: "MySQL", mariadb: "MariaDB", mongodb: "MongoDB", valkey: "Valkey", redis: "Redis", meilisearch: "Meilisearch", typesense: "Typesense", rustfs: "RustFS", opensearch: "OpenSearch", memcached: "Memcached", clickhouse: "ClickHouse", cockroachdb: "CockroachDB", surrealdb: "SurrealDB", elasticsearch: "Elasticsearch", rabbitmq: "RabbitMQ", nats: "NATS", keydb: "KeyDB", influxdb: "InfluxDB" };
+const KIND: Record<string, string> = { postgres: "Database", mysql: "Database", mariadb: "Database", mongodb: "Database", valkey: "Cache", redis: "Cache", memcached: "Cache", meilisearch: "Search", typesense: "Search", opensearch: "Search", rustfs: "Storage", clickhouse: "Database", cockroachdb: "Database", surrealdb: "Database", influxdb: "Database", keydb: "Cache", elasticsearch: "Search", rabbitmq: "Messaging", nats: "Messaging" };
+/** Engines the Database viewer cannot open: connection details and snippets only (the Database viewer says so too). */
+const CONNECT_ONLY = new Set(["cockroachdb", "surrealdb", "influxdb", "elasticsearch", "rabbitmq", "nats", "opensearch", "mongodb"]);
 const SQL = new Set(["postgres", "mysql", "mariadb"]);
 const envText = (s: Row) => Object.entries(s.env ?? {}).map(([k, v]) => `${k}=${v}`).join("\n");
-const kindIcon = (e: string) => (KIND[e] === "Cache" ? "layers" : KIND[e] === "Search" ? "search" : "db");
+const kindIcon = (e: string) => (KIND[e] === "Cache" ? "layers" : KIND[e] === "Search" ? "search" : KIND[e] === "Messaging" ? "route" : "db");
 
 async function servicesScreen(): Promise<Node> {
   const [inst, versions] = await Promise.all([json("services").then(toArray), json(["service", "versions"]).then(toArray).catch(() => [] as Row[])]);
@@ -19,10 +21,10 @@ async function servicesScreen(): Promise<Node> {
     title: s.name, badge: s.external ? pill("started elsewhere", "info") : null, label: s.name, go: () => serviceDialog(s),
     desc: `${LABEL[s.engine] ?? s.engine}${s.version ? ` ${s.version}` : ""}  ·  port ${s.port}  ·  ${s.running ? "running" : "stopped"}`,
     trailing: s.external ? [] : [toggle(!!s.running, `${s.name} on or off`, (on) => act(() => run(["service", on ? "start" : "stop", s.name]), on ? `${s.name} started` : `${s.name} stopped`, { reload: false }).then((ok) => { if (!ok) throw new Error("x"); }))] });
-  const kinds = ["Database", "Cache", "Search", "Storage"];
+  const kinds = ["Database", "Cache", "Search", "Messaging", "Storage"];
   return h("div", {},
-    heroHead("layers", "Services", "Databases, caches and search for your apps. Turn one on and it's ready at 127.0.0.1.", btn("Add a service", addable, { kind: "primary", icon: "plus", big: true, disabled: !engines.length })),
-    inst.length ? kinds.flatMap((k) => { const mine = inst.filter((s) => (KIND[s.engine] ?? "Service") === k); return mine.length ? [sectionTitle(k === "Search" ? "Search" : k === "Cache" ? "Caches" : k === "Storage" ? "Storage" : "Databases"), listCard(...mine.map(row))] : []; })
+    heroHead("layers", "Services", "Databases, caches, message brokers and search for your apps. Turn one on and it's ready at 127.0.0.1.", btn("Add a service", addable, { kind: "primary", icon: "plus", big: true, disabled: !engines.length })),
+    inst.length ? kinds.flatMap((k) => { const mine = inst.filter((s) => (KIND[s.engine] ?? "Service") === k); return mine.length ? [sectionTitle(k === "Search" ? "Search" : k === "Cache" ? "Caches" : k === "Storage" ? "Storage" : k === "Messaging" ? "Message brokers" : "Databases"), listCard(...mine.map(row))] : []; })
       : card(empty("db", "No services yet", "Add PostgreSQL, MySQL, Redis and friends. Anything already running on your Mac shows up here too.", btn("Add a service", addable, { kind: "primary", icon: "plus" }))),
     inst.length ? footerCard(icon("check", 16), h("span", { class: "grow" }, `${running} of ${inst.length} services are running.`), h("span", { class: "dim" }, "Click one for its settings.")) : null);
 }
@@ -30,7 +32,11 @@ function pickEngine(engines: string[], versions: Row[]) {
   const d = dialog({ title: "Add a service", sub: "Pick what you'd like to run.", body: listCard(...engines.map((e) => listRow({ icon: kindIcon(e), title: LABEL[e] ?? e, desc: `${KIND[e] ?? "Service"}  ·  versions ${versions.filter((v) => v.engine === e).map((v) => v.version).slice(0, 3).join(", ")}`, go: () => { d.close(); createDialog(e, versions.filter((v) => v.engine === e)); } }))) });
 }
 function serviceDialog(s: Row) {
-  const d = dialog({ title: s.name, sub: `${LABEL[s.engine] ?? s.engine}  ·  127.0.0.1:${s.port}`, body: h("div", { class: "grid" },
+  const webUi = h("div", {});
+  // The engine's own console (RabbitMQ management, NATS monitoring, ClickHouse play...), when it has one.
+  if (s.running) void json(["service", "connection", s.name]).then((c: Row) => { if (c?.ui) webUi.append(listCard(listRow({ icon: "external", title: "Open the web console", desc: String(c.ui), go: () => window.open(String(c.ui), "_blank", "noopener") }))); }).catch(() => {});
+  const d = dialog({ title: s.name, sub: `${LABEL[s.engine] ?? s.engine}  ·  127.0.0.1:${s.port}`, body: h("div", { class: "grid" }, webUi,
+    CONNECT_ONLY.has(s.engine) ? h("p", { class: "dim" }, "The Database viewer shows how to connect to this one (URL, .env keys, snippets for Go, Rust, PHP, Node, Python and Ruby); it can't browse its data.") : null,
     listCard(
       Object.keys(s.env ?? {}).length ? listRow({ icon: "copy", title: "Copy Laravel .env settings", desc: "Paste them into your project's .env file.", go: () => copy(envText(s), "Settings copied") }) : null,
       s.running && SQL.has(s.engine) ? listRow({ icon: "plus", title: "Create a database", desc: "Adds an empty database on this server.", go: async () => { const n = await promptDialog({ title: `New database on ${s.name}`, label: "Database name", mono: true, confirm: "Create" }); if (n) act(() => run(["services", "create-db", s.name, n]), `Created ${n}`, { reload: false }); } }) : null,

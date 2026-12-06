@@ -53,6 +53,10 @@ pub enum Source {
         formula: &'static str,
         tap: Option<&'static str>,
     },
+    /// A Homebrew cask that ships the server as one linked binary
+    /// (`/opt/homebrew/bin/<bin>`), as ClickHouse does. Only the catalog's own
+    /// cask names are ever installed.
+    BrewCask { cask: &'static str },
     /// A direct download. `url` may contain `{v}` (version) and `{arch}`,
     /// replaced by `arm` / `x86` for the host CPU.
     Download {
@@ -76,6 +80,15 @@ pub enum Conn {
     S3,
     OpenSearch,
     Memcached,
+    ClickHouse,
+    /// Postgres wire protocol, but not Postgres: user `root`, no TLS, own SQL dialect.
+    Cockroach,
+    Surreal,
+    Elasticsearch,
+    /// AMQP 0-9-1 broker (RabbitMQ).
+    Amqp,
+    Nats,
+    Influx,
     None,
 }
 
@@ -397,6 +410,201 @@ pub static CATALOG: &[ServiceDef] = &[
         conn: Conn::Memcached,
         optional: true,
     },
+    // ---- Added by the "more engines" pass. All install through Homebrew (a
+    // formula, an official tap or a cask); none is a direct download, because
+    // `download_engine` has no published checksum to verify.
+    //
+    // ClickHouse: HTTP on `port`, native protocol on `port + 877` (9000 for the
+    // default), which `clickhouse client` uses for the read-only browser.
+    ServiceDef {
+        name: "clickhouse",
+        aliases: &["ch"],
+        versions: &["latest"],
+        default_port: 8123,
+        companion_offset: Some(877),
+        sources: &[Source::BrewCask { cask: "clickhouse" }],
+        server_bins: &["clickhouse"],
+        keg_prefix: "clickhouse",
+        keg_exclude: &[],
+        dbngin_dirs: &[],
+        init: Init::None,
+        args: &[
+            "server", "--", "--listen_host=127.0.0.1", "--http_port={port}", "--tcp_port={aux}",
+            "--path={data}/", "--tmp_path={data}/tmp/", "--user_files_path={data}/user_files/",
+            "--format_schema_path={data}/format_schemas/", "--logger.console=true",
+            "--logger.level=warning",
+            // An empty port turns the listener off (9004 MySQL and 9005 Postgres compatibility
+            // ports are on by default; `0` would pick a random port instead).
+            "--mysql_port=", "--postgresql_port=",
+        ],
+        env: &[],
+        health: Health::Http("/ping"),
+        sql: None,
+        conn: Conn::ClickHouse,
+        optional: true,
+    },
+    // CockroachDB: SQL (Postgres wire) on `port`, admin UI on `port + 1`.
+    ServiceDef {
+        name: "cockroachdb",
+        aliases: &["cockroach", "crdb"],
+        versions: &["latest"],
+        default_port: 26257,
+        companion_offset: Some(1),
+        sources: &[Source::Brew { formula: "cockroach", tap: Some("cockroachdb/tap") }],
+        server_bins: &["cockroach"],
+        keg_prefix: "cockroach",
+        keg_exclude: &[],
+        dbngin_dirs: &[],
+        init: Init::None,
+        args: &[
+            "start-single-node", "--insecure", "--listen-addr=127.0.0.1:{port}",
+            "--http-addr=127.0.0.1:{aux}", "--store={data}", "--logtostderr=WARNING",
+        ],
+        env: &[],
+        health: Health::Tcp,
+        sql: None,
+        conn: Conn::Cockroach,
+        optional: true,
+    },
+    ServiceDef {
+        name: "surrealdb",
+        aliases: &["surreal"],
+        versions: &["latest"],
+        default_port: 8000,
+        companion_offset: None,
+        sources: &[Source::Brew { formula: "surreal", tap: Some("surrealdb/tap") }],
+        server_bins: &["surreal"],
+        keg_prefix: "surreal",
+        keg_exclude: &[],
+        dbngin_dirs: &[],
+        init: Init::None,
+        args: &[
+            "start", "--bind", "127.0.0.1:{port}", "--user", "root", "--pass", "root",
+            "--log", "warn", "rocksdb:{data}/db",
+        ],
+        env: &[],
+        health: Health::Http("/health"),
+        sql: None,
+        conn: Conn::Surreal,
+        optional: true,
+    },
+    // Elastic's own tap; OpenSearch (above) is the Apache-licensed fork.
+    ServiceDef {
+        name: "elasticsearch",
+        aliases: &["elastic", "es"],
+        versions: &["latest"],
+        default_port: 9200,
+        // Transport port.
+        companion_offset: Some(100),
+        sources: &[Source::Brew { formula: "elasticsearch-full", tap: Some("elastic/tap") }],
+        server_bins: &["elasticsearch"],
+        keg_prefix: "elasticsearch",
+        keg_exclude: &[],
+        dbngin_dirs: &[],
+        init: Init::None,
+        args: &[
+            "-Ehttp.port={port}", "-Etransport.port={aux}", "-Enetwork.host=127.0.0.1",
+            "-Epath.data={data}/data", "-Epath.logs={data}/logs", "-Ediscovery.type=single-node",
+            "-Expack.security.enabled=false", "-Ecluster.name=paddock",
+        ],
+        env: &[],
+        health: Health::Tcp,
+        sql: None,
+        conn: Conn::Elasticsearch,
+        optional: true,
+    },
+    // RabbitMQ: AMQP on `port`, management UI on `port + 10000`. Erlang
+    // distribution uses `port + 20000`, so each instance needs its own node name.
+    ServiceDef {
+        name: "rabbitmq",
+        aliases: &["amqp"],
+        versions: &["latest"],
+        default_port: 5672,
+        companion_offset: Some(10000),
+        sources: &[Source::Brew { formula: "rabbitmq", tap: None }],
+        server_bins: &["rabbitmq-server"],
+        keg_prefix: "rabbitmq",
+        keg_exclude: &[],
+        dbngin_dirs: &[],
+        init: Init::None,
+        args: &[],
+        env: &[
+            ("RABBITMQ_NODE_IP_ADDRESS", "127.0.0.1"),
+            ("RABBITMQ_NODE_PORT", "{port}"),
+            ("RABBITMQ_NODENAME", "paddock_{port}@localhost"),
+            ("RABBITMQ_MNESIA_BASE", "{data}/mnesia"),
+            ("RABBITMQ_LOG_BASE", "{data}/log"),
+            ("RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS", "-rabbitmq_management listener [{port,{aux}}]"),
+        ],
+        health: Health::Tcp,
+        sql: None,
+        conn: Conn::Amqp,
+        optional: true,
+    },
+    // NATS with JetStream; the monitoring endpoint is on `port + 4000`.
+    ServiceDef {
+        name: "nats",
+        aliases: &["nats-server"],
+        versions: &["latest"],
+        default_port: 4222,
+        companion_offset: Some(4000),
+        sources: &[Source::Brew { formula: "nats-server", tap: None }],
+        server_bins: &["nats-server"],
+        keg_prefix: "nats-server",
+        keg_exclude: &[],
+        dbngin_dirs: &[],
+        init: Init::None,
+        args: &["-a", "127.0.0.1", "-p", "{port}", "-m", "{aux}", "-js", "-sd", "{data}"],
+        env: &[],
+        health: Health::Tcp,
+        sql: None,
+        conn: Conn::Nats,
+        optional: true,
+    },
+    // KeyDB speaks the Redis protocol, so the Redis viewer and `.env` keys apply.
+    // Homebrew has deprecated the formula, but it still installs.
+    ServiceDef {
+        name: "keydb",
+        aliases: &[],
+        versions: &["6"],
+        default_port: 6379,
+        companion_offset: None,
+        sources: &[Source::Brew { formula: "keydb", tap: None }],
+        server_bins: &["keydb-server"],
+        keg_prefix: "keydb",
+        keg_exclude: &[],
+        dbngin_dirs: &[],
+        init: Init::None,
+        args: &["--port", "{port}", "--bind", "127.0.0.1", "--daemonize", "no", "--save", "", "--dir", "{data}"],
+        env: &[],
+        health: Health::Tcp,
+        sql: None,
+        conn: Conn::Redis,
+        optional: true,
+    },
+    // InfluxDB 2.x (`influxd`). 3.x is a different binary with different flags.
+    ServiceDef {
+        name: "influxdb",
+        aliases: &["influx"],
+        versions: &["2"],
+        default_port: 8086,
+        companion_offset: None,
+        sources: &[Source::Brew { formula: "influxdb@{v}", tap: None }],
+        server_bins: &["influxd"],
+        keg_prefix: "influxdb",
+        keg_exclude: &[],
+        dbngin_dirs: &[],
+        init: Init::None,
+        args: &[
+            "--http-bind-address=127.0.0.1:{port}", "--bolt-path={data}/influxd.bolt",
+            "--engine-path={data}/engine", "--sqlite-path={data}/influxd.sqlite", "--reporting-disabled",
+        ],
+        env: &[],
+        health: Health::Http("/health"),
+        sql: None,
+        conn: Conn::Influx,
+        optional: true,
+    },
     ServiceDef {
         name: "stripe-mock",
         aliases: &["stripemock", "stripe"],
@@ -580,9 +788,103 @@ pub fn env_vars(def: &ServiceDef, port: u16, database: Option<&str>) -> BTreeMap
             ("MEMCACHED_HOST", host.into()),
             ("MEMCACHED_PORT", port.to_string()),
         ]),
+        Conn::ClickHouse => m.extend([
+            ("CLICKHOUSE_URL", format!("http://{host}:{port}")),
+            ("CLICKHOUSE_HOST", host.into()),
+            ("CLICKHOUSE_PORT", port.to_string()),
+            ("CLICKHOUSE_USER", "default".into()),
+            ("CLICKHOUSE_PASSWORD", String::new()),
+            ("CLICKHOUSE_DATABASE", database.unwrap_or("default").into()),
+        ]),
+        Conn::Cockroach => {
+            let db = database.unwrap_or("defaultdb");
+            m.extend([
+                ("DB_CONNECTION", "pgsql".into()),
+                ("DB_HOST", host.into()),
+                ("DB_PORT", port.to_string()),
+                ("DB_DATABASE", db.into()),
+                ("DB_USERNAME", "root".into()),
+                ("DB_PASSWORD", String::new()),
+                ("DB_SSLMODE", "disable".into()),
+                ("DATABASE_URL", format!("postgresql://root@{host}:{port}/{db}?sslmode=disable")),
+            ])
+        }
+        Conn::Surreal => m.extend([
+            ("SURREALDB_URL", format!("http://{host}:{port}")),
+            ("SURREALDB_RPC", format!("ws://{host}:{port}/rpc")),
+            ("SURREALDB_USER", "root".into()),
+            ("SURREALDB_PASS", "root".into()),
+            ("SURREALDB_NAMESPACE", "app".into()),
+            ("SURREALDB_DATABASE", database.unwrap_or("app").into()),
+        ]),
+        Conn::Elasticsearch => m.extend([
+            ("ELASTICSEARCH_URL", format!("http://{host}:{port}")),
+            ("ELASTICSEARCH_HOST", format!("http://{host}:{port}")),
+        ]),
+        Conn::Amqp => m.extend([
+            ("AMQP_URL", format!("amqp://guest:guest@{host}:{port}")),
+            ("RABBITMQ_HOST", host.into()),
+            ("RABBITMQ_PORT", port.to_string()),
+            ("RABBITMQ_USER", "guest".into()),
+            ("RABBITMQ_PASSWORD", "guest".into()),
+            ("RABBITMQ_VHOST", "/".into()),
+        ]),
+        Conn::Nats => m.extend([("NATS_URL", format!("nats://{host}:{port}"))]),
+        // InfluxDB 2 needs a one-time `influx setup`, which is where the token comes from.
+        Conn::Influx => m.extend([
+            ("INFLUXDB_URL", format!("http://{host}:{port}")),
+            ("INFLUXDB_TOKEN", String::new()),
+            ("INFLUXDB_ORG", "paddock".into()),
+            ("INFLUXDB_BUCKET", database.unwrap_or("local").into()),
+        ]),
         Conn::None => m.extend([("STRIPE_MOCK_URL", format!("http://{host}:{port}"))]),
     }
     m.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+}
+
+/// What the Database viewer can do with an engine. Read-only by construction:
+/// every level runs a read-only session or role, never the engine's admin login.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Browse {
+    /// Tables, rows and a SELECT runner (`dpl_ro` role + read-only session).
+    Sql,
+    /// ClickHouse: `readonly=1` session, no table functions.
+    ClickHouse,
+    /// The Redis viewer at `/redis`.
+    Keys,
+    /// Connect snippets and `.env` keys only.
+    None,
+}
+
+impl Browse {
+    pub fn id(self) -> &'static str {
+        match self {
+            Browse::Sql => "sql",
+            Browse::ClickHouse => "clickhouse",
+            Browse::Keys => "redis",
+            Browse::None => "none",
+        }
+    }
+}
+
+pub fn browse_level(def: &ServiceDef) -> Browse {
+    match def.conn {
+        Conn::Pgsql | Conn::Mysql(_) => Browse::Sql,
+        Conn::ClickHouse => Browse::ClickHouse,
+        Conn::Redis => Browse::Keys,
+        _ => Browse::None,
+    }
+}
+
+/// The engine's own web UI, when it has one, for an instance on `port`.
+pub fn ui_url(def: &ServiceDef, port: u16) -> Option<String> {
+    let at = |p: u16, path: &str| Some(format!("http://127.0.0.1:{p}{path}"));
+    match def.conn {
+        Conn::ClickHouse => at(port, "/play"),
+        Conn::Cockroach | Conn::Amqp | Conn::Nats | Conn::S3 => at(def.aux_port(port)?, ""),
+        Conn::Influx => at(port, ""),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -687,6 +989,157 @@ mod tests {
             assert_eq!(e[k], v, "{k}");
         }
         assert_eq!(env_vars(find("rustfs").unwrap(), 9000, None)["AWS_ACCESS_KEY_ID"], "rustfsadmin");
+    }
+
+    const NEW_ENGINES: [&str; 8] =
+        ["clickhouse", "cockroachdb", "surrealdb", "elasticsearch", "rabbitmq", "nats", "keydb", "influxdb"];
+
+    #[test]
+    fn new_engines_resolve_and_install_only_through_homebrew() {
+        for (alias, canon) in [
+            ("CH", "clickhouse"),
+            ("cockroach", "cockroachdb"),
+            ("crdb", "cockroachdb"),
+            ("surreal", "surrealdb"),
+            ("es", "elasticsearch"),
+            ("elastic", "elasticsearch"),
+            ("amqp", "rabbitmq"),
+            ("nats-server", "nats"),
+            ("influx", "influxdb"),
+        ] {
+            assert_eq!(find(alias).unwrap().name, canon, "{alias}");
+        }
+        let word = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'@' | b'{' | b'}' | b'/'));
+        for n in NEW_ENGINES {
+            let d = find(n).unwrap();
+            assert!(d.optional, "{n}");
+            for s in d.sources {
+                match *s {
+                    // No unverifiable direct download for a new engine.
+                    Source::Download { .. } => panic!("{n}: new engines install through Homebrew only"),
+                    Source::Brew { formula, tap } => {
+                        assert!(word(formula) && !formula.starts_with('-'), "{n}: {formula}");
+                        if let Some(t) = tap {
+                            assert!(word(t) && t.matches('/').count() == 1 && t.ends_with("/tap"), "{n}: tap {t}");
+                        }
+                    }
+                    Source::BrewCask { cask } => assert!(word(cask) && !cask.starts_with('-') && !cask.contains('/'), "{n}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn new_engine_ports_do_not_collide_except_drop_in_alternatives() {
+        // Engines that speak the same protocol on the same default port and are
+        // not meant to run together (next_free_port moves the second one).
+        let alternatives = [
+            ("keydb", "redis"), ("keydb", "valkey"), ("elasticsearch", "opensearch"),
+            ("clickhouse", "rustfs"), ("clickhouse", "minio"),
+        ];
+        for n in NEW_ENGINES {
+            let a = find(n).unwrap();
+            for b in CATALOG.iter().filter(|b| b.name != a.name) {
+                let shared = a.ports(a.default_port).into_iter().any(|p| b.ports(b.default_port).contains(&p));
+                if shared {
+                    assert!(
+                        alternatives.contains(&(a.name, b.name)) || alternatives.contains(&(b.name, a.name)),
+                        "{} and {} share a port",
+                        a.name,
+                        b.name
+                    );
+                }
+            }
+        }
+        for (n, main, aux) in [
+            ("clickhouse", 8123, Some(9000)), ("cockroachdb", 26257, Some(26258)), ("surrealdb", 8000, None),
+            ("elasticsearch", 9200, Some(9300)), ("rabbitmq", 5672, Some(15672)), ("nats", 4222, Some(8222)),
+            ("keydb", 6379, None), ("influxdb", 8086, None),
+        ] {
+            let d = find(n).unwrap();
+            assert_eq!((d.default_port, d.aux_port(main)), (main, aux), "{n}");
+        }
+        // ClickHouse's native port is taken by RustFS: the pair moves up together.
+        let ch = find("clickhouse").unwrap();
+        assert_eq!(next_free_port(ch, 8123, |p| p == 9000), Some(8124));
+    }
+
+    #[test]
+    fn new_engine_start_args_and_env_are_filled_and_loopback_only() {
+        for n in NEW_ENGINES {
+            let d = find(n).unwrap();
+            let args = d.start_args("/d", 18123);
+            let env = d.start_env("/d", 18123);
+            for t in args.iter().chain(env.iter().map(|e| &e.1)) {
+                assert!(!t.contains("{port}") && !t.contains("{data}") && !t.contains("{aux}"), "{n}: {t}");
+            }
+        }
+        let ch = find("clickhouse").unwrap().start_args("/d", 18123);
+        assert_eq!(ch[..2], ["server", "--"]);
+        for want in ["--listen_host=127.0.0.1", "--http_port=18123", "--tcp_port=19000", "--path=/d/", "--mysql_port=", "--postgresql_port="] {
+            assert!(ch.iter().any(|a| a == want), "{want}");
+        }
+        let rmq = find("rabbitmq").unwrap().start_env("/d", 5673);
+        assert!(rmq.contains(&("RABBITMQ_NODENAME".into(), "paddock_5673@localhost".into())));
+        assert!(rmq.contains(&("RABBITMQ_NODE_PORT".into(), "5673".into())));
+        assert!(rmq.iter().any(|(k, v)| k == "RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS" && v == "-rabbitmq_management listener [{port,15673}]"));
+        assert_eq!(find("nats").unwrap().start_args("/d", 4223)[..4], ["-a", "127.0.0.1", "-p", "4223"]);
+        assert!(find("cockroachdb").unwrap().start_args("/d", 26260).contains(&"--http-addr=127.0.0.1:26261".to_string()));
+        assert!(find("surrealdb").unwrap().start_args("/d", 8001).contains(&"127.0.0.1:8001".to_string()));
+        // Every server argument that names an address binds loopback.
+        for n in NEW_ENGINES {
+            let d = find(n).unwrap();
+            assert!(
+                !d.start_args("/d", 9999).iter().any(|a| a.contains("0.0.0.0")),
+                "{n} must not bind every interface"
+            );
+        }
+    }
+
+    #[test]
+    fn new_engine_env_keys() {
+        let e = |n: &str, port: u16, db: Option<&str>| env_vars(find(n).unwrap(), port, db);
+        let ch = e("clickhouse", 8124, Some("logs"));
+        assert_eq!(ch["CLICKHOUSE_URL"], "http://127.0.0.1:8124");
+        assert_eq!((ch["CLICKHOUSE_USER"].as_str(), ch["CLICKHOUSE_DATABASE"].as_str()), ("default", "logs"));
+        assert_eq!(e("clickhouse", 8123, None)["CLICKHOUSE_DATABASE"], "default");
+        let crdb = e("cockroachdb", 26258, None);
+        assert_eq!(crdb["DB_CONNECTION"], "pgsql");
+        assert_eq!((crdb["DB_USERNAME"].as_str(), crdb["DB_DATABASE"].as_str()), ("root", "defaultdb"));
+        assert_eq!(crdb["DATABASE_URL"], "postgresql://root@127.0.0.1:26258/defaultdb?sslmode=disable");
+        let s = e("surrealdb", 8000, Some("shop"));
+        assert_eq!((s["SURREALDB_URL"].as_str(), s["SURREALDB_RPC"].as_str()), ("http://127.0.0.1:8000", "ws://127.0.0.1:8000/rpc"));
+        assert_eq!(s["SURREALDB_DATABASE"], "shop");
+        assert_eq!(e("elasticsearch", 9201, None)["ELASTICSEARCH_URL"], "http://127.0.0.1:9201");
+        let a = e("rabbitmq", 5673, None);
+        assert_eq!(a["AMQP_URL"], "amqp://guest:guest@127.0.0.1:5673");
+        assert_eq!((a["RABBITMQ_PORT"].as_str(), a["RABBITMQ_VHOST"].as_str()), ("5673", "/"));
+        assert_eq!(e("nats", 4223, None)["NATS_URL"], "nats://127.0.0.1:4223");
+        let i = e("influxdb", 8087, None);
+        assert_eq!((i["INFLUXDB_URL"].as_str(), i["INFLUXDB_TOKEN"].as_str()), ("http://127.0.0.1:8087", ""));
+        // KeyDB is Redis to an app.
+        assert_eq!(e("keydb", 6380, None)["REDIS_PORT"], "6380");
+        assert_eq!(find("keydb").unwrap().conn, Conn::Redis);
+    }
+
+    #[test]
+    fn browse_levels_and_ui_links_are_honest() {
+        let lvl = |n: &str| browse_level(find(n).unwrap());
+        assert_eq!(lvl("postgres"), Browse::Sql);
+        assert_eq!(lvl("mariadb"), Browse::Sql);
+        assert_eq!(lvl("clickhouse"), Browse::ClickHouse);
+        assert_eq!(lvl("keydb"), Browse::Keys);
+        // Not browsable: documented, not pretended.
+        for n in ["mongodb", "cockroachdb", "surrealdb", "elasticsearch", "rabbitmq", "nats", "influxdb", "opensearch"] {
+            assert_eq!(lvl(n), Browse::None, "{n}");
+        }
+        let ui = |n: &str, p: u16| ui_url(find(n).unwrap(), p);
+        assert_eq!(ui("rabbitmq", 5672).as_deref(), Some("http://127.0.0.1:15672"));
+        assert_eq!(ui("nats", 4222).as_deref(), Some("http://127.0.0.1:8222"));
+        assert_eq!(ui("cockroachdb", 26257).as_deref(), Some("http://127.0.0.1:26258"));
+        assert_eq!(ui("clickhouse", 8123).as_deref(), Some("http://127.0.0.1:8123/play"));
+        assert_eq!(ui("minio", 9000).as_deref(), Some("http://127.0.0.1:9001"));
+        assert_eq!(ui("postgres", 5432), None);
     }
 
     #[test]

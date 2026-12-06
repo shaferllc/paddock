@@ -280,7 +280,7 @@ pub struct Instance {
 pub fn instances(services: &[ServiceInfo]) -> Vec<Instance> {
     services
         .iter()
-        .filter(|s| s.running && matches!(s.engine.as_str(), "redis" | "valkey"))
+        .filter(|s| s.running && matches!(s.engine.as_str(), "redis" | "valkey" | "keydb"))
         .map(|s| Instance { name: s.name.clone(), engine: s.engine.clone(), port: s.port })
         .collect()
 }

@@ -70,6 +70,7 @@ impl Services {
                     // Skip Homebrew dirs whose version we can't read (a bare
                     // `postgresql` symlink); our own downloads are always valid.
                     if source_of(&dir) != "paddock"
+                        && version != "latest"
                         && !version.chars().next().is_some_and(|c| c.is_ascii_digit())
                     {
                         continue;
@@ -530,6 +531,89 @@ impl Services {
             input.push_str(sql);
             input.push('\n');
         }
+        run_bounded(cmd, &input, timeout, max_bytes)
+    }
+}
+
+impl Services {
+    /// A read-only ClickHouse query through `clickhouse client` on the native port (`port` is the
+    /// HTTP port the catalog lists; the native one is its companion). The fence is the server:
+    /// `readonly=1` refuses writes, DDL, setting changes and table functions (`url`, `file`,
+    /// `remote`...), `max_execution_time` and `max_result_bytes` bound the work. [`ch_args`] is the
+    /// whole argv, so nothing reaches a shell.
+    pub fn ch_exec(
+        &self,
+        port: u16,
+        database: &str,
+        sql: &str,
+        timeout: std::time::Duration,
+        max_bytes: u64,
+    ) -> Result<(String, bool)> {
+        let e = engine_by_name("clickhouse").context("clickhouse is not in the catalog")?;
+        valid_db_name(database)?;
+        if !port_open(port) {
+            bail!("nothing is listening on clickhouse port {port} - start it first.");
+        }
+        let native = e.aux_port(port).context("no native port")?;
+        let mut cmd = std::process::Command::new(client(e, "clickhouse")?);
+        cmd.args(ch_args(native, database, sql, timeout, max_bytes)).env("LC_ALL", server_locale());
+        run_bounded(cmd, "", Some(timeout), max_bytes)
+    }
+}
+
+/// The argv after the `clickhouse` binary for one read-only query.
+fn ch_args(native: u16, database: &str, sql: &str, timeout: std::time::Duration, max_bytes: u64) -> Vec<String> {
+    let mut a: Vec<String> = ["client", "--host", "127.0.0.1", "--port"].map(String::from).to_vec();
+    a.push(native.to_string());
+    a.extend(["--user", "default", "--database"].map(String::from));
+    a.push(database.to_string());
+    a.extend([
+        "--readonly=1".into(),
+        format!("--max_execution_time={}", timeout.as_secs().max(1)),
+        format!("--max_result_bytes={max_bytes}"),
+        "--result_overflow_mode=break".into(),
+        "--format=CSVWithNames".into(),
+        "--progress=off".into(),
+        "--query".into(),
+        sql.to_string(),
+    ]);
+    a
+}
+
+/// A read-only query against a SQLite file, by the `sqlite3` shell. `-safe` removes `readfile`,
+/// `writefile`, `edit`, `load_extension` and every dot-command, `-readonly` opens the file without
+/// write access, `-init /dev/null` skips any `~/.sqliterc`. The caller has already confined `file`
+/// to a linked site and classified `sql`.
+pub fn sqlite_exec(
+    file: &Path,
+    sql: &str,
+    timeout: std::time::Duration,
+    max_bytes: u64,
+) -> Result<(String, bool)> {
+    let bin = which("sqlite3").context("sqlite3 not found")?;
+    let mut cmd = std::process::Command::new(bin);
+    cmd.args(sqlite_args(file, sql));
+    run_bounded(cmd, "", Some(timeout), max_bytes)
+}
+
+fn sqlite_args(file: &Path, sql: &str) -> Vec<String> {
+    let mut a: Vec<String> = ["-safe", "-readonly", "-batch", "-csv", "-header", "-nullvalue", "NULL", "-init", "/dev/null"]
+        .map(String::from)
+        .to_vec();
+    a.push(file.to_string_lossy().into_owned());
+    a.push(sql.to_string());
+    a
+}
+
+/// Run a client with `input` on stdin and return its stdout, capped at `max_bytes` (the flag says
+/// output was dropped), killed at the deadline. A failing exit becomes its stderr.
+fn run_bounded(
+    mut cmd: std::process::Command,
+    input: &str,
+    timeout: Option<std::time::Duration>,
+    max_bytes: u64,
+) -> Result<(String, bool)> {
+    {
         let mut child = cmd
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -877,9 +961,15 @@ fn engine_bin_dirs(engine: Engine) -> Vec<PathBuf> {
             kegs.sort();
             kegs.reverse();
             for keg in kegs {
-                dirs.push(PathBuf::from(prefix).join(keg).join("bin"));
+                // RabbitMQ's keg keeps its server in `sbin`.
+                dirs.push(PathBuf::from(prefix).join(&keg).join("bin"));
+                dirs.push(PathBuf::from(prefix).join(keg).join("sbin"));
             }
         }
+    }
+    // A cask links its binary straight into Homebrew's bin dir (ClickHouse).
+    if engine.sources.iter().any(|s| matches!(s, catalog::Source::BrewCask { .. })) {
+        dirs.extend(CASK_BIN_DIRS.iter().map(PathBuf::from));
     }
 
     let dbngin_subs: &[&str] = engine.dbngin_dirs;
@@ -900,6 +990,9 @@ fn engine_bin_dirs(engine: Engine) -> Vec<PathBuf> {
     dirs
 }
 
+/// Where Homebrew links cask binaries (Apple silicon, Intel).
+const CASK_BIN_DIRS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
+
 fn bin_dir_for(engine: Engine, version: &str) -> Option<PathBuf> {
     engine_bin_dirs(engine).into_iter().find(|d| {
         version_of_bindir(d) == version && engine.server_bins.iter().any(|n| d.join(n).is_file())
@@ -909,6 +1002,10 @@ fn bin_dir_for(engine: Engine, version: &str) -> Option<PathBuf> {
 /// The version label for a bin dir: the parent folder name, keeping the part
 /// after `@` for Homebrew kegs (`postgresql@17` → `17`; DBngin `17.0` → `17.0`).
 fn version_of_bindir(bin_dir: &Path) -> String {
+    // Cask binaries are not versioned by folder.
+    if CASK_BIN_DIRS.iter().any(|d| bin_dir == Path::new(d)) {
+        return "latest".into();
+    }
     let ver = bin_dir
         .parent()
         .and_then(|p| p.file_name())
@@ -2382,6 +2479,74 @@ mod read_only_tests {
 #[cfg(test)]
 mod instance_tests {
     use super::*;
+
+    #[test]
+    fn clickhouse_argv_is_read_only_and_bounded() {
+        let a = ch_args(9001, "logs", "select 1", std::time::Duration::from_secs(10), 4096);
+        assert_eq!(a[0], "client");
+        for want in ["--readonly=1", "--max_execution_time=10", "--max_result_bytes=4096", "--result_overflow_mode=break", "--format=CSVWithNames"] {
+            assert!(a.iter().any(|x| x == want), "{want}");
+        }
+        assert_eq!(a[a.len() - 2..], ["--query", "select 1"]);
+        let pos = |w: &str| a.iter().position(|x| x == w).unwrap();
+        assert_eq!(a[pos("--port") + 1], "9001");
+        assert_eq!(a[pos("--database") + 1], "logs");
+        assert_eq!(a[pos("--user") + 1], "default");
+    }
+
+    #[test]
+    fn sqlite_argv_is_safe_and_read_only() {
+        let a = sqlite_args(Path::new("/s/app/db.sqlite"), "select 1");
+        assert!(a.starts_with(&["-safe".into(), "-readonly".into()]));
+        assert_eq!(a[a.len() - 2..], ["/s/app/db.sqlite", "select 1"]);
+        let init = a.iter().position(|x| x == "-init").unwrap();
+        assert_eq!(a[init + 1], "/dev/null");
+    }
+
+    #[test]
+    fn cask_binaries_are_labelled_latest_and_servers_may_live_in_sbin() {
+        assert_eq!(version_of_bindir(Path::new("/opt/homebrew/bin")), "latest");
+        assert_eq!(version_of_bindir(Path::new("/usr/local/bin")), "latest");
+        assert_eq!(version_of_bindir(Path::new("/opt/homebrew/opt/postgresql@17/bin")), "17");
+        let ch = engine_by_name("clickhouse").unwrap();
+        assert!(engine_bin_dirs(ch).iter().any(|d| d == Path::new("/opt/homebrew/bin")));
+        let pg = engine_by_name("postgres").unwrap();
+        assert!(!engine_bin_dirs(pg).iter().any(|d| d == Path::new("/opt/homebrew/bin")));
+    }
+
+    /// The real `sqlite3` with the real argv: reads work, file-writing functions and ATTACH do not.
+    #[test]
+    fn sqlite_exec_reads_and_cannot_write() {
+        let Some(bin) = which("sqlite3") else { return };
+        let dir = std::env::temp_dir().join(format!("paddock-sqlite-exec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("app.sqlite");
+        let st = std::process::Command::new(bin)
+            .arg(&db)
+            .arg("create table users(id integer primary key, name text); insert into users(name) values ('ada'),('bob');")
+            .status()
+            .unwrap();
+        assert!(st.success());
+        let t = std::time::Duration::from_secs(10);
+        let (out, more) = sqlite_exec(&db, "select id, name from users order by id", t, 1 << 20).unwrap();
+        assert_eq!((out.as_str(), more), ("id,name\r\n1,ada\r\n2,bob\r\n", false));
+        // The runner's classifier refuses these first; the shell flags are the second lock.
+        let target = dir.join("pwned.txt");
+        let w = format!("select writefile('{}', 'x')", target.display());
+        assert!(sqlite_exec(&db, &w, t, 1 << 20).is_err());
+        assert!(!target.exists(), "writefile must not run under -safe");
+        assert!(sqlite_exec(&db, "select readfile('/etc/passwd')", t, 1 << 20).is_err());
+        assert!(sqlite_exec(&db, "insert into users(name) values ('eve')", t, 1 << 20).is_err());
+        assert!(sqlite_exec(&db, ".shell touch pwned2", t, 1 << 20).is_err());
+        assert!(!dir.join("pwned2").exists());
+        let (out, _) = sqlite_exec(&db, "select count(*) from users", t, 1 << 20).unwrap();
+        assert_eq!(out, "count(*)\r\n2\r\n");
+        // Output is capped.
+        let (_, cut) = sqlite_exec(&db, "with recursive n(i) as (select 1 union all select i+1 from n where i < 100000) select i from n", t, 1000).unwrap();
+        assert!(cut);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[cfg(unix)]
     #[test]

@@ -75,6 +75,8 @@ const services: Row[] = [
   { engine: "mysql", name: "mysql-8", port: 3307, installed: true, running: true, external: false, version: "8.4", env: {} },
   { engine: "mariadb", name: "mariadb-11", port: 3308, installed: true, running: false, external: false, version: "11.4", env: {} },
   { engine: "mongodb", name: "mongodb-8", port: 27017, installed: true, running: true, external: false, version: "8.0", env: {} },
+  { engine: "clickhouse", name: "clickhouse", port: 8123, installed: true, running: true, external: false, version: "latest", env: {} },
+  { engine: "rabbitmq", name: "rabbitmq", port: 5672, installed: true, running: false, external: false, version: "latest", env: {} },
   // Someone else's (DBngin's own, under /Users/Shared/DBngin): offered for import, never touched.
   { engine: "postgres", name: "postgres-5433", port: 5433, installed: true, running: true, external: true, version: "", env: {} },
 ];
@@ -87,6 +89,11 @@ const versions: Row[] = [
   { engine: "meilisearch", source: "homebrew", version: "1.11" }, { engine: "typesense", source: "homebrew", version: "27.1" },
   { engine: "mongodb", source: "homebrew", version: "8.0" }, { engine: "memcached", source: "homebrew", version: "1.6" },
   { engine: "opensearch", source: "homebrew", version: "2.18" }, { engine: "rustfs", source: "github", version: "1.0" },
+  // Newer engines (Homebrew only: a formula, an official tap or a cask).
+  { engine: "clickhouse", source: "homebrew", version: "latest" }, { engine: "cockroachdb", source: "homebrew", version: "latest" },
+  { engine: "surrealdb", source: "homebrew", version: "latest" }, { engine: "elasticsearch", source: "homebrew", version: "latest" },
+  { engine: "rabbitmq", source: "homebrew", version: "latest" }, { engine: "nats", source: "homebrew", version: "latest" },
+  { engine: "keydb", source: "homebrew", version: "6" }, { engine: "influxdb", source: "homebrew", version: "2" },
 ];
 const mailbox = (id: number, mb: string, subject: string, from: string, to: string, ago: number, text: string, links: string[] = [], att = 0): Row =>
   ({ id: `17945968${id}-${id}`, mailbox: mb, subject, from, to, cc: "", date: new Date(Date.now() - ago * 60000).toISOString().replace(/\.\d+Z/, "Z"), size: 400 + id * 37, text, html: id % 3 === 0 ? "<p>html</p>" : null, remote_resources: 0, links, attachments: att ? Array.from({ length: att }, (_, i) => ({ index: i, filename: `invoice-${1000 + id}.pdf`, size: 48211 })) : [], preview: text.slice(0, 90), has_html: id % 3 === 0, attachments_n: att, headers: [["X-Dpl-Mailbox", mb], ["Message-ID", `<${id}@dpl.test>`]] });

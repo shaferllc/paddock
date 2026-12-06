@@ -1,6 +1,7 @@
 {
   "adopted": false,
   "autostart": false,
+  "browse": "sql",
   "can_dump": true,
   "cli": "psql -h 127.0.0.1 -p 5432 -U postgres",
   "clients": [
@@ -39,6 +40,7 @@
   "port": 0,
   "running": true,
   "size_bytes": null,
+  "ui": null,
   "url": "postgresql://postgres@127.0.0.1:5432/postgres",
   "username": "postgres",
   "version": ""

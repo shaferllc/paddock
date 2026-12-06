@@ -405,7 +405,22 @@ const CATALOG: Record<string, { v: string[]; source: string; port: number }> = {
   mongodb: { v: ["8.0", "7.0", "6.0"], source: "homebrew", port: 27017 },
   valkey: { v: ["9", "8", "7"], source: "homebrew", port: 6379 },
   redis: { v: ["8", "7"], source: "homebrew", port: 6379 },
+  clickhouse: { v: ["latest"], source: "homebrew", port: 8123 },
+  cockroachdb: { v: ["latest"], source: "homebrew", port: 26257 },
+  surrealdb: { v: ["latest"], source: "homebrew", port: 8000 },
+  elasticsearch: { v: ["latest"], source: "homebrew", port: 9200 },
+  rabbitmq: { v: ["latest"], source: "homebrew", port: 5672 },
+  nats: { v: ["latest"], source: "homebrew", port: 4222 },
+  keydb: { v: ["6"], source: "homebrew", port: 6379 },
+  influxdb: { v: ["2"], source: "homebrew", port: 8086 },
 };
+/** The engine's own web UI, as `paddock service connection` reports it. */
+const UI: Record<string, (port: number) => string> = {
+  clickhouse: (p) => `http://127.0.0.1:${p}/play`, cockroachdb: (p) => `http://127.0.0.1:${p + 1}`,
+  rabbitmq: (p) => `http://127.0.0.1:${p + 10000}`, nats: (p) => `http://127.0.0.1:${p + 4000}`, influxdb: (p) => `http://127.0.0.1:${p}`,
+};
+/** What the Database viewer can do: "sql" and "clickhouse" browse read-only, "redis" has its own viewer, the rest is connect-only. */
+const BROWSE: Record<string, string> = { postgres: "sql", mysql: "sql", mariadb: "sql", clickhouse: "clickhouse", valkey: "redis", redis: "redis", keydb: "redis" };
 const CONN: Record<string, { kind: "pgsql" | "mysql" | "redis" | "mongo"; user: string }> = {
   postgres: { kind: "pgsql", user: "postgres" }, mysql: { kind: "mysql", user: "root" }, mariadb: { kind: "mysql", user: "root" },
   valkey: { kind: "redis", user: "" }, redis: { kind: "redis", user: "" }, mongodb: { kind: "mongo", user: "" },
@@ -442,6 +457,7 @@ function connection(s: Row, db?: string): Row {
     host, port: s.port, username: c.user, password: "", database, url, cli, env, env_text: Object.entries(env).map(([k, v]) => `${k}=${v}`).join("\n"),
     can_dump: sql, data_dir: s.external ? null : `/Users/tom/.paddock/services/${s.name}/data`, size_bytes: s.external ? null : SIZES[s.name] ?? 24_000_000,
     clients: APPS.filter((a) => a.kinds.includes(c.kind)).map(({ id, label, installed }) => ({ id, label, installed })),
+    browse: BROWSE[s.engine] ?? "none", ui: UI[s.engine]?.(s.port) ?? null,
   };
 }
 

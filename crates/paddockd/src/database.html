@@ -65,15 +65,111 @@ async function get(path, params) {
 function fail(e) { $('err').hidden = !e; $('err').textContent = e ? String(e.message || e) : ''; }
 const box = (title, text, cmd, icon) => teach({ title, body: text, cmd, icon });
 const setLive = ok => { $('live').textContent = ok ? 'live' : 'offline'; $('live').className = 'live ' + (ok ? 'on' : 'down'); };
-const curInst = () => insts.find(i => String(i.port) === sel('inst')) || null;
-const ENG = { postgres: 'PostgreSQL', postgresql: 'PostgreSQL', mysql: 'MySQL', mariadb: 'MariaDB' };
+const curInst = () => insts.find(i => String(i.id) === sel('inst')) || null;
+// Postgres, MySQL, ClickHouse and SQLite files can be browsed; every other engine only shows how to connect.
+const browsable = i => !!i && i.browse !== 'none';
+const hostOf = i => i ? (i.port ? '127.0.0.1:' + i.port : i.id) : '';
+const ENG = { postgres: 'PostgreSQL', postgresql: 'PostgreSQL', mysql: 'MySQL', mariadb: 'MariaDB', sqlite: 'SQLite', clickhouse: 'ClickHouse', cockroachdb: 'CockroachDB', surrealdb: 'SurrealDB', elasticsearch: 'Elasticsearch', opensearch: 'OpenSearch', rabbitmq: 'RabbitMQ', nats: 'NATS', influxdb: 'InfluxDB', mongodb: 'MongoDB', keydb: 'KeyDB', valkey: 'Valkey', redis: 'Redis' };
 const engName = e => ENG[String(e || '').toLowerCase()] || e || 'SQL';
-function engine() { const i = curInst(), b = $('eng'); b.hidden = !i; if (i) { b.textContent = engName(i.engine) + ' :' + i.port; } }
+function engine() { const i = curInst(), b = $('eng'); b.hidden = !i; if (i) { b.textContent = engName(i.engine) + (i.port ? ' :' + i.port : '') + (i.browse === 'none' ? ' (connect only)' : ''); } }
 const isNum = t => /int|serial|numeric|decimal|float|double|real|money/i.test(t || '');
 const isBool = t => /^bool|^bit\(?1/i.test(t || '');
 const shortType = t => String(t || '').replace('character varying', 'varchar').replace('timestamp without time zone', 'timestamp').replace('timestamp with time zone', 'timestamptz').replace('double precision', 'double');
 // Connection snippets per language for the selected instance + database.
+// Snippets for every engine that is not Postgres/MySQL. {url}, {host}, {port}, {native}, {db}, {file} come from the instance.
+const FAM = {
+  clickhouse: {
+    go: 'conn, err := clickhouse.Open(&clickhouse.Options{Addr: []string{"{host}:{native}"}, Auth: clickhouse.Auth{Database: "{db}", Username: "default"}})\n// import "github.com/ClickHouse/clickhouse-go/v2"',
+    rust: 'let client = clickhouse::Client::default().with_url("{url}").with_database("{db}");  // crate: clickhouse',
+    php: "$ch = new ClickHouseDB\\Client(['host' => '{host}', 'port' => '{port}', 'username' => 'default', 'password' => '']);  // smi2/phpclickhouse\n$ch->database('{db}');",
+    node: 'const client = require("@clickhouse/client").createClient({ url: "{url}", database: "{db}" });',
+    python: 'client = clickhouse_connect.get_client(host="{host}", port={port}, database="{db}")',
+    ruby: 'ClickHouse.config { |c| c.url = "{url}"; c.database = "{db}" }  # gem click_house',
+  },
+  sqlite: {
+    go: 'db, err := sql.Open("sqlite", "{file}")\n// import _ "modernc.org/sqlite"   (path is relative to the site root)',
+    rust: 'let pool = sqlx::SqlitePool::connect("sqlite:{file}").await?;',
+    php: "$pdo = new PDO('sqlite:' . __DIR__ . '/{file}');\n// Laravel .env: DB_CONNECTION=sqlite  DB_DATABASE={file}",
+    node: 'const db = require("better-sqlite3")("{file}", { readonly: true });',
+    python: 'conn = sqlite3.connect("file:{file}?mode=ro", uri=True)',
+    ruby: 'db = SQLite3::Database.new("{file}", readonly: true)',
+  },
+  cockroach: {
+    go: 'db, err := sql.Open("pgx", "{url}")\n// import _ "github.com/jackc/pgx/v5/stdlib"   (Postgres wire, insecure local mode: sslmode=disable)',
+    rust: 'let pool = sqlx::PgPool::connect("{url}").await?;',
+    php: "$pdo = new PDO('pgsql:host={host};port={port};dbname={db};sslmode=disable', 'root', '');\n// Laravel .env: DB_CONNECTION=pgsql  DB_HOST={host}  DB_PORT={port}  DB_DATABASE={db}  DB_USERNAME=root",
+    node: 'const pool = new (require("pg").Pool)({ connectionString: "{url}" });',
+    python: 'conn = psycopg.connect("{url}")',
+    ruby: 'conn = PG.connect(host: "{host}", port: {port}, dbname: "{db}", user: "root", sslmode: "disable")',
+  },
+  redis: {
+    go: 'rdb := redis.NewClient(&redis.Options{Addr: "{host}:{port}"})  // github.com/redis/go-redis/v9',
+    rust: 'let client = redis::Client::open("{url}")?;',
+    php: "$redis = new Redis(); $redis->connect('{host}', {port});\n// Laravel .env: REDIS_HOST={host}  REDIS_PORT={port}",
+    node: 'const redis = new (require("ioredis"))("{url}");',
+    python: 'r = redis.Redis(host="{host}", port={port})',
+    ruby: 'redis = Redis.new(url: "{url}")',
+  },
+  mongo: {
+    go: 'client, err := mongo.Connect(options.Client().ApplyURI("{url}"))  // go.mongodb.org/mongo-driver/v2/mongo',
+    rust: 'let client = mongodb::Client::with_uri_str("{url}").await?;',
+    php: "$client = new MongoDB\\Client('{url}');",
+    node: 'const client = new (require("mongodb").MongoClient)("{url}");',
+    python: 'client = pymongo.MongoClient("{url}")',
+    ruby: 'client = Mongo::Client.new("{url}/{db}")',
+  },
+  amqp: {
+    go: 'conn, err := amqp.Dial("{url}")  // github.com/rabbitmq/amqp091-go',
+    rust: 'let conn = lapin::Connection::connect("{url}", lapin::ConnectionProperties::default()).await?;',
+    php: "$conn = new PhpAmqpLib\\Connection\\AMQPStreamConnection('{host}', {port}, 'guest', 'guest');\n// .env: AMQP_URL={url}",
+    node: 'const conn = await require("amqplib").connect("{url}");',
+    python: 'conn = pika.BlockingConnection(pika.URLParameters("{url}"))',
+    ruby: 'conn = Bunny.new("{url}").tap(&:start)',
+  },
+  nats: {
+    go: 'nc, err := nats.Connect("{url}")  // github.com/nats-io/nats.go',
+    rust: 'let client = async_nats::connect("{url}").await?;',
+    php: "$client = new Basis\\Nats\\Client(new Basis\\Nats\\Configuration(['host' => '{host}', 'port' => {port}]));",
+    node: 'const nc = await require("nats").connect({ servers: "{url}" });',
+    python: 'nc = await nats.connect("{url}")',
+    ruby: 'nc = NATS.connect("{url}")',
+  },
+  elasticsearch: {
+    go: 'es, err := elasticsearch.NewClient(elasticsearch.Config{Addresses: []string{"{url}"}})  // github.com/elastic/go-elasticsearch/v8',
+    rust: 'let client = elasticsearch::Elasticsearch::new(elasticsearch::http::transport::Transport::single_node("{url}")?);',
+    php: "$client = Elastic\\Elasticsearch\\ClientBuilder::create()->setHosts(['{url}'])->build();",
+    node: 'const client = new (require("@elastic/elasticsearch").Client)({ node: "{url}" });',
+    python: 'es = Elasticsearch("{url}")',
+    ruby: 'client = Elasticsearch::Client.new(url: "{url}")',
+  },
+  surreal: {
+    go: 'db, err := surrealdb.New("ws://{host}:{port}/rpc")  // github.com/surrealdb/surrealdb.go  (user root, password root)',
+    rust: 'let db = surrealdb::engine::any::connect("ws://{host}:{port}").await?;\ndb.signin(surrealdb::opt::auth::Root { username: "root", password: "root" }).await?;',
+    php: '// HTTP: POST {url}/sql with Accept: application/json, Surreal-NS: app, Surreal-DB: {db}, basic auth root:root',
+    node: 'const db = new (require("surrealdb").Surreal)(); await db.connect("ws://{host}:{port}/rpc");',
+    python: 'db = Surreal("ws://{host}:{port}/rpc")  # surrealdb',
+    ruby: '# HTTP: POST {url}/sql with Surreal-NS: app, Surreal-DB: {db}, basic auth root:root',
+  },
+  influx: {
+    go: 'client := influxdb2.NewClient("{url}", token)  // github.com/influxdata/influxdb-client-go/v2',
+    rust: '// crate influxdb2: let client = influxdb2::Client::new("{url}", "paddock", token);',
+    php: "$client = new InfluxDB2\\Client(['url' => '{url}', 'token' => $token, 'org' => 'paddock']);",
+    node: 'const influx = new (require("@influxdata/influxdb-client").InfluxDB)({ url: "{url}", token });',
+    python: 'client = InfluxDBClient(url="{url}", token=token, org="paddock")',
+    ruby: 'client = InfluxDB2::Client.new("{url}", token, org: "paddock")',
+  },
+};
+const fill = (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => (v[k] == null ? '' : v[k]));
 function connSnips() {
+  const i = curInst();
+  if (!i || i.family === 'pg' || i.family === 'my') return sqlSnips();
+  const rel = String(i.id).startsWith('sqlite:') ? String(i.id).split(':').slice(2).join(':') : '';
+  const v = { url: i.url || '', host: '127.0.0.1', port: i.port, native: Number(i.port) + 877, db: sel('db') || (i.family === 'clickhouse' ? 'default' : i.family === 'cockroach' ? 'defaultdb' : 'app'), file: rel };
+  const fam = FAM[i.family];
+  if (!fam) return { env: fill('{url}', v) };
+  return Object.fromEntries(Object.entries(fam).map(([k, s]) => [k, fill(s, v)]));
+}
+function sqlSnips() {
   const i = curInst() || { engine: 'postgres', port: 5432 }, db = sel('db') || 'mydb', pg = /postgres/i.test(i.engine), user = pg ? 'postgres' : 'root', host = '127.0.0.1', port = i.port;
   const url = (pg ? 'postgres' : 'mysql') + '://' + user + ':PASSWORD@' + host + ':' + port + '/' + db;
   return {
@@ -91,13 +187,14 @@ async function loadInstances() {
   try {
     const prev = sel('inst');
     insts = await get('/database/instances.json', {});
-    $('inst').replaceChildren(...insts.map(i => opt(i.port, i.name + ' (' + i.engine + ' :' + i.port + ')')));
-    if (prev && insts.some(i => String(i.port) === prev)) $('inst').value = prev;
+    $('inst').replaceChildren(...insts.map(i => opt(i.id, i.name + ' (' + i.engine + (i.port ? ' :' + i.port : '') + ')')));
+    if (prev && insts.some(i => String(i.id) === prev)) $('inst').value = prev;
     fail(); setLive(true); engine(); ready = true;
     if (!insts.length) { $('db').replaceChildren(); drawTables(); drawMain(); } else await loadDbs();
   } catch (e) { ready = true; fail(e); setLive(false); drawTables(); drawMain(); }
 }
 async function loadDbs() {
+  if (!browsable(curInst())) { $('db').replaceChildren(); tables = []; cur = null; tab = 'connect'; fail(); drawTables(); drawMain(); return; }
   try {
     const prev = sel('db');
     const dbs = await get('/database/dbs.json', { port: sel('inst') });
@@ -115,7 +212,7 @@ async function loadTables() {
 function drawTables() {
   const f = $('q').value.toLowerCase(), list = tables.filter(t => t.name.toLowerCase().includes(f));
   if (!ready) { $('tables').replaceChildren(...[0, 1, 2, 3].map(() => el('div', 'skel'))); return; }
-  if (!insts.length) { $('tables').replaceChildren(box('No SQL service running', 'Start MySQL, MariaDB or Postgres and it shows up here on its own. Any app can connect: Go, Rust, PHP, Node, Python or Ruby.', 'paddock services', 'D')); $('count').textContent = ''; return; }
+  if (!insts.length) { $('tables').replaceChildren(box('No service running', 'Start Postgres, MySQL, MariaDB or ClickHouse and it shows up here on its own, and so does every SQLite file in your linked sites. Brokers and search engines list their connection details. Any app can connect: Go, Rust, PHP, Node, Python or Ruby.', 'paddock services', 'D')); $('count').textContent = ''; return; }
   if (arguments[0] === true) { $('tables').replaceChildren(...[0, 1, 2].map(() => el('div', 'skel'))); return; }
   if (!list.length) { $('tables').replaceChildren(box(tables.length ? 'No table matches' : 'No tables', tables.length ? 'Nothing matches ' + $('q').value : 'This database is empty.')); }
   else $('tables').replaceChildren(...list.map(t => {
@@ -149,7 +246,7 @@ function grid(heads, rows, onSort, types) {
 }
 function tabs() {
   const s = el('span', 'seg', null, { role: 'group', 'aria-label': 'View' });
-  [['data', 'Data'], ['structure', 'Structure'], ['sql', 'SQL'], ['connect', 'Connect from code'], ['links', 'Test and shared']].forEach(([k, l]) => {
+  [['data', 'Data'], ['structure', 'Structure'], ['sql', 'SQL'], ['connect', 'Connect from code'], ['links', 'Test and shared']].filter(([k]) => browsable(curInst()) ? (k !== 'links' || /^(pg|my)$/.test(curInst().family)) : k === 'connect').forEach(([k, l]) => {
     const b = el('button', null, l, { 'aria-pressed': String(tab === k) }); b.onclick = () => { tab = k; drawMain(); }; s.append(b);
   }); return s;
 }
@@ -181,7 +278,12 @@ function drawMain() {
   if (!insts.length) return m.replaceChildren(box('Nothing to browse', 'Start a SQL service first.'));
   if (tab === 'sql') return m.replaceChildren(top, runner());
   if (tab === 'links') { if (!linksData) loadLinks(); return m.replaceChildren(top, linksPanel()); }
-  if (tab === 'connect') { const w = el('div', 'connect'), i = curInst(), kv = el('dl', 'kv'); kv.append(el('dt', null, 'Engine'), el('dd', null, i ? engName(i.engine) : ''), el('dt', null, 'Host'), el('dd', null, '127.0.0.1:' + (i ? i.port : '')), el('dt', null, 'Database'), el('dd', null, sel('db') || '')); w.append(kv, snippetTabs(connSnips()), el('p', 'dimmer', 'Replace PASSWORD with the service password. Pick your language; the choice is remembered.')); return m.replaceChildren(top, w); }
+  if (tab === 'connect') { const w = el('div', 'connect'), i = curInst(), kv = el('dl', 'kv'); kv.append(el('dt', null, 'Engine'), el('dd', null, i ? engName(i.engine) : ''), el('dt', null, 'Host'), el('dd', null, hostOf(i)), el('dt', null, 'Database'), el('dd', null, sel('db') || ''));
+    if (i && i.url) kv.append(el('dt', null, 'URL'), el('dd', null, i.url));
+    if (i && i.ui) { const a = el('a', null, i.ui, { href: i.ui, target: '_blank', rel: 'noopener' }); const dd = el('dd'); dd.append(a); kv.append(el('dt', null, 'Web UI'), dd); }
+    if (i && i.browse === 'none') kv.append(el('dt', null, 'Browser'), el('dd', null, i.family === 'redis' ? 'Use the Redis viewer (/redis)' : 'Not browsable here: connect from your app or the engine\'s own tools')); w.append(kv, snippetTabs(connSnips()));
+    if (i && i.env && Object.keys(i.env).length) { const envp = el('pre', 'code', Object.entries(i.env).map(([k, v]) => k + '=' + v).join('\n')); w.append(el('h2', null, '.env'), envp); }
+    w.append(el('p', 'dimmer', 'Local engines run without a password (RabbitMQ guest/guest, SurrealDB root/root); replace PASSWORD where it appears. Pick your language; the choice is remembered.')); return m.replaceChildren(top, w); }
   if (!cur) return m.replaceChildren(top, box('Pick a table', 'Rows, columns and indexes show here. Sorting and paging happen in the database, 200 rows at most per page.'));
   if (!last) return m.replaceChildren(top, el('div', 'skel'));
   if (tab === 'structure') {
@@ -227,7 +329,7 @@ function runner() {
   const run = async () => {
     sessionStorage.setItem('db-sql', ta.value); go.disabled = true; info.textContent = 'running…';
     try {
-      const r = await api('/database/sql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ port: Number(sel('inst')), db: sel('db'), sql: ta.value }) });
+      const r = await api('/database/sql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ port: sel('inst'), db: sel('db'), sql: ta.value }) });
       const j = await r.json();
       if (!r.ok) throw new Error(r.status === 403 ? 'Access token refused (stale? reopen from Debug tools).' : j.error);
       info.textContent = j.truncated ? 'cut at ' + j.limit + ' rows / 4 MB' : '';

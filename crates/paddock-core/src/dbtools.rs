@@ -23,13 +23,18 @@ pub struct Connection {
     pub cli: String,
     /// Laravel-style `.env` variables, in file order.
     pub env: BTreeMap<String, String>,
+    /// The engine's own web UI (RabbitMQ management, NATS monitoring...), if it has one.
+    pub ui: Option<String>,
 }
 
 /// The default login for an engine's local instance.
 pub fn default_user(def: &ServiceDef) -> &'static str {
     match def.conn {
         Conn::Pgsql => "postgres",
-        Conn::Mysql(_) => "root",
+        Conn::Mysql(_) | Conn::Cockroach => "root",
+        Conn::ClickHouse => "default",
+        Conn::Amqp => "guest",
+        Conn::Surreal => "root",
         _ => "",
     }
 }
@@ -66,17 +71,41 @@ pub fn connection(def: &ServiceDef, port: u16, database: Option<&str>) -> Connec
             format!("mongosh --port {port}"),
             database.unwrap_or(""),
         ),
+        Conn::ClickHouse => (
+            format!("http://{host}:{port}"),
+            format!("clickhouse client --port {}", def.aux_port(port).unwrap_or(9000)),
+            database.unwrap_or("default"),
+        ),
+        Conn::Cockroach => {
+            let db = database.unwrap_or("defaultdb");
+            (
+                format!("postgresql://{user}@{host}:{port}/{db}?sslmode=disable"),
+                format!("cockroach sql --insecure --host {host}:{port}"),
+                db,
+            )
+        }
+        Conn::Surreal => (
+            format!("http://{host}:{port}"),
+            format!("surreal sql --endpoint http://{host}:{port} --username root --password root --ns app --db app"),
+            database.unwrap_or("app"),
+        ),
+        Conn::Elasticsearch | Conn::OpenSearch | Conn::Influx => {
+            (format!("http://{host}:{port}"), format!("curl -s http://{host}:{port}"), "")
+        }
+        Conn::Amqp => (format!("amqp://guest:guest@{host}:{port}"), String::new(), ""),
+        Conn::Nats => (format!("nats://{host}:{port}"), format!("nats --server nats://{host}:{port}"), ""),
         _ => (format!("{host}:{port}"), String::new(), ""),
     };
     Connection {
         host: host.into(),
         port,
         username: user.into(),
-        password: String::new(),
+        password: if def.conn == Conn::Amqp { "guest".into() } else if def.conn == Conn::Surreal { "root".into() } else { String::new() },
         database: db.into(),
         url,
         cli,
         env: catalog::env_vars(def, port, database),
+        ui: catalog::ui_url(def, port),
     }
 }
 
@@ -337,6 +366,29 @@ mod tests {
             assert_eq!(c.env["DB_HOST"], "127.0.0.1");
             assert_eq!(c.env["DB_CONNECTION"], e);
         }
+    }
+
+    #[test]
+    fn new_engine_connections() {
+        let c = connection(def("clickhouse"), 8124, Some("logs"));
+        assert_eq!((c.url.as_str(), c.database.as_str(), c.username.as_str()), ("http://127.0.0.1:8124", "logs", "default"));
+        assert_eq!(c.cli, "clickhouse client --port 9001");
+        assert_eq!(c.ui.as_deref(), Some("http://127.0.0.1:8124/play"));
+        let c = connection(def("cockroachdb"), 26257, None);
+        assert_eq!(c.url, "postgresql://root@127.0.0.1:26257/defaultdb?sslmode=disable");
+        assert_eq!(c.cli, "cockroach sql --insecure --host 127.0.0.1:26257");
+        assert_eq!(c.ui.as_deref(), Some("http://127.0.0.1:26258"));
+        let c = connection(def("rabbitmq"), 5672, None);
+        assert_eq!((c.url.as_str(), c.username.as_str(), c.password.as_str()), ("amqp://guest:guest@127.0.0.1:5672", "guest", "guest"));
+        assert_eq!(c.ui.as_deref(), Some("http://127.0.0.1:15672"));
+        assert_eq!(connection(def("nats"), 4222, None).url, "nats://127.0.0.1:4222");
+        assert_eq!(connection(def("surrealdb"), 8000, None).env["SURREALDB_USER"], "root");
+        assert_eq!(connection(def("elasticsearch"), 9201, None).url, "http://127.0.0.1:9201");
+        assert_eq!(connection(def("keydb"), 6380, None).url, "redis://127.0.0.1:6380");
+        assert_eq!(connection(def("influxdb"), 8086, None).ui.as_deref(), Some("http://127.0.0.1:8086"));
+        assert!(connection(def("postgres"), 5432, None).ui.is_none());
+        // No new engine is a GUI-client target except through the Postgres/Redis wire.
+        assert!(!Client::DBeaver.supports(def("clickhouse")));
     }
 
     #[test]

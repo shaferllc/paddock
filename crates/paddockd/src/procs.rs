@@ -174,7 +174,7 @@ pub fn classify(args: &str) -> (&'static str, String) {
         ("queue", format!("queue worker ({})", script()))
     } else if lower.contains("octane:") || lower.contains("swoole") || lower.contains("frankenphp") || lower.contains("rr serve") {
         ("octane", format!("octane ({first})"))
-    } else if matches!(first, "mysqld" | "mariadbd" | "mysqld_safe" | "postgres" | "redis-server" | "valkey-server" | "memcached" | "minio" | "meilisearch" | "mailpit" | "typesense-server" | "clickhouse") {
+    } else if matches!(first, "mysqld" | "mariadbd" | "mysqld_safe" | "postgres" | "redis-server" | "valkey-server" | "memcached" | "minio" | "meilisearch" | "mailpit" | "typesense-server" | "clickhouse" | "keydb-server" | "nats-server" | "cockroach" | "surreal" | "influxd" | "rabbitmq-server") {
         ("service", first.to_string())
     } else if first.starts_with("python") {
         ("python", format!("python {}", script()).trim().to_string())
