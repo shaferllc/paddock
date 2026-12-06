@@ -1,5 +1,5 @@
 //! `paddock runtime list|install|use|default|remove|which`: the managed
-//! language runtimes (Go, Rust, Ruby, Node, Python, Bun, Deno, Java) under
+//! language runtimes (Go, Rust, Ruby, Node, Python, Bun, Deno, Java, .NET, Elixir) under
 //! `~/.paddock/runtimes`. Everything that decides anything lives in
 //! [`paddock_core::runtimes`]; this file is the terminal, the filesystem and
 //! the network (the one real [`Fetcher`]).
@@ -281,13 +281,16 @@ fn install(home: Option<&str>, lang: &str, version: Option<&str>, json: bool) ->
     let want = check_version(version.unwrap_or("latest"))?;
     let fetcher = HttpFetcher::new()?;
     let plan = runtimes::plan_for(lang, &want, Platform::current(), &fetcher)?;
+    let (algo, sum) = plan.digest();
     say(&format!(
-        "{} {}: {} (sha256 {})",
+        "{} {}: {} ({algo} {sum})",
         lang.label(),
         plan.version,
-        plan.url,
-        plan.sha256
+        plan.url
     ));
+    if let Some(x) = &plan.extra {
+        say(&format!("with Erlang/OTP {}: {} (sha256 {})", x.version, x.url, x.sha256));
+    }
     let progress = |m: &str| say(m);
     let opts = InstallOpts {
         fetcher: &fetcher,
