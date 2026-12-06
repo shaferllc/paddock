@@ -5,6 +5,7 @@ import { act, app } from "../lib/ctx";
 import { goSummary, rustSummary, laravelSummary, NAMES, type ToolSummary, type ToolLine } from "../lib/tools";
 import { APP_NAME } from "../lib/brand";
 import type { Screen } from "../lib/types";
+import { extensionsDialog } from "./phpext";
 
 const settled = <T,>(r: PromiseSettledResult<T>) => (r.status === "fulfilled" ? r.value : null);
 const toneOf = (l: ToolLine): "ok" | "warn" | "bad" => (l.state === "ok" ? "ok" : l.state === "old" ? "warn" : "bad");
@@ -48,7 +49,7 @@ async function phpDetail(): Promise<Node> {
     title: `PHP ${p.version}`, badge: p.active ? pill("Default", "accent") : p.broken ? pill("Needs repair", "bad", true) : null,
     desc: p.installed ? (p.installed_version ? `Version ${p.installed_version}` : "Installed") : "Not installed",
     trailing: p.installed ? [p.broken ? btn("Repair", () => act(() => run(["php", "repair", p.version]), `PHP ${p.version} repaired`), { small: true, kind: "soft", icon: "wrench" })
-      : p.active ? null : btn("Make default", () => act(() => run(["use", p.version, "--default"]), `PHP ${p.version} is now the default`), { small: true })]
+      : [btn("Extensions", () => extensions(p.version), { small: true, icon: "box", aria: `Extensions for PHP ${p.version}` }), p.active ? null : btn("Make default", () => act(() => run(["use", p.version, "--default"]), `PHP ${p.version} is now the default`), { small: true })]].flat().filter(Boolean) as Node[]
       : [btn("Install", () => act(() => run(["php", "install", p.version]), `PHP ${p.version} installed`), { small: true, icon: "download" })] });
   const primary = !inst.length && newest ? btn(`Install PHP ${newest.version}`, () => act(() => run(["php", "install", newest.version]), `PHP ${newest.version} installed`), { kind: "primary", icon: "download", big: true }) : null;
   return h("div", {},
@@ -65,20 +66,8 @@ async function phpDetail(): Promise<Node> {
       btn("Turn off extensions that fail to load", () => act(() => run(["php", "fix"]), "Broken extensions turned off"), { icon: "wrench" })));
 }
 async function extensions(version: string) {
-  let list: string[] = [];
-  const box = h("div", { class: "rows", style: "max-height:46vh;overflow:auto" });
-  const q = input({ aria: "Filter extensions", placeholder: "Find an extension", oninput: () => paint() });
-  const paint = () => {
-    const f = q.value.trim().toLowerCase();
-    const rows = list.filter((n) => n.includes(f)).slice(0, 80);
-    box.replaceChildren(...(rows.length ? rows.map((n) => h("div", { class: "item", style: "min-height:40px" }, mono(n), h("span", { style: "flex:1" }),
-      btn("Install", () => act(() => run(["php", "ext-install", version, n]), `${n} installed for PHP ${version}`, { reload: false }), { small: true, icon: "download" }))) : [empty("box", "Nothing matches")]));
-  };
   const un = input({ aria: "Extension to uninstall", placeholder: "extension name", mono: true });
-  const d = dialog({ title: `PHP ${version} extensions`, sub: "Add-ons you can install for this version.", wide: true,
-    body: h("div", { class: "grid" }, q, card(box), advanced("Remove an extension", h("div", { class: "form-row" }, field("Extension name", un), btn("Uninstall", () => un.value.trim() && act(() => run(["php", "ext-uninstall", version, un.value.trim()]), "Extension removed", { reload: false }), { kind: "danger" })))) });
-  try { list = toArray(await json(["php", "ext-available", version])).map((x) => x.name); paint(); } catch (e) { box.replaceChildren(empty("alert", "Couldn't list extensions", friendly(e).message)); }
-  void d;
+  await extensionsDialog(version, advanced("Remove an extension", h("div", { class: "form-row" }, field("Extension name", un), btn("Uninstall", () => un.value.trim() && act(() => run(["php", "ext-uninstall", version, un.value.trim()]), "Extension removed", { reload: false }), { kind: "danger" }))));
 }
 
 /* ========================== Node ========================== */
@@ -161,7 +150,7 @@ async function tuningScreen(): Promise<Node> {
       pools.length ? h("div", { class: "grid cols-2" }, pools.map((p) => {
         const st = p.stats ?? {}, pct = st.total ? Math.round((st.active / st.total) * 100) : 0;
         return card(h("div", { class: "card pad", style: "border:0;box-shadow:none;display:grid;gap:10px" },
-          h("div", { style: "display:flex;align-items:center;gap:8px" }, h("b", {}, `PHP ${p.php}`), p.running ? pill("running", "ok", true) : pill("stopped", "bad", true), p.mode && p.mode !== "off" ? pill(`xdebug ${p.mode}`, "accent") : null, h("span", { style: "flex:1" }), h("span", { class: "dim" }, `${p.sites} sites`)),
+          h("div", { style: "display:flex;align-items:center;gap:8px" }, h("b", {}, `PHP ${p.php}`), p.running ? pill("running", "ok", true) : pill("stopped", "bad", true), p.mode && p.mode !== "off" ? pill(`xdebug ${p.mode}`, "accent") : null, toArray(p.exts).length ? pill(`extensions ${toArray(p.exts).join(" ")}`, "accent") : null, h("span", { style: "flex:1" }), h("span", { class: "dim" }, `${p.sites} sites`)),
           h("div", {}, h("div", { class: "meter", role: "meter", "aria-label": "Worker saturation", "aria-valuenow": String(pct), "aria-valuemin": "0", "aria-valuemax": "100" }, h("i", { style: `width:${pct}%` })),
             h("div", { class: "dim", style: "margin-top:6px;display:flex;justify-content:space-between;font-size:12px" }, h("span", {}, `${st.active ?? 0} active · ${st.idle ?? 0} idle of ${st.total ?? 0}`), h("span", {}, `queue ${st.listen_queue ?? 0}`))),
           h("div", { class: "dim", style: "font-size:12px" }, `${Number(st.slow_requests ?? 0)} slow requests · ${Number(st.accepted_conn ?? 0).toLocaleString()} connections${st.max_children_reached ? ` · worker ceiling hit ${st.max_children_reached}x` : ""}`)));

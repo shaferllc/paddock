@@ -2,6 +2,7 @@
   "pools": [
     {
       "detail": null,
+      "exts": [],
       "log": "<SANDBOX>/h/.paddock/php/_opt_homebrew_bin_php/fpm-off/fpm.log",
       "mode": "off",
       "php": "/opt/homebrew/bin/php",

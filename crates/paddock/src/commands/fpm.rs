@@ -55,11 +55,15 @@ pub fn status(home: Option<&str>, json: bool) -> Result<()> {
             (None, true) => "ok".to_string(),
             (None, false) => "stopped".to_string(),
         };
-        let mode = if p.profile {
+        let mut mode = if p.profile {
             format!("{}+spx", p.mode)
         } else {
             p.mode.clone()
         };
+        if !p.exts.is_empty() {
+            // Per-site PHP extension overrides, e.g. `off+ext(-redis,+imagick)`.
+            mode = format!("{mode}+ext({})", p.exts.join(","));
+        }
         println!(
             "{:<8} {:<10} {:>6} {:>7} {:>6} {:>6} {:>5}  {}",
             p.php, mode, p.sites, workers, busy, queue, slow, state

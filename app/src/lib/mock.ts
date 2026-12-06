@@ -5,7 +5,12 @@ import { DplError, type Row } from "./api";
 import { mailJson, mailRun } from "./mock-mail";
 import { deployJson, deployRun } from "./mock-deploy";
 import { smsJson, smsRun } from "./mock-sms";
+<<<<<<< HEAD
 import { wpStatus, wpImportStream, ensureWp } from "./mock-wp";
+=======
+import { wpStatus, wpImportStream } from "./mock-wp";
+import { phpExtJson, phpExtRun } from "./mock-phpext";
+>>>>>>> 3067fcb
 import { opsJson, opsRun, seedSites, decorateSites, serviceJson, serviceRun, shareJson, shareRun, OPS_NEED_DAEMON } from "./mock-ops";
 
 const params = new URLSearchParams(location.search);
@@ -23,8 +28,13 @@ const NEEDS_DAEMON = new Set(["status", "ping", "sites", "services", "service", 
 const mk = (name: string, o: Row = {}): Row => ({
   name, host: `${name}.test`, url: `http://${name}.test`, path: `/Users/tom/Projects/${name}`, docroot: `/Users/tom/Projects/${name}/public`,
   source: "linked", php: "8.4", secure: true, serving: true, command: null, runtime: null, watch: true, framework: "Laravel 12", requires_php: "^8.2",
+<<<<<<< HEAD
   xdebug: "off", xdebug_installed: true, profile: false, profile_installed: true, preload: null, node: "22.11.0", node_source: ".nvmrc", node_agent: "npm", node_agent_source: "package-lock.json",
   dev: null, dev_running: false, dev_port: null, kind: "php", node_framework: "Vite (^6)", stack: null, tags: [], project: null, group: null, links: {}, database: null, db_branch: null, site_type: null, site_type_label: null, suggested_type: null, suggested_label: null, ...o,
+=======
+  xdebug: "off", xdebug_installed: true, profile: false, profile_installed: true, preload: null, php_ext_on: [], php_ext_off: [], node: "22.11.0", node_source: ".nvmrc", node_agent: "npm", node_agent_source: "package-lock.json",
+  dev: null, dev_running: false, dev_port: null, kind: "php", node_framework: "Vite (^6)", stack: null, tags: [], database: null, db_branch: null, site_type: null, site_type_label: null, suggested_type: null, suggested_label: null, ...o,
+>>>>>>> 3067fcb
 });
 const sites: Row[] = [
   mk("beacon", { tags: ["client", "billing"], database: "beacon", db_branch: "main", runtime: "octane-frankenphp", php: "8.5", xdebug: "debug", framework: "Laravel 12 + Livewire" }),
@@ -261,8 +271,13 @@ export async function mockJson(args: string[]): Promise<any> {
   needDaemon(args);
   const [a, b] = args;
   switch (a) {
+<<<<<<< HEAD
     case "sites": return decorateSites(params.get("nowp") === "1" ? sites.filter((s) => !/^WordPress/.test(s.framework ?? "")) : sites);
     case "php": if (b === "ext-available") return ["redis", "imagick", "swoole", "xdebug", "mongodb", "memcached"].map((name) => ({ name })); return b === "available" ? phpVersions : phpVersions.filter((p) => p.installed).map((p) => ({ binary: `/opt/homebrew/opt/php@${p.version}/bin/php`, default: p.active, source: "homebrew", version: p.version }));
+=======
+    case "sites": return decorateSites(sites);
+    case "php": if (b === "ext") return phpExtJson(args, sites); if (b === "ext-available") return ["redis", "imagick", "swoole", "xdebug", "mongodb", "memcached"].map((name) => ({ name })); return b === "available" ? phpVersions : phpVersions.filter((p) => p.installed).map((p) => ({ binary: `/opt/homebrew/opt/php@${p.version}/bin/php`, default: p.active, source: "homebrew", version: p.version }));
+>>>>>>> 3067fcb
     case "new": return newPlan(args);
     case "import": return importPlan(b);
     case "adapters": return adapters;
@@ -287,7 +302,7 @@ export async function mockJson(args: string[]): Promise<any> {
     case "profile": return { sites: sites.filter((s) => s.php).map((s) => ({ name: s.name, php: s.php, installed: s.profile_installed, profiling: s.profile, url: `${s.url}/?SPX_UI_URI=/&SPX_KEY=dpl-local` })) };
     case "preload": return { sites: sites.filter((s) => s.php).map((s) => ({ name: s.name, php: s.php, preload: s.preload })) };
     case "node": return { manager: "fnm", sites: sites.filter((s) => s.node_agent).map((s) => ({ name: s.name, path: s.path, source: s.node_source, version: s.node })) };
-    case "fpm": return { pools: ["8.5", "8.4", "8.3"].map((php, i) => ({ php, running: true, pid: 94700 + i, port: 61460 + i, mode: i === 0 ? "debug" : "off", sites: [6, 5, 2][i], preload: null, profile: false, log: "", slowlog: "", detail: null, stats: { accepted_conn: 215966 / (i + 1) | 0, active: [4, 1, 0][i], idle: [1, 2, 3][i], total: [5, 3, 3][i], listen_queue: i === 0 ? 2 : 0, max_listen_queue: 4, max_children_reached: i === 0 ? 3 : 0, slow_requests: [114, 7, 0][i], uptime: 2009135 } })) };
+    case "fpm": return { pools: ["8.5", "8.4", "8.3"].map((php, i) => ({ php, running: true, pid: 94700 + i, port: 61460 + i, mode: i === 0 ? "debug" : "off", sites: [6, 5, 2][i], preload: null, exts: [], profile: false, log: "", slowlog: "", detail: null, stats: { accepted_conn: 215966 / (i + 1) | 0, active: [4, 1, 0][i], idle: [1, 2, 3][i], total: [5, 3, 3][i], listen_queue: i === 0 ? 2 : 0, max_listen_queue: 4, max_children_reached: i === 0 ? 3 : 0, slow_requests: [114, 7, 0][i], uptime: 2009135 } })) };
     case "octane": return { servers: [{ site: "beacon", server: "frankenphp", port: 8123, watching: true, running: true, reloads: 38, detail: null }] };
     case "dev": return { servers: sites.filter((s) => s.dev).map((s) => ({ site: s.name, script: s.dev, agent: s.node_agent, running: s.dev_running, port: s.dev_port, pgid: s.dev_running ? 5000 : null, detail: null, log: "" })) };
     case "share": return shareJson(args);
@@ -381,7 +396,7 @@ export async function mockRun(args: string[]): Promise<string> {
     }
     case "services": return `Created ${args[3]}`;
     case "service": return serviceRun(args, services, versions);
-    case "php": { if (b === "install") { const x = phpVersions.find((p) => p.version === c); if (x) x.installed = true; } if (b === "uninstall") { const x = phpVersions.find((p) => p.version === c); if (x) x.installed = false; } if (b === "repair" || b === "fix") phpVersions.forEach((p) => (p.broken = false)); return "ok"; }
+    case "php": { if (b === "ext") { await sleep(args[2] === "install" && !args.includes("--dry-run") ? 700 : 150); return phpExtRun(args, sites); } if (b === "install") { const x = phpVersions.find((p) => p.version === c); if (x) x.installed = true; } if (b === "uninstall") { const x = phpVersions.find((p) => p.version === c); if (x) x.installed = false; } if (b === "repair" || b === "fix") phpVersions.forEach((p) => (p.broken = false)); return "ok"; }
     case "node": return "ok";
     case "import": await sleep(700); if (args.includes("--apply")) { importedHerd = true; ["invoices", "portfolio"].forEach((n) => { if (!site(n)) sites.push(mk(n, { path: `/Users/tom/Code/${n}`, framework: "Laravel 12" })); }); } return "Imported 2 sites, 1 parked folder";
     case "valet": return "Imported 2 sites";

@@ -5,6 +5,7 @@ import { icon } from "../lib/icons";
 import { json, run, toArray, friendly, type Row } from "../lib/api";
 import { act } from "../lib/ctx";
 import { wordpressBlock } from "./wordpress";
+import { extensionsPanel } from "./phpext";
 import { section, failureRow, pre, bytes, ago, note, type DAct } from "../lib/ui";
 
 const isPhp = (s: Row) => !!s.php;
@@ -29,6 +30,7 @@ export async function serverTab(s: Row, dact: DAct): Promise<Node[]> {
     section("Queue", () => queueBlock(s, dact)),
     section("Scheduler", () => schedulerBlock(s, dact)),
     section("Durable Workflow", () => workflowBlock(s, dact)),
+    section("PHP extensions", () => extensionsPanel({ version: s.php, site: s })),
     section("Connect to services", () => wireBlock(s)),
   ];
 }
