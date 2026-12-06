@@ -134,6 +134,15 @@ pub enum Request {
     RenameTag { from: String, to: String },
     /// Remove a tag from every site carrying it.
     DeleteTag { tag: String },
+    /// Put a site in a project or group (`kind` = `project` | `group`); `name`
+    /// `None` takes it out.
+    SetOrg { kind: String, site: String, name: Option<String> },
+    /// Rename a project/group everywhere it is used.
+    RenameOrg { kind: String, from: String, to: String },
+    /// Dissolve a project/group: its sites stay, unassigned.
+    DeleteOrg { kind: String, name: String },
+    /// Replace a site's links (production, staging, repo, notes…). Validated by the daemon.
+    SetLinks { site: String, links: crate::organize::SiteLinks },
     /// Extra host names per site. `action` ∈ list|add|remove|wildcard. `name`
     /// is the extra host (add/remove) or `on`/`off` (wildcard); `list` answers
     /// with [`Response::Lines`], optionally for one `site`.
@@ -772,6 +781,15 @@ pub struct SiteInfo {
     /// User-assigned tags for grouping and filtering.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// The project this site belongs to, if any.
+    #[serde(default)]
+    pub project: Option<String>,
+    /// The group (folder) this site is filed under, if any.
+    #[serde(default)]
+    pub group: Option<String>,
+    /// Production, staging, repo… links and notes. Empty when none are set.
+    #[serde(default)]
+    pub links: crate::organize::SiteLinks,
     /// Branch-aware base database, when attached (see `paddock db attach`).
     #[serde(default)]
     pub database: Option<String>,

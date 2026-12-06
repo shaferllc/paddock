@@ -467,6 +467,24 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<TagsCmd>,
     },
+    /// Projects: one per site (a client or product) that contains sites.
+    /// `paddock project` lists them. A project exists while a site is in it.
+    Project {
+        #[command(subcommand)]
+        command: Option<OrgCmd>,
+    },
+    /// Groups: a folder a site can be filed under, inside a project or on its
+    /// own. `paddock group` lists them. Independent of projects.
+    Group {
+        #[command(subcommand)]
+        command: Option<OrgCmd>,
+    },
+    /// Where a site lives beyond this Mac: production, staging, repo, CI,
+    /// monitoring, hosting, a health URL, owner and notes. `paddock links` lists them.
+    Links {
+        #[command(subcommand)]
+        command: Option<LinksCmd>,
+    },
     /// Extra domains for a site: aliases (`shop`, `shop.test`, `*.shop`) and
     /// wildcard subdomains. `paddock domains` lists them.
     Domains {
@@ -1432,6 +1450,50 @@ pub enum TagsCmd {
     },
     /// Remove a tag from every site that carries it.
     Delete { tag: String },
+}
+
+/// Project / group operations (same verbs for both).
+#[derive(Subcommand)]
+pub enum OrgCmd {
+    /// List them with their sites, plus what is unassigned (the default).
+    List,
+    /// Show the sites in one.
+    Show { name: String },
+    /// Put sites in it (creating it if new). Moves them if already elsewhere.
+    #[command(alias = "assign")]
+    Add {
+        name: String,
+        #[arg(required = true)]
+        sites: Vec<String>,
+    },
+    /// Take sites out of it (whatever it is called).
+    #[command(alias = "unassign")]
+    Remove {
+        #[arg(required = true)]
+        sites: Vec<String>,
+    },
+    /// Rename it on every site in it.
+    Rename { from: String, to: String },
+    /// Dissolve it: its sites stay, unassigned.
+    Delete { name: String },
+}
+
+/// Per-site links.
+#[derive(Subcommand)]
+pub enum LinksCmd {
+    /// Show every site's links, or one site's in full (the default).
+    List { site: Option<String> },
+    /// Set one: production, staging, preview, repo, ci, monitoring, issues,
+    /// hosting, health (http/https URLs), or owner / notes (text). Empty clears.
+    Set { site: String, key: String, value: String },
+    /// Add a custom labelled link.
+    Add { site: String, label: String, url: String },
+    /// Clear a link by key, or a custom one by label.
+    Unset { site: String, key: String },
+    /// Open a link in the browser (default: production).
+    Open { site: String, key: Option<String> },
+    /// Ping health URLs (or production) with a short timeout. Redirects aren't followed.
+    Check { site: Option<String> },
 }
 
 /// Public tunnels: Jetty (a permanent URL on a reserved label) or Cloudflare

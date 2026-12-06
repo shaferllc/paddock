@@ -326,6 +326,12 @@ async fn dispatch(
         }
         Request::SetTags { site, tags } => mutate(state, |r| r.set_tags(&site, &tags)).await,
         Request::RenameTag { from, to } => mutate(state, |r| r.rename_tag(&from, &to)).await,
+        Request::SetOrg { kind, site, name } => {
+            mutate(state, |r| r.set_org(&kind, &site, name.as_deref())).await
+        }
+        Request::RenameOrg { kind, from, to } => mutate(state, |r| r.rename_org(&kind, &from, &to)).await,
+        Request::DeleteOrg { kind, name } => mutate(state, |r| r.delete_org(&kind, &name)).await,
+        Request::SetLinks { site, links } => mutate(state, |r| r.set_links(&site, &links)).await,
         Request::DeleteTag { tag } => mutate(state, |r| r.delete_tag(&tag)).await,
         Request::Domains { action, site, name } => {
             if action == "list" {

@@ -10,6 +10,7 @@
     "env_profile": null,
     "env_profile_modified": false,
     "framework": "Laravel (^12.0)",
+    "group": null,
     "health": {
       "errors": 2,
       "ok": false,
@@ -17,6 +18,7 @@
     },
     "host": "bare.test",
     "kind": "php",
+    "links": {},
     "name": "bare",
     "node": null,
     "node_agent": null,
@@ -28,6 +30,7 @@
     "preload": null,
     "profile": false,
     "profile_installed": true,
+    "project": null,
     "queue": {
       "command": "php artisan queue:work --tries=3 --sleep=3 --max-time=3600",
       "detail": null,
@@ -89,6 +92,7 @@
     "env_profile": null,
     "env_profile_modified": false,
     "framework": "Static",
+    "group": null,
     "health": {
       "errors": 0,
       "ok": true,
@@ -96,6 +100,7 @@
     },
     "host": "docs.test",
     "kind": "static",
+    "links": {},
     "name": "docs",
     "node": null,
     "node_agent": null,
@@ -107,6 +112,7 @@
     "preload": null,
     "profile": false,
     "profile_installed": true,
+    "project": null,
     "queue": null,
     "requires_php": null,
     "reverb": {
@@ -141,6 +147,7 @@
     "env_profile": null,
     "env_profile_modified": false,
     "framework": "Laravel (^12.0)",
+    "group": null,
     "health": {
       "errors": 1,
       "ok": false,
@@ -148,6 +155,7 @@
     },
     "host": "shop.test",
     "kind": "php",
+    "links": {},
     "name": "shop",
     "node": null,
     "node_agent": null,
@@ -159,6 +167,7 @@
     "preload": null,
     "profile": false,
     "profile_installed": true,
+    "project": null,
     "queue": {
       "command": "php artisan queue:work --tries=3 --sleep=3 --max-time=3600",
       "detail": null,

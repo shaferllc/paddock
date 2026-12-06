@@ -118,7 +118,7 @@ fn set_tags(home: Option<&str>, site: String, tags: Vec<String>) -> Result<()> {
     send(home, Request::SetTags { site, tags })
 }
 
-fn send(home: Option<&str>, request: Request) -> Result<()> {
+pub(crate) fn send(home: Option<&str>, request: Request) -> Result<()> {
     match daemon::call(request, home)? {
         Response::Message { text } => println!("✓ {text}"),
         Response::Ok => println!("✓ Done."),
@@ -128,7 +128,7 @@ fn send(home: Option<&str>, request: Request) -> Result<()> {
     Ok(())
 }
 
-fn find(home: Option<&str>, site: &str) -> Result<SiteInfo> {
+pub(crate) fn find(home: Option<&str>, site: &str) -> Result<SiteInfo> {
     let name = site.to_lowercase();
     taggable_sites(home)?
         .into_iter()
@@ -138,7 +138,7 @@ fn find(home: Option<&str>, site: &str) -> Result<SiteInfo> {
 
 /// Every site that can carry a tag — parked as well as linked. Proxies are
 /// excluded: they point at another service and have no project of their own.
-fn taggable_sites(home: Option<&str>) -> Result<Vec<SiteInfo>> {
+pub(crate) fn taggable_sites(home: Option<&str>) -> Result<Vec<SiteInfo>> {
     let Response::Sites { sites, .. } = daemon::call(Request::ListSites, home)? else {
         anyhow::bail!("unexpected daemon response");
     };
