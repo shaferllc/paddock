@@ -1,0 +1,57 @@
+# Projects, groups and links
+
+Tags say what a site is *for*. Projects, groups and links say **who it belongs to** and **where it lives beyond this Mac**.
+
+## The model
+
+- **Project**: a client or product. A site is in at most one project.
+- **Group**: a folder. A site is in at most one group. Groups are independent of projects: a group can sit *inside* a project (the app nests it under the project heading) or stand alone as a collection across projects ("internal", "archive").
+- Neither has a record of its own. A project or group exists while a site uses it, so there is nothing to dangle. `delete` just unassigns its sites.
+- Names are normalised like tags (lowercase, spaces become `-`, at most 40 characters): `Acme Corp` and `acme-corp` are one project.
+- Stored in `~/.paddock/config.toml`, keyed by site name (so parked sites work too): `[projects]`, `[groups]`, `[site_links.<site>]`.
+- Unlinking a site, or unparking its folder, drops its project, group and links with it (and its tags). Sites on an unmounted drive are left alone.
+
+## CLI
+
+```
+paddock project [list]                    # projects with their sites, plus what's unassigned
+paddock project add <name> <site>...      # alias: assign. Creates the project; moves a site that was elsewhere
+paddock project remove <site>...          # alias: unassign
+paddock project rename <from> <to>
+paddock project delete <name>             # sites stay, unassigned
+paddock project show <name>
+paddock group ...                         # same verbs
+```
+
+All of them take `--json`.
+
+```
+paddock links [list] [site]               # everyone's, or one site's in full
+paddock links set <site> <key> <value>    # empty value clears
+paddock links add <site> <label> <url>    # custom labelled link (max 20)
+paddock links unset <site> <key|label>
+paddock links open <site> [key|label]     # default: production
+paddock links check [site]                # GET health (or production) URLs; exit 1 if any fail
+```
+
+Keys: `production` (`prod`, `live`), `staging` (`stage`), `preview` (`dev`), `repo`, `ci`, `monitoring` (`dashboard`), `issues`, `hosting`, `health`, and the text fields `owner` (`client`) and `notes`.
+
+## Validation
+
+Every URL must be `http://` or `https://` with a host, at most 2048 characters, no spaces or control characters, and **no credentials** (`https://user:pw@host` and `https://good.com@evil.com` are refused). `javascript:`, `data:`, `file:` and friends never get in. Owner is capped at 120 characters, notes at 2000, labels at 40.
+
+The check runs in the CLI, again in the daemon when the links are stored (the only way into the config), again when the daemon reads them back (a hand-edited config can't smuggle a bad link into the app), in the app before it shows an Open button, and in `paddock links open` before the OS opens anything.
+
+`links check` does not follow redirects (a 3xx counts as answering), ignores proxy settings and gives up after 5 seconds. It only ever contacts URLs you stored.
+
+## In the app
+
+- **Sites** screen: *By project* / *By group* / *All*, project filter chips, collapsible sections (remembered), `prod` and `staging` badges that open the live site, and an *Overview* button on each project (every site with its live and staging link and owner). Search matches project, group and owner.
+- **Site drawer, Overview**: *Links and environments* with a Project and Group picker and an inline-editable field per link; Open appears for valid URLs only.
+- Mock mode (`vite dev`) ships sample data: `acme`, `northwind` and an `internal` group.
+
+## Known gaps
+
+- `paddock export` / `import` (the setup file) does not carry projects, groups or links yet.
+- Assignment is from the drawer or CLI; there is no drag and drop.
+- Health checks are on demand; nothing polls them.

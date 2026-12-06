@@ -10,6 +10,7 @@ import { section } from "../lib/ui";
 import { deployTab } from "./deploytab";
 import { serverTab, debugTab, backupsTab, healthBlock, envBlock } from "./sitetabs";
 import { sharingScreen } from "./sharing";
+import { envBadges, groupedList, projectChips, viewPref, setViewPref, linksSection, type View } from "./organize";
 
 let cache: Row[] = [];
 export const sitesCache = () => cache;
@@ -68,21 +69,30 @@ async function sitesScreen(): Promise<Node> {
   const [tools, imports] = showWelcome ? await Promise.all([toolsState(), detectImports()]) : [null, []];
   const versions: string[] = phps.map((p) => p.version);
   let q = "";
+  let view: View = viewPref();
+  let proj: string | null = null; // project filter; "" = no project
   const rowsEl = h("div", {});
   const row = (s: Row) => listRow({
     icon: h("div", { class: `row-ico ${s.serving ? "on" : ""}` }, initials(s.name)),
     title: s.name, desc: describe(s), label: s.name, go: () => openSite(s.name),
-    badge: [s.dev_running ? pill(s.dev_port ? `running :${s.dev_port}` : "running", "ok", true) : null, unhealthy(s) ? pill(`${s.health.warnings + s.health.errors} to look at`, s.health.errors ? "bad" : "warn", true) : null],
+    badge: [s.project && view !== "project" ? pill(s.project, "accent") : null, s.group && view !== "group" ? pill(s.group, "dim") : null, s.dev_running ? pill(s.dev_port ? `running :${s.dev_port}` : "running", "ok", true) : null, unhealthy(s) ? pill(`${s.health.warnings + s.health.errors} to look at`, s.health.errors ? "bad" : "warn", true) : null],
     trailing: [
+      ...envBadges(s),
       unhealthy(s) ? btn("Fix", () => quickFix(s.name), { small: true, kind: "soft", icon: "wrench", title: "Apply the safe fixes. If there are none, opens the details." }) : null,
       isPhp(s) && versions.length ? select({ aria: `PHP version for ${s.name}`, value: s.php, options: versions.map((v) => ({ value: v, label: `PHP ${v}` })), onchange: (v) => act(() => run(["use", v, s.name]), `${s.name} now uses PHP ${v}`, { reload: false }) }) : null,
       h("label", { class: "mini" }, "HTTPS", toggle(!!s.secure, `Secure ${s.name} with HTTPS`, (on) => act(() => run([on ? "secure" : "unsecure", s.name]), on ? "HTTPS is on" : "HTTPS is off", { reload: false }).then((ok) => { if (!ok) throw new Error("x"); }))),
     ],
   });
   const paint = () => {
-    const rows = list.filter((s) => !q || `${s.name} ${s.host} ${s.framework ?? ""} ${(s.tags ?? []).join(" ")}`.toLowerCase().includes(q));
-    rowsEl.replaceChildren(rows.length ? listCard(...rows.map(row)) : card(empty("search", "No sites match", "Try a different word.", btn("Clear search", () => { q = ""; search.value = ""; paint(); }))));
+    const rows = list.filter((s) => (proj === null || (s.project ?? "") === proj)
+      && (!q || `${s.name} ${s.host} ${s.framework ?? ""} ${(s.tags ?? []).join(" ")} ${s.project ?? ""} ${s.group ?? ""} ${s.links?.owner ?? ""}`.toLowerCase().includes(q)));
+    chipsEl.replaceChildren(...[projectChips(list, proj, (p) => { proj = p; paint(); })].filter(Boolean) as Node[]);
+    rowsEl.replaceChildren(rows.length ? groupedList(rows, view, row, paint) : card(empty("search", "No sites match", "Try a different word.", btn("Clear search", () => { q = ""; search.value = ""; paint(); }))));
   };
+  const chipsEl = h("div", {});
+  const organized = list.some((s) => s.project || s.group);
+  const viewSeg = h("div", { class: "seg", role: "group", "aria-label": "Group sites by" }, ...([["project", "By project"], ["group", "By group"], ["flat", "All"]] as [View, string][]).map(([v, l]) =>
+    h("button", { type: "button", "aria-pressed": String(view === v), onclick: (e: Event) => { view = v; setViewPref(v); viewSeg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget))); paint(); } }, l)));
   const search = input({ aria: "Search sites", placeholder: "Find a site", oninput: (v) => { q = v.trim().toLowerCase(); paint(); } });
   paint();
 
@@ -94,7 +104,8 @@ async function sitesScreen(): Promise<Node> {
     heroHead("globe", "Sites", "Every project you add gets its own address ending in .test. Turn on HTTPS and pick a PHP version right here.",
       btn("Add existing", () => openNewSite("existing"), { icon: "folder" }), btn("New site", add, { kind: "primary", icon: "plus", big: true })),
     list.some(unhealthy) ? healthBanner(list.filter(unhealthy).length) : null,
-    list.length > 6 ? h("div", { class: "toolbar" }, h("div", { class: "search-wrap grow" }, icon("search", 14), search)) : null,
+    list.length > 6 || organized ? h("div", { class: "toolbar" }, h("div", { class: "search-wrap grow" }, icon("search", 14), search), organized ? viewSeg : null) : null,
+    organized ? chipsEl : null,
     list.length ? rowsEl : card(empty("globe", down ? "Your sites will show up here" : "No sites yet",
       down ? `Finish the setup above and ${APP_NAME} starts serving your projects.` : "Start a new project in one click, or point Paddock at a folder you already have. Laravel, WordPress, Node and plain HTML all work.",
       down ? null : btn("New site", add, { kind: "primary", icon: "plus" }), down ? null : btn("Use an existing folder", () => openNewSite("existing"), { icon: "folder" }))),
@@ -152,6 +163,7 @@ async function overview(s: Row, dact: DAct): Promise<Node[]> {
       ...(isPhp(s) ? [listRow({ icon: "php", title: "PHP version", desc: s.requires_php ? `This project asks for ${s.requires_php}.` : "The version this site runs on.",
         trailing: [select({ aria: "PHP version", value: s.php, options: phps.map((p) => ({ value: p.version, label: `PHP ${p.version}` })), onchange: (v) => dact(() => run(["use", v, s.name]), `PHP ${v} selected`) })] })] : []),
       ...(suggested && typeVal !== suggested.name ? [listRow({ icon: "sparkle", title: `Looks like a ${suggested.label} project`, desc: "Turn it on so it starts when you open the site.", trailing: [btn(`Turn on ${suggested.label}`, () => enable(suggested), { kind: "soft", small: true })] })] : [])),
+    ...linksSection(s, sitesCache(), dact),
     section("Health", () => healthBlock(s, dact)),
     section(null, () => envBlock(s, dact)),
     advanced("Advanced",

@@ -78,11 +78,15 @@ Commands:
   shims         Manage the terminal shims in `~/.paddock/bin` (`paddock shims` lists them)
   node          Per-project Node version, via fnm/nvm. `paddock node` shows each site's pinned version; `use` writes its `.nvmrc`; `install` installs a version; `deps` and `run` fan a package-manager command out across every site
   tags          Free-form tags on linked sites, for grouping a large fleet by whatever detection can't see — client, status, ownership. `paddock tags` lists them
+  project       Projects: one per site (a client or product) that contains sites. `paddock project` lists them. A project exists while a site is in it
+  group         Groups: a folder a site can be filed under, inside a project or on its own. `paddock group` lists them. Independent of projects
+  links         Where a site lives beyond this Mac: production, staging, repo, CI, monitoring, hosting, a health URL, owner and notes. `paddock links` lists them
   domains       Extra domains for a site: aliases (`shop`, `shop.test`, `*.shop`) and wildcard subdomains. `paddock domains` lists them
   dev           Supervised Node dev servers per site (`npm run dev` and friends). The daemon runs the script, restarts it if it dies, and reports where it's listening — so it outlives the terminal you started it from. `paddock dev` with no subcommand lists them
   reverb        Laravel Reverb (websockets) per site. The daemon supervises `reverb:start` on the site's PHP, routes `/app` and `/apps` to it, and writes the REVERB_* settings to `.env`. With no subcommand: status
   device        Test on a phone: LAN URL, QR code, and the CA certificate. Off by default. `paddock device [site]` shows status; `on [site]` starts the LAN helper (auto-off after 15 minutes); `off` stops it; `url <site>` prints a site's LAN URL
   flags         Local feature flags per site and git branch, injected into the site's PHP requests as `PADDOCK_FLAG_<NAME>` (stored in ~/.paddock, never in the project's .env)
+  debugbar      A small opt-in toolbar the proxy adds to a site's HTML pages: request time, status, queries (N+1, DB time) and exceptions, with links into the viewers
   requests      Capture, inspect and replay a site's proxied requests (off until enabled per site; secrets redacted unless `--raw`)
   loadtest      Load-test a local site through the proxy (capped at 60 s and 64 connections)
   outbound      See what your local apps send to third parties (Stripe, Mailgun, ...)
@@ -97,6 +101,7 @@ Commands:
   untrust       Remove the local CA from the system keychain (needs sudo)
   services      List database/cache services and instances (`--json` adds the Laravel `.env` variables for each), or `create-db <service> <name>`
   wp            Run wp-cli for a WordPress site with the site's own PHP, in the right directory: `paddock wp blog -- plugin list`. `paddock wp import <site> <dump.sql|.sql.gz|url> [--from <old URL>]` loads a dump and rewrites its URLs (serialized data included) to this site's
+  studio        Detect a site's ORM / data tool and print the command (and env) that opens it on the site's Paddock database: Prisma, Drizzle, Django, Rails, Laravel, Diesel/SeaORM/sqlx, Go (migrate/sqlc/ent/gorm), Phoenix/Ecto
   wire          Point a site's .env at the running services and the mail catcher
   changelog     Print the changelog (embedded, works offline)
   update        Check for a newer release, or choose the update channel. Never downloads or installs anything
@@ -4223,6 +4228,385 @@ Options:
   -h, --help                     Print help
 ```
 
+### `paddock project`
+
+```text
+Projects: one per site (a client or product) that contains sites. `paddock project` lists them. A project exists while a site is in it
+
+Usage: paddock project [OPTIONS] [COMMAND]
+
+Commands:
+  list    List them with their sites, plus what is unassigned (the default)
+  show    Show the sites in one
+  add     Put sites in it (creating it if new). Moves them if already elsewhere
+  remove  Take sites out of it (whatever it is called)
+  rename  Rename it on every site in it
+  delete  Dissolve it: its sites stay, unassigned
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock project list`
+
+```text
+List them with their sites, plus what is unassigned (the default)
+
+Usage: paddock project list [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock project show`
+
+```text
+Show the sites in one
+
+Usage: paddock project show [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock project add`
+
+```text
+Put sites in it (creating it if new). Moves them if already elsewhere
+
+Usage: paddock project add [OPTIONS] <NAME> <SITES>...
+
+Arguments:
+  <NAME>
+  <SITES>...
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock project remove`
+
+```text
+Take sites out of it (whatever it is called)
+
+Usage: paddock project remove [OPTIONS] <SITES>...
+
+Arguments:
+  <SITES>...
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock project rename`
+
+```text
+Rename it on every site in it
+
+Usage: paddock project rename [OPTIONS] <FROM> <TO>
+
+Arguments:
+  <FROM>
+  <TO>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock project delete`
+
+```text
+Dissolve it: its sites stay, unassigned
+
+Usage: paddock project delete [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock group`
+
+```text
+Groups: a folder a site can be filed under, inside a project or on its own. `paddock group` lists them. Independent of projects
+
+Usage: paddock group [OPTIONS] [COMMAND]
+
+Commands:
+  list    List them with their sites, plus what is unassigned (the default)
+  show    Show the sites in one
+  add     Put sites in it (creating it if new). Moves them if already elsewhere
+  remove  Take sites out of it (whatever it is called)
+  rename  Rename it on every site in it
+  delete  Dissolve it: its sites stay, unassigned
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock group list`
+
+```text
+List them with their sites, plus what is unassigned (the default)
+
+Usage: paddock group list [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock group show`
+
+```text
+Show the sites in one
+
+Usage: paddock group show [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock group add`
+
+```text
+Put sites in it (creating it if new). Moves them if already elsewhere
+
+Usage: paddock group add [OPTIONS] <NAME> <SITES>...
+
+Arguments:
+  <NAME>
+  <SITES>...
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock group remove`
+
+```text
+Take sites out of it (whatever it is called)
+
+Usage: paddock group remove [OPTIONS] <SITES>...
+
+Arguments:
+  <SITES>...
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock group rename`
+
+```text
+Rename it on every site in it
+
+Usage: paddock group rename [OPTIONS] <FROM> <TO>
+
+Arguments:
+  <FROM>
+  <TO>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock group delete`
+
+```text
+Dissolve it: its sites stay, unassigned
+
+Usage: paddock group delete [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock links`
+
+```text
+Where a site lives beyond this Mac: production, staging, repo, CI, monitoring, hosting, a health URL, owner and notes. `paddock links` lists them
+
+Usage: paddock links [OPTIONS] [COMMAND]
+
+Commands:
+  list   Show every site's links, or one site's in full (the default)
+  set    Set one: production, staging, preview, repo, ci, monitoring, issues, hosting, health (http/https URLs), or owner / notes (text). Empty clears
+  add    Add a custom labelled link
+  unset  Clear a link by key, or a custom one by label
+  open   Open a link in the browser (default: production)
+  check  Ping health URLs (or production) with a short timeout. Redirects aren't followed
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock links list`
+
+```text
+Show every site's links, or one site's in full (the default)
+
+Usage: paddock links list [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock links set`
+
+```text
+Set one: production, staging, preview, repo, ci, monitoring, issues, hosting, health (http/https URLs), or owner / notes (text). Empty clears
+
+Usage: paddock links set [OPTIONS] <SITE> <KEY> <VALUE>
+
+Arguments:
+  <SITE>
+  <KEY>
+  <VALUE>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock links add`
+
+```text
+Add a custom labelled link
+
+Usage: paddock links add [OPTIONS] <SITE> <LABEL> <URL>
+
+Arguments:
+  <SITE>
+  <LABEL>
+  <URL>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock links unset`
+
+```text
+Clear a link by key, or a custom one by label
+
+Usage: paddock links unset [OPTIONS] <SITE> <KEY>
+
+Arguments:
+  <SITE>
+  <KEY>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock links open`
+
+```text
+Open a link in the browser (default: production)
+
+Usage: paddock links open [OPTIONS] <SITE> [KEY]
+
+Arguments:
+  <SITE>
+  [KEY]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock links check`
+
+```text
+Ping health URLs (or production) with a short timeout. Redirects aren't followed
+
+Usage: paddock links check [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
 ### `paddock domains`
 
 ```text
@@ -4733,6 +5117,75 @@ Arguments:
 
 Options:
       --branch <BRANCH>
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock debugbar`
+
+```text
+A small opt-in toolbar the proxy adds to a site's HTML pages: request time, status, queries (N+1, DB time) and exceptions, with links into the viewers
+
+Usage: paddock debugbar [OPTIONS] <COMMAND>
+
+Commands:
+  status  Show which sites have the bar on
+  on      Inject the bar into the site's HTML pages (live on the next page load)
+  off     Stop injecting it. `--all` is the kill-switch: every site, at once
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock debugbar status`
+
+```text
+Show which sites have the bar on
+
+Usage: paddock debugbar status [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock debugbar on`
+
+```text
+Inject the bar into the site's HTML pages (live on the next page load)
+
+Usage: paddock debugbar on [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock debugbar off`
+
+```text
+Stop injecting it. `--all` is the kill-switch: every site, at once
+
+Usage: paddock debugbar off [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --all
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
@@ -5329,6 +5782,39 @@ Options:
   -h, --help                     Print help
 ```
 
+### `paddock studio`
+
+```text
+Detect a site's ORM / data tool and print the command (and env) that opens it on the site's Paddock database: Prisma, Drizzle, Django, Rails, Laravel, Diesel/SeaORM/sqlx, Go (migrate/sqlc/ent/gorm), Phoenix/Ecto.
+
+Prints by default. --run starts the tool in the site directory (only Prisma, Drizzle, Django dbshell, Rails dbconsole and Laravel `artisan db`; migrations only ever print).
+
+Usage: paddock studio [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+          Site name (default: the current directory)
+
+Options:
+      --host <HOST>
+          Target a specific dply host for this invocation (else the stored default)
+
+      --tool <TOOL>
+          Which detected tool, when the project has several (e.g. prisma, rails, sqlx)
+
+      --json
+          Emit raw JSON instead of tables (dply commands)
+
+      --run
+          Run the command instead of printing it
+
+      --config-dir <CONFIG_DIR>
+          Override $HOME for config/socket resolution (testing / sandboxes)
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
 ### `paddock wire`
 
 ```text
@@ -5468,7 +5954,7 @@ Manage databases on a running service/instance
 Usage: paddock db [OPTIONS] <ACTION> [NAME] [BRANCH] [REST]...
 
 Arguments:
-  <ACTION>   list|create|drop|backup|restore <db>, or the branch-aware family: attach|detach|switch|branches|drop-branch|prune <site> [branch], or the read-only browser: `browse <service> <database> tables | describe <table> | rows <table> [--limit N] | query "<sql>" [--write] [--json]`
+  <ACTION>   list|create|drop|backup|restore <db>, or the branch-aware family: attach|detach|switch|branches|drop-branch|prune <site> [branch], or the testing/sharing family: `test <site> [create|refresh|drop|list|env]`, `share <owner> --with <site>`, `unshare <site>`, `shares`, `export <site> [--no-data] [--redact]`, `import <bundle> --site <site>`, or the read-only browser: `browse <service> <database> tables | describe <table> | rows <table> [--limit N] | query "<sql>" [--write] [--json]`
   [NAME]     Database name (create/drop/backup/restore) or site name (branch family)
   [BRANCH]   Branch for `switch` (default: the checked-out branch) / `drop-branch`
   [REST]...  `browse` only: the verb and its argument (tables | describe T | rows T | query SQL)
@@ -5483,6 +5969,15 @@ Options:
       --database <DATABASE>      Base database for `attach` (default: the project's .env DB_DATABASE)
       --limit <LIMIT>            `browse rows`: max rows (default 50, max 10000)
       --write                    `browse query`: allow statements that change data or schema
+      --token <TOKEN>            `test`: parallel worker number (digits); defaults to $TEST_TOKEN, else the plain `_test` database
+      --workers <WORKERS>        `test`: create/refresh/drop `_test_1` .. `_test_N` at once
+      --data                     `test`: copy the data too (default: schema only)
+      --with <WITH_SITE>         `share`: the site that should use the owner's database
+      --site <SITE>              `import`: the site whose database is replaced
+      --no-data                  `export`: schema only
+      --redact                   `export`: scrub password/token/secret/api_key columns and fake emails
+      --yes                      `import`: skip the typed confirmation
+      --trust                    `import`: skip the dump scanner (only for bundles from someone you trust)
   -h, --help                     Print help
 ```
 
