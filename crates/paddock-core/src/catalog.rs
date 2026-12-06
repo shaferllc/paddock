@@ -530,11 +530,12 @@ pub static CATALOG: &[ServiceDef] = &[
         args: &[],
         env: &[
             ("RABBITMQ_NODE_IP_ADDRESS", "127.0.0.1"),
+            ("ERL_EPMD_ADDRESS", "127.0.0.1"),
             ("RABBITMQ_NODE_PORT", "{port}"),
             ("RABBITMQ_NODENAME", "paddock_{port}@localhost"),
             ("RABBITMQ_MNESIA_BASE", "{data}/mnesia"),
             ("RABBITMQ_LOG_BASE", "{data}/log"),
-            ("RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS", "-rabbitmq_management listener [{port,{aux}}]"),
+            ("RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS", "-rabbitmq_management listener [{ip,\"127.0.0.1\"},{port,{aux}}] -kernel inet_dist_use_interface {127,0,0,1}"),
         ],
         health: Health::Tcp,
         sql: None,
@@ -1082,7 +1083,7 @@ mod tests {
         let rmq = find("rabbitmq").unwrap().start_env("/d", 5673);
         assert!(rmq.contains(&("RABBITMQ_NODENAME".into(), "paddock_5673@localhost".into())));
         assert!(rmq.contains(&("RABBITMQ_NODE_PORT".into(), "5673".into())));
-        assert!(rmq.iter().any(|(k, v)| k == "RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS" && v == "-rabbitmq_management listener [{port,15673}]"));
+        assert!(rmq.iter().any(|(k, v)| k == "RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS" && v == "-rabbitmq_management listener [{ip,\"127.0.0.1\"},{port,15673}] -kernel inet_dist_use_interface {127,0,0,1}"));
         assert_eq!(find("nats").unwrap().start_args("/d", 4223)[..4], ["-a", "127.0.0.1", "-p", "4223"]);
         assert!(find("cockroachdb").unwrap().start_args("/d", 26260).contains(&"--http-addr=127.0.0.1:26261".to_string()));
         assert!(find("surrealdb").unwrap().start_args("/d", 8001).contains(&"127.0.0.1:8001".to_string()));
