@@ -90,20 +90,42 @@ pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
         IpAddr::V4(v) => {
             let o = v.octets();
             !(v.is_loopback() || v.is_private() || v.is_link_local() || v.is_unspecified() || v.is_broadcast() || v.is_multicast()
-                || v.is_documentation() || (o[0] == 100 && (64..128).contains(&o[1])) || o[0] == 0 || o[0] >= 240)
+                || v.is_documentation() || (o[0] == 100 && (64..128).contains(&o[1])) || o[0] == 0 || o[0] >= 240 || (o[0] == 198 && (o[1] & 0xfe) == 18))
         }
         IpAddr::V6(v) => {
             if let Some(m) = v.to_ipv4_mapped() {
                 return is_public_ip(IpAddr::V4(m));
             }
             let s = v.segments();
-            !(v.is_loopback() || v.is_unspecified() || v.is_multicast() || (s[0] & 0xfe00) == 0xfc00 || (s[0] & 0xffc0) == 0xfe80)
+            let embedded = |hi: u16, lo: u16| std::net::Ipv4Addr::new((hi >> 8) as u8, hi as u8, (lo >> 8) as u8, lo as u8);
+            // IPv4-compatible (::a.b.c.d), NAT64 (64:ff9b::/96) and 6to4 (2002::/16) carry an IPv4 address: judge that.
+            if s[..6] == [0; 6] && s[6..] != [0, 0] && s[6..] != [0, 1] {
+                return is_public_ip(IpAddr::V4(embedded(s[6], s[7])));
+            }
+            if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+                return is_public_ip(IpAddr::V4(embedded(s[6], s[7])));
+            }
+            if s[0] == 0x2002 {
+                return is_public_ip(IpAddr::V4(embedded(s[1], s[2])));
+            }
+            // Only global unicast 2000::/3, minus documentation (2001:db8::/32), Teredo (2001::/32) and 64:ff9b:1::/48 (outside 2000::/3 anyway).
+            (s[0] & 0xe000) == 0x2000 && !(s[0] == 0x2001 && (s[1] == 0x0db8 || s[1] == 0))
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn embedded_and_special_v6_addresses_are_not_public() {
+        for a in ["::ffff:10.0.0.1", "::10.0.0.1", "64:ff9b::7f00:1", "2002:7f00:1::1", "2002:c0a8:1::1", "2001:db8::1", "2001::1", "fec0::1", "100::1", "198.18.0.1", "::1", "fe80::1", "fd00::1"] {
+            assert!(!super::is_public_ip(a.parse().unwrap()), "{a}");
+        }
+        for a in ["2606:4700::1111", "2002:0808:0808::1", "8.8.8.8"] {
+            assert!(super::is_public_ip(a.parse().unwrap()), "{a}");
+        }
+    }
+
     #[test]
     fn only_public_addresses_pass() {
         use super::is_public_ip;

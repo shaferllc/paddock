@@ -132,9 +132,8 @@ pub async fn handle(req: Request<Incoming>, remote: Arc<Remote>) -> Result<Respo
         return Ok(reply(StatusCode::FORBIDDEN, json!({"error": "browser requests are not accepted"})));
     }
     let cfg = remote.config();
-    // Browsers' Sentry SDKs put the key in the query string; everything else uses a header.
-    let in_query = parts.uri.query().and_then(|q| q.split('&').find_map(|p| p.strip_prefix("sentry_key=")));
-    let presented = ingest::presented_token(hdr("authorization"), hdr("x-paddock-token"), hdr("x-sentry-auth")).or_else(|| in_query.map(str::to_string));
+    // Headers only: query-string keys end up in tunnel and proxy logs. (Browser clients are refused anyway.)
+    let presented = ingest::presented_token(hdr("authorization"), hdr("x-paddock-token"), hdr("x-sentry-auth"));
     let tok = presented.as_deref().and_then(|p| cfg.find(p)).cloned();
     let Some(tok) = tok else {
         if !remote.allow("fail", FAIL_PER_MIN) {
