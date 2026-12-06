@@ -1271,3 +1271,43 @@ fn mcp_server_speaks_jsonrpc_over_stdio_against_the_sandbox_daemon() {
 }
 
 // @@APPEND@@
+
+#[test]
+fn projects_groups_and_links_round_trip_and_clean_up() {
+    let a = Sandbox::new("orgs");
+    a.start_daemon();
+    for n in ["alpha", "beta"] {
+        let d = a.home.join(format!("Sites/{n}"));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("index.html"), n).unwrap();
+        a.paddock_ok(&["link", d.to_str().unwrap(), "--name", n]);
+    }
+    a.paddock_ok(&["project", "add", "Acme Corp", "alpha", "beta"]);
+    a.paddock_ok(&["group", "add", "Internal", "beta"]);
+    a.paddock_ok(&["links", "set", "alpha", "prod", "https://acme.example"]);
+    a.paddock_ok(&["links", "set", "alpha", "staging", "https://stg.acme.example"]);
+    a.paddock_ok(&["links", "add", "alpha", "Figma", "https://figma.com/f"]);
+    // Hostile or malformed input is refused, and nothing is stored.
+    for bad in ["javascript:alert(1)", "data:text/html,x", "https://u:p@evil.test"] {
+        assert!(!a.paddock(&["links", "set", "alpha", "repo", bad]).status.success(), "{bad}");
+    }
+    let find = |sites: &Value, n: &str| sites.as_array().unwrap().iter().find(|s| s["name"] == n).cloned().unwrap();
+    let alpha = find(&a.json(&["sites"]), "alpha");
+    assert_eq!(alpha["project"], "acme-corp");
+    assert_eq!(alpha["links"]["production"], "https://acme.example");
+    assert!(alpha["links"]["repo"].is_null(), "{alpha}");
+    assert_eq!(find(&a.json(&["sites"]), "beta")["group"], "internal");
+
+    a.paddock_ok(&["project", "rename", "acme corp", "acme"]);
+    assert_eq!(find(&a.json(&["sites"]), "beta")["project"], "acme");
+    let pl = a.json(&["project", "list"]);
+    assert_eq!(pl["projects"][0]["count"], 2, "{pl}");
+
+    // Unlinking a site takes its project/group/links with it.
+    a.paddock_ok(&["unlink", "alpha"]);
+    let cfg = std::fs::read_to_string(a.home.join(".paddock/config.toml")).unwrap();
+    assert!(!cfg.contains("stg.acme.example"), "links left behind: {cfg}");
+    assert!(cfg.contains("beta"), "{cfg}");
+    a.paddock_ok(&["project", "delete", "acme"]);
+    assert!(find(&a.json(&["sites"]), "beta")["project"].is_null());
+}

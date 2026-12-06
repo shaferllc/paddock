@@ -120,6 +120,15 @@ pub struct LocalConfig {
     /// link to hang metadata on. Tags describe the site, not how it was
     /// registered. Normalised on the way in (see [`normalize_tags`]).
     pub tags: BTreeMap<String, Vec<String>>,
+    /// Site name → project (a client or product). See [`crate::organize`].
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub projects: BTreeMap<String, String>,
+    /// Site name → group (a folder, inside a project or standalone).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub groups: BTreeMap<String, String>,
+    /// Site name → production/staging/… links (`[site_links.<site>]`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub site_links: BTreeMap<String, crate::organize::SiteLinks>,
     /// Extra host names per site (`paddock alias`): `shop` (every suffix),
     /// `shop.test`, or a wildcard `*.shop`. Keyed by site name like `tags`, since
     /// a parked site has no link to hang them on. See [`crate::domains`].

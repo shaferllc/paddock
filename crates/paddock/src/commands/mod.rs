@@ -58,6 +58,8 @@ pub mod site_types;
 pub mod sms;
 pub mod studio;
 pub mod tags;
+pub mod org;
+pub mod links;
 pub mod terminal;
 pub mod tinker;
 pub mod tinker_ai;

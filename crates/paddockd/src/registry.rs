@@ -722,6 +722,7 @@ impl Registry {
                     meta.and_then(|m| m.suggestion.clone())
                 };
                 // Read before the struct literal moves `s.name`.
+                let site_key = s.name.clone();
                 let dev_running = self.devservers.is_running(&s.name);
                 let dev_port = self.devservers.port(&s.name);
                 let reverb = self.reverb_state(&s.name);
@@ -744,6 +745,16 @@ impl Registry {
                     node_framework: project.node_framework,
                     stack: project.stack,
                     tags: s.tags,
+                    project: self.config.projects.get(&site_key).cloned(),
+                    group: self.config.groups.get(&site_key).cloned(),
+                    // Read back through the same check as a write: a hand-edited
+                    // config must not smuggle a `javascript:` link to the app.
+                    links: self
+                        .config
+                        .site_links
+                        .get(&site_key)
+                        .map(|l| l.sanitized())
+                        .unwrap_or_default(),
                     xdebug: Some(s.xdebug.to_string()),
                     xdebug_installed,
                     profile: s.profile,
@@ -806,6 +817,9 @@ impl Registry {
                 node_framework: None,
                 stack: None,
                 tags: Vec::new(),
+                project: None,
+                group: None,
+                links: Default::default(),
                 database: None,
                 db_branch: None,
                 site_type: None,
@@ -1238,10 +1252,12 @@ impl Registry {
     pub fn unpark(&mut self, path: &str) -> Result<String> {
         let path = canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
         let before = self.config.parked.len();
+        let names = self.site_names();
         self.config.parked.retain(|p| p != &path);
         if self.config.parked.len() == before {
             return Ok(format!("{} was not parked.", path.display()));
         }
+        self.forget_vanished(&names);
         self.save()?;
         self.reconcile();
         Ok(format!("Unparked {}.", path.display()))
@@ -1321,9 +1337,11 @@ impl Registry {
 
     pub fn unlink(&mut self, name: &str) -> Result<String> {
         let name = name.to_lowercase();
+        let before = self.site_names();
         if self.config.links.remove(&name).is_none() {
             return Ok(format!("No linked site named {name}."));
         }
+        self.forget_vanished(&before);
         self.save()?;
         self.reconcile_site(&name);
         Ok(format!("Unlinked {name}."))
@@ -1382,6 +1400,7 @@ impl Registry {
     /// Bulk remove: unpark directories and unlink sites (by name), saving +
     /// reconciling once. The reverse of [`import_sites`].
     pub fn remove_sites(&mut self, parked: &[String], link_names: &[String]) -> Result<String> {
+        let names = self.site_names();
         let mut unparked = 0;
         for p in parked {
             let path = canonicalize(p).unwrap_or_else(|_| PathBuf::from(p));
@@ -1397,6 +1416,7 @@ impl Registry {
                 unlinked += 1;
             }
         }
+        self.forget_vanished(&names);
         self.save()?;
         let n = self.reconcile();
         Ok(format!(
@@ -2020,6 +2040,112 @@ impl Registry {
         } else {
             format!("`{site}` tagged: {}.", tags.join(", "))
         })
+    }
+
+    // ---- projects, groups, links (see paddock_core::organize) ----
+
+    fn site_names(&self) -> BTreeSet<String> {
+        sites::resolve(&self.config).into_iter().map(|s| s.name).collect()
+    }
+
+    /// Drop project/group/links/tags for sites that stopped resolving since
+    /// `before` was taken, so removing a site leaves nothing dangling. Diffing
+    /// (rather than "everything unresolvable") keeps the metadata of a parked
+    /// folder on an unmounted drive.
+    fn forget_vanished(&mut self, before: &BTreeSet<String>) {
+        let now = self.site_names();
+        for gone in before.difference(&now) {
+            self.config.projects.remove(gone);
+            self.config.groups.remove(gone);
+            self.config.site_links.remove(gone);
+            self.config.tags.remove(gone);
+        }
+    }
+
+    fn org_map(&mut self, kind: &str) -> Result<&mut BTreeMap<String, String>> {
+        match kind {
+            "project" => Ok(&mut self.config.projects),
+            "group" => Ok(&mut self.config.groups),
+            _ => anyhow::bail!("unknown kind `{kind}` (project | group)"),
+        }
+    }
+
+    fn one_name(kind: &str, raw: &str) -> Result<String> {
+        paddock_core::organize::normalize_name(raw).with_context(|| {
+            format!(
+                "`{raw}` isn't a usable {kind} name (1-{} characters)",
+                paddock_core::organize::MAX_NAME
+            )
+        })
+    }
+
+    /// Put a site in a project/group, or (name `None`) take it out.
+    pub fn set_org(&mut self, kind: &str, site: &str, name: Option<&str>) -> Result<String> {
+        let site = site.to_lowercase();
+        let name = name.map(|n| Self::one_name(kind, n)).transpose()?;
+        if !sites::resolve(&self.config).iter().any(|s| s.name == site) {
+            anyhow::bail!("no local site named `{site}`. See `paddock sites`.");
+        }
+        let map = self.org_map(kind)?;
+        let msg = match &name {
+            Some(n) => {
+                map.insert(site.clone(), n.clone());
+                format!("`{site}` is in {kind} `{n}`.")
+            }
+            None => {
+                map.remove(&site);
+                format!("`{site}` is in no {kind} now.")
+            }
+        };
+        self.save()?;
+        Ok(msg)
+    }
+
+    pub fn rename_org(&mut self, kind: &str, from: &str, to: &str) -> Result<String> {
+        let (from, to) = (Self::one_name(kind, from)?, Self::one_name(kind, to)?);
+        if from == to {
+            anyhow::bail!("`{from}` and `{to}` are the same name after normalising.");
+        }
+        let mut n = 0;
+        for v in self.org_map(kind)?.values_mut().filter(|v| **v == from) {
+            *v = to.clone();
+            n += 1;
+        }
+        if n == 0 {
+            anyhow::bail!("no site is in {kind} `{from}`. See `paddock {kind} list`.");
+        }
+        self.save()?;
+        Ok(format!("Renamed {kind} `{from}` → `{to}` ({n} site{}).", if n == 1 { "" } else { "s" }))
+    }
+
+    pub fn delete_org(&mut self, kind: &str, name: &str) -> Result<String> {
+        let name = Self::one_name(kind, name)?;
+        let map = self.org_map(kind)?;
+        let before = map.len();
+        map.retain(|_, v| *v != name);
+        let n = before - map.len();
+        if n == 0 {
+            anyhow::bail!("no site is in {kind} `{name}`. See `paddock {kind} list`.");
+        }
+        self.save()?;
+        Ok(format!("Deleted {kind} `{name}`; {n} site{} unassigned.", if n == 1 { "" } else { "s" }))
+    }
+
+    /// Replace a site's links. Validated here, the one place they enter the config.
+    pub fn set_links(&mut self, site: &str, links: &paddock_core::organize::SiteLinks) -> Result<String> {
+        let site = site.to_lowercase();
+        let links = links.validated().map_err(anyhow::Error::msg)?;
+        if !sites::resolve(&self.config).iter().any(|s| s.name == site) {
+            anyhow::bail!("no local site named `{site}`. See `paddock sites`.");
+        }
+        let empty = links.is_empty();
+        if empty {
+            self.config.site_links.remove(&site);
+        } else {
+            self.config.site_links.insert(site.clone(), links);
+        }
+        self.save()?;
+        Ok(if empty { format!("`{site}` has no links now.") } else { format!("Saved links for `{site}`.") })
     }
 
     /// Rename a tag everywhere it appears.

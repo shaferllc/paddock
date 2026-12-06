@@ -497,6 +497,13 @@ fn run() -> Result<()> {
             }
             Some(cli::TagsCmd::Delete { tag }) => commands::tags::delete(home.as_deref(), tag),
         },
+        Command::Project { command } => {
+            commands::org::run(home.as_deref(), "project", command, args.json)
+        }
+        Command::Group { command } => {
+            commands::org::run(home.as_deref(), "group", command, args.json)
+        }
+        Command::Links { command } => commands::links::run(home.as_deref(), command, args.json),
         Command::Device { command, site } => {
             use cli::DeviceCmd;
             let home = home.as_deref();

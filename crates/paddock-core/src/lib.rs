@@ -24,6 +24,7 @@ pub mod catalog;
 pub mod changelog;
 pub mod config;
 pub mod constraint;
+pub mod organize;
 pub mod custom;
 pub mod dbshare;
 pub mod dbtools;

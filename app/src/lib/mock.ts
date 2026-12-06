@@ -15,15 +15,16 @@ let setupDone = !fresh;
 let autostart = true;
 const tools = { laravel: false, goAir: true, rust: false };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const LINK_KEYS = ["production", "staging", "preview", "repo", "ci", "monitoring", "issues", "hosting", "health"];
 const DOWN = () => new DplError("The dpl daemon isn't running.", true);
 
-const NEEDS_DAEMON = new Set(["status", "ping", "sites", "services", "service", "db", "mail", "sms", "tld", "proxies", "proxy", "unproxy", "tags", "xdebug", "profile", "preload", "node", "fpm", "octane", "dev", "share", "worktree", "logs", "link", "park", "unlink", "relink", "secure", "unsecure", "use", "runtime", "adapter", "goravel", "reload", "restart", "repair", "open", ...OPS_NEED_DAEMON]);
+const NEEDS_DAEMON = new Set(["status", "ping", "sites", "services", "service", "db", "mail", "sms", "tld", "proxies", "proxy", "unproxy", "tags", "project", "group", "links", "xdebug", "profile", "preload", "node", "fpm", "octane", "dev", "share", "worktree", "logs", "link", "park", "unlink", "relink", "secure", "unsecure", "use", "runtime", "adapter", "goravel", "reload", "restart", "repair", "open", ...OPS_NEED_DAEMON]);
 
 const mk = (name: string, o: Row = {}): Row => ({
   name, host: `${name}.test`, url: `http://${name}.test`, path: `/Users/tom/Projects/${name}`, docroot: `/Users/tom/Projects/${name}/public`,
   source: "linked", php: "8.4", secure: true, serving: true, command: null, runtime: null, watch: true, framework: "Laravel 12", requires_php: "^8.2",
   xdebug: "off", xdebug_installed: true, profile: false, profile_installed: true, preload: null, node: "22.11.0", node_source: ".nvmrc", node_agent: "npm", node_agent_source: "package-lock.json",
-  dev: null, dev_running: false, dev_port: null, kind: "php", node_framework: "Vite (^6)", stack: null, tags: [], database: null, db_branch: null, site_type: null, site_type_label: null, suggested_type: null, suggested_label: null, ...o,
+  dev: null, dev_running: false, dev_port: null, kind: "php", node_framework: "Vite (^6)", stack: null, tags: [], project: null, group: null, links: {}, database: null, db_branch: null, site_type: null, site_type_label: null, suggested_type: null, suggested_label: null, ...o,
 });
 const sites: Row[] = [
   mk("beacon", { tags: ["client", "billing"], database: "beacon", db_branch: "main", runtime: "octane-frankenphp", php: "8.5", xdebug: "debug", framework: "Laravel 12 + Livewire" }),
@@ -44,6 +45,16 @@ const sites: Row[] = [
   mk("mast", { kind: "node", framework: "Nuxt 3", php: null, node: "22.11.0", secure: false, dev: "dev", dev_running: false }),
   mk("sextant", { source: "parked", php: "8.5", framework: "Laravel 12", secure: true }),
 ];
+const orgSeed: Record<string, Row> = {
+  beacon: { project: "acme", group: "client-sites", links: { production: "https://beacon.acme.example", staging: "https://staging.beacon.acme.example", repo: "https://github.com/acme/beacon", ci: "https://github.com/acme/beacon/actions", health: "https://beacon.acme.example/up", owner: "Acme Ltd", notes: "Deploys on Fridays.", custom: [{ label: "Figma", url: "https://figma.com/file/beacon" }] } },
+  harbor: { project: "acme", group: "client-sites", links: { production: "https://harbor.acme.example" } },
+  foghorn: { project: "acme", links: { staging: "https://staging.foghorn.acme.example" } },
+  fathom: { project: "northwind", links: { production: "https://fathom.northwind.example", staging: "https://staging.fathom.northwind.example" } },
+  mast: { project: "northwind", group: "internal" },
+  stoop: { group: "internal" },
+  docs: { group: "internal", links: { production: "https://docs.example.com" } },
+};
+for (const s of sites) Object.assign(s, orgSeed[s.name] ?? {});
 if (fresh || params.get("sites") === "none") sites.length = 0;
 seedSites(sites);
 const phpVersions = [
@@ -262,6 +273,8 @@ export async function mockJson(args: string[]): Promise<any> {
     case "mcp": return mcpClients;
     case "tld": return tlds;
     case "proxies": return proxies.map(({ name, ...p }) => p); // real rows have `host`, not `name`
+    case "project": case "group": { const k = a as "project" | "group"; const by = new Map<string, Row[]>(); for (const x of sites) if (x[k]) by.set(x[k], [...(by.get(x[k]) ?? []), x]); return { [`${k}s`]: [...by].map(([name, ss]) => ({ name, count: ss.length, sites: ss.map((x) => x.name), [k === "project" ? "group" : "project"]: [...new Set(ss.map((x) => x[k === "project" ? "group" : "project"]).filter(Boolean))].sort(), production: ss.filter((x) => x.links.production).length })), unassigned: sites.filter((x) => !x[k]).map((x) => x.name) }; }
+    case "links": return { sites: sites.filter((x) => Object.keys(x.links).length).map((x) => ({ site: x.name, project: x.project, group: x.group, links: x.links })) };
     case "tags": return { tags: [...new Set(sites.flatMap((s) => s.tags))].map((t) => ({ tag: t, sites: sites.filter((s) => s.tags.includes(t)).map((s) => s.name) })) };
     case "xdebug": return { client_port: 9003, ide_key: "PHPSTORM", sites: sites.filter((s) => s.php).map((s) => ({ name: s.name, php: s.php, mode: s.xdebug, installed: s.xdebug_installed })) };
     case "profile": return { sites: sites.filter((s) => s.php).map((s) => ({ name: s.name, php: s.php, installed: s.profile_installed, profiling: s.profile, url: `${s.url}/?SPX_UI_URI=/&SPX_KEY=dpl-local` })) };
@@ -321,6 +334,24 @@ export async function mockRun(args: string[]): Promise<string> {
       if (a === "go" && b === "install") tools.goAir = true;
       if (a === "rust" && b === "install") tools.rust = true;
       if (b === "console" || b === "artisan" || b === "kit" || b === "rnx") { const cmd = args.slice(args.indexOf("--site") + 2).join(" "); return cmd.startsWith("route:list") ? "GET  /        home\nGET  /up      health\nPOST /login   auth.login" : cmd.startsWith("migrate") ? "Nothing to migrate." : "Available commands:\n  list\n  migrate\n  route:list\n  queue:work"; }
+      return "ok";
+    }
+    case "project": case "group": {
+      const k = a as "project" | "group", norm = (n: string) => n.trim().toLowerCase().replace(/[\s_]+/g, "-");
+      if (b === "add") for (const n of args.slice(3)) { const x = s(n); if (!x) throw new DplError(`no local site named \`${n}\`. See \`paddock sites\`.`); x[k] = norm(c); }
+      if (b === "remove") for (const n of args.slice(2)) { const x = s(n); if (x) x[k] = null; }
+      if (b === "rename") for (const x of sites) if (x[k] === norm(c)) x[k] = norm(args[3]);
+      if (b === "delete") for (const x of sites) if (x[k] === norm(c)) x[k] = null;
+      return "ok";
+    }
+    case "links": {
+      const x = s(c), key = ({ prod: "production", live: "production", stage: "staging", dev: "preview" } as Row)[args[3]] ?? args[3];
+      const bad = (u: string) => !/^https?:\/\/[^\s@/]+(\/\S*)?$/i.test(u) || u.length > 2048;
+      if (b === "open") return "ok";
+      if (!x) throw new DplError(`no local site named \`${c}\`. See \`paddock sites\`.`);
+      if (b === "set") { if (key !== "owner" && key !== "notes" && !LINK_KEYS.includes(key)) throw new DplError(`unknown link \`${key}\``); if (key !== "owner" && key !== "notes" && bad(args[4])) throw new DplError(`${key}: URL must start with http:// or https://`); x.links[key] = args[4]; }
+      if (b === "add") { if (bad(args[4])) throw new DplError(`${args[3]}: URL must start with http:// or https://`); x.links.custom = [...(x.links.custom ?? []).filter((l: Row) => l.label !== args[3]), { label: args[3], url: args[4] }]; }
+      if (b === "unset") { delete x.links[key]; x.links.custom = (x.links.custom ?? []).filter((l: Row) => l.label !== args[3]); if (!x.links.custom.length) delete x.links.custom; }
       return "ok";
     }
     case "tags": { const x = s(c); if (x && b === "add") x.tags = [...new Set([...x.tags, ...args.slice(3)])]; if (x && b === "rm") x.tags = x.tags.filter((t: string) => !args.slice(3).includes(t)); return "ok"; }
