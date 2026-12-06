@@ -709,7 +709,7 @@ pub(crate) fn tinker_snippet(class: &str, message: &str, trace: &str, frames: &[
         let key = k.trim_start_matches('"');
         let base = key.strip_suffix("_id").or_else(|| key.strip_suffix("Id")).unwrap_or("");
         let num: String = v.chars().take_while(|c| c.is_ascii_digit()).take(18).collect();
-        let model: String = base.split('_').filter(|w| !w.is_empty()).map(|w| w[..1].to_uppercase() + &w[1..]).collect();
+        let model: String = base.split('_').filter(|w| !w.is_empty()).map(|w| { let mut c = w.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }).collect();
         if hints < 3 && !num.is_empty() && !model.is_empty() && model.chars().all(|c| c.is_ascii_alphanumeric()) {
             starters.push(format!("// \\App\\Models\\{model}::find({num});  // from the log context; adjust the model"));
             hints += 1;
