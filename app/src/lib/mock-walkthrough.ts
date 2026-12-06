@@ -56,6 +56,7 @@ const CHECKS: Record<string, CheckResult> = {
   tinker: ok("Web Tinker lists your sites", "5 sites"),
   golang: ok("a panic event and a protobuf trace from the demo", "1 go errors, 1 traces from demo-go"),
   rustlang: ok("a panic event and a protobuf trace from the demo", "1 rust errors, 1 traces from demo-rust"),
+  wordpress: ok("demo-wordpress detected as WordPress, with its cron job in the Cron monitor", "layout classic; cron job present"),
   logs: ok("log sources for your sites", "12 sources"),
   cron: ok("at least one scheduled job", "3 jobs"),
   processes: ok("a process list", "40 processes"),

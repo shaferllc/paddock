@@ -544,6 +544,13 @@ pub fn eval_lang(v: &Value, platform: &str, service: &str) -> Chk {
     chk(errs >= 1 && traces >= 1, "a panic event and a protobuf trace from the demo", format!("{errs} {platform} errors, {traces} traces from {service}"))
 }
 
+/// demo-wordpress is detected as WordPress and its WP cron job is on the scheduler.
+pub fn eval_wordpress(status: &Value, cron: &Value) -> Chk {
+    let layout = status["layout"].as_str().unwrap_or("none");
+    let job = arr(&cron["jobs"]).iter().any(|j| j["id"] == "sched:demo-wordpress");
+    chk(layout != "none" && job, "demo-wordpress detected as WordPress, with its cron job in the Cron monitor", format!("layout {layout}; cron job {}", if job { "present" } else { "missing" }))
+}
+
 pub fn eval_mocks(v: &Value) -> Chk {
     let n = arr(v).iter().find(|m| m["name"] == "stripe").map(|m| m["count"].as_u64().unwrap_or(0));
     chk(n.is_some_and(|n| n >= 1), "the stripe mock has served 1 or more requests", match n { Some(n) => format!("stripe served {n}"), None => format!("no mock named stripe ({} mocks)", arr(v).len()) })
@@ -572,7 +579,7 @@ pub fn eval_flags_page(code: u16, body: &str) -> Chk {
 pub const CHECKS: &[&str] = &[
     "queries", "dumps", "exceptions", "requests", "timeline", "performance", "pulse", "traces", "webhooks", "mocks", "mail",
     "database", "redis", "snapshots", "flags", "lighthouse", "loadtest", "frontend", "tinker", "audit",
-    "logs", "cron", "processes", "outbound", "api", "golang", "rustlang",
+    "logs", "cron", "processes", "outbound", "api", "golang", "rustlang", "wordpress",
 ];
 
 fn run_check(id: &str) -> Result<Chk, String> {
@@ -603,6 +610,11 @@ fn run_check(id: &str) -> Result<Chk, String> {
         "api" => eval_nonempty(&daemon_get("/api.json")?, Some("sites"), "the API client lists your sites", "sites"),
         "golang" => eval_lang(&daemon_get("/traces.json")?, "go", "demo-go"),
         "rustlang" => eval_lang(&daemon_get("/traces.json")?, "rust", "rust-demo"),
+        "wordpress" => {
+            let out = run_raw(&["wp".into(), "status".into(), "demo-wordpress".into()]).map_err(|e| format!("demo-wordpress isn't linked or isn't WordPress ({}). Run scripts/seed-wordpress.sh", e.lines().next().unwrap_or("")))?;
+            let st: Value = serde_json::from_slice(&out).map_err(|e| e.to_string())?;
+            eval_wordpress(&st, &daemon_get("/cron.json")?)
+        }
         "audit" => {
             let out = String::from_utf8_lossy(&run_audit()?).trim().to_string();
             chk(!out.is_empty(), "`paddock audit demo-audit` prints findings", format!("{} lines of output; first: {}", out.lines().count(), out.lines().next().unwrap_or("(none)")))

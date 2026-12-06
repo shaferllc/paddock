@@ -257,7 +257,7 @@ export const STEPS: Step[] = [
     why: "A real WordPress site served with WP-sized upload limits, its debug log in Exceptions and Live logs, mail caught, cron on the scheduler, and wp-cli with the right PHP.",
     do: ["Run scripts/seed-wordpress.sh (downloads WordPress, makes the demo_wordpress database, links demo-wordpress, wires it). Needs wp-cli and a running MySQL service.", "Open https://demo-wordpress.test/ and /wp-admin/ (admin / password); upload a photo in Media.", "paddock wp demo-wordpress -- option get home; then paddock wp import demo-wordpress some-dump.sql.", "Open Exceptions, Live logs, Mail and Cron monitor."],
     expect: ["The site and wp-admin load over https with no mixed-content warnings; pretty permalinks work.", "Uploads larger than 2 MB succeed; a video in wp-content/uploads can be scrubbed (HTTP 206).", "Exceptions lists the seeded PHP fatal and warning from wp-content/debug.log; Mail has the seeded WordPress email; Cron monitor shows demo-wordpress with its WordPress events.", "wp-cli prints the https://demo-wordpress.test URL; an import rewrites the dump's URLs. wp-content/debug.log and *.sql files in uploads answer 404."],
-    actions: [], checks: [],
+    actions: [], checks: ["wordpress"],
   },
   {
     id: "processes", section: "D", tool: "Processes", title: "CPU, memory and profiling", openTool: "processes",
