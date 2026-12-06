@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use serde_json::Value;
 
 use crate::cli::WebhooksCmd;
 
@@ -52,12 +53,15 @@ pub fn run(home: Option<&str>, cmd: Option<WebhooksCmd>, json: bool) -> Result<(
         Some(WebhooksCmd::Trigger { site, provider, event, secret, path }) => {
             trigger(home, &site, &provider, &event, secret.as_deref().unwrap_or(""), &path, json)
         }
+        Some(WebhooksCmd::Replay { id, site, env, url, path, confirm_host, keep_signatures, preview }) => {
+            replay(home, id, site, env, url, path, confirm_host, keep_signatures, preview, json)
+        }
         Some(WebhooksCmd::Share { name, label }) => share(name, label),
     }
 }
 
 /// GET from the daemon's viewer listener with a throwaway HTTP/1.0 request.
-fn get_json(path: &str) -> Result<serde_json::Value> {
+pub(crate) fn get_json(path: &str) -> Result<serde_json::Value> {
     let port = port_of("PADDOCK_DUMPS_PORT", DEFAULT_DUMPS);
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
@@ -75,7 +79,7 @@ fn get_json(path: &str) -> Result<serde_json::Value> {
 }
 
 /// POST a JSON body to the viewer listener with the access token.
-fn post_json(home: Option<&str>, path: &str, body: &serde_json::Value) -> Result<serde_json::Value> {
+pub(crate) fn post_json(home: Option<&str>, path: &str, body: &serde_json::Value) -> Result<serde_json::Value> {
     let file = paddock_core::paths::runtime_dir(home)?.join("tinker-token");
     let token = std::fs::read_to_string(&file)
         .with_context(|| format!("no access token at {} — is the daemon running?", file.display()))?;
@@ -83,7 +87,7 @@ fn post_json(home: Option<&str>, path: &str, body: &serde_json::Value) -> Result
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
         .context("can't reach the daemon's viewer port — is paddockd running?")?;
-    s.set_read_timeout(Some(Duration::from_secs(30)))?;
+    s.set_read_timeout(Some(Duration::from_secs(90)))?;
     let body = body.to_string();
     write!(
         s,
@@ -122,6 +126,48 @@ fn trigger(home: Option<&str>, site: &str, provider: &str, event: &str, secret: 
         }
     } else {
         anyhow::bail!("{}", v["error"].as_str().unwrap_or("the trigger failed"))
+    }
+    Ok(())
+}
+
+/// `paddock webhooks replay`: local by default; `--env`/`--url` aim it at a real site, which the
+/// daemon only sends after the typed host matches (`--confirm-host`).
+#[allow(clippy::too_many_arguments)]
+fn replay(home: Option<&str>, id: u64, site: Option<String>, env: Option<String>, url: Option<String>, path: Option<String>, confirm_host: Option<String>, keep_signatures: bool, preview: bool, json: bool) -> Result<()> {
+    let real = url.is_some() || env.as_deref().is_some_and(|e| !e.is_empty() && e != "local");
+    if url.is_some() && env.is_none() {
+        anyhow::bail!("--url needs --env to say which environment it is (staging, production, ...)");
+    }
+    if !real && (confirm_host.is_some() || keep_signatures || preview) {
+        anyhow::bail!("--confirm-host, --keep-signatures and --preview are for a real site: add --env staging|production (or --url)");
+    }
+    let body = serde_json::json!({
+        "id": id, "site": site.unwrap_or_default().to_lowercase(), "path": path, "env": env, "url": url,
+        "confirm_host": confirm_host, "keep_signatures": keep_signatures, "preview": preview,
+    });
+    let v = post_json(home, "/webhooks/replay", &body)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&v)?);
+        return if v["ok"] == true { Ok(()) } else { anyhow::bail!("{}", v["error"].as_str().unwrap_or("the replay failed")) };
+    }
+    if v["ok"] != true {
+        anyhow::bail!("{}", v["error"].as_str().unwrap_or("the replay failed"));
+    }
+    if let Some(p) = v.get("preview") {
+        println!("{} {}   [{}]", p["method"].as_str().unwrap_or(""), p["url"].as_str().unwrap_or(""), p["env"].as_str().unwrap_or(""));
+        for h in p["headers"].as_array().into_iter().flatten() {
+            println!("{}: {}", h[0].as_str().unwrap_or(""), h[1].as_str().unwrap_or(""));
+        }
+        let dropped: Vec<&str> = p["dropped"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        println!("\n{}", if p["binary"] == true { format!("[binary body, {} bytes]", p["body_len"]) } else { p["body"].as_str().unwrap_or("").to_string() });
+        println!("\nDropped headers: {}", if dropped.is_empty() { "none".to_string() } else { dropped.join(", ") });
+        println!("Nothing was sent. To send it for real, add --confirm-host {}", p["host"].as_str().unwrap_or(""));
+        return Ok(());
+    }
+    println!("HTTP {} from {}{}", v["status"], v["to"].as_str().unwrap_or(""), if v["resigned"].is_string() { " (re-signed)" } else { "" });
+    let body = v["body"].as_str().unwrap_or("").trim();
+    if !body.is_empty() {
+        println!("{}", body.chars().take(500).collect::<String>());
     }
     Ok(())
 }

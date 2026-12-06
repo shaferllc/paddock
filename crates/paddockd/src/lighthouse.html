@@ -5,7 +5,9 @@
 <!--paddock-ui-->
 <style>
   .toolbar label.f{display:inline-flex;align-items:center;gap:6px;color:var(--text-3);font-size:var(--fs-xs)}
-  #path{width:14em;font-family:var(--font-mono)}
+  #path,#url{width:14em;font-family:var(--font-mono)}#url{width:22em}
+  .note{padding:8px 16px;border-bottom:1px solid var(--line);background:var(--warn-soft);font-size:var(--fs-sm);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .note label{display:inline-flex;gap:6px;align-items:center}
   .row .p{display:flex;gap:8px;align-items:baseline}.row .p small{color:var(--text-3);font-size:var(--fs-xs)}
   .row .n{min-width:3em;text-align:right;font:600 13px var(--font-mono)}
   .score{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
@@ -20,10 +22,10 @@
   .hist{display:flex;gap:3px;align-items:flex-end;height:36px}.hist i{flex:1;min-width:4px;background:var(--accent);opacity:.55;border-radius:2px 2px 0 0}
   .head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.head h2{font-size:var(--fs-lg);font-weight:600}
   .tile{box-shadow:0 1px 0 var(--line)}
-  @media(max-width:760px){.hide-s{display:none}.split{grid-template-columns:1fr;grid-template-rows:minmax(130px,34%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}#path{width:100%}}
+  @media(max-width:760px){.hide-s{display:none}.split{grid-template-columns:1fr;grid-template-rows:minmax(130px,34%) 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}#path,#url{width:100%}}
 </style>
 <div class="topbar">
-  <span class="tool-ico" aria-hidden="true">&#9728;</span><h1>Page speed</h1><span class="dimmer hide-s">A light audit through the local proxy, no Lighthouse needed</span>
+  <span class="tool-ico" aria-hidden="true">&#9728;</span><h1>Page speed</h1><span class="dimmer hide-s">A light audit of a local site, or a real staging or production URL</span>
   <span class="grow"></span>
   <span id="msg" class="dim"></span>
   <button class="btn" id="full" hidden title="Run the real Lighthouse headless (up to 90 s)">Run full Lighthouse</button>
@@ -31,8 +33,13 @@
 </div>
 <div class="toolbar">
   <label class="f">Site <select id="site" aria-label="Site"></select></label>
+  <label class="f">Environment <select id="env" aria-label="Environment">
+    <option value="local">Local</option><option value="staging">Staging (site link)</option><option value="production">Production (site link)</option>
+    <option value="url:staging">Staging (typed URL)</option><option value="url:production">Production (typed URL)</option></select></label>
+  <label class="f" id="urlf" hidden>URL <input id="url" type="url" placeholder="https://staging.example.com/" aria-label="URL to audit" spellcheck="false" autocomplete="off"></label>
   <label class="f">Path <input id="path" type="text" value="/" placeholder="/path?query" aria-label="Path" spellcheck="false"></label>
 </div>
+<div id="tgt" class="note" hidden></div>
 <div class="split">
   <div class="pane list" id="runs"></div>
   <div class="pane pad stack" id="det"></div>
@@ -40,9 +47,15 @@
 <div class="statusbar"><span id="stat"></span><span class="grow"></span><span><kbd>j</kbd> <kbd>k</kbd> runs</span><span><kbd>Enter</kbd> audit</span></div>
 <script>
 const ro = !authed(), NEED = 'Open this page from the Paddock app (needs the access token) to run audits';
-let data = { runs: {}, full: {}, sites: [] }, pick = 0, loaded = false, down = false, busy = false;
+let owned = false, data = { runs: {}, full: {}, sites: [], links: {} }, pick = 0, loaded = false, down = false, busy = false;
 const site = () => $('site').value;
-const runs = () => (data.runs[site()] || []);
+// Remote history is filed under `site@environment`, so production never diffs against local.
+const mode = () => { const v = $('env').value; return v.startsWith('url:') ? { env: v.slice(4), typed: true } : { env: v, typed: false }; };
+const isRemote = () => mode().env !== 'local';
+const key = () => isRemote() ? site() + '@' + mode().env : site();
+const linkOf = () => ((data.links || {})[site()] || {})[mode().env];
+const runs = () => (data.runs[key()] || []);
+const body = extra => ({ site: site(), path: $('path').value || '/', env: mode().env, ...(mode().typed ? { url: $('url').value.trim() } : {}), confirm: isRemote() && owned, ...extra });
 const jpost = body => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 const tone = s => s >= 90 ? '' : s >= 50 ? 'warn' : 'bad';
 const delta = (v, better, fmt) => { if (!v) return el('span', 'flat', 'no change'); const good = better === 'up' ? v > 0 : v < 0; return el('span', good ? 'up' : 'down', (v > 0 ? '+' : '') + fmt(v)); };
@@ -51,7 +64,8 @@ function tile(v, l) { const t = el('div', 'tile'); t.append(el('b', null, v), el
 
 function detail(r) {
   const out = [], head = el('div', 'head'), sc = el('div', 'score'), ring = el('div', 'ring ' + tone(r.score), String(r.score), { role: 'img', 'aria-label': 'Score ' + r.score + ' of 100' });
-  const meta = el('div'); meta.append(el('h2', null, r.site + r.path), el('div', 'dimmer', new Date(r.at_ms).toLocaleString() + ' · ' + (r.tls ? 'https' : 'http') + ' · HTTP ' + r.status + (r.title ? ' · “' + r.title + '”' : '')));
+  const meta = el('div'); const h2 = el('h2', null, (r.target ? r.target.replace(/^https?:\/\//, '') : r.site) + r.path); h2.append(document.createTextNode(' '), envBadge(r.environment || 'local'));
+  meta.append(h2, el('div', 'dimmer', new Date(r.at_ms).toLocaleString() + ' · ' + (r.tls ? 'https' : 'http') + ' · HTTP ' + r.status + (r.title ? ' · “' + r.title + '”' : '')));
   sc.append(ring, meta); head.append(sc); out.push(head);
   const a = r.assets;
   out.push(statStrip([{ label: 'TTFB', value: fmtMs(r.ttfb_ms), sub: 'median of 3', tone: r.ttfb_ms > 800 ? 'bad' : r.ttfb_ms > 300 ? 'warn' : 'ok' }, { label: 'HTML', value: fmtBytes(r.html_bytes), sub: r.compressed ? 'compressed' : 'uncompressed', tone: r.compressed ? '' : 'warn' },
@@ -75,29 +89,46 @@ function detail(r) {
 }
 
 function fullBox() {
-  const f = data.full[site()], run = data.full_running === site();
+  const f = data.full[key()], run = data.full_running === key();
   const box = el('div', 'card pad stack');
   box.append(el('b', null, 'Full Lighthouse'));
   if (run) box.append(el('p', 'warn', 'Running headless Chrome… up to 90 s.'));
   else if (!f) box.append(el('p', 'dimmer', data.full_available ? 'Not run yet for this site.' : 'Lighthouse is not installed. `npm i -g lighthouse` adds a button for it here.'));
   else if (!f.ok) box.append(el('p', 'bad', f.error));
-  else { const t = el('div', 'tiles'); for (const k of Object.keys(f.scores)) { const s = f.scores[k], x = tile(String(s.score), s.title); x.firstChild.className = tone(s.score) === 'bad' ? 'bad' : tone(s.score) === 'warn' ? 'warn' : 'ok'; t.append(x); } box.append(t, el('p', 'dimmer', new Date(f.at_ms).toLocaleString() + ' · ' + f.url)); }
+  else { const t = el('div', 'tiles'); for (const k of Object.keys(f.scores)) { const s = f.scores[k], x = tile(String(s.score), s.title); x.firstChild.className = tone(s.score) === 'bad' ? 'bad' : tone(s.score) === 'warn' ? 'warn' : 'ok'; t.append(x); } const when = el('p', 'dimmer', new Date(f.at_ms).toLocaleString() + ' · ' + f.url + ' '); when.append(envBadge(f.environment || 'local')); box.append(t, when); }
   return box;
 }
 
+// What a click would audit, and (for a real site) the confirmation it needs. Built once per change, not per poll.
+function drawTarget() {
+  const m = mode(), box = $('tgt'); $('urlf').hidden = !m.typed;
+  if (m.env === 'local') { box.hidden = true; box.replaceChildren(); return; }
+  const typed = $('url').value.trim(); box.replaceChildren(); box.hidden = false;
+  let what = m.typed ? typed : linkOf(), why = '';
+  if (m.typed && !/^https?:\/\/[^\s@]+$/i.test(typed)) { what = ''; why = 'Type an http(s) URL without a user:password@.'; }
+  else if (!m.typed && !what) why = (site() || 'This site') + ' has no ' + m.env + ' link. Set one: paddock links set ' + (site() || '<site>') + ' ' + m.env + ' https://...';
+  box.append(envBadge(m.env), el('b', null, what ? 'Will audit ' + what + ($('path').value && $('path').value !== '/' ? $('path').value : '') : 'Nothing to audit yet'));
+  if (why) { box.append(el('span', 'dimmer', why)); return; }
+  const l = el('label'), c = el('input', null, null, { type: 'checkbox', id: 'own' }); c.checked = owned; c.onchange = () => { owned = c.checked; render(); };
+  l.append(c, document.createTextNode('I own this site or have permission to test it'));
+  box.append(l, el('span', 'dimmer', 'About 40 requests to that server, at most 4 runs a minute. Private and local addresses are refused; no cookies or credentials are sent.'));
+}
+const ready = () => !isRemote() || (owned && (mode().typed ? /^https?:\/\/[^\s@]+$/i.test($('url').value.trim()) : !!linkOf()));
+
 function render() {
   const list = runs(), r = list[pick] || list[0];
-  $('go').disabled = busy || ro || !site(); $('go').title = ro ? NEED : 'Audit now';
-  $('full').hidden = !data.full_available; $('full').disabled = ro || !!data.full_running || !site(); $('full').title = ro ? NEED : 'Run the real Lighthouse headless (up to 90 s)';
+  drawTarget();
+  $('go').disabled = busy || ro || !site() || !ready(); $('go').title = ro ? NEED : 'Audit now';
+  $('full').hidden = !data.full_available; $('full').disabled = ro || !!data.full_running || !site() || !ready(); $('full').title = ro ? NEED : 'Run the real Lighthouse headless (up to 90 s)';
   const host = $('runs');
   host.replaceChildren(...(!loaded ? [el('div', 'empty', 'Loading…')] : list.length ? list.map((x, i) => {
     const d = el('div', 'row' + (x === r ? ' sel' : '')), p = el('span', 'p');
-    p.append(el('b', null, x.path), el('small', null, ago(x.at_ms) + ' ago'));
+    p.append(el('b', null, x.path), ...(x.environment && x.environment !== 'local' ? [envBadge(x.environment)] : []), el('small', null, ago(x.at_ms) + ' ago'));
     d.append(p, el('span', 'grow'), x.diff ? delta(x.diff.score, 'up', v => String(v)) : el('span'), el('span', 'badge ' + (tone(x.score) || 'ok') + ' n', String(x.score)));
     d.onclick = () => { pick = i; render(); }; return d;
   }) : [(() => { const e = el('div', 'empty'); e.append(el('b', null, down ? 'Could not reach the daemon' : 'No audits yet'), el('p', null, ro ? NEED : 'Pick a site and press Run audit. It fetches the page through the proxy, so it works for any stack (Go, Rust, PHP, Node, Python, Ruby) and checks TTFB, compression, caching headers, asset weight and SEO basics. The last 20 runs per site are kept.')); return e; })()]));
   $('det').replaceChildren(...(r ? detail(r) : []), fullBox());
-  $('stat').textContent = list.length + ' run' + (list.length === 1 ? '' : 's') + ' for ' + (site() || 'no site');
+  $('stat').textContent = list.length + ' run' + (list.length === 1 ? '' : 's') + ' for ' + (key() || 'no site');
 }
 
 async function load() {
@@ -113,14 +144,16 @@ async function post(url, body) {
   const j = await res.json(); if (!j.ok) throw new Error(j.error); return j;
 }
 async function audit() {
-  if (busy || ro || !site()) return;
-  busy = true; $('msg').textContent = 'Auditing ' + site() + '…'; render();
-  try { await post('/lighthouse/run', { site: site(), path: $('path').value || '/' }); pick = 0; toast('Audit done'); } catch (e) { toast(e.message, 5000); }
+  if (busy || ro || !site() || !ready()) return;
+  busy = true; $('msg').textContent = 'Auditing ' + key() + '…'; render();
+  try { await post('/lighthouse/run', body()); pick = 0; toast('Audit done'); } catch (e) { toast(e.message, 5000); }
   busy = false; $('msg').textContent = ''; load();
 }
 $('go').onclick = audit;
-$('full').onclick = async () => { try { await post('/lighthouse/full', { site: site() }); toast('Lighthouse started'); } catch (e) { toast(e.message, 5000); } load(); };
-$('site').onchange = () => { pick = 0; render(); };
+$('full').onclick = async () => { try { await post('/lighthouse/full', body()); toast('Lighthouse started'); } catch (e) { toast(e.message, 5000); } load(); };
+// The confirmation is for one target: changing the site, environment, URL or path asks again.
+const retarget = () => { owned = false; pick = 0; render(); };
+$('site').onchange = retarget; $('env').onchange = retarget; $('url').oninput = retarget; $('path').oninput = retarget;
 $('path').onkeydown = e => { if (e.key === 'Enter') audit(); };
 document.addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;

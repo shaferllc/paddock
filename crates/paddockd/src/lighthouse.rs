@@ -510,6 +510,13 @@ fn site_host(site: &str) -> Result<String, String> {
 
 async fn audit(site: &str, host: &str, path: &str) -> Result<Value, String> {
     let (target, https) = prepare(host, path).await?;
+    audit_target(site, host, path, target, https, false).await
+}
+
+/// The audit proper, against a connected [`Target`]: this daemon's proxy, or (`remote`) a real
+/// site at the address [`crate::loadtest::remote_target`] resolved and checked. A remote run never
+/// keeps a query string (asset URLs and redirects can carry signed tokens).
+async fn audit_target(site: &str, host: &str, path: &str, target: Target, https: bool, remote: bool) -> Result<Value, String> {
     let first = fetch(&target, path, "gzip, br", HTML_PARSE_MAX, 8 << 20).await.map_err(|e| format!("could not fetch the page: {e}"))?;
     let mut ttfb = vec![first.ttfb_ms];
     let is_enc = encoded(&first.headers);
@@ -555,9 +562,10 @@ async fn audit(site: &str, host: &str, path: &str) -> Result<Value, String> {
     want.truncate(MAX_ASSETS);
     let mut assets = vec![];
     for (kind, url) in want {
+        let shown = if remote { url.split('?').next().unwrap_or("/").to_string() } else { url.clone() };
         let a = match fetch(&target, &url, "gzip, br", 0, ASSET_CAP).await {
-            Ok(r) => Asset { kind, url, status: r.status, bytes: r.bytes, encoded: encoded(&r.headers), cached: is_cached(&r.headers) },
-            Err(_) => Asset { kind, url, status: 599, bytes: 0, encoded: false, cached: false },
+            Ok(r) => Asset { kind, url: shown, status: r.status, bytes: r.bytes, encoded: encoded(&r.headers), cached: is_cached(&r.headers) },
+            Err(_) => Asset { kind, url: shown, status: 599, bytes: 0, encoded: false, cached: false },
         };
         assets.push(a);
     }
@@ -574,14 +582,26 @@ async fn audit(site: &str, host: &str, path: &str) -> Result<Value, String> {
         assets,
         external,
     };
-    let findings = evaluate(&input);
+    let mut findings = evaluate(&input);
+    if remote {
+        // Redirects are not followed; say where it went (origin and path only).
+        let loc = first.headers.get("location").map(|l| crate::envtarget::strip_queries(l));
+        for f in findings.iter_mut() {
+            f.detail = crate::envtarget::strip_queries(&f.detail);
+            if f.id == "status" && (300..400).contains(&input.status) {
+                if let Some(l) = loc.as_deref() {
+                    f.detail = format!("Redirects to {l} (not followed: audit the final URL).");
+                }
+            }
+        }
+    }
     let agg = |k: &str| {
         let a: Vec<&Asset> = input.assets.iter().filter(|a| a.kind == k).collect();
         json!({"count": a.len(), "bytes": a.iter().map(|a| a.bytes).sum::<usize>()})
     };
     let total_bytes = input.transfer_bytes + input.assets.iter().map(|a| a.bytes).sum::<usize>();
     Ok(json!({
-        "at_ms": now_ms(), "site": site, "path": path, "tls": https, "status": input.status,
+        "at_ms": now_ms(), "site": site, "path": if remote { path.split('?').next().unwrap_or("/") } else { path }, "tls": https, "status": input.status,
         "score": score(&findings), "ttfb_ms": input.ttfb_ms,
         "html_bytes": input.html_bytes, "transfer_bytes": input.transfer_bytes, "compressed": input.encoded,
         "total_bytes": total_bytes, "requests": input.assets.len() + input.external + 1,
@@ -618,7 +638,9 @@ fn save(s: &State) {
 
 impl State {
     fn push_run(&mut self, run: Value) {
-        let site = run["site"].as_str().unwrap_or("").to_string();
+        // Local runs are filed under the site name (as they always were); a remote run under
+        // `site@environment` (or `host@environment`), so production never diffs against local.
+        let site = run["key"].as_str().or(run["site"].as_str()).unwrap_or("").to_string();
         if !self.runs.contains_key(&site) && self.runs.len() >= MAX_SITES {
             return;
         }
@@ -676,6 +698,71 @@ pub async fn run_audit(site: &str, path: &str) -> Result<Value, String> {
     Ok(run)
 }
 
+// ---- real staging and production sites ----------------------------------------------------------
+
+/// Remote audits and full runs allowed per minute (each is up to ~40 requests to someone's server).
+const REMOTE_PER_MIN: usize = 4;
+const REMOTE_AUDIT_TIMEOUT: Duration = Duration::from_secs(60);
+static REMOTE_WINDOW: crate::envtarget::Window = crate::envtarget::Window::new();
+
+/// Where a remote run goes, after every check that needs no network: the history key
+/// (`site@environment`), the path to fetch, and the confirmation.
+pub(crate) struct Remote {
+    pub r: crate::envtarget::Resolved,
+    pub path: String,
+    pub key: String,
+}
+
+impl Remote {
+    pub(crate) fn plan(site: &str, env: &str, url: Option<&str>, path: Option<&str>, confirm: bool) -> Result<Remote, String> {
+        let r = crate::envtarget::resolve(site, env, url)?;
+        if !confirm {
+            return Err(format!(
+                "refusing to audit {}: it is a real {} site, not one Paddock serves. If you own it, confirm (--i-own-this; the page: tick \"I own this site\"). \
+                 It sends about 40 requests to that server, at most {REMOTE_PER_MIN} runs a minute.",
+                r.t.origin(),
+                r.env
+            ));
+        }
+        let path = match path.map(str::trim).filter(|p| !p.is_empty() && *p != "/") {
+            Some(p) => validate(p, 1, 1)?,
+            None => validate(&r.t.path, 1, 1)?,
+        };
+        let label = r.site.clone().unwrap_or_else(|| r.t.host.clone());
+        let key = format!("{label}@{}", r.env);
+        Ok(Remote { r, path, key })
+    }
+
+    fn label(&self) -> String {
+        self.r.site.clone().unwrap_or_else(|| self.r.t.host.clone())
+    }
+
+    fn tag(&self, v: &mut Value) {
+        v["key"] = json!(self.key);
+        v["environment"] = json!(self.r.env);
+        v["target"] = json!(self.r.t.origin());
+    }
+}
+
+/// The light audit of a real site: resolve once, public addresses only, connect to that address.
+pub async fn run_remote(site: &str, env: &str, url: Option<&str>, path: Option<&str>, confirm: bool) -> Result<Value, String> {
+    let plan = Remote::plan(site, env, url, path, confirm)?;
+    if !REMOTE_WINDOW.allow(REMOTE_PER_MIN, Duration::from_secs(60)) {
+        return Err(format!("at most {REMOTE_PER_MIN} audits of real sites a minute; wait a little"));
+    }
+    let _g = Guard::take(&AUDITING).ok_or("an audit is already running")?;
+    let target = crate::loadtest::remote_target(&plan.r.t, &plan.path, 1, 20).await?;
+    let mut run = timeout(REMOTE_AUDIT_TIMEOUT, audit_target(&plan.label(), &plan.r.t.host, &plan.path, target, plan.r.t.https, true))
+        .await
+        .map_err(|_| "the audit took longer than 60 s".to_string())??;
+    plan.tag(&mut run);
+    crate::envtarget::audit("lighthouse", &plan.r.env, &plan.r.t.origin(), &format!("path={} score={}", plan.path.split('?').next().unwrap_or("/"), run["score"]));
+    let mut s = state().lock().unwrap();
+    s.push_run(run.clone());
+    save(&s);
+    Ok(run)
+}
+
 // ---- optional full Lighthouse -----------------------------------------------------------------
 
 fn on_path(name: &str) -> bool {
@@ -714,13 +801,26 @@ fn category_scores(out: &[u8]) -> Option<Value> {
     (!m.is_empty()).then(|| Value::Object(m))
 }
 
-async fn run_full(site: String, url: String, cmd: &'static Vec<String>) {
+/// Chrome does its own DNS lookup, so a remote run pins the audited host to the address already
+/// checked as public and fails every other name (a page cannot steer Chrome at a private address).
+pub(crate) fn chrome_flags(pin: Option<(&str, std::net::IpAddr)>) -> String {
+    match pin {
+        None => "--chrome-flags=--headless=new".into(),
+        Some((host, ip)) => {
+            let ip = if ip.is_ipv6() { format!("[{ip}]") } else { ip.to_string() };
+            format!("--chrome-flags=--headless=new --host-resolver-rules=\"MAP {host} {ip},MAP * ~NOTFOUND\"")
+        }
+    }
+}
+
+async fn run_full(site: String, url: String, cmd: &'static Vec<String>, flags: String, meta: Value) {
     use tokio::io::AsyncReadExt;
     let outcome = async {
         let mut c = tokio::process::Command::new(&cmd[0]);
         c.args(&cmd[1..])
             .arg(&url)
-            .args(["--output=json", "--output-path=stdout", "--quiet", "--chrome-flags=--headless=new"])
+            .args(["--output=json", "--output-path=stdout", "--quiet"])
+            .arg(&flags)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
@@ -737,10 +837,13 @@ async fn run_full(site: String, url: String, cmd: &'static Vec<String>) {
         category_scores(&buf).ok_or_else(|| if ok { "Lighthouse printed no category scores".to_string() } else { "Lighthouse failed (is Chrome installed?)".to_string() })
     }
     .await;
-    let rec = match outcome {
+    let mut rec = match outcome {
         Ok(scores) => json!({"at_ms": now_ms(), "url": url, "ok": true, "scores": scores}),
         Err(e) => json!({"at_ms": now_ms(), "url": url, "ok": false, "error": e}),
     };
+    if let (Some(m), Some(r)) = (meta.as_object(), rec.as_object_mut()) {
+        r.extend(m.clone());
+    }
     let mut s = state().lock().unwrap();
     s.full.insert(site, rec);
     while s.full.len() > MAX_SITES {
@@ -766,7 +869,33 @@ async fn start_full(site: &str) -> Result<(), String> {
         }
     };
     *FULL_SITE.lock().unwrap() = Some(site.to_string());
-    tokio::spawn(run_full(site.to_string(), url, cmd));
+    tokio::spawn(run_full(site.to_string(), url, cmd, chrome_flags(None), json!({})));
+    Ok(())
+}
+
+/// Real Lighthouse against a real site, with Chrome pinned to the checked address.
+async fn start_full_remote(plan: Remote) -> Result<(), String> {
+    let cmd = full_cmd().await.ok_or("Lighthouse is not installed (npm i -g lighthouse)")?;
+    if !REMOTE_WINDOW.allow(REMOTE_PER_MIN, Duration::from_secs(60)) {
+        return Err(format!("at most {REMOTE_PER_MIN} runs against real sites a minute; wait a little"));
+    }
+    if FULL_BUSY.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        return Err("a Lighthouse run is already in progress".into());
+    }
+    let target = match crate::loadtest::remote_target(&plan.r.t, &plan.path, 1, 20).await {
+        Ok(t) => t,
+        Err(e) => {
+            FULL_BUSY.store(false, Ordering::SeqCst);
+            return Err(e);
+        }
+    };
+    // No query string reaches the process list, the history file or the audit line.
+    let url = format!("{}{}", plan.r.t.origin(), plan.path.split('?').next().unwrap_or("/"));
+    let flags = chrome_flags(Some((&plan.r.t.host, target.addr.ip())));
+    crate::envtarget::audit("lighthouse-full", &plan.r.env, &plan.r.t.origin(), &format!("path={}", plan.path.split('?').next().unwrap_or("/")));
+    *FULL_SITE.lock().unwrap() = Some(plan.key.clone());
+    let meta = json!({"environment": plan.r.env, "target": plan.r.t.origin()});
+    tokio::spawn(run_full(plan.key, url, cmd, flags, meta));
     Ok(())
 }
 
@@ -791,6 +920,8 @@ pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dump
         (Method::GET, "/lighthouse.json") => {
             let mut v = state().lock().unwrap().view();
             v["sites"] = json!(crate::tinker::site_names());
+            // Origins only: the page shows what a click would audit, never a path or query.
+            v["links"] = crate::envtarget::links_overview();
             v["auditing"] = json!(AUDITING.load(Ordering::SeqCst));
             v["full_running"] = json!(FULL_SITE.lock().unwrap().clone());
             // The probe runs once; the first page load pays for it.
@@ -807,6 +938,22 @@ pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dump
             };
             let v: Value = serde_json::from_slice(&raw).unwrap_or_default();
             let site = v["site"].as_str().unwrap_or("").to_lowercase();
+            // A real site: `env` (the site's staging/production link) or a typed `url`, and `confirm`.
+            // Everything else is the local audit, exactly as before.
+            let env = v["env"].as_str().unwrap_or("").trim().to_lowercase();
+            let url = v["url"].as_str().map(str::trim).filter(|u| !u.is_empty());
+            if url.is_some() || !(env.is_empty() || env == "local") {
+                let (path, confirm) = (v["path"].as_str(), v["confirm"].as_bool() == Some(true));
+                return json_reply(if full {
+                    match Remote::plan(&site, &env, url, path, confirm) {
+                        Ok(plan) => start_full_remote(plan).await.map(|()| json!({"ok": true})),
+                        Err(e) => Err(e),
+                    }
+                } else {
+                    run_remote(&site, &env, url, path, confirm).await.map(|run| json!({"ok": true, "run": run}))
+                }
+                .unwrap_or_else(|e| json!({"ok": false, "error": e})));
+            }
             json_reply(if full {
                 match start_full(&site).await {
                     Ok(()) => json!({"ok": true}),
@@ -1022,6 +1169,93 @@ mod tests {
             s.push_run(run(&format!("s{n}"), 1, &[]));
         }
         assert!(s.runs.len() <= MAX_SITES);
+    }
+
+    /// A one-shot http server: every request gets `route(path)`'s (status, headers, body).
+    async fn serve(route: fn(&str) -> (u16, &'static str, String)) -> std::net::SocketAddr {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = l.accept().await else { return };
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let n = s.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let path = req.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    let (code, hdr, body) = route(&path);
+                    let _ = s.write_all(format!("HTTP/1.1 {code} X\r\ncontent-length: {}\r\nconnection: close\r\n{hdr}\r\n{body}", body.len()).as_bytes()).await;
+                });
+            }
+        });
+        addr
+    }
+
+    fn pinned(addr: std::net::SocketAddr, host: &str, path: &str) -> Target {
+        Target { addr, host: host.into(), path: path.into(), tls: None, gap: None }
+    }
+
+    #[tokio::test]
+    async fn a_remote_audit_labels_the_environment_and_keeps_no_query_string() {
+        let addr = serve(|p| match p.split('?').next().unwrap() {
+            "/page" => (200, "content-type: text/html\r\n", "<html><head><title>T</title><script src=\"/a.js?sig=SECRETSIG\"></script></head><body><img src=\"/gone.png?t=SECRETIMG\"></body></html>".into()),
+            _ => (404, "", "no".into()),
+        })
+        .await;
+        let run = audit_target("shop", "staging.example.com", "/page?token=SECRETTOKEN", pinned(addr, "staging.example.com", "/page"), false, true).await.unwrap();
+        let text = run.to_string();
+        assert!(!text.contains("SECRET"), "no query string reaches a run record: {text}");
+        assert_eq!(run["path"], "/page");
+        assert_eq!(run["assets"]["js"]["count"], 1, "same-host assets are measured through the pinned address");
+        assert!(run["findings"].as_array().unwrap().iter().any(|f| f["id"] == "asset_errors" && f["detail"].as_str().unwrap().contains("/gone.png -> 404")));
+        // The record is tagged by the caller and filed under site@environment.
+        let plan = Remote::plan("shop", "prod", Some("https://staging.example.com/page"), None, true).unwrap();
+        let mut run = run;
+        plan.tag(&mut run);
+        assert_eq!((run["environment"].as_str(), run["key"].as_str(), run["target"].as_str()), (Some("production"), Some("shop@production"), Some("https://staging.example.com")));
+        let mut s = State::default();
+        s.push_run(run);
+        s.push_run(json!({"site": "shop", "score": 1}));
+        assert_eq!(s.runs.keys().map(String::as_str).collect::<Vec<_>>(), ["shop", "shop@production"], "production never diffs against local");
+    }
+
+    #[tokio::test]
+    async fn a_redirect_is_reported_not_followed() {
+        let addr = serve(|_| (301, "location: https://www.example.com/home?utm=SECRET\r\n", String::new())).await;
+        let run = audit_target("s", "example.com", "/", pinned(addr, "example.com", "/"), false, true).await.unwrap();
+        let f = run["findings"].as_array().unwrap().iter().find(|f| f["id"] == "status").unwrap();
+        assert!(f["detail"].as_str().unwrap().contains("https://www.example.com/home ") && !run.to_string().contains("SECRET"), "{f}");
+    }
+
+    #[tokio::test]
+    async fn remote_runs_need_confirmation_a_real_url_and_a_public_address() {
+        let no = |r: Result<Remote, String>| r.err().unwrap();
+        assert!(no(Remote::plan("", "staging", Some("https://x.example.com/"), None, false)).contains("--i-own-this"));
+        assert!(no(Remote::plan("", "staging", Some("http://127.0.0.1:8080/"), None, true)).contains("local"));
+        assert!(no(Remote::plan("", "staging", Some("https://u:p@x.example.com/"), None, true)).contains("user:password"));
+        assert!(no(Remote::plan("", "staging", Some("https://x.example.com/"), Some("//evil"), true)).contains("path"));
+        let p = Remote::plan("", "staging", Some("https://x.example.com:8443/a?b=1"), None, true).unwrap();
+        assert_eq!((p.key.as_str(), p.path.as_str()), ("x.example.com@staging", "/a?b=1"), "a typed URL is filed under its host");
+        assert_eq!(Remote::plan("shop", "staging", Some("https://x.example.com/a"), Some("/b"), true).unwrap().path, "/b");
+        // A name that is not a public address is refused at connect time, before any request.
+        for host in ["10.0.0.1", "169.254.169.254", "[::1]", "192.168.1.5"] {
+            let t = paddock_core::target::Target::parse(&format!("https://{host}/")).unwrap();
+            if t.is_local() {
+                continue;
+            }
+            let e = crate::loadtest::remote_target(&t, "/", 1, 20).await.err().expect(host);
+            assert!(e.contains("private, loopback or link-local"), "{host}: {e}");
+        }
+        assert!(crate::loadtest::remote_target(&paddock_core::target::Target::parse("https://8.8.8.8/").unwrap(), "/", 1, 20).await.is_ok(), "a public literal is fine (no request is made)");
+    }
+
+    #[test]
+    fn full_lighthouse_is_pinned_to_the_checked_address() {
+        assert_eq!(chrome_flags(None), "--chrome-flags=--headless=new");
+        let f = chrome_flags(Some(("staging.example.com", "93.184.216.34".parse().unwrap())));
+        assert_eq!(f, "--chrome-flags=--headless=new --host-resolver-rules=\"MAP staging.example.com 93.184.216.34,MAP * ~NOTFOUND\"");
+        assert!(chrome_flags(Some(("a.example.com", "2606:4700::1111".parse().unwrap()))).contains("MAP a.example.com [2606:4700::1111],MAP * ~NOTFOUND"));
     }
 
     #[test]
