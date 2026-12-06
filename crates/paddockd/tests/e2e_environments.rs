@@ -180,3 +180,49 @@ fn remote_logs_reach_live_logs_through_the_token_and_the_remote_listener_serves_
         assert_eq!(st, 404, "GET {p}");
     }
 }
+
+/// Needs the internet (example.com is IANA's): `cargo test -p paddockd --test e2e_environments -- --ignored`.
+/// The one place the public path (resolve, check, TLS with the web PKI, send) runs end to end.
+#[test]
+#[ignore = "needs the internet"]
+fn live_a_public_site_can_be_audited_and_replayed_to() {
+    let sb = Sandbox::new("envlive");
+    let hooks = free_port();
+    sb.set_env("PADDOCK_HOOKS_PORT", &hooks.to_string());
+    sb.start_daemon();
+    let dir = sb.static_site("livesite", "<!doctype html><title>x</title>");
+    sb.paddock_ok(&["link", dir.to_str().unwrap(), "--name", "livesite"]);
+    sb.paddock_ok(&["links", "set", "livesite", "staging", "https://example.com/"]);
+    let token = std::fs::read_to_string(sb.root.join("r/paddock/tinker-token")).unwrap().trim().to_string();
+    let t = Some(token.as_str());
+
+    let r = json_of(viewer(&sb, "POST", "/lighthouse/run", t, &json!({"site": "livesite", "env": "staging", "confirm": true}).to_string()));
+    assert_eq!(r["ok"], true, "{r}\n{}", sb.log_tail());
+    let run = &r["run"];
+    assert_eq!((run["environment"].as_str(), run["target"].as_str(), run["key"].as_str(), run["tls"].as_bool()), (Some("staging"), Some("https://example.com"), Some("livesite@staging"), Some(true)), "{run}");
+    assert_eq!(run["status"], 200);
+    let h = json_of(viewer(&sb, "GET", "/lighthouse.json", None, ""));
+    assert_eq!(h["runs"]["livesite@staging"].as_array().unwrap().len(), 1);
+    assert!(h["runs"]["livesite"].is_null(), "remote runs never land in the local history");
+
+    // The real Lighthouse (headless Chrome pinned to the checked address), when it is installed.
+    if have("lighthouse") {
+        let r = json_of(viewer(&sb, "POST", "/lighthouse/full", t, &json!({"site": "livesite", "env": "staging", "confirm": true}).to_string()));
+        assert_eq!(r["ok"], true, "{r}");
+        assert!(wait_until(150, || json_of(viewer(&sb, "GET", "/lighthouse.json", None, ""))["full"]["livesite@staging"]["at_ms"].is_u64()), "no full Lighthouse result");
+        let f = json_of(viewer(&sb, "GET", "/lighthouse.json", None, ""))["full"]["livesite@staging"].clone();
+        assert_eq!((f["ok"].as_bool(), f["environment"].as_str(), f["url"].as_str()), (Some(true), Some("staging"), Some("https://example.com/")), "{f}");
+        assert!(f["scores"]["performance"]["score"].is_number(), "{f}");
+        eprintln!("full Lighthouse against example.com (pinned Chrome): {}", f["scores"]);
+    }
+
+    let body = r#"{"id":"evt_1"}"#;
+    let cap = format!("POST /h/x HTTP/1.1\r\nHost: 127.0.0.1:{hooks}\r\nConnection: close\r\nCookie: a=b\r\nContent-Length: {}\r\n\r\n", body.len());
+    assert_eq!(raw(hooks, &cap, body).0, 200);
+    let id = json_of(viewer(&sb, "GET", "/webhooks.json", None, ""))[0]["id"].as_u64().unwrap();
+    let send = json!({"id": id, "site": "livesite", "env": "staging", "path": "/", "confirm_host": "example.com"});
+    let r = json_of(viewer(&sb, "POST", "/webhooks/replay", t, &send.to_string()));
+    assert_eq!(r["ok"], true, "{r}\n{}", sb.log_tail());
+    assert!(r["status"].as_u64().is_some() && r["to"] == "https://example.com/", "{r}");
+    assert!(sb.log_tail().contains("remote webhook-replay env=staging target=https://example.com"), "{}", sb.log_tail());
+}

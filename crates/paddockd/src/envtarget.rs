@@ -27,13 +27,6 @@ pub struct Resolved {
     pub from_link: bool,
 }
 
-impl Resolved {
-    /// `https://host[:port]` plus the path without its query string: safe to log and to store.
-    pub fn shown(&self) -> String {
-        format!("{}{}", self.t.origin(), self.t.path.split('?').next().unwrap_or("/"))
-    }
-}
-
 fn site_links(site: &str) -> Option<paddock_core::organize::SiteLinks> {
     let p = paddock_core::paths::local_config(None).ok()?;
     paddock_core::config::LocalConfig::load(&p).ok()?.site_links.get(site).cloned()
@@ -144,7 +137,7 @@ mod tests {
     fn typed_urls_need_a_remote_environment_and_must_not_be_local() {
         let r = resolve("", "prod", Some("https://Staging.Example.com/a?x=1")).unwrap();
         assert_eq!((r.env.as_str(), r.t.host.as_str(), r.from_link), ("production", "staging.example.com", false));
-        assert_eq!(r.shown(), "https://staging.example.com/a", "no query in anything shown or logged");
+        assert_eq!(r.t.origin(), "https://staging.example.com");
         assert!(resolve("", "local", Some("https://x.example.com")).is_err());
         assert!(resolve("", "", Some("https://x.example.com")).is_err());
         assert!(resolve("", "staging", Some("https://u:p@x.example.com")).is_err(), "credentials in the URL");
