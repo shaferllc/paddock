@@ -14,7 +14,7 @@ def serve(portfile, outfile):
         def do_POST(self):
             body = self.rfile.read(int(self.headers.get("content-length", 0))).decode("utf-8", "replace")
             with open(outfile, "a") as f:
-                f.write(json.dumps({"path": self.path, "ctype": self.headers.get("content-type"), "origin": self.headers.get("origin"), "body": body}) + "\n")
+                f.write(json.dumps({"path": self.path, "ctype": self.headers.get("content-type"), "origin": self.headers.get("origin"), "env": self.headers.get("x-paddock-env"), "auth": self.headers.get("authorization"), "body": body}) + "\n")
             self.send_response(200)
             self.send_header("content-length", "2")
             self.end_headers()
@@ -51,6 +51,10 @@ def check(lang, outfile, nolog=False):
     ok("every dump post is valid JSON", not any("_bad_json" in d for d in dumps))
     ok("no Origin header sent", all(p["origin"] is None for p in posts))
     ok("all events carry a site", dumps and all(isinstance(d.get("site"), str) and d["site"] for d in dumps))
+
+    want = "staging"  # test.sh exports PADDOCK_ENV=staging
+    ok("every dump carries environment=%s" % want, dumps and all(d.get("environment") == want for d in dumps))
+    ok("every post carries X-Paddock-Env: %s" % want, posts and all(p["env"] == want for p in posts))
 
     d = of("dump", label="lbl")
     ok("dump: label/color/value", d and d[0].get("color") == "green" and "a" in json.dumps(d[0].get("value")))
@@ -93,6 +97,7 @@ def check(lang, outfile, nolog=False):
             pass
     ok("error: envelope is header/item/event lines", envs and len(evs) == len(envs) and all(i == {"type": "event"} for _, _, i, _ in evs))
     ok("error: path is /api/1/envelope/", envs and all(e["path"] == "/api/1/envelope/" for e in envs))
+    ok("error: event carries environment", evs and all(ev.get("environment") == want for _, _, _, ev in evs))
     boom = [ev for _, _, _, ev in evs if ev.get("exception", {}).get("values", [{}])[0].get("value") == "boom"]
     ok("error: exception with message", boom)
     if boom:

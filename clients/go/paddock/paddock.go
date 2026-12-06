@@ -65,18 +65,58 @@ func site() string {
 	return filepath.Base(os.Args[0])
 }
 
+// Environment is the PADDOCK_ENV / APP_ENV tag, normalised: local | staging | production | custom.
+func Environment() string {
+	e := strings.ToLower(strings.TrimSpace(env("PADDOCK_ENV", os.Getenv("APP_ENV"))))
+	switch e {
+	case "prod":
+		e = "production"
+	case "stage":
+		e = "staging"
+	case "", "dev", "development", "testing":
+		e = "local"
+	}
+	if len(e) > 32 || strings.Trim(e, "abcdefghijklmnopqrstuvwxyz0123456789._-") != "" {
+		return "local"
+	}
+	return e
+}
+
+// remote is the PADDOCK_INGEST_URL base when PADDOCK_INGEST_URL and PADDOCK_INGEST_TOKEN are both set.
+func remote() string {
+	if u, t := os.Getenv("PADDOCK_INGEST_URL"), os.Getenv("PADDOCK_INGEST_TOKEN"); u != "" && t != "" {
+		return strings.TrimRight(u, "/")
+	}
+	return ""
+}
+
 func dumpsURL() string {
+	if r := remote(); r != "" {
+		return r + "/dumps"
+	}
 	return "http://" + env("DUMPS_HOST", "127.0.0.1") + ":" + env("DUMPS_PORT", "9912") + "/"
 }
 
 func envelopeURL() string {
+	if r := remote(); r != "" {
+		return r + "/api/1/envelope/"
+	}
 	return "http://" + env("DUMPS_HOST", "127.0.0.1") + ":" + env("PADDOCK_TRACES_PORT", "4318") + "/api/1/envelope/"
 }
 
 func post(url, ctype string, body []byte, timeout time.Duration) {
 	defer func() { _ = recover() }()
 	c := &http.Client{Timeout: timeout}
-	resp, err := c.Post(url, ctype, bytes.NewReader(body))
+	req, err := http.NewRequest("POST", url, bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", ctype)
+	req.Header.Set("X-Paddock-Env", Environment())
+	if remote() != "" {
+		req.Header.Set("Authorization", "Bearer "+os.Getenv("PADDOCK_INGEST_TOKEN"))
+	}
+	resp, err := c.Do(req)
 	if err == nil {
 		resp.Body.Close()
 	}
@@ -94,6 +134,12 @@ func marshal(m map[string]any) []byte {
 func send(m map[string]any, timeout time.Duration) {
 	if _, ok := m["site"]; !ok {
 		m["site"] = site()
+	}
+	if _, ok := m["environment"]; !ok {
+		m["environment"] = Environment()
+	}
+	if r := os.Getenv("PADDOCK_RELEASE"); r != "" {
+		m["release"] = r
 	}
 	b := marshal(m)
 	do := func() { post(dumpsURL(), "application/json", b, timeout) }
@@ -320,7 +366,7 @@ func postEvent(typ, value, level string, fr []map[string]any) {
 	id := make([]byte, 16)
 	_, _ = rand.Read(id)
 	eid := hex.EncodeToString(id)
-	ev, _ := json.Marshal(map[string]any{"event_id": eid, "timestamp": time.Now().UTC().Format(time.RFC3339Nano), "platform": "go", "level": level,
+	ev, _ := json.Marshal(map[string]any{"event_id": eid, "timestamp": time.Now().UTC().Format(time.RFC3339Nano), "platform": "go", "level": level, "environment": Environment(), "release": os.Getenv("PADDOCK_RELEASE"),
 		"server_name": site(), "exception": map[string]any{"values": []any{map[string]any{"type": typ, "value": value, "stacktrace": map[string]any{"frames": fr}}}}})
 	hdr, _ := json.Marshal(map[string]any{"event_id": eid, "sent_at": time.Now().UTC().Format(time.RFC3339)})
 	body := string(hdr) + "\n{\"type\":\"event\"}\n" + string(ev) + "\n"

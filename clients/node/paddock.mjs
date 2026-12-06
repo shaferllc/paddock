@@ -9,18 +9,25 @@
 //   app.use(expressMiddleware());
 //
 // Env: DUMPS_HOST / DUMPS_PORT (default 127.0.0.1:9912), PADDOCK_TRACES_PORT
-// (4318, errors), PADDOCK_SITE (default: script name).
+// (4318, errors), PADDOCK_SITE (default: script name), PADDOCK_ENV / APP_ENV / NODE_ENV
+// (environment tag), PADDOCK_RELEASE, PADDOCK_INGEST_URL + PADDOCK_INGEST_TOKEN (remote).
 import { basename } from "node:path";
 import { randomBytes } from "node:crypto";
 
 const env = (k, d) => process.env[k] || d;
 const host = () => env("DUMPS_HOST", "127.0.0.1");
 const site = () => env("PADDOCK_SITE", basename(process.argv[1] || "node"));
+const env_ = () => {
+  const e = (process.env.PADDOCK_ENV || process.env.APP_ENV || process.env.NODE_ENV || "").trim().toLowerCase();
+  const n = { prod: "production", stage: "staging", dev: "local", development: "local", testing: "local" }[e] ?? e;
+  return /^[a-z0-9._-]{1,32}$/.test(n) ? n : "local";
+};
+const remote = () => (process.env.PADDOCK_INGEST_URL && process.env.PADDOCK_INGEST_TOKEN ? process.env.PADDOCK_INGEST_URL.replace(/\/+$/, "") : null);
 let chain = Promise.resolve(); // posts go out one at a time, in order
 
 async function post(url, body, type, ms) {
   try {
-    const r = await fetch(url, { method: "POST", headers: { "content-type": type }, body, signal: AbortSignal.timeout(ms) });
+    const r = await fetch(url, { method: "POST", headers: { "content-type": type, "x-paddock-env": env_(), ...(remote() ? { authorization: `Bearer ${process.env.PADDOCK_INGEST_TOKEN}` } : {}) }, body, signal: AbortSignal.timeout(ms) });
     await r.arrayBuffer();
   } catch {}
 }
@@ -34,8 +41,8 @@ function safeJson(o) {
 }
 
 function send(payload) {
-  const body = safeJson({ site: site(), ...payload });
-  const url = `http://${host()}:${env("DUMPS_PORT", "9912")}/`;
+  const body = safeJson({ site: site(), environment: env_(), ...(process.env.PADDOCK_RELEASE ? { release: process.env.PADDOCK_RELEASE } : {}), ...payload });
+  const url = remote() ? `${remote()}/dumps` : `http://${host()}:${env("DUMPS_PORT", "9912")}/`;
   if (payload.pause) return post(url, body, "application/json", 65000);
   return (chain = chain.then(() => post(url, body, "application/json", 1000)));
 }
@@ -98,10 +105,10 @@ const frames = (e) =>
 export function captureException(err, level = "error") {
   const e = err instanceof Error ? err : new Error(String(err));
   const id = randomBytes(16).toString("hex");
-  const event = { event_id: id, timestamp: new Date().toISOString(), platform: "node", level, server_name: site(),
+  const event = { event_id: id, timestamp: new Date().toISOString(), platform: "node", level, environment: env_(), release: process.env.PADDOCK_RELEASE, server_name: site(),
     exception: { values: [{ type: e.name, value: e.message, stacktrace: { frames: frames(e) } }] } };
   const body = `${JSON.stringify({ event_id: id, sent_at: new Date().toISOString() })}\n{"type":"event"}\n${JSON.stringify(event)}\n`;
-  const url = `http://${host()}:${env("PADDOCK_TRACES_PORT", "4318")}/api/1/envelope/`;
+  const url = remote() ? `${remote()}/api/1/envelope/` : `http://${host()}:${env("PADDOCK_TRACES_PORT", "4318")}/api/1/envelope/`;
   return (chain = chain.then(() => post(url, body, "application/x-sentry-envelope", 1000)));
 }
 

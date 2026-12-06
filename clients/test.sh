@@ -10,7 +10,7 @@ SRV=$!
 trap 'kill $SRV 2>/dev/null; rm -rf "$TMP"' EXIT
 for _ in $(seq 50); do [ -s "$TMP/port" ] && break; sleep 0.1; done
 PORT=$(cat "$TMP/port")
-export DUMPS_HOST=127.0.0.1 DUMPS_PORT=$PORT PADDOCK_TRACES_PORT=$PORT PADDOCK_SITE=clients-test
+export DUMPS_HOST=127.0.0.1 DUMPS_PORT=$PORT PADDOCK_TRACES_PORT=$PORT PADDOCK_SITE=clients-test PADDOCK_ENV=staging
 
 SUMMARY=()
 FAILED=0

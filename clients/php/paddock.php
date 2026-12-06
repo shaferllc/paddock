@@ -15,13 +15,29 @@
 // statement execute(). Works with any framework that lets you pass a PDO subclass; for Laravel
 // use DB::listen(fn ($q) => paddock_query($q->sql, $q->bindings, $q->time)).
 
+/** PADDOCK_ENV, else APP_ENV, normalised: local | staging | production | custom. */
+function paddock_env(): string
+{
+    $e = strtolower(trim((string) (getenv('PADDOCK_ENV') ?: getenv('APP_ENV'))));
+    $e = ['prod' => 'production', 'stage' => 'staging', 'dev' => 'local', 'development' => 'local', 'testing' => 'local'][$e] ?? $e;
+    return preg_match('/^[a-z0-9._-]{1,32}$/', $e) ? $e : 'local';
+}
+
+/** Base URL when PADDOCK_INGEST_URL and PADDOCK_INGEST_TOKEN are both set (remote ingest). */
+function paddock_remote(): ?string
+{
+    return getenv('PADDOCK_INGEST_URL') && getenv('PADDOCK_INGEST_TOKEN') ? rtrim(getenv('PADDOCK_INGEST_URL'), '/') : null;
+}
+
 function paddock_send(array $payload, int $timeout = 1): void
 {
     try {
-        $payload += ['site' => $_SERVER['HTTP_HOST'] ?? basename($_SERVER['argv'][0] ?? php_sapi_name()),
+        $payload += ['environment' => paddock_env(), 'release' => getenv('PADDOCK_RELEASE') ?: null,
+            'site' => $_SERVER['HTTP_HOST'] ?? basename($_SERVER['argv'][0] ?? php_sapi_name()),
             'request' => $_SERVER['REQUEST_URI'] ?? null];
         $body = json_encode($payload, JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
-        paddock_post('http://' . (getenv('DUMPS_HOST') ?: '127.0.0.1') . ':' . (getenv('DUMPS_PORT') ?: '9912') . '/',
+        paddock_post(paddock_remote() ? paddock_remote() . '/dumps'
+            : 'http://' . (getenv('DUMPS_HOST') ?: '127.0.0.1') . ':' . (getenv('DUMPS_PORT') ?: '9912') . '/',
             $body, 'application/json', $timeout);
     } catch (\Throwable $e) {
     }
@@ -29,7 +45,8 @@ function paddock_send(array $payload, int $timeout = 1): void
 
 function paddock_post(string $url, string $body, string $type, int $timeout): void
 {
-    $ctx = stream_context_create(['http' => ['method' => 'POST', 'header' => "Content-Type: $type\r\n", 'content' => $body,
+    $ctx = stream_context_create(['http' => ['method' => 'POST', 'header' => "Content-Type: $type\r\nX-Paddock-Env: " . paddock_env() . "\r\n"
+        . (paddock_remote() ? 'Authorization: Bearer ' . getenv('PADDOCK_INGEST_TOKEN') . "\r\n" : ''), 'content' => $body,
         'timeout' => $timeout, 'ignore_errors' => true]]);
     @file_get_contents($url, false, $ctx);
 }
@@ -82,13 +99,14 @@ function paddock_exception(\Throwable $e, string $level = 'error'): void
         }
         $id = bin2hex(random_bytes(16));
         $now = gmdate('Y-m-d\TH:i:s\Z');
-        $event = ['event_id' => $id, 'timestamp' => $now, 'platform' => 'php', 'level' => $level,
+        $event = ['event_id' => $id, 'timestamp' => $now, 'platform' => 'php', 'level' => $level, 'environment' => paddock_env(),
+            'release' => getenv('PADDOCK_RELEASE') ?: null,
             'server_name' => $_SERVER['HTTP_HOST'] ?? php_sapi_name(),
             'exception' => ['values' => [['type' => get_class($e), 'value' => $e->getMessage(),
                 'stacktrace' => ['frames' => array_reverse($frames)]]]]]; // oldest first
         $body = json_encode(['event_id' => $id, 'sent_at' => $now]) . "\n{\"type\":\"event\"}\n"
             . json_encode($event, JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE) . "\n";
-        paddock_post('http://' . (getenv('DUMPS_HOST') ?: '127.0.0.1') . ':' . (getenv('PADDOCK_TRACES_PORT') ?: '4318')
+        paddock_post((paddock_remote() ?: 'http://' . (getenv('DUMPS_HOST') ?: '127.0.0.1') . ':' . (getenv('PADDOCK_TRACES_PORT') ?: '4318'))
             . '/api/1/envelope/', $body, 'application/x-sentry-envelope', 1);
     } catch (\Throwable $x) {
     }
