@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::adapter::Adapter;
+use crate::organize::{normalize_name, SiteLinks};
 use crate::config::{LocalConfig, ServiceInstance, ServicesConfig};
 use crate::spec::SiteSpec;
 
@@ -67,6 +68,11 @@ pub struct SetupDoc {
     pub sites: Vec<SiteEntry>,
     /// Tags for every site, including parked ones (which have no link).
     pub tags: BTreeMap<String, Vec<String>>,
+    /// Site -> project / group name (same keying as `tags`).
+    pub projects: BTreeMap<String, String>,
+    pub groups: BTreeMap<String, String>,
+    /// Site -> production/staging/… links, owner and notes. Re-validated on import.
+    pub links: BTreeMap<String, SiteLinks>,
     pub proxies: Vec<ProxyEntry>,
     /// User-defined site types; their `env` is omitted (it may hold secrets).
     pub adapters: BTreeMap<String, Adapter>,
@@ -443,6 +449,14 @@ pub fn build(config: &LocalConfig, services: &ServicesConfig, env: &ExportEnv) -
         parked,
         sites,
         tags: config.tags.clone(),
+        projects: config.projects.clone(),
+        groups: config.groups.clone(),
+        links: config
+            .site_links
+            .iter()
+            .map(|(k, v)| (k.clone(), v.sanitized()))
+            .filter(|(_, v)| !v.is_empty())
+            .collect(),
         proxies,
         adapters,
         php: env.php_versions.clone(),
@@ -501,6 +515,16 @@ pub enum Action {
     SetTags {
         site: String,
         tags: Vec<String>,
+    },
+    SetOrg {
+        kind: String,
+        site: String,
+        name: String,
+    },
+    /// Only the links this machine doesn't already have.
+    SetLinks {
+        site: String,
+        links: SiteLinks,
     },
     AddProxy {
         name: String,
@@ -638,6 +662,75 @@ pub fn plan(doc: &SetupDoc, here: &LocalState) -> Plan {
                     tags: tags.clone(),
                 });
             }
+        }
+    }
+
+    // Projects, groups and links: the file is untrusted, so every name and URL
+    // goes through the same validators the daemon uses. Invalid entries are
+    // reported and skipped. Existing local values are never overwritten: a
+    // project/group is only set when the site has none, links only fill gaps.
+    let known = |site: &str| {
+        doc.sites.iter().any(|s| s.name.eq_ignore_ascii_case(site))
+            || doc
+                .parked
+                .iter()
+                .any(|d| expand_path(d, &here.home).join(site).is_dir())
+    };
+    let shown = |s: &str| s.chars().take(40).collect::<String>();
+    for (kind, map, local) in [
+        ("project", &doc.projects, &cfg.projects),
+        ("group", &doc.groups, &cfg.groups),
+    ] {
+        for (site, raw) in map {
+            let site = site.to_lowercase();
+            let Some(name) = normalize_name(raw) else {
+                p.notes.push(format!("skipped invalid {kind} `{}` for `{}`", shown(raw), shown(&site)));
+                continue;
+            };
+            if !known(&site) {
+                continue;
+            }
+            match local.get(&site) {
+                Some(l) if *l == name => {}
+                Some(l) => p.notes.push(format!("kept `{site}` in {kind} `{l}` (file says `{name}`)")),
+                None => p.actions.push(Action::SetOrg { kind: kind.into(), site, name }),
+            }
+        }
+    }
+    for (site, raw) in &doc.links {
+        let site = site.to_lowercase();
+        let clean = raw.sanitized();
+        let count = |l: &SiteLinks| l.urls().len() + l.owner.is_some() as usize + l.notes.is_some() as usize;
+        if count(&clean) < count(raw) {
+            p.notes.push(format!(
+                "skipped {} invalid link(s) for `{}`",
+                count(raw) - count(&clean),
+                shown(&site)
+            ));
+        }
+        if clean.is_empty() || !known(&site) {
+            continue;
+        }
+        let mut merged = cfg.site_links.get(&site).cloned().unwrap_or_default();
+        let before = merged.clone();
+        for k in crate::organize::URL_KEYS {
+            if let (None, Some(v)) = (merged.url(k), clean.url(k)) {
+                let _ = merged.set(k, v);
+            }
+        }
+        if merged.owner.is_none() {
+            merged.owner = clean.owner.clone();
+        }
+        if merged.notes.is_none() {
+            merged.notes = clean.notes.clone();
+        }
+        for c in &clean.custom {
+            if !merged.custom.iter().any(|m| m.label.eq_ignore_ascii_case(&c.label)) {
+                let _ = merged.add_custom(&c.label, &c.url);
+            }
+        }
+        if merged != before {
+            p.actions.push(Action::SetLinks { site, links: merged });
         }
     }
 
@@ -1034,5 +1127,100 @@ mod tests {
         let p2 = plan(&doc, &here2);
         assert!(!p2.actions.iter().any(|a| matches!(a, Action::Link { .. })));
         let _ = std::fs::remove_dir_all(&dst_home);
+    }
+
+    fn org_state(name: &str) -> (PathBuf, LocalState) {
+        let home = std::env::temp_dir().join(format!("paddock-org-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("Code/blog")).unwrap();
+        let st = LocalState {
+            home: home.clone(),
+            config: LocalConfig::default(),
+            services: ServicesConfig::default(),
+            php_installed: vec![],
+            tools_present: BTreeMap::new(),
+        };
+        (home, st)
+    }
+
+    fn blog() -> SiteEntry {
+        SiteEntry { name: "blog".into(), path: "~/Code/blog".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn projects_groups_links_round_trip_and_never_overwrite() {
+        let mut cfg = LocalConfig::default();
+        cfg.projects.insert("blog".into(), "acme".into());
+        cfg.groups.insert("blog".into(), "internal".into());
+        let mut l = SiteLinks::default();
+        l.set("prod", "https://acme.com").unwrap();
+        l.set("owner", "Ann").unwrap();
+        l.add_custom("Figma", "https://figma.com/x").unwrap();
+        cfg.site_links.insert("blog".into(), l);
+        let env = ExportEnv {
+            home: PathBuf::from("/nowhere"),
+            php_versions: vec![],
+            tools: BTreeMap::new(),
+            exported_at: String::new(),
+            include_commands: false,
+        };
+        let doc = build(&cfg, &ServicesConfig::default(), &env);
+        let doc = from_str(&to_toml(&doc).unwrap(), false).unwrap();
+        let doc = from_str(&serde_json::to_string(&doc).unwrap(), true).unwrap();
+        assert_eq!(doc.projects["blog"], "acme");
+        assert_eq!(doc.links["blog"].production.as_deref(), Some("https://acme.com"));
+
+        let mut doc = doc;
+        doc.sites = vec![blog()];
+        let (_h, mut here) = org_state("rt");
+        let p = plan(&doc, &here);
+        let n = |k: &str| p.actions.iter().filter(|a| matches!(a, Action::SetOrg { kind, .. } if kind == k)).count();
+        assert_eq!((n("project"), n("group")), (1, 1));
+        let sl = p.actions.iter().find_map(|a| match a { Action::SetLinks { links, .. } => Some(links.clone()), _ => None }).unwrap();
+        assert_eq!(sl.custom.len(), 1);
+
+        // Local values win; only gaps are filled.
+        here.config.projects.insert("blog".into(), "mine".into());
+        let mut mine = SiteLinks::default();
+        mine.set("production", "https://mine.com").unwrap();
+        here.config.site_links.insert("blog".into(), mine);
+        let p = plan(&doc, &here);
+        assert_eq!(p.actions.iter().filter(|a| matches!(a, Action::SetOrg { kind, .. } if kind == "project")).count(), 0);
+        let sl = p.actions.iter().find_map(|a| match a { Action::SetLinks { links, .. } => Some(links.clone()), _ => None }).unwrap();
+        assert_eq!(sl.production.as_deref(), Some("https://mine.com"));
+        assert_eq!(sl.owner.as_deref(), Some("Ann"));
+    }
+
+    #[test]
+    fn hostile_organisation_is_skipped_not_fatal() {
+        let mut doc = SetupDoc { format: FORMAT, sites: vec![blog()], ..Default::default() };
+        doc.projects.insert("blog".into(), "x".repeat(500));
+        doc.groups.insert("blog".into(), "   ".into());
+        doc.projects.insert("ghost".into(), "acme".into());
+        let mut l = SiteLinks::default();
+        l.production = Some("javascript:alert(1)".into());
+        l.staging = Some("https://u:pw@evil.com".into());
+        l.repo = Some(format!("https://x.com/{}", "a".repeat(5000)));
+        l.notes = Some("n".repeat(100_000));
+        l.health = Some("https://ok.example/health".into());
+        l.custom = (0..50).map(|i| crate::organize::CustomLink { label: format!("l{i}"), url: "data:text/html,x".into() }).collect();
+        doc.links.insert("blog".into(), l);
+        let (_h, here) = org_state("bad");
+        let p = plan(&doc, &here);
+        assert!(!p.actions.iter().any(|a| matches!(a, Action::SetOrg { .. })));
+        let sl = p.actions.iter().find_map(|a| match a { Action::SetLinks { links, .. } => Some(links.clone()), _ => None }).unwrap();
+        assert_eq!(sl.health.as_deref(), Some("https://ok.example/health"));
+        assert!(sl.production.is_none() && sl.staging.is_none() && sl.repo.is_none());
+        assert!(sl.notes.is_none() && sl.custom.is_empty());
+        assert!(p.notes.iter().any(|n| n.contains("invalid link")));
+        assert!(p.notes.iter().filter(|n| n.contains("invalid project") || n.contains("invalid group")).count() == 2);
+    }
+
+    #[test]
+    fn old_and_newer_files_still_read() {
+        let old = "format = 1\n[[sites]]\nname = \"blog\"\npath = \"~/Code/blog\"\n";
+        let d = from_str(old, false).unwrap();
+        assert!(d.projects.is_empty() && d.links.is_empty());
+        let newer = "format = 1\nfuture_field = 3\n[links.blog]\nbogus = \"x\"\nproduction = \"https://a.com\"\n";
+        assert!(from_str(newer, false).is_ok());
     }
 }

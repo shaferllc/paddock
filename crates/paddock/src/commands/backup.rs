@@ -809,6 +809,21 @@ fn to_request(a: &Action, doc: &setup::SetupDoc) -> (String, Request) {
                 tags: tags.clone(),
             },
         ),
+        Action::SetOrg { kind, site, name } => (
+            format!("{kind} {site}: {name}"),
+            Request::SetOrg {
+                kind: kind.clone(),
+                site: site.clone(),
+                name: Some(name.clone()),
+            },
+        ),
+        Action::SetLinks { site, links } => (
+            format!("links for {site}"),
+            Request::SetLinks {
+                site: site.clone(),
+                links: links.clone(),
+            },
+        ),
         Action::AddProxy { name, target } => {
             let p = doc.proxies.iter().find(|p| &p.name == name);
             (

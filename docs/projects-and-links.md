@@ -44,6 +44,15 @@ The check runs in the CLI, again in the daemon when the links are stored (the on
 
 `links check` does not follow redirects (a 3xx counts as answering), ignores proxy settings and gives up after 5 seconds. It only ever contacts URLs you stored.
 
+## Export and import
+
+`paddock export` writes each site's project, group and links into the setup file (`[projects]`, `[groups]`, `[links.<site>]`, keyed by site name like tags). `paddock import-setup <file>` is a dry run until `--apply`; for these fields it:
+
+- never trusts the file: names are re-normalised (40 characters) and links re-validated with the same rules as above. An invalid project, group or link is skipped and reported as a note; the rest of the import carries on.
+- only touches sites that exist here (linked by the import, or inside a parked folder). Entries for other sites are ignored silently, as tags are.
+- never overwrites: a site that already has a project or group keeps it (a note says so), and links only fill gaps (existing keys, owner, notes and custom labels win). There is no `--merge`/`--replace` flag. Tags still replace as before.
+- stays on setup format 1: old files import with none of this, and older Paddock versions ignore the new tables.
+
 ## In the app
 
 - **Sites** screen: *By project* / *By group* / *All*, project filter chips, collapsible sections (remembered), `prod` and `staging` badges that open the live site, and an *Overview* button on each project (every site with its live and staging link and owner). Search matches project, group and owner.
@@ -52,6 +61,5 @@ The check runs in the CLI, again in the daemon when the links are stored (the on
 
 ## Known gaps
 
-- `paddock export` / `import` (the setup file) does not carry projects, groups or links yet.
 - Assignment is from the drawer or CLI; there is no drag and drop.
 - Health checks are on demand; nothing polls them.

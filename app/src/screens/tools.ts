@@ -74,6 +74,8 @@ export function setupActionLabel(a: Row | string): string {
     case "apply_settings":
     case "apply_spec": return `apply settings to ${a.name}`;
     case "set_tags": return `tag ${a.site}: ${toArray(a.tags).join(", ")}`;
+    case "set_org": return `${a.kind} ${a.site}: ${a.name}`;
+    case "set_links": return `links for ${a.site}`;
     case "add_proxy": return `proxy ${a.name} -> ${a.target}`;
     case "create_service": return `service ${a.name} (${a.engine} ${a.version}, :${a.port})`;
     default: return String(a.label ?? a.do ?? "change");

@@ -21,3 +21,8 @@ Setup: daemon running, three linked sites `alpha`, `beta`, `gamma` (`paddock lin
 4. Overview on a project: table of sites with live and staging buttons and owner.
 5. Site drawer, Overview: type a URL into Live and tab away: saved. Type `javascript:alert(1)`: a toast refuses it. Clear a field: the Open button goes. Add a custom link, open it, remove it. Change the project to *New project...* and create one.
 6. Dark and light themes: chips, section headers and badges are readable in both.
+
+**Export and import**
+1. Give a site a project, group and links; `paddock export --out /tmp/s.toml`: `[projects]`, `[groups]` and `[links.<site>]` are present.
+2. Edit the file: set a `production` to `javascript:alert(1)` and a project to 60 characters. `paddock import-setup /tmp/s.toml` lists skipped entries as notes and still plans the rest.
+3. On a machine (or `--home`) with the site linked and no project: `--apply` sets them. Re-run: nothing to change. A site that already has a project keeps it.
