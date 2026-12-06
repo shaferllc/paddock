@@ -361,7 +361,43 @@ pub fn use_php(
     } else {
         Some(resolve_name(name)?)
     };
-    send_message(home, Request::UsePhp { version, site })
+    // Extensions are per PHP version: say so when a per-site override will not
+    // carry over to the version being switched to.
+    let warn = site
+        .as_deref()
+        .map(|s| ext_carry_over(home, s, &version))
+        .unwrap_or_default();
+    send_message(home, Request::UsePhp { version, site })?;
+    for w in warn {
+        println!("warning: {w}");
+    }
+    Ok(())
+}
+
+/// Per-site extension overrides that PHP `version` cannot honour.
+fn ext_carry_over(home: Option<&str>, site: &str, version: &str) -> Vec<String> {
+    let Ok(Response::Sites { sites, .. }) = daemon::call(Request::ListSites, home) else {
+        return Vec::new();
+    };
+    let Some(s) = sites.into_iter().find(|s| s.name == site) else {
+        return Vec::new();
+    };
+    let Some(bin) = paddock_core::php::resolve(version) else {
+        return Vec::new();
+    };
+    s.php_ext_on
+        .iter()
+        .filter(|n| {
+            paddock_core::phpext::locate(&paddock_core::phpext::SystemRunner, &bin, version, n)
+                .is_none()
+        })
+        .map(|n| {
+            format!(
+                "{site} enables {n} for itself, but it is not installed for PHP {version}: \
+                 `paddock php ext install {n} --php {version}`"
+            )
+        })
+        .collect()
 }
 
 /// List every installable PHP version and its status — backs the GUI version
@@ -711,14 +747,12 @@ pub fn php_ext_available(version: &str, json: bool) -> Result<()> {
 pub fn php_ext_install(version: &str, name: &str) -> Result<()> {
     ensure_brew()?;
     let v = normalize_php_version(version)?;
-    if name.is_empty()
-        || !name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    {
-        anyhow::bail!("invalid extension name: {name}");
-    }
-    let formula = format!("shivammathur/extensions/{name}@{v}");
+    // Allow-listed names only (see `paddock php ext`); the formula name differs
+    // from the extension name for some (redis is `phpredis`).
+    let Some(al) = paddock_core::phpext::allowed(name) else {
+        anyhow::bail!("`{name}` is not on Paddock's install list; see `paddock php ext list`.");
+    };
+    let formula = format!("shivammathur/extensions/{}@{v}", al.formula);
     println!("Installing {formula} via Homebrew — this may take a minute…\n");
     let _ = brew(&["tap", "shivammathur/extensions"])?;
     if !brew(&["install", &formula])? {
@@ -732,14 +766,12 @@ pub fn php_ext_install(version: &str, name: &str) -> Result<()> {
 pub fn php_ext_uninstall(version: &str, name: &str) -> Result<()> {
     ensure_brew()?;
     let v = normalize_php_version(version)?;
-    if name.is_empty()
-        || !name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    {
-        anyhow::bail!("invalid extension name: {name}");
-    }
-    let formula = format!("shivammathur/extensions/{name}@{v}");
+    // Allow-listed names only (see `paddock php ext`); the formula name differs
+    // from the extension name for some (redis is `phpredis`).
+    let Some(al) = paddock_core::phpext::allowed(name) else {
+        anyhow::bail!("`{name}` is not on Paddock's install list; see `paddock php ext list`.");
+    };
+    let formula = format!("shivammathur/extensions/{}@{v}", al.formula);
     println!("Uninstalling {formula} via Homebrew…\n");
     if !brew(&["uninstall", "--ignore-dependencies", &formula])? {
         anyhow::bail!("`brew uninstall {formula}` failed.");

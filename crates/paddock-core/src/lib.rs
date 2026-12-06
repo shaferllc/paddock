@@ -46,6 +46,7 @@ pub mod newproject;
 pub mod node;
 pub mod paths;
 pub mod php;
+pub mod phpext;
 pub mod platform;
 pub mod probe;
 pub mod redis;

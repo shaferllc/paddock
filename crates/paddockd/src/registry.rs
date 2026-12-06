@@ -59,6 +59,9 @@ struct RouteInfo {
     /// This site's opcache preload script (absolute), if any. A preloaded site
     /// belongs to its own master, so this is part of the master identity too.
     preload: Option<PathBuf>,
+    /// Effective PHP extension overrides (`+name` / `-name`); part of the master
+    /// identity. Empty = the shared master.
+    exts: Vec<String>,
     secure: bool,
     upstream: Option<u16>,
     /// WordPress network kind, when the project is WordPress (decided at reconcile).
@@ -626,6 +629,7 @@ impl Registry {
             &route.xdebug,
             route.profile,
             route.preload.as_deref(),
+            &route.exts,
         ) {
             Some(a) => a,
             None if route.upstream.is_some() => SocketAddr::from(([127, 0, 0, 1], 0)),
@@ -664,7 +668,13 @@ impl Registry {
                         r.upstream.is_some()
                             || self
                                 .fpm
-                                .addr_for(&r.php_bin, &r.xdebug, r.profile, r.preload.as_deref())
+                                .addr_for(
+                                    &r.php_bin,
+                                    &r.xdebug,
+                                    r.profile,
+                                    r.preload.as_deref(),
+                                    &r.exts,
+                                )
                                 .is_some()
                     })
                     .unwrap_or(false);
@@ -744,6 +754,8 @@ impl Registry {
                     profile: s.profile,
                     profile_installed,
                     preload,
+                    php_ext_on: s.php_ext_on,
+                    php_ext_off: s.php_ext_off,
                     node: node_pin.as_ref().map(|p| p.version.clone()),
                     node_source: node_pin.as_ref().map(|p| p.source.as_str().to_string()),
                     node_agent: agent.as_ref().map(|a| a.agent.as_str().to_string()),
@@ -790,6 +802,8 @@ impl Registry {
                 profile: false,
                 profile_installed: false,
                 preload: None,
+                php_ext_on: Vec::new(),
+                php_ext_off: Vec::new(),
                 node: None,
                 node_source: None,
                 node_agent: None,
@@ -830,7 +844,13 @@ impl Registry {
                 r.upstream.is_some()
                     || self
                         .fpm
-                        .addr_for(&r.php_bin, &r.xdebug, r.profile, r.preload.as_deref())
+                        .addr_for(
+                            &r.php_bin,
+                            &r.xdebug,
+                            r.profile,
+                            r.preload.as_deref(),
+                            &r.exts,
+                        )
                         .is_some()
             })
             .count();
@@ -883,9 +903,16 @@ impl Registry {
         let mut needed: BTreeSet<MasterKey> = BTreeSet::new();
         let site_bins: Vec<PathBuf> = resolved.iter().map(&bin_for).collect();
         for (site, bin) in resolved.iter().zip(&site_bins) {
+            let exts = site_exts(bin, site);
             if self
                 .fpm
-                .ensure(bin, &site.xdebug, site.profile, site.preload.as_deref())
+                .ensure(
+                    bin,
+                    &site.xdebug,
+                    site.profile,
+                    site.preload.as_deref(),
+                    &exts,
+                )
                 .is_ok()
             {
                 needed.insert((
@@ -893,6 +920,7 @@ impl Registry {
                     site.xdebug.clone(),
                     site.profile,
                     site.preload.clone(),
+                    exts,
                 ));
             }
         }
@@ -1012,6 +1040,7 @@ impl Registry {
                     path: site.path.clone(),
                     runtime: site.runtime.clone(),
                     docroot: site.docroot.clone(),
+                    exts: site_exts(&bin, site),
                     php_bin: bin,
                     xdebug: site.xdebug.clone(),
                     profile: site.profile,
@@ -1033,7 +1062,13 @@ impl Registry {
             .values()
             .filter(|r| {
                 self.fpm
-                    .addr_for(&r.php_bin, &r.xdebug, r.profile, r.preload.as_deref())
+                    .addr_for(
+                        &r.php_bin,
+                        &r.xdebug,
+                        r.profile,
+                        r.preload.as_deref(),
+                        &r.exts,
+                    )
                     .is_some()
             })
             .count()
@@ -1069,9 +1104,14 @@ impl Registry {
                         .insert(bin.clone(), paddock_core::spx::installed(&bin));
                 }
 
-                let _ = self
-                    .fpm
-                    .ensure(&bin, &site.xdebug, site.profile, site.preload.as_deref());
+                let exts = site_exts(&bin, &site);
+                let _ = self.fpm.ensure(
+                    &bin,
+                    &site.xdebug,
+                    site.profile,
+                    site.preload.as_deref(),
+                    &exts,
+                );
 
                 // Octane runtime for this site, if any.
                 let runtime = site.runtime.as_deref().unwrap_or("fpm");
@@ -1129,6 +1169,7 @@ impl Registry {
                         xdebug: site.xdebug,
                         profile: site.profile,
                         preload: site.preload,
+                        exts,
                         secure: site.secure,
                         upstream,
                         wp: paddock_core::wordpress::detect(&site.path).map(|l| l.multisite),
@@ -1160,6 +1201,7 @@ impl Registry {
                     r.xdebug.clone(),
                     r.profile,
                     r.preload.clone(),
+                    r.exts.clone(),
                 )
             })
             .collect();
@@ -1270,6 +1312,8 @@ impl Registry {
                 xdebug: None,
                 profile: false,
                 preload: None,
+                php_ext_on: Vec::new(),
+                php_ext_off: Vec::new(),
                 database: None,
                 db_branch: None,
                 db_port: None,
@@ -1360,6 +1404,8 @@ impl Registry {
                     xdebug: None,
                     profile: false,
                     preload: None,
+                    php_ext_on: Vec::new(),
+                    php_ext_off: Vec::new(),
                     database: None,
                     db_branch: None,
                     db_port: None,
@@ -2359,7 +2405,13 @@ impl Registry {
                     .unwrap_or_else(|| self.default_php_bin.clone()),
                 None => self.default_php_bin.clone(),
             };
-            let key = (bin, site.xdebug.clone(), site.profile, site.preload.clone());
+            let key = (
+                bin.clone(),
+                site.xdebug.clone(),
+                site.profile,
+                site.preload.clone(),
+                site_exts(&bin, &site),
+            );
             *counts.entry(key).or_insert(0) += 1;
         }
         self.fpm.pools(&counts)
@@ -2575,6 +2627,38 @@ impl Registry {
         Ok(format!("Recorded the environment profile for {name}."))
     }
 
+    /// Set one site's override for a PHP extension: `on`, `off`, or `inherit`
+    /// (clear). The site moves to (or off) its own php-fpm master; the pool the
+    /// site leaves keeps serving until the new one answers.
+    pub fn set_site_php_ext(&mut self, site: &str, name: &str, state: &str) -> Result<String> {
+        let site = site.to_lowercase();
+        let name = name.trim().to_ascii_lowercase();
+        if !paddock_core::phpext::valid_name(&name) {
+            anyhow::bail!("`{name}` is not a valid extension name");
+        }
+        if name == "xdebug" || name == "spx" {
+            anyhow::bail!(
+                "{name} has its own per-site switch: `paddock xdebug mode` / `paddock profile`."
+            );
+        }
+        let Some(link) = self.config.links.get_mut(&site) else {
+            anyhow::bail!("{site} is not linked; per-site extensions apply to linked sites.");
+        };
+        link.php_ext_on.retain(|n| n != &name);
+        link.php_ext_off.retain(|n| n != &name);
+        match state {
+            "on" => link.php_ext_on.push(name.clone()),
+            "off" => link.php_ext_off.push(name.clone()),
+            "inherit" => {}
+            other => anyhow::bail!("state must be on, off or inherit (got `{other}`)"),
+        }
+        link.php_ext_on.sort();
+        link.php_ext_off.sort();
+        self.save()?;
+        self.reconcile_site(&site);
+        Ok(format!("{name} is {state} for {site}.test."))
+    }
+
     /// Set or clear a site's opcache preload script (relative to the project
     /// root). Only linked sites can opt in — a parked site would forget it on the
     /// next reconcile. Enabling verifies the script exists so a typo fails loudly
@@ -2723,6 +2807,18 @@ impl Registry {
                 xdebug,
                 profile: spec.profile,
                 preload,
+                php_ext_on: self
+                    .config
+                    .links
+                    .get(&name)
+                    .map(|l| l.php_ext_on.clone())
+                    .unwrap_or_default(),
+                php_ext_off: self
+                    .config
+                    .links
+                    .get(&name)
+                    .map(|l| l.php_ext_off.clone())
+                    .unwrap_or_default(),
                 database: spec.database.clone(),
                 db_branch,
                 db_port: spec.db_port.filter(|p| *p != 5432),
@@ -2916,4 +3012,15 @@ fn canonicalize(path: &str) -> Result<PathBuf> {
     };
     std::fs::canonicalize(&expanded)
         .with_context(|| format!("no such directory: {}", expanded.display()))
+}
+/// A site's effective PHP extension overrides: Paddock's global intent for this
+/// PHP binary layered with the site's own. Empty for the (usual) site with none,
+/// which keeps it on the shared master.
+fn site_exts(bin: &Path, site: &paddock_core::sites::ResolvedSite) -> Vec<String> {
+    let global = if bin.as_os_str().is_empty() {
+        Default::default()
+    } else {
+        paddock_core::phpext::load_state(None, bin)
+    };
+    paddock_core::phpext::effective_tokens(&global, &site.php_ext_on, &site.php_ext_off)
 }

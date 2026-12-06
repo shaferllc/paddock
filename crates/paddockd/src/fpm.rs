@@ -43,7 +43,7 @@ use tokio::process::Command;
 /// separate axes because each forks a dedicated master: a profiled site needs SPX
 /// in its pool, and a preloaded site needs its own `opcache.preload` — neither of
 /// which a plain shared site must pay for. `None` preload = the shared master.
-pub type MasterKey = (PathBuf, Mode, bool, Option<PathBuf>);
+pub type MasterKey = (PathBuf, Mode, bool, Option<PathBuf>, Vec<String>);
 
 /// php-fpm serves these two paths itself, before the request ever reaches PHP.
 /// Both are namespaced so they cannot collide with a route in the user's app —
@@ -223,6 +223,7 @@ impl FpmManager {
         mode: &Mode,
         profile: bool,
         preload: Option<&Path>,
+        exts: &[String],
     ) -> Option<SocketAddr> {
         self.masters
             .get(&(
@@ -230,6 +231,7 @@ impl FpmManager {
                 mode.clone(),
                 profile,
                 preload.map(Path::to_path_buf),
+                exts.to_vec(),
             ))
             .map(|m| SocketAddr::from(([127, 0, 0, 1], m.port)))
     }
@@ -243,6 +245,7 @@ impl FpmManager {
         mode: &Mode,
         profile: bool,
         preload: Option<&Path>,
+        exts: &[String],
     ) -> Result<u16> {
         // Pre-per-site GUI wrote zz-dpl-xdebug.ini into Homebrew's system conf.d.
         // Menu-bar "Debugging" is FPM-only and never affected CLI `php` (Pest TIA,
@@ -254,6 +257,7 @@ impl FpmManager {
             mode.clone(),
             profile,
             preload.map(Path::to_path_buf),
+            exts.to_vec(),
         );
         if let Some(m) = self.masters.get_mut(&key) {
             // Reap if it died; otherwise reuse.
@@ -288,8 +292,16 @@ impl FpmManager {
         #[cfg(unix)]
         let port = free_port()?;
         #[cfg(unix)]
-        let conf = write_conf(php_bin, mode, profile, preload, port, self.max_children)?;
-        let log = log_file(php_bin, mode, profile, preload)?;
+        let conf = write_conf(
+            php_bin,
+            mode,
+            profile,
+            preload,
+            exts,
+            port,
+            self.max_children,
+        )?;
+        let log = log_file(php_bin, mode, profile, preload, exts)?;
 
         // The environment the master (and so its workers) carries, as data so
         // both the php-fpm and php-cgi launchers apply the same one.
@@ -324,8 +336,39 @@ impl FpmManager {
                 Err(e) => tracing::warn!(error = %e, "writing the SPX loader ini failed"),
             }
         }
+        // Extension overrides: the pool reads a private mirror of the system conf.d
+        // (minus masked extensions, plus enabled ones) *instead of* the system dir.
+        // Any failure falls back to the plain system dir rather than a dead pool.
+        let mut exclusive = false;
+        if !exts.is_empty() {
+            let version = paddock_core::php::version_of(php_bin).unwrap_or_default();
+            let dest = master_dir(php_bin, mode, profile, preload, exts)?;
+            match paddock_core::phpext::write_effective(
+                &paddock_core::phpext::SystemRunner,
+                php_bin,
+                &version,
+                exts,
+                &dest,
+            ) {
+                Ok((dir, warns)) => {
+                    for w in warns {
+                        tracing::warn!(php = %php_bin.display(), "{w}");
+                    }
+                    scan_dirs.insert(0, dir);
+                    exclusive = true;
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "writing the extension overlay failed; serving with the system extensions")
+                }
+            }
+        }
         if !scan_dirs.is_empty() {
-            envs.push(("PHP_INI_SCAN_DIR".into(), scan_dir_env(&scan_dirs)));
+            let v = if exclusive {
+                paddock_core::phpext::exclusive_scan_env(&scan_dirs)
+            } else {
+                scan_dir_env(&scan_dirs)
+            };
+            envs.push(("PHP_INI_SCAN_DIR".into(), v));
         }
 
         #[cfg(unix)]
@@ -349,7 +392,7 @@ impl FpmManager {
         };
         #[cfg(windows)]
         let (port, child) = {
-            let dir = master_dir(php_bin, mode, profile, preload)?;
+            let dir = master_dir(php_bin, mode, profile, preload, exts)?;
             std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
             std::fs::write(dir.join("warm.php"), "<?php echo 'ok';\n").ok();
             let spawner = cgi_spawner(fpm_bin.clone(), dir, envs, log);
@@ -375,7 +418,7 @@ impl FpmManager {
         );
         // Prime the first worker in the background so a real request doesn't wait
         // on the fork + PHP startup this master just triggered.
-        warm(port, master_dir(php_bin, mode, profile, preload)?);
+        warm(port, master_dir(php_bin, mode, profile, preload, exts)?);
         Ok(port)
     }
 
@@ -427,12 +470,13 @@ impl FpmManager {
     ) -> Vec<paddock_core::ipc::FpmPoolInfo> {
         let mut out: Vec<paddock_core::ipc::FpmPoolInfo> = Vec::new();
         for (k, m) in &self.masters {
-            let dir = master_dir(&k.0, &k.1, k.2, k.3.as_deref()).ok();
+            let dir = master_dir(&k.0, &k.1, k.2, k.3.as_deref(), &k.4).ok();
             out.push(paddock_core::ipc::FpmPoolInfo {
                 php: php_label(&k.0),
                 mode: k.1.to_string(),
                 profile: k.2,
                 preload: k.3.as_ref().map(|p| p.display().to_string()),
+                exts: k.4.clone(),
                 port: m.port,
                 pid: m.pid(),
                 running: true,
@@ -452,7 +496,7 @@ impl FpmManager {
         // the listing — a pool that is missing is the thing you most want to
         // see, and omitting it makes `paddock fpm status` quietly wrong.
         for (k, (failures, since)) in &self.failed {
-            let dir = master_dir(&k.0, &k.1, k.2, k.3.as_deref()).ok();
+            let dir = master_dir(&k.0, &k.1, k.2, k.3.as_deref(), &k.4).ok();
             let detail = if *failures >= MAX_FAILURES {
                 format!("gave up after {failures} failed starts — `paddock fpm restart` to retry")
             } else {
@@ -464,6 +508,7 @@ impl FpmManager {
                 mode: k.1.to_string(),
                 profile: k.2,
                 preload: k.3.as_ref().map(|p| p.display().to_string()),
+                exts: k.4.clone(),
                 port: 0,
                 pid: None,
                 running: false,
@@ -594,7 +639,7 @@ impl FpmManager {
             if !self.may_start(&k) {
                 continue;
             }
-            match self.ensure(&k.0, &k.1, k.2, k.3.as_deref()) {
+            match self.ensure(&k.0, &k.1, k.2, k.3.as_deref(), &k.4) {
                 Ok(_) => {
                     started += 1;
                     crate::events::record(
@@ -994,6 +1039,7 @@ fn master_dir(
     mode: &Mode,
     profile: bool,
     preload: Option<&Path>,
+    exts: &[String],
 ) -> Result<PathBuf> {
     let mut slug = mode.slug();
     if profile {
@@ -1001,6 +1047,9 @@ fn master_dir(
     }
     if let Some(script) = preload {
         slug = format!("{slug}-preload-{:016x}", path_hash(script));
+    }
+    if !exts.is_empty() {
+        slug = format!("{slug}-ext-{:016x}", path_hash(Path::new(&exts.join(","))));
     }
     Ok(paddock_core::paths::php_dir(None, php_bin)?.join(format!("fpm-{slug}")))
 }
@@ -1049,10 +1098,11 @@ fn write_conf(
     mode: &Mode,
     profile: bool,
     preload: Option<&Path>,
+    exts: &[String],
     port: u16,
     max_children: u32,
 ) -> Result<PathBuf> {
-    let dir = master_dir(php_bin, mode, profile, preload)?;
+    let dir = master_dir(php_bin, mode, profile, preload, exts)?;
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let log = dir.join("fpm.log");
     let slow = dir.join("slow.log");
@@ -1137,8 +1187,9 @@ fn log_file(
     mode: &Mode,
     profile: bool,
     preload: Option<&Path>,
+    exts: &[String],
 ) -> Result<std::fs::File> {
-    let dir = master_dir(php_bin, mode, profile, preload)?;
+    let dir = master_dir(php_bin, mode, profile, preload, exts)?;
     std::fs::create_dir_all(&dir).ok();
     std::fs::File::create(dir.join("master.log")).context("opening fpm master log")
 }
@@ -1236,6 +1287,7 @@ mod tests {
             Mode::off(),
             false,
             None,
+            Vec::new(),
         );
 
         m.failed.insert(key.clone(), (1, std::time::Instant::now()));
@@ -1258,6 +1310,7 @@ mod tests {
             Mode::off(),
             false,
             None,
+            Vec::new(),
         );
         // However long ago it failed, past the cap it stays down until a human
         // intervenes — a boot error is not fixed by restarting it forever.
@@ -1279,6 +1332,7 @@ mod tests {
             Mode::off(),
             false,
             None,
+            Vec::new(),
         );
         assert!(m.may_start(&key), "no failure history means no delay");
     }
@@ -1301,7 +1355,7 @@ mod tests {
         let dir = std::env::temp_dir().join("paddock-fpm-conf-test");
         std::fs::create_dir_all(&dir).ok();
         let php = Path::new("/opt/homebrew/opt/php@8.4/bin/php");
-        let conf = write_conf(php, &Mode::off(), false, None, 9999, 25).unwrap();
+        let conf = write_conf(php, &Mode::off(), false, None, &[], 9999, 25).unwrap();
         let body = std::fs::read_to_string(&conf).unwrap();
         assert!(body.contains(&format!("pm.status_path = {STATUS_PATH}")));
         assert!(body.contains(&format!("ping.path = {PING_PATH}")));
@@ -1316,8 +1370,8 @@ mod tests {
     #[test]
     fn masters_for_different_modes_get_different_dirs() {
         let php = Path::new("/opt/homebrew/opt/php@8.3/bin/php");
-        let off = master_dir(php, &Mode::off(), false, None).unwrap();
-        let dbg = master_dir(php, &Mode::parse("debug").unwrap(), false, None).unwrap();
+        let off = master_dir(php, &Mode::off(), false, None, &[]).unwrap();
+        let dbg = master_dir(php, &Mode::parse("debug").unwrap(), false, None, &[]).unwrap();
         assert_ne!(off, dbg);
         assert!(off.ends_with("fpm-off"));
         assert!(dbg.ends_with("fpm-debug"));
@@ -1331,8 +1385,8 @@ mod tests {
     #[test]
     fn profiler_masters_are_distinct_from_plain_ones() {
         let php = Path::new("/opt/homebrew/opt/php@8.3/bin/php");
-        let plain = master_dir(php, &Mode::off(), false, None).unwrap();
-        let profiled = master_dir(php, &Mode::off(), true, None).unwrap();
+        let plain = master_dir(php, &Mode::off(), false, None, &[]).unwrap();
+        let profiled = master_dir(php, &Mode::off(), true, None, &[]).unwrap();
         assert_ne!(plain, profiled);
         assert!(plain.ends_with("fpm-off"));
         assert!(profiled.ends_with("fpm-off-spx"));
@@ -1343,9 +1397,23 @@ mod tests {
     #[test]
     fn preload_masters_are_distinct_and_per_script() {
         let php = Path::new("/opt/homebrew/opt/php@8.3/bin/php");
-        let shared = master_dir(php, &Mode::off(), false, None).unwrap();
-        let a = master_dir(php, &Mode::off(), false, Some(Path::new("/a/preload.php"))).unwrap();
-        let b = master_dir(php, &Mode::off(), false, Some(Path::new("/b/preload.php"))).unwrap();
+        let shared = master_dir(php, &Mode::off(), false, None, &[]).unwrap();
+        let a = master_dir(
+            php,
+            &Mode::off(),
+            false,
+            Some(Path::new("/a/preload.php")),
+            &[],
+        )
+        .unwrap();
+        let b = master_dir(
+            php,
+            &Mode::off(),
+            false,
+            Some(Path::new("/b/preload.php")),
+            &[],
+        )
+        .unwrap();
         assert_ne!(shared, a);
         assert_ne!(
             a, b,
@@ -1360,15 +1428,50 @@ mod tests {
         // Stable: the same script resolves to the same dir across calls.
         assert_eq!(
             a,
-            master_dir(php, &Mode::off(), false, Some(Path::new("/a/preload.php"))).unwrap()
+            master_dir(
+                php,
+                &Mode::off(),
+                false,
+                Some(Path::new("/a/preload.php")),
+                &[]
+            )
+            .unwrap()
+        );
+    }
+
+    #[test]
+    fn extension_overrides_get_their_own_master_dir() {
+        let php = Path::new("/opt/homebrew/opt/php@8.4/bin/php");
+        let shared = master_dir(php, &Mode::off(), false, None, &[]).unwrap();
+        let a = master_dir(php, &Mode::off(), false, None, &["+imagick".to_string()]).unwrap();
+        let b = master_dir(php, &Mode::off(), false, None, &["-redis".to_string()]).unwrap();
+        assert_ne!(shared, a);
+        assert_ne!(a, b);
+        assert_eq!(
+            a,
+            master_dir(php, &Mode::off(), false, None, &["+imagick".to_string()]).unwrap()
         );
     }
 
     #[test]
     fn equivalent_mode_spellings_share_one_master_dir() {
         let php = Path::new("/opt/homebrew/opt/php@8.3/bin/php");
-        let a = master_dir(php, &Mode::parse("debug,develop").unwrap(), false, None).unwrap();
-        let b = master_dir(php, &Mode::parse("develop,debug").unwrap(), false, None).unwrap();
+        let a = master_dir(
+            php,
+            &Mode::parse("debug,develop").unwrap(),
+            false,
+            None,
+            &[],
+        )
+        .unwrap();
+        let b = master_dir(
+            php,
+            &Mode::parse("develop,debug").unwrap(),
+            false,
+            None,
+            &[],
+        )
+        .unwrap();
         assert_eq!(a, b);
     }
 

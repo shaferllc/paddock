@@ -2049,12 +2049,19 @@ pub enum PhpCmd {
         /// PHP version, e.g. 8.1.
         version: String,
     },
+    /// PHP extensions: list, install, enable/disable (globally or per site), doctor.
+    Ext {
+        #[command(subcommand)]
+        cmd: PhpExtCmd,
+    },
     /// List extensions installable for a version (shivammathur/extensions tap).
+    #[command(hide = true)]
     ExtAvailable {
         /// PHP version, e.g. 8.3.
         version: String,
     },
     /// Install an extension for a version, e.g. `paddock php ext-install 8.3 swoole`.
+    #[command(hide = true)]
     ExtInstall {
         /// PHP version, e.g. 8.3.
         version: String,
@@ -2062,11 +2069,72 @@ pub enum PhpCmd {
         name: String,
     },
     /// Uninstall an extension for a version.
+    #[command(hide = true)]
     ExtUninstall {
         /// PHP version, e.g. 8.3.
         version: String,
         /// Extension name.
         name: String,
+    },
+}
+
+/// `paddock php ext ...`. Extensions are per PHP version; `--php` defaults to
+/// the site's pin (with `--site`) or the default version.
+#[derive(Subcommand)]
+pub enum PhpExtCmd {
+    /// What is loaded, what is installed but off, and what can be installed.
+    List {
+        /// PHP version, e.g. 8.3.
+        #[arg(long)]
+        php: Option<String>,
+        /// Show this site's overrides (and use its PHP pin).
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Install an extension through Homebrew's shivammathur/extensions tap
+    /// (allow-listed names only). Prints the commands first and asks.
+    Install {
+        /// redis, imagick, swoole, mongodb, apcu, memcached, igbinary, msgpack, pcov, grpc, protobuf, yaml, ssh2, sqlsrv, pdo_sqlsrv, xdebug.
+        name: String,
+        #[arg(long)]
+        php: Option<String>,
+        /// Do not ask for confirmation.
+        #[arg(long)]
+        yes: bool,
+        /// Print what would run and stop.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Load an extension: in every pool of that PHP, or only for one site.
+    Enable {
+        name: String,
+        #[arg(long)]
+        php: Option<String>,
+        /// Only this site (it gets its own php-fpm pool).
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Stop loading an extension: in every pool of that PHP, or only for one site.
+    Disable {
+        name: String,
+        #[arg(long)]
+        php: Option<String>,
+        /// Only this site (it gets its own php-fpm pool).
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Clear a site's override so it follows the global setting again.
+    Reset {
+        name: String,
+        #[arg(long)]
+        php: Option<String>,
+        #[arg(long)]
+        site: String,
+    },
+    /// Explain missing system libraries and broken extensions, with Homebrew hints.
+    Doctor {
+        #[arg(long)]
+        php: Option<String>,
     },
 }
 

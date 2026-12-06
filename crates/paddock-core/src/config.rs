@@ -406,6 +406,14 @@ pub struct Link {
     /// None = share the common master. See `paddock preload`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preload: Option<PathBuf>,
+    /// PHP extensions loaded for this site only (on top of the system's and the
+    /// global Paddock set). A site with any override gets its own php-fpm
+    /// master. See `paddock php ext`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub php_ext_on: Vec<String>,
+    /// PHP extensions masked out for this site only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub php_ext_off: Vec<String>,
     /// Base database name for branch-aware databases (Postgres). When set, this
     /// database always holds the checked-out branch's data and other branches
     /// are parked as `<database>@<branch>`. None = feature off. See `paddock db attach`.

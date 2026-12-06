@@ -161,7 +161,7 @@ fn probe_system_conf_dir(php_bin: &Path) -> Option<PathBuf> {
     let line = text
         .lines()
         .find_map(|l| l.strip_prefix("Scan for additional .ini files in:"))?;
-    let dir = line.trim();
+    let dir = line.trim().trim_matches('"');
     (!dir.is_empty() && dir != "(none)").then(|| PathBuf::from(dir))
 }
 

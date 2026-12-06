@@ -36,6 +36,7 @@ pub mod node;
 pub mod octane;
 #[cfg(feature = "dply")]
 pub mod parity;
+pub mod phpext;
 pub mod preload;
 pub mod profile;
 pub mod queue;

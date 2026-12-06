@@ -385,6 +385,11 @@ async fn dispatch(
         Request::SetEnvProfile { site, profile } => {
             mutate(state, |r| r.set_env_profile(&site, profile)).await
         }
+        Request::SetSitePhpExt {
+            site,
+            name,
+            state: want,
+        } => mutate(state, |r| r.set_site_php_ext(&site, &name, &want)).await,
         Request::SetPreload { site, script } => {
             mutate(state, |r| r.set_preload(&site, script)).await
         }
@@ -420,6 +425,12 @@ async fn dispatch(
         }
         Request::Reload => mutate(state, |r| r.reload()).await,
         Request::ReloadMocks => mutate(state, |r| r.reload_mocks()).await,
+        Request::ReconcileBackends => {
+            mutate(state, |r| {
+                Ok(format!("Reconciled; serving {} site(s).", r.reconcile()))
+            })
+            .await
+        }
         Request::ShareStatus => {
             let shares = state.registry.lock().await.share_statuses();
             Response::Shares { shares }

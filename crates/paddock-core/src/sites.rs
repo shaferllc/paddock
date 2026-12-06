@@ -400,6 +400,9 @@ pub struct ResolvedSite {
     /// preloaded site gets its own php-fpm master. Resolved from `Link.preload`
     /// against the project root; parked sites are always `None`.
     pub preload: Option<PathBuf>,
+    /// Per-site PHP extension overrides (see `Link.php_ext_on` / `php_ext_off`).
+    pub php_ext_on: Vec<String>,
+    pub php_ext_off: Vec<String>,
     /// package.json script the daemon supervises as this site's dev server.
     /// `None` = none; parked sites never have one (there is no link to hold it).
     pub dev: Option<String>,
@@ -495,6 +498,8 @@ pub fn resolve(config: &LocalConfig) -> Vec<ResolvedSite> {
             xdebug: mode_of(link.xdebug.as_ref()),
             profile: link.profile,
             preload: link.preload.as_ref().map(|p| link.path.join(p)),
+            php_ext_on: link.php_ext_on.clone(),
+            php_ext_off: link.php_ext_off.clone(),
         });
     }
 
@@ -531,6 +536,8 @@ pub fn resolve(config: &LocalConfig) -> Vec<ResolvedSite> {
                 xdebug: mode_of(None),
                 profile: false,
                 preload: None,
+                php_ext_on: Vec::new(),
+                php_ext_off: Vec::new(),
             });
         }
     }
@@ -574,6 +581,8 @@ pub fn resolve_one(config: &LocalConfig, name: &str) -> Option<ResolvedSite> {
             xdebug: mode_of(link.xdebug.as_ref()),
             profile: link.profile,
             preload: link.preload.as_ref().map(|p| link.path.join(p)),
+            php_ext_on: link.php_ext_on.clone(),
+            php_ext_off: link.php_ext_off.clone(),
         });
     }
 
@@ -596,6 +605,8 @@ pub fn resolve_one(config: &LocalConfig, name: &str) -> Option<ResolvedSite> {
                 xdebug: mode_of(None),
                 profile: false,
                 preload: None,
+                php_ext_on: Vec::new(),
+                php_ext_off: Vec::new(),
             });
         }
     }
