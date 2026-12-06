@@ -347,12 +347,15 @@ function showDetail(c) {
   dsel.onchange = () => { if (dsel.value) showDiff(c, Number(dsel.value)); };
   out.push(...block('Compare', dsel));
 
-  // replay (+ edit)
+  // replay (+ edit): a local site by default. A staging or production target needs the exact request previewed
+  // and its host typed back; cookies, authorization and forwarding headers never leave, signatures only if ticked.
   const site = el('select', null, null, { 'aria-label': 'Site' }); site.append(...sites.map(s => new Option(s, s)));
+  const tgt = el('select', null, null, { 'aria-label': 'Target' });
+  tgt.append(new Option('Local site', 'local'), new Option('Staging (site link)', 'staging'), new Option('Production (site link)', 'production'), new Option('Staging (typed URL)', 'url:staging'), new Option('Production (typed URL)', 'url:production'));
+  const url = field('wide', { type: 'url', placeholder: 'https://staging.example.com/', 'aria-label': 'URL to send to', spellcheck: 'false', autocomplete: 'off' }); url.hidden = true;
   const path = field('wide', { type: 'text', placeholder: 'path override (optional)', 'aria-label': 'Path override' });
   const edit = el('input', null, null, { type: 'checkbox', id: 'editbox' }), editLbl = el('label', 'switch', ' Edit first'); editLbl.prepend(edit);
   const btn = el('button', 'btn primary', 'Replay', { type: 'button' }), res = el('span');
-  btn.disabled = ro || !sites.length; btn.title = ro ? NEED : '';
   const panel = el('div', 'edit'); panel.hidden = true;
   const em = field(null, { type: 'text', 'aria-label': 'Method', size: '8' }); em.value = c.method;
   const eh = el('textarea', null, null, { rows: '5', 'aria-label': 'Headers, one Name: value per line', spellcheck: 'false' });
@@ -361,25 +364,67 @@ function showDetail(c) {
   const rs = el('input', null, null, { type: 'checkbox' }), rsLbl = el('label', 'switch', ' Re-sign with the secret above (Stripe/GitHub headers)'); rsLbl.prepend(rs);
   panel.append(lbl('Method'), em, lbl('Headers'), eh, lbl('Body'), eb, rsLbl);
   if (c.binary) panel.prepend(el('div', 'warn', 'Binary body: editing replaces it with text.'));
-  edit.onchange = () => { panel.hidden = !edit.checked; };
-  btn.onclick = async () => {
-    btn.disabled = true; res.className = ''; res.textContent = '…';
+  // the real-site panel
+  const real = el('div', 'edit'); real.hidden = true;
+  const keep = el('input', null, null, { type: 'checkbox' }), keepLbl = el('label', 'switch', ' Keep the captured signature headers (otherwise they are dropped)'); keepLbl.prepend(keep);
+  const prevBtn = el('button', 'btn', 'Preview request', { type: 'button' }), prevBox = el('div', 'stack'); prevBox.hidden = true;
+  const conf = field(null, { type: 'text', placeholder: 'type the host to confirm', 'aria-label': 'Confirm the host', autocomplete: 'off', spellcheck: 'false' });
+  real.append(el('div', 'warn', 'This sends a real request to a real server: real side effects. Cookies, authorization and forwarding headers are dropped. Private and local addresses are refused. At most 10 a minute.'), keepLbl, prevBtn, prevBox, lbl('Confirm'), conf);
+  let want = '', busy = false;
+  const remote = () => tgt.value !== 'local';
+  const mode = () => tgt.value.startsWith('url:') ? { env: tgt.value.slice(4), url: url.value.trim() } : { env: tgt.value };
+  const sync = () => {
+    url.hidden = !tgt.value.startsWith('url:'); real.hidden = !remote();
+    btn.textContent = remote() ? (want ? 'Send to ' + want : 'Send for real') : 'Replay';
+    btn.className = remote() ? 'btn danger' : 'btn primary';
+    btn.disabled = ro || busy || (remote() ? !want || conf.value.trim().toLowerCase() !== want : !sites.length);
+    btn.title = ro ? NEED : remote() && !want ? 'Preview the request first' : '';
+  };
+  // Any change to the target or request means the preview (and the confirmation) no longer describes it.
+  const stale = () => { want = ''; conf.value = ''; prevBox.hidden = true; prevBox.replaceChildren(); res.textContent = ''; sync(); };
+  const mk = () => {
     const req = { id: c.id, site: site.value, path: path.value || undefined };
+    if (remote()) Object.assign(req, mode(), { keep_signatures: keep.checked, confirm_host: conf.value.trim() });
     if (edit.checked) {
       req.method = em.value.trim();
       req.headers = eh.value.split('\n').filter(l => l.includes(':')).map(l => { const i = l.indexOf(':'); return [l.slice(0, i).trim(), l.slice(i + 1).trim()]; });
       req.body = eb.value;
       if (rs.checked) req.resign_secret = secret;
     }
+    return req;
+  };
+  edit.onchange = () => { panel.hidden = !edit.checked; stale(); };
+  for (const n of [tgt, site, keep, rs]) n.onchange = stale;
+  for (const n of [url, path, em, eh, eb]) n.oninput = stale;
+  conf.oninput = sync;
+  prevBtn.onclick = async () => {
+    prevBtn.disabled = true; res.className = ''; res.textContent = '…';
     try {
-      const j = await (await api('/webhooks/replay', jpost(req))).json();
+      const j = await (await api('/webhooks/replay', jpost({ ...mk(), preview: true }))).json();
+      if (!j.ok) { res.className = 'bad'; res.textContent = j.error; want = ''; prevBox.hidden = true; }
+      else {
+        const p = j.preview; res.textContent = ''; want = p.host;
+        const lines = [p.method + ' ' + p.url, ...p.headers.map(([k, v]) => k + ': ' + v), '', p.binary ? '[binary body, ' + p.body_len + ' bytes]' : p.body + (p.body_len > p.body.length ? '\n… (' + p.body_len + ' bytes)' : '')];
+        prevBox.replaceChildren(el('div', 'sec', 'This exact request (' + p.env + ')'), el('pre', 'code', lines.join('\n')), el('div', 'dimmer', 'Dropped: ' + (p.dropped.length ? p.dropped.join(', ') : 'nothing')));
+        prevBox.hidden = false; conf.placeholder = 'type ' + p.host + ' to confirm'; conf.focus();
+      }
+    } catch { res.className = 'bad'; res.textContent = 'failed'; }
+    prevBtn.disabled = ro; sync();
+  };
+  btn.onclick = async () => {
+    busy = true; sync(); res.className = ''; res.textContent = '…';
+    try {
+      const j = await (await api('/webhooks/replay', jpost(mk()))).json();
       res.className = j.ok ? 'ok' : 'bad';
       res.textContent = j.ok ? 'HTTP ' + j.status + ' from ' + j.to + (j.resigned ? ' (re-signed as ' + j.resigned + ')' : '') : j.error;
+      if (j.ok && remote()) { want = ''; conf.value = ''; }
     } catch { res.className = 'bad'; res.textContent = 'failed'; }
-    btn.disabled = ro || !sites.length;
+    busy = false; sync();
   };
-  const rbar = el('div', 'acts'); rbar.append(site, path, editLbl, btn, res);
-  out.push(...block('Replay to a local site', rbar, panel));
+  prevBtn.disabled = ro; prevBtn.title = ro ? NEED : '';
+  sync();
+  const rbar = el('div', 'acts'); rbar.append(site, tgt, url, path, editLbl, btn, res);
+  out.push(...block('Replay', rbar, real, panel));
 
   // export
   const base = field('wide', { type: 'text', 'aria-label': 'Base URL for curl' }); base.value = 'http://localhost:8000';

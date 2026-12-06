@@ -9,6 +9,14 @@
 //!   treated as hostile internet input and serves nothing else: no viewer, no
 //!   `/dumps/stream`. Memory is bounded (ring, byte budget, hook-name count,
 //!   per-field clamps, connection cap, timeouts).
+//! * **Real sites (opt-in)** — `POST /webhooks/replay` may instead carry `env`
+//!   (`staging`, `production`, a name) with the site's configured link or an explicit `url`.
+//!   That is a different animal from a local replay, so it is gated hard: the host must be
+//!   typed back (`confirm_host`), cookies, authorization and forwarding headers are always
+//!   dropped, signature headers only with `keep_signatures` (or a re-sign secret), private and
+//!   loopback addresses are refused (resolve once, connect to that address), at most
+//!   [`REMOTE_PER_MIN`] a minute, `preview` returns the exact request without sending, and one
+//!   audit line (no header values, query or body) goes to the daemon log.
 //! * **Viewer** — `GET /webhooks`, `GET /webhooks.json[?id=N|hook=&q=&full=1]`,
 //!   `POST /webhooks/verify` and `POST /webhooks/replay` on the dumps listener
 //!   (9912), guarded like Web Tinker: `Host`/`Origin` must be our own loopback
@@ -59,6 +67,9 @@ const MAX_CONNS: usize = 64;
 const CONN_TIMEOUT: Duration = Duration::from_secs(20);
 const REPLAY_TIMEOUT: Duration = Duration::from_secs(15);
 const REPLAY_SNIPPET: usize = 4096;
+/// Replays to real sites per minute (each is a real side effect on someone's server).
+const REMOTE_PER_MIN: usize = 10;
+static REMOTE_WINDOW: crate::envtarget::Window = crate::envtarget::Window::new();
 
 /// Capture listener port.
 pub fn port() -> u16 {
@@ -430,6 +441,137 @@ pub(crate) fn replay_headers(h: &[(String, String)]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Headers a real site never receives from a replay, signatures aside: credentials of the capture's
+/// own session, and hop or proxy detail about the machine that captured it.
+fn drop_remote(k: &str) -> bool {
+    const DROP: [&str; 14] = [
+        "cookie", "set-cookie", "authorization", "proxy-authorization", "forwarded", "x-real-ip", "true-client-ip", "via",
+        "x-api-key", "x-auth-token", "x-csrf-token", "x-xsrf-token", "x-amzn-trace-id", "x-request-start",
+    ];
+    DROP.contains(&k) || k.starts_with("x-forwarded-") || k.starts_with("x-paddock-") || k.starts_with("cf-") || k.starts_with("proxy-")
+}
+
+fn is_signature(k: &str) -> bool {
+    k.contains("signature") || k.contains("hmac")
+}
+
+/// `replay_headers`, then what a real site must not get: `(kept, names dropped)`.
+pub(crate) fn remote_headers(h: &[(String, String)], keep_signatures: bool) -> (Vec<(String, String)>, Vec<String>) {
+    let (mut kept, mut dropped) = (vec![], vec![]);
+    for (k, v) in h {
+        let low = k.to_ascii_lowercase();
+        if drop_remote(&low) || (is_signature(&low) && !keep_signatures) {
+            dropped.push(low);
+        } else {
+            kept.push((k.clone(), v.clone()));
+        }
+    }
+    (kept, dropped)
+}
+
+/// What the user asked for beyond a local replay.
+struct RemoteOpts {
+    env: String,
+    url: Option<String>,
+    confirm_host: String,
+    keep_signatures: bool,
+    preview: bool,
+}
+
+impl RemoteOpts {
+    /// `Some` when the request names a real target (an environment other than local, or a URL).
+    fn from_json(v: &Value) -> Option<RemoteOpts> {
+        let env = v["env"].as_str().unwrap_or("").trim().to_lowercase();
+        let url = v["url"].as_str().map(str::trim).filter(|u| !u.is_empty()).map(str::to_string);
+        if url.is_none() && (env.is_empty() || env == "local") {
+            return None;
+        }
+        Some(RemoteOpts {
+            env,
+            url,
+            confirm_host: v["confirm_host"].as_str().unwrap_or("").trim().to_lowercase(),
+            keep_signatures: v["keep_signatures"].as_bool() == Some(true),
+            preview: v["preview"].as_bool() == Some(true),
+        })
+    }
+}
+
+/// Everything that will go on the wire to a real site; the preview and the send both use this.
+struct Prepared {
+    r: crate::envtarget::Resolved,
+    method: Method,
+    /// Path and query.
+    target: String,
+    headers: Vec<(String, String)>,
+    dropped: Vec<String>,
+    body: Vec<u8>,
+}
+
+impl Prepared {
+    fn built(&self) -> crate::apiclient::Built {
+        let t = &self.r.t;
+        let default = if t.https { 443 } else { 80 };
+        crate::apiclient::Built {
+            site: "remote".into(),
+            https: t.https,
+            host: if t.port == default { t.host.clone() } else { format!("{}:{}", t.host, t.port) },
+            remote: Some((t.host.clone(), t.port)),
+            allow_private: false,
+            method: self.method.to_string(),
+            target: self.target.clone(),
+            headers: self.headers.clone(),
+            body: self.body.clone(),
+        }
+    }
+
+    /// The exact request, for the page and `--preview`. Values go through the secret mask; the
+    /// query string stays (it is part of the request) but never reaches a log.
+    fn preview(&self) -> Value {
+        let b = self.built();
+        let body = String::from_utf8_lossy(&self.body);
+        json!({
+            "env": self.r.env, "method": self.method.as_str(), "url": b.url(), "host": self.r.t.host,
+            "headers": self.headers.iter().map(|(k, v)| json!([k, crate::exceptions::mask(&clamp(v, 200))])).collect::<Vec<_>>(),
+            "dropped": self.dropped,
+            "body": body.chars().take(8192).collect::<String>(), "body_len": self.body.len(),
+            "binary": std::str::from_utf8(&self.body).is_err(),
+            "confirm": self.r.t.host,
+        })
+    }
+}
+
+/// Checks that need no network: target, path, method, headers. The confirmation is checked by the caller.
+fn prepare_remote(c: &Capture, site: &str, path: Option<&str>, edit: Edit, o: &RemoteOpts) -> Result<Prepared, String> {
+    let r = crate::envtarget::resolve(site, &o.env, o.url.as_deref())?;
+    let target = match path {
+        Some(p) if !valid_replay_path(p) => return Err("invalid path".into()),
+        Some(p) => p.to_string(),
+        // The capture's own path is whatever the sender used (`/h/<name>/..`): never guess it for a real site.
+        None if r.t.path != "/" => r.t.path.clone(),
+        None => return Err(format!("say which path on {} to send to (--path /webhooks/stripe); a real site is never sent the capture's own path by default", r.t.host)),
+    };
+    if !valid_replay_path(&target) {
+        return Err("invalid path".into());
+    }
+    let method_name = edit.method.as_deref().unwrap_or(&c.method).to_ascii_uppercase();
+    if !["GET", "POST", "PUT", "PATCH", "DELETE"].contains(&method_name.as_str()) {
+        return Err("method must be GET, POST, PUT, PATCH or DELETE".into());
+    }
+    let method = Method::from_bytes(method_name.as_bytes()).map_err(|_| "bad method".to_string())?;
+    let body = edit.body.unwrap_or_else(|| c.body.clone());
+    if body.len() > MAX_BODY {
+        return Err("the edited body is over 1 MB".into());
+    }
+    let mut headers = replay_headers(edit.headers.as_deref().unwrap_or(&c.headers));
+    let mut resigned = false;
+    if let Some(secret) = edit.resign.as_deref().filter(|s| s.len() <= MAX_SECRET) {
+        resigned = resign(&mut headers, &body, secret.as_bytes(), unix_now()).is_some();
+    }
+    // A re-sign secret is an explicit request for a signature.
+    let (headers, dropped) = remote_headers(&headers, o.keep_signatures || resigned);
+    Ok(Prepared { r, method, target, headers, dropped, body })
+}
+
 /// A replay path override: absolute path (+query) on the local site, nothing else.
 pub(crate) fn valid_replay_path(p: &str) -> bool {
     p.starts_with('/')
@@ -581,7 +723,7 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
                 };
                 return jreply(verify(&c, v["secret"].as_str().unwrap_or(""), v["scheme"].as_str()));
             }
-            jreply(replay(id, v["site"].as_str().unwrap_or(""), v["path"].as_str(), Edit::from_json(&v)).await)
+            jreply(replay(id, v["site"].as_str().unwrap_or(""), v["path"].as_str(), Edit::from_json(&v), RemoteOpts::from_json(&v)).await)
         }
         _ => plain(StatusCode::NOT_FOUND, "not found"),
     }
@@ -645,11 +787,14 @@ impl Edit {
 }
 
 /// Forward capture `id` (with `edit` applied) to the local site `site`; never to any other target.
-async fn replay(id: u64, site: &str, path: Option<&str>, edit: Edit) -> Value {
+async fn replay(id: u64, site: &str, path: Option<&str>, edit: Edit, remote: Option<RemoteOpts>) -> Value {
     let fail = |m: String| json!({"ok": false, "error": m});
     let Some(c) = store().lock().unwrap().get(id) else {
         return fail("that capture is gone".into());
     };
+    if let Some(o) = remote {
+        return replay_remote(&c, site, path, edit, &o).await;
+    }
     let target = match path {
         Some(p) if !valid_replay_path(p) => return fail("invalid path".into()),
         Some(p) => p.to_string(),
@@ -675,6 +820,47 @@ async fn replay(id: u64, site: &str, path: Option<&str>, edit: Edit) -> Value {
     let mut out = send_local(site, method, &target, headers, body).await;
     out["resigned"] = json!(resigned);
     out
+}
+
+/// Replay to a real staging or production site. See the module docs for the rules.
+async fn replay_remote(c: &Capture, site: &str, path: Option<&str>, edit: Edit, o: &RemoteOpts) -> Value {
+    let fail = |m: String| json!({"ok": false, "error": m});
+    let p = match prepare_remote(c, site, path, edit, o) {
+        Ok(p) => p,
+        Err(e) => return fail(e),
+    };
+    if o.preview {
+        return json!({"ok": true, "preview": p.preview()});
+    }
+    let origin = p.r.t.origin();
+    if o.confirm_host != p.r.t.host {
+        return fail(format!("to send this to a real site, confirm its host: type {} (--confirm-host {})", p.r.t.host, p.r.t.host));
+    }
+    if !REMOTE_WINDOW.allow(REMOTE_PER_MIN, Duration::from_secs(60)) {
+        return fail(format!("at most {REMOTE_PER_MIN} replays to real sites a minute; wait a little"));
+    }
+    let shown_path = p.target.split('?').next().unwrap_or("/").to_string();
+    let res = crate::apiclient::exchange(&p.built()).await;
+    let detail = |outcome: &str| format!("capture={} method={} path={shown_path} {outcome} headers_sent={} headers_dropped={}", c.id, p.method, p.headers.len(), p.dropped.len());
+    match res {
+        Ok(r) => {
+            crate::envtarget::audit("webhook-replay", &p.r.env, &origin, &detail(&format!("status={}", r.status)));
+            let mut snippet = Vec::new();
+            push_capped(&mut snippet, &r.body, REPLAY_SNIPPET);
+            // What a real server answered is not ours to show raw.
+            let body = crate::exceptions::mask(&String::from_utf8_lossy(&snippet));
+            json!({"ok": true, "status": r.status, "body": body, "to": format!("{origin}{shown_path}"), "env": p.r.env})
+        }
+        Err(e) => {
+            crate::envtarget::audit("webhook-replay", &p.r.env, &origin, &detail("status=error"));
+            let e = if e.contains("private, loopback or link-local") {
+                format!("{} resolves to a private, loopback or link-local address; real-site replay refuses those. Replay to the local site instead.", p.r.t.host)
+            } else {
+                e
+            };
+            fail(e)
+        }
+    }
 }
 
 /// The site's `<name>.<tld>` host, for a site this machine knows.
@@ -826,6 +1012,124 @@ mod tests {
         ]);
         let names: Vec<&str> = out.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(names, ["Stripe-Signature", "content-type"]);
+    }
+
+    fn opts(env: &str, url: Option<&str>, confirm: &str) -> RemoteOpts {
+        RemoteOpts { env: env.into(), url: url.map(str::to_string), confirm_host: confirm.into(), keep_signatures: false, preview: false }
+    }
+
+    fn hooked() -> Capture {
+        let h = |k: &str, v: &str| (k.to_string(), v.to_string());
+        build(
+            "stripe", "POST", "/", "",
+            vec![h("Host", "x.test"), h("Content-Type", "application/json"), h("Cookie", "session=SECRETCOOKIE"), h("Authorization", "Bearer SECRETBEARER"),
+                 h("X-Forwarded-For", "1.2.3.4"), h("X-Paddock-Env", "staging"), h("CF-Connecting-IP", "1.2.3.4"), h("Stripe-Signature", "t=1,v1=abcdef0123456789"),
+                 h("X-Custom", "keep me")],
+            br#"{"id":"evt_1"}"#.to_vec(), false,
+        )
+    }
+
+    #[test]
+    fn a_real_site_never_gets_cookies_credentials_or_forwarding_headers() {
+        let c = hooked();
+        let names = |v: &[(String, String)]| v.iter().map(|(k, _)| k.to_ascii_lowercase()).collect::<Vec<_>>();
+        let (kept, dropped) = remote_headers(&replay_headers(&c.headers), false);
+        assert_eq!(names(&kept), ["content-type", "x-custom"], "signatures are off by default: {kept:?}");
+        for d in ["cookie", "authorization", "x-forwarded-for", "x-paddock-env", "cf-connecting-ip", "stripe-signature"] {
+            assert!(dropped.iter().any(|x| x == d), "{d} in {dropped:?}");
+        }
+        let (kept, _) = remote_headers(&replay_headers(&c.headers), true);
+        assert_eq!(names(&kept), ["content-type", "stripe-signature", "x-custom"]);
+        for sig in ["X-Hub-Signature-256", "X-Shopify-Hmac-Sha256", "Svix-Signature", "Webhook-Signature"] {
+            assert!(remote_headers(&[(sig.into(), "v".into())], false).0.is_empty(), "{sig}");
+        }
+    }
+
+    #[test]
+    fn the_preview_is_the_request_that_would_be_sent() {
+        let c = hooked();
+        let mut o = opts("prod", Some("https://Shop.Example.com:8443/hooks/stripe?k=1"), "");
+        o.keep_signatures = true;
+        let p = prepare_remote(&c, "", None, Edit::default(), &o).unwrap();
+        let v = p.preview();
+        assert_eq!((v["env"].as_str(), v["method"].as_str(), v["host"].as_str()), (Some("production"), Some("POST"), Some("shop.example.com")));
+        assert_eq!(v["url"], "https://shop.example.com:8443/hooks/stripe?k=1");
+        assert_eq!(v["body"], r#"{"id":"evt_1"}"#);
+        assert!(!v.to_string().contains("SECRET"), "{v}");
+        assert!(v["dropped"].as_array().unwrap().iter().any(|d| d == "cookie"));
+        // What the preview lists is what the sender gets.
+        let b = p.built();
+        assert!(!b.allow_private && b.remote == Some(("shop.example.com".into(), 8443)) && b.host == "shop.example.com:8443");
+        assert_eq!(b.headers.len(), v["headers"].as_array().unwrap().len());
+    }
+
+    #[test]
+    fn real_site_replay_refusals_need_no_network() {
+        let c = hooked();
+        let no = |o: RemoteOpts, path: Option<&str>| prepare_remote(&c, "", path, Edit::default(), &o).err().unwrap();
+        assert!(no(opts("staging", Some("http://127.0.0.1:9/x"), ""), Some("/x")).contains("local"));
+        assert!(no(opts("staging", Some("http://demo.test/x"), ""), Some("/x")).contains("local"));
+        assert!(no(opts("local", Some("https://shop.example.com/x"), ""), Some("/x")).contains("environment"));
+        assert!(no(opts("staging", Some("https://u:p@shop.example.com/x"), ""), Some("/x")).contains("user:password"));
+        assert!(no(opts("staging", Some("https://shop.example.com/"), ""), None).contains("--path"), "never the capture's own path by default");
+        assert!(no(opts("staging", Some("https://shop.example.com/"), ""), Some("//evil.example.com")).contains("invalid"));
+        assert!(no(opts("staging", None, ""), Some("/x")).contains("site"));
+        let ok = prepare_remote(&c, "", Some("/"), Edit::default(), &opts("staging", Some("https://shop.example.com/"), "")).unwrap();
+        assert_eq!(ok.target, "/", "an explicit path wins, even /");
+        let e = Edit { method: Some("TRACE".into()), ..Edit::default() };
+        assert!(prepare_remote(&c, "", Some("/x"), e, &opts("staging", Some("https://shop.example.com/"), "")).is_err());
+        assert!(RemoteOpts::from_json(&json!({"env": "local"})).is_none() && RemoteOpts::from_json(&json!({"site": "x"})).is_none());
+        assert!(RemoteOpts::from_json(&json!({"env": "staging"})).is_some() && RemoteOpts::from_json(&json!({"url": "https://a.example.com"})).is_some());
+    }
+
+    #[tokio::test]
+    async fn sending_needs_the_typed_host_and_never_reaches_a_private_address() {
+        let c = hooked();
+        let go = |confirm: &str, url: &str| {
+            let o = opts("staging", Some(url), confirm);
+            let c = c.clone();
+            async move { replay_remote(&c, "", Some("/hook"), Edit::default(), &o).await }
+        };
+        for wrong in ["", "other.example.com", "https://shop.example.com", "shop.example.com:8443"] {
+            let r = go(wrong, "https://shop.example.com/").await;
+            assert!(r["error"].as_str().unwrap().contains("confirm its host"), "{wrong:?}: {r}");
+        }
+        // Even with the right words, a name that is not a public address is refused before connecting.
+        for ip in ["10.0.0.5", "169.254.169.254"] {
+            let r = go(ip, &format!("http://{ip}/")).await;
+            assert!(r["error"].as_str().unwrap().contains("private, loopback or link-local"), "{r}");
+        }
+        // A preview sends nothing and needs no confirmation.
+        let mut o = opts("staging", Some("https://shop.example.com/hook"), "");
+        o.preview = true;
+        assert_eq!(replay_remote(&c, "", None, Edit::default(), &o).await["preview"]["confirm"], "shop.example.com");
+    }
+
+    #[tokio::test]
+    async fn on_the_wire_the_stripped_headers_are_gone() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let got = tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let n = s.read(&mut buf).await.unwrap();
+            let _ = s.write_all(b"HTTP/1.1 202 Accepted\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok").await;
+            String::from_utf8_lossy(&buf[..n]).to_lowercase()
+        });
+        let p = prepare_remote(&hooked(), "", Some("/hook?x=1"), Edit::default(), &opts("staging", Some("http://shop.example.com/"), "")).unwrap();
+        // The test redirects the connection to its own listener; the Host header and the headers stay as built.
+        let mut b = p.built();
+        b.remote = Some(("127.0.0.1".into(), port));
+        b.allow_private = true;
+        let r = crate::apiclient::exchange(&b).await.unwrap();
+        let wire = got.await.unwrap();
+        assert_eq!(r.status, 202);
+        assert!(wire.starts_with("post /hook?x=1 http/1.1") && wire.contains("host: shop.example.com\r\n"), "{wire}");
+        for gone in ["cookie", "secretcookie", "authorization", "secretbearer", "x-forwarded-for", "x-paddock", "cf-connecting-ip", "stripe-signature"] {
+            assert!(!wire.contains(gone), "{gone} leaked: {wire}");
+        }
+        assert!(wire.contains("x-custom: keep me") && wire.contains("content-type: application/json") && wire.contains(r#"{"id":"evt_1"}"#), "{wire}");
     }
 
     #[test]

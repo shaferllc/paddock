@@ -537,6 +537,9 @@ fn run() -> Result<()> {
         Command::Loadtest { site, path, url, i_own_this, rps, duration, concurrency } => {
             commands::loadtest::run(home.as_deref(), site, path, url, i_own_this, rps, duration, concurrency, args.json)
         }
+        Command::Lighthouse { site, path, env, url, i_own_this, full } => {
+            commands::lighthouse::run(home.as_deref(), site, path, env, url, i_own_this, full, args.json)
+        }
         Command::Debugbar { command } => commands::debugbar::run(home.as_deref(), command, args.json),
         Command::Errorpage { command } => commands::errorpage::run(home.as_deref(), command, args.json),
         Command::Flags { command } => commands::flags::run(home.as_deref(), command, args.json),

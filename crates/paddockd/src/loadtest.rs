@@ -400,7 +400,7 @@ pub async fn start_url(url: &str, secs: u64, conc: u64, confirm: bool, rps: Opti
     Ok((launch(run, target, secs, conc), Some(remote_warning(&t.origin()))))
 }
 
-async fn remote_target(t: &paddock_core::target::Target, path: &str, conc: u64, rps: u64) -> Result<Target, String> {
+pub(crate) async fn remote_target(t: &paddock_core::target::Target, path: &str, conc: u64, rps: u64) -> Result<Target, String> {
     // Resolve once, require a public address, and connect to exactly that address.
     let addr = timeout(Duration::from_secs(5), crate::apiclient::checked_addr(&t.host, t.port, false))
         .await

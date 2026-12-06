@@ -571,6 +571,28 @@ pub enum Command {
         #[arg(long, default_value_t = 8)]
         concurrency: u64,
     },
+    /// Page-speed audit of a local site, or of a real staging/production site: `--env staging|production`
+    /// audits the site's link from `paddock links`, `--url` a typed one. Real sites need `--i-own-this`;
+    /// they get at most 4 runs a minute, about 40 requests each, public addresses only.
+    Lighthouse {
+        /// A site from `paddock sites`.
+        site: Option<String>,
+        /// Path (and query) to audit; a real site's query string is never stored.
+        #[arg(default_value = "/")]
+        path: String,
+        /// staging | production (the site's link), or the environment name to label a --url run with.
+        #[arg(long)]
+        env: Option<String>,
+        /// Audit this http(s) URL instead of the site's link. No credentials in the URL; needs --env.
+        #[arg(long)]
+        url: Option<String>,
+        /// Required for a real site: you own it or have permission to test it.
+        #[arg(long)]
+        i_own_this: bool,
+        /// Run the real Lighthouse (headless Chrome, up to 90 s) instead of the light audit.
+        #[arg(long)]
+        full: bool,
+    },
     /// Let a staging or production app send events here, through a tunnel you run yourself.
     Ingest {
         #[command(subcommand)]
@@ -1685,6 +1707,35 @@ pub enum WebhooksCmd {
         /// Path on the site to POST to.
         #[arg(long, default_value = "/webhook")]
         path: String,
+    },
+    /// Replay a captured webhook to a local site (the default) or, with --env/--url, to a real
+    /// staging or production URL. A real target needs `--confirm-host <its host>`; cookies,
+    /// authorization and forwarding headers are dropped, and signatures only kept with
+    /// `--keep-signatures`. `--preview` prints the exact request and sends nothing.
+    Replay {
+        /// Capture id (see `paddock webhooks`).
+        id: u64,
+        /// Linked site name (local replay), or the site whose staging/production link to use.
+        #[arg(long)]
+        site: Option<String>,
+        /// staging | production: send to the site's link of that name.
+        #[arg(long)]
+        env: Option<String>,
+        /// Send to this http(s) URL (needs --env to name the environment).
+        #[arg(long)]
+        url: Option<String>,
+        /// Path (and query) on the target; a real target never defaults to the capture's own `/h/..` path.
+        #[arg(long)]
+        path: Option<String>,
+        /// Type the target's host to confirm a real send (e.g. shop.example.com).
+        #[arg(long)]
+        confirm_host: Option<String>,
+        /// Keep the captured signature headers (Stripe-Signature, X-Hub-Signature-256, ...) on a real send.
+        #[arg(long)]
+        keep_signatures: bool,
+        /// Show the exact request that would be sent, then stop.
+        #[arg(long)]
+        preview: bool,
     },
     /// Expose ONLY the webhook capture port through a public tunnel, in the
     /// foreground. Cloudflare quick tunnel by default (random URL); `--label`

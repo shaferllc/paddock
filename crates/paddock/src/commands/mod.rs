@@ -42,6 +42,7 @@ pub mod profile;
 pub mod queue;
 pub mod queries;
 pub mod ingest;
+pub mod lighthouse;
 pub mod loadtest;
 pub mod outbound;
 pub mod debug;
