@@ -518,6 +518,7 @@ fn run() -> Result<()> {
             commands::loadtest::run(home.as_deref(), site, path, duration, concurrency, args.json)
         }
         Command::Debugbar { command } => commands::debugbar::run(home.as_deref(), command, args.json),
+        Command::Errorpage { command } => commands::errorpage::run(home.as_deref(), command, args.json),
         Command::Flags { command } => commands::flags::run(home.as_deref(), command, args.json),
         Command::Requests { command } => {
             commands::requests::run(home.as_deref(), command, args.json)

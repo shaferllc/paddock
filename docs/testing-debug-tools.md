@@ -12,6 +12,8 @@
 
 Debug bar and Sentry-to-Exceptions: `cargo test -p paddockd --test e2e_debugbar` and `cargo test -p paddockd debugbar`; checklist in `docs/manual-tests/debugbar.md`.
 
+Error page (proxy-rendered for empty 5xx navigations; not a viewer page): `cargo test -p paddockd errorpage` and `cargo test -p paddockd --test e2e_errorpage`; checklist in `docs/manual-tests/errorpage.md`.
+
 CI-style full pass: `cargo test --workspace && scripts/smoke-tools.sh`. Run the workspace tests when the machine is quiet; the e2e daemon-startup tests time out under heavy load.
 
 ## Manual

@@ -54,7 +54,7 @@ impl Cache {
 }
 
 /// `PADDOCK_DEBUGBAR=0|off|false` switches the feature off for the whole daemon.
-fn killed(v: Option<&str>) -> bool {
+pub(crate) fn killed(v: Option<&str>) -> bool {
     v.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
 }
 

@@ -43,6 +43,7 @@ pub mod queries;
 pub mod loadtest;
 pub mod outbound;
 pub mod debugbar;
+pub mod errorpage;
 pub mod flags;
 pub mod requests;
 pub mod reverb;

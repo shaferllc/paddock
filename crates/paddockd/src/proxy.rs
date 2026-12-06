@@ -22,6 +22,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
+use crate::errorpage::{Failure, Kind};
 use crate::registry::{Registry, SiteRoute};
 
 pub(crate) type ProxyBody = BoxBody<Bytes, Box<dyn StdError + Send + Sync>>;
@@ -143,7 +144,7 @@ pub(crate) async fn handle_boxed(
 
     // One lock: look up the site name, a reverse-proxy target, and a route.
     let upgrade = is_upgrade(req.headers());
-    let (site_name, proxy, route, interim, proxy_secure, reverb, gate, shared) = {
+    let (site_name, proxy, route, interim, proxy_secure, reverb, gate, shared, root) = {
         let mut reg = registry.lock().await;
         match reg.site_for_host(&host) {
             Some(name) => {
@@ -172,9 +173,10 @@ pub(crate) async fn handle_boxed(
                 } else {
                     reg.gate(&name)
                 };
-                (Some(name), proxy, route, interim, secure, reverb, gate, shared)
+                let root = reg.site_root(&name);
+                (Some(name), proxy, route, interim, secure, reverb, gate, shared, root)
             }
-            None => (None, None, None, None, false, None, None, false),
+            None => (None, None, None, None, false, None, None, false, None),
         }
     };
 
@@ -206,6 +208,15 @@ pub(crate) async fn handle_boxed(
     let bar = match site_name.as_deref() {
         Some(site) if !shared && lan.is_none() && !upgrade && crate::debugbar::wants_request(req.method(), req.headers()) && crate::debugbar::enabled(site) => {
             Some(crate::debugbar::Ctx::new(site, &target))
+        }
+        _ => None,
+    };
+
+    // Error page: for a browser navigation on an unshared, loopback site (the page shows source
+    // and local paths), unless the site or the daemon opted out.
+    let errpage = match site_name.as_deref() {
+        Some(site) if !shared && lan.is_none() && !upgrade && crate::debugbar::wants_request(req.method(), req.headers()) && crate::errorpage::enabled(site) => {
+            Some(Arc::new(crate::errorpage::Req::new(site, &method, if https { "https" } else { "http" }, &host, &target, req.headers(), root)))
         }
         _ => None,
     };
@@ -270,6 +281,7 @@ pub(crate) async fn handle_boxed(
         Some(ctx) => crate::debugbar::apply(response, ctx).await,
         None => response,
     };
+    let response = crate::errorpage::apply(response, errpage).await;
 
     if let (Some(pre), Some(site)) = (pre, site_name.as_deref()) {
         crate::requests::finish(site, pre, &response, start.elapsed());
@@ -440,8 +452,9 @@ async fn forward_proxy_idle(
             }
             resp.map(|b| b.map_err(boxed).boxed())
         }
-        Err(e) => error_page(
+        Err(e) => fail_page(
             StatusCode::BAD_GATEWAY,
+            Kind::Upstream,
             &format!("proxy target {target} is unreachable ({e})"),
         ),
     }
@@ -590,12 +603,14 @@ async fn serve_site(
             let fcgi = crate::fastcgi::request(route.fpm_addr, &params, &body);
             match tokio::time::timeout(std::time::Duration::from_secs(60), fcgi).await {
                 Ok(Ok(resp)) => parse_cgi(&resp.stdout),
-                Ok(Err(e)) => error_page(
+                Ok(Err(e)) => fail_page(
                     StatusCode::BAD_GATEWAY,
+                    Kind::Fpm,
                     &fpm_failure_detail(route.fpm_addr.port(), &e.to_string()),
                 ),
-                Err(_) => error_page(
+                Err(_) => fail_page(
                     StatusCode::GATEWAY_TIMEOUT,
+                    Kind::Timeout,
                     "The app took too long to respond (over 60s) — check its database/services.",
                 ),
             }
@@ -1077,7 +1092,14 @@ fn redirect_to(location: String) -> Response<ProxyBody> {
 }
 
 pub(crate) fn bad_gateway() -> Response<ProxyBody> {
-    error_page(StatusCode::BAD_GATEWAY, "The response could not be read from the backend.")
+    fail_page(StatusCode::BAD_GATEWAY, Kind::Upstream, "The response could not be read from the backend.")
+}
+
+/// A proxy-generated failure page, tagged so [`crate::errorpage::apply`] can swap it for the richer one.
+fn fail_page(status: StatusCode, kind: Kind, message: &str) -> Response<ProxyBody> {
+    let mut r = error_page(status, message);
+    r.extensions_mut().insert(Failure { kind, detail: message.to_string() });
+    r
 }
 
 fn error_page(status: StatusCode, message: &str) -> Response<ProxyBody> {

@@ -33,6 +33,7 @@ pub mod domains;
 pub mod device;
 pub mod env;
 pub mod debugbar;
+pub mod errorpage;
 pub mod flags;
 pub mod envprofile;
 pub mod error;

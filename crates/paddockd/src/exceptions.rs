@@ -508,6 +508,29 @@ pub(crate) fn count_since(site: &str, since_ms: u64) -> u64 {
     store().lock().unwrap().values().filter(|g| g.site == site && g.last_ms >= since_ms).count() as u64
 }
 
+/// What the proxy's error page shows of the newest group for `site` seen at or after `since_ms`.
+pub(crate) struct Latest {
+    pub language: &'static str,
+    pub class: String,
+    pub message: String,
+    pub location: String,
+    pub frames: Vec<Frame>,
+    pub count: u64,
+}
+
+pub(crate) fn latest_for(site: &str, since_ms: u64) -> Option<Latest> {
+    let s = store().lock().unwrap();
+    let g = s.values().filter(|g| g.site == site && g.last_ms >= since_ms).max_by_key(|g| g.last_ms)?;
+    Some(Latest {
+        language: g.language,
+        class: g.class.clone(),
+        message: g.message.clone(),
+        location: g.location.clone(),
+        frames: g.frames.iter().take(MAX_FRAMES).cloned().collect(),
+        count: g.count,
+    })
+}
+
 /// The grouped exceptions, newest first, as JSON for the page.
 pub fn json() -> String {
     let mut v: Vec<Group> = store().lock().unwrap().values().cloned().collect();
