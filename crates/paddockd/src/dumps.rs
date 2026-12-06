@@ -104,6 +104,11 @@ impl Dumps {
         let _ = self.push(alert);
     }
 
+    /// A payload from the token-gated remote listener (already tagged by it).
+    pub(crate) fn push_remote(&self, payload: Value) {
+        self.push(payload);
+    }
+
     fn push(&self, mut payload: Value) -> u64 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let now = SystemTime::now()
@@ -477,6 +482,11 @@ fn guard(
         return Some("forbidden: CORS is not supported");
     }
     None
+}
+
+#[cfg(test)]
+pub(crate) fn guard_for_tests(host: Option<&str>, has_origin: bool, site: Option<&str>, ingest: bool) -> Option<&'static str> {
+    guard(host, has_origin, site, &Method::POST, ingest)
 }
 
 /// Hold a paused breakpoint open until the app resumes it or we time out

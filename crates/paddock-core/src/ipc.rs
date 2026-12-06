@@ -354,6 +354,16 @@ pub enum Request {
         secs: Option<u64>,
         #[serde(default)]
         conc: Option<u64>,
+        /// A real http(s) URL instead of a site (staging, production). Anything that is not a
+        /// local site needs `confirm` and is held to the lower remote caps.
+        #[serde(default)]
+        url: Option<String>,
+        /// `--i-own-this`: the caller states they may load-test a non-local target.
+        #[serde(default)]
+        confirm: bool,
+        /// Requests per second ceiling for a remote target.
+        #[serde(default)]
+        rps: Option<u64>,
     },
     /// `paddock outbound`: `action` is `status`, `on` or `off` (the latter two need
     /// `site`). Replies `Message` carrying a JSON document.

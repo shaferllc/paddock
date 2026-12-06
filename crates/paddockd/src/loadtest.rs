@@ -26,6 +26,11 @@ use tokio::time::timeout;
 
 pub const MAX_SECS: u64 = 60;
 pub const MAX_CONC: u64 = 64;
+/// A real site is somebody's server: shorter, narrower, and rate-capped.
+pub const REMOTE_MAX_SECS: u64 = 30;
+pub const REMOTE_MAX_CONC: u64 = 16;
+pub const REMOTE_MAX_RPS: u64 = 100;
+pub const REMOTE_DEFAULT_RPS: u64 = 20;
 const KEEP: usize = 8;
 const PATH_MAX: usize = 2000;
 const REQ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -186,6 +191,8 @@ pub(crate) struct Target {
     pub(crate) host: String,
     pub(crate) path: String,
     pub(crate) tls: Option<(tokio_rustls::TlsConnector, rustls::pki_types::ServerName<'static>)>,
+    /// Minimum time between one worker's requests (the rate cap), if any.
+    pub(crate) gap: Option<Duration>,
 }
 
 async fn handshake<IO>(io: IO) -> anyhow::Result<Sender>
@@ -249,6 +256,9 @@ async fn worker(t: Arc<Target>, run: Arc<Mutex<Run>>, t0: Instant, deadline: Ins
         // ponytail: one mutex shared by <=64 workers; per-worker histograms merged
         // on read if lock contention ever shows up in the numbers.
         run.lock().unwrap().record(t0.elapsed().as_millis() as u64, us, status);
+        if let Some(gap) = t.gap {
+            tokio::time::sleep(gap.saturating_sub(start.elapsed())).await;
+        }
     }
 }
 
@@ -304,8 +314,14 @@ pub async fn start(site: &str, path: &str, secs: u64, conc: u64) -> Result<u64, 
             return Err(e);
         }
     };
-    let id = NEXT.fetch_add(1, Ordering::SeqCst);
-    let run = Arc::new(Mutex::new(Run::new(id, site, &host, &path, secs, conc, tls)));
+    let run = Run::new(NEXT.fetch_add(1, Ordering::SeqCst), site, &host, &path, secs, conc, tls);
+    Ok(launch(run, target, secs, conc))
+}
+
+/// Run `conc` workers against `target` for `secs`, in the background; the caller holds `BUSY`.
+fn launch(run: Run, target: Target, secs: u64, conc: u64) -> u64 {
+    let id = run.id;
+    let run = Arc::new(Mutex::new(run));
     *CUR.lock().unwrap() = Some(run.clone());
     let target = Arc::new(target);
     tokio::spawn(async move {
@@ -328,7 +344,86 @@ pub async fn start(site: &str, path: &str, secs: u64, conc: u64) -> Result<u64, 
         *CUR.lock().unwrap() = None;
         BUSY.store(false, Ordering::SeqCst);
     });
-    Ok(id)
+    id
+}
+
+/// What the CLI prints (and the page shows) before a run against a real site.
+pub fn remote_warning(origin: &str) -> String {
+    format!(
+        "WARNING: this sends real traffic to {origin}. Only load-test sites you own or have permission to test; \
+         a busy or small server can slow down or fall over. Capped at {REMOTE_MAX_SECS}s, {REMOTE_MAX_CONC} connections, {REMOTE_MAX_RPS} requests/s."
+    )
+}
+
+/// Start a run against an http(s) URL. A `.test` URL is routed to the matching local site;
+/// anything else needs `confirm` (`--i-own-this`), and gets the remote caps and a rate limit.
+pub async fn start_url(url: &str, secs: u64, conc: u64, confirm: bool, rps: Option<u64>) -> Result<(u64, Option<String>), String> {
+    let t = paddock_core::target::Target::parse(url)?;
+    if t.is_local() {
+        let site = t.host.strip_suffix(".test").unwrap_or(&t.host).to_string();
+        let id = start(&site, &t.path, secs, conc).await?;
+        return Ok((id, None));
+    }
+    if !confirm {
+        return Err(format!(
+            "refusing to load-test {}: it is not a local site. If you own it, add --i-own-this (the page: tick the confirmation). {}",
+            t.origin(),
+            remote_warning(&t.origin())
+        ));
+    }
+    if !(1..=REMOTE_MAX_SECS).contains(&secs) {
+        return Err(format!("duration against a real site must be 1-{REMOTE_MAX_SECS} seconds"));
+    }
+    if !(1..=REMOTE_MAX_CONC).contains(&conc) {
+        return Err(format!("concurrency against a real site must be 1-{REMOTE_MAX_CONC}"));
+    }
+    let rps = rps.unwrap_or(REMOTE_DEFAULT_RPS);
+    if !(1..=REMOTE_MAX_RPS).contains(&rps) {
+        return Err(format!("rate cap must be 1-{REMOTE_MAX_RPS} requests per second"));
+    }
+    let path = validate(&t.path, secs, conc)?;
+    if BUSY.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        return Err("a load test is already running".into());
+    }
+    let target = match remote_target(&t, &path, conc, rps).await {
+        Ok(v) => v,
+        Err(e) => {
+            BUSY.store(false, Ordering::SeqCst);
+            return Err(e);
+        }
+    };
+    // The query string may carry tokens: the run record shows the path only.
+    let shown = path.split('?').next().unwrap_or("/").to_string();
+    let run = Run::new(NEXT.fetch_add(1, Ordering::SeqCst), "remote", &t.host, &shown, secs, conc, t.https);
+    tracing::info!(target = %t.origin(), secs, conc, rps, "remote load test started");
+    Ok((launch(run, target, secs, conc), Some(remote_warning(&t.origin()))))
+}
+
+async fn remote_target(t: &paddock_core::target::Target, path: &str, conc: u64, rps: u64) -> Result<Target, String> {
+    let addr = timeout(Duration::from_secs(5), tokio::net::lookup_host((t.host.as_str(), t.port)))
+        .await
+        .map_err(|_| format!("DNS lookup for {} timed out", t.host))?
+        .map_err(|e| format!("could not resolve {}: {e}", t.host))?
+        .next()
+        .ok_or_else(|| format!("{} has no address", t.host))?;
+    let tls = if t.https {
+        let name = rustls::pki_types::ServerName::try_from(t.host.clone()).map_err(|e| e.to_string())?;
+        Some((public_tls_connector(), name))
+    } else {
+        None
+    };
+    let host = if t.port == if t.https { 443 } else { 80 } { t.host.clone() } else { format!("{}:{}", t.host, t.port) };
+    // Each worker waits `conc / rps` between requests, so the total stays at or under `rps`.
+    let gap = Some(Duration::from_secs_f64(conc as f64 / rps as f64));
+    Ok(Target { addr, host, path: path.to_string(), tls, gap })
+}
+
+/// A rustls client that trusts the public web PKI (for real staging and production sites).
+pub(crate) fn public_tls_connector() -> tokio_rustls::TlsConnector {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let cfg = rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();
+    tokio_rustls::TlsConnector::from(Arc::new(cfg))
 }
 
 /// Probe the site once over plain http; if the proxy bounces it to https, run over TLS.
@@ -338,6 +433,7 @@ pub(crate) async fn prepare(host: &str, path: &str) -> Result<(Target, bool), St
         host: host.into(),
         path: path.into(),
         tls: None,
+        gap: None,
     };
     let probe = async {
         let mut tx = connect(&t).await?;
@@ -363,9 +459,14 @@ pub(crate) async fn prepare(host: &str, path: &str) -> Result<(Target, bool), St
 
 // ---- IPC (the CLI) ----------------------------------------------------------------------
 
-pub async fn dispatch(action: &str, site: Option<String>, path: Option<String>, secs: Option<u64>, conc: Option<u64>) -> Ipc {
+#[allow(clippy::too_many_arguments)]
+pub async fn dispatch(action: &str, site: Option<String>, path: Option<String>, secs: Option<u64>, conc: Option<u64>, url: Option<String>, confirm: bool, rps: Option<u64>) -> Ipc {
     match action {
         "status" => Ipc::Message { text: snapshot().to_string() },
+        "start" if url.is_some() => match start_url(url.as_deref().unwrap_or(""), secs.unwrap_or(10), conc.unwrap_or(8), confirm, rps).await {
+            Ok((id, warning)) => Ipc::Message { text: json!({"id": id, "warning": warning}).to_string() },
+            Err(message) => Ipc::Error { message },
+        },
         "start" => {
             let Some(site) = site else { return Ipc::Error { message: "missing site".into() } };
             match start(&site.to_lowercase(), path.as_deref().unwrap_or("/"), secs.unwrap_or(10), conc.unwrap_or(8)).await {
@@ -412,6 +513,13 @@ pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dump
             let site = v["site"].as_str().unwrap_or("").to_lowercase();
             // Missing numbers become 0, which validate() refuses.
             let n = |k: &str| v[k].as_u64().unwrap_or(0);
+            if let Some(url) = v["url"].as_str().filter(|u| !u.trim().is_empty()) {
+                let rps = v["rps"].as_u64();
+                return json_reply(match start_url(url, n("duration"), n("concurrency"), v["confirm"].as_bool() == Some(true), rps).await {
+                    Ok((id, warning)) => json!({"ok": true, "id": id, "warning": warning}),
+                    Err(e) => json!({"ok": false, "error": e}),
+                });
+            }
             json_reply(match start(&site, v["path"].as_str().unwrap_or("/"), n("duration"), n("concurrency")).await {
                 Ok(id) => json!({"ok": true, "id": id}),
                 Err(e) => json!({"ok": false, "error": e}),
@@ -458,6 +566,19 @@ mod tests {
         let series = s["series"].as_array().unwrap();
         assert_eq!(series.len(), 2);
         assert_eq!((series[0]["rps"].as_u64(), series[1]["rps"].as_u64(), series[1]["errors"].as_u64()), (Some(2), Some(2), Some(1)));
+    }
+
+    #[tokio::test]
+    async fn a_real_site_needs_the_confirmation_and_the_remote_caps() {
+        let refuse = |r: Result<(u64, Option<String>), String>| r.unwrap_err();
+        let e = refuse(start_url("https://staging.example.com/", 10, 4, false, None).await);
+        assert!(e.contains("--i-own-this") && e.contains("WARNING"), "{e}");
+        assert!(refuse(start_url("https://u:p@staging.example.com/", 10, 4, true, None).await).contains("user:password"));
+        assert!(refuse(start_url("ftp://x.com/", 10, 4, true, None).await).contains("http"));
+        assert!(refuse(start_url("https://staging.example.com/", REMOTE_MAX_SECS + 1, 4, true, None).await).contains("duration"));
+        assert!(refuse(start_url("https://staging.example.com/", 10, REMOTE_MAX_CONC + 1, true, None).await).contains("concurrency"));
+        assert!(refuse(start_url("https://staging.example.com/", 10, 4, true, Some(REMOTE_MAX_RPS + 1)).await).contains("rate cap"));
+        assert!(!BUSY.load(Ordering::SeqCst), "a refusal must not leave the run slot taken");
     }
 
     #[test]

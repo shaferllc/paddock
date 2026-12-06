@@ -690,7 +690,7 @@ async fn target(site: &str, port: u64, path: &str) -> Result<(String, Target), S
         if !(1..=65535).contains(&port) {
             return Err("port must be 1-65535".into());
         }
-        let t = Target { addr: std::net::SocketAddr::from(([127, 0, 0, 1], port as u16)), host: format!("127.0.0.1:{port}"), path, tls: None };
+        let t = Target { addr: std::net::SocketAddr::from(([127, 0, 0, 1], port as u16)), host: format!("127.0.0.1:{port}"), path, tls: None, gap: None };
         return Ok((format!("port {port}"), t));
     }
     let host = site_host(site)?;

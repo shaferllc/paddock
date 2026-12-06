@@ -10,8 +10,15 @@ use serde_json::Value;
 
 use crate::daemon;
 
-fn call(home: Option<&str>, action: &str, site: Option<String>, path: Option<String>, secs: Option<u64>, conc: Option<u64>) -> Result<Value> {
-    let req = Request::Loadtest { action: action.into(), site, path, secs, conc };
+#[derive(Default)]
+struct Remote {
+    url: Option<String>,
+    confirm: bool,
+    rps: Option<u64>,
+}
+
+fn call(home: Option<&str>, action: &str, site: Option<String>, path: Option<String>, secs: Option<u64>, conc: Option<u64>, r: &Remote) -> Result<Value> {
+    let req = Request::Loadtest { action: action.into(), site, path, secs, conc, url: r.url.clone(), confirm: r.confirm, rps: r.rps };
     match daemon::call(req, home)? {
         Response::Message { text } => Ok(serde_json::from_str(&text)?),
         Response::Error { message } => bail!(message),
@@ -19,12 +26,20 @@ fn call(home: Option<&str>, action: &str, site: Option<String>, path: Option<Str
     }
 }
 
-pub fn run(home: Option<&str>, site: String, path: String, duration: u64, concurrency: u64, json: bool) -> Result<()> {
-    let started = call(home, "start", Some(site.to_lowercase()), Some(path), Some(duration), Some(concurrency))?;
+#[allow(clippy::too_many_arguments)]
+pub fn run(home: Option<&str>, site: Option<String>, path: String, url: Option<String>, i_own_this: bool, rps: Option<u64>, duration: u64, concurrency: u64, json: bool) -> Result<()> {
+    if site.is_none() && url.is_none() {
+        bail!("give a site (see `paddock sites`) or --url https://...");
+    }
+    let remote = Remote { url, confirm: i_own_this, rps };
+    let started = call(home, "start", site.map(|s| s.to_lowercase()), Some(path), Some(duration), Some(concurrency), &remote)?;
+    if let Some(w) = started["warning"].as_str() {
+        eprintln!("{w}");
+    }
     let id = started["id"].as_u64().unwrap_or(0);
     let result = loop {
         std::thread::sleep(Duration::from_millis(500));
-        let s = call(home, "status", None, None, None, None)?;
+        let s = call(home, "status", None, None, None, None, &Remote::default())?;
         if let Some(r) = s["runs"].as_array().and_then(|r| r.iter().find(|r| r["id"].as_u64() == Some(id))) {
             break r.clone();
         }

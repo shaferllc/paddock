@@ -664,7 +664,7 @@ pub fn process(body: &[u8], otlp: bool, proto: bool, site: &str, origin: Origin)
 }
 
 /// `/api/<digits>/envelope[/]`
-fn is_envelope_path(p: &str) -> bool {
+pub(crate) fn is_envelope_path(p: &str) -> bool {
     p.strip_prefix("/api/")
         .and_then(|r| r.strip_suffix("/envelope/").or_else(|| r.strip_suffix("/envelope")))
         .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
