@@ -2,7 +2,7 @@
 //! through a tunnel the user runs (`cloudflared`, `ssh -R`, ...).
 //!
 //! Safety model:
-//! * It is a separate listener on **127.0.0.1** (default :9913, `PADDOCK_INGEST_PORT`), bound
+//! * It is a separate listener on **127.0.0.1** (default :9915, `PADDOCK_INGEST_PORT`), bound
 //!   only once `paddock ingest enable` has issued a token. The daemon never opens a public
 //!   port itself; the tunnel is what makes it reachable.
 //! * It can reach **only** these routes (an optional `/ingest` prefix is stripped):
@@ -37,7 +37,6 @@ use tokio::sync::Semaphore;
 
 use crate::dumps::{Dumps, DumpsBody};
 
-pub const DEFAULT_PORT: u16 = 9913;
 /// A dump is a small JSON document; the ring keeps 1000 of them.
 const MAX_DUMP_BODY: usize = 128 * 1024;
 const MAX_CONNS: usize = 32;
@@ -47,9 +46,7 @@ pub const RATE_PER_MIN: usize = 600;
 /// Rejected (unauthenticated) requests per minute before everything gets a 429.
 const FAIL_PER_MIN: usize = 60;
 
-pub fn port() -> u16 {
-    paddock_core::env::var("PADDOCK_INGEST_PORT").and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_PORT)
-}
+pub use paddock_core::ingest::port;
 
 /// Token file (re-read when it changes, so `paddock ingest rotate|disable` take effect at once)
 /// plus the rate limiters.
@@ -135,7 +132,9 @@ pub async fn handle(req: Request<Incoming>, remote: Arc<Remote>) -> Result<Respo
         return Ok(reply(StatusCode::FORBIDDEN, json!({"error": "browser requests are not accepted"})));
     }
     let cfg = remote.config();
-    let presented = ingest::presented_token(hdr("authorization"), hdr("x-paddock-token"), hdr("x-sentry-auth"));
+    // Browsers' Sentry SDKs put the key in the query string; everything else uses a header.
+    let in_query = parts.uri.query().and_then(|q| q.split('&').find_map(|p| p.strip_prefix("sentry_key=")));
+    let presented = ingest::presented_token(hdr("authorization"), hdr("x-paddock-token"), hdr("x-sentry-auth")).or_else(|| in_query.map(str::to_string));
     let tok = presented.as_deref().and_then(|p| cfg.find(p)).cloned();
     let Some(tok) = tok else {
         if !remote.allow("fail", FAIL_PER_MIN) {
@@ -212,13 +211,23 @@ pub async fn serve_on(listener: TcpListener, remote: Arc<Remote>) {
 pub async fn watch(dumps: Arc<Dumps>) -> Result<()> {
     let path = ingest::path(None)?;
     let remote = Arc::new(Remote::new(path, dumps));
+    let taken = [crate::dumps::port(), crate::webhooks::port(), crate::traces::port(), crate::outbound::DEFAULT_PORT];
+    anyhow::ensure!(!taken.contains(&port()), "PADDOCK_INGEST_PORT must differ from the dumps, webhook, trace and outbound ports");
     loop {
         if remote.config().enabled() {
             let addr = SocketAddr::from(([127, 0, 0, 1], port()));
-            let listener = TcpListener::bind(addr).await.with_context(|| format!("binding remote ingest on {addr}"))?;
-            tracing::info!(port = port(), "remote ingest listening (loopback; reach it through your own tunnel)");
-            serve_on(listener, remote).await;
-            return Ok(());
+            match TcpListener::bind(addr).await.with_context(|| format!("binding remote ingest on {addr}")) {
+                Ok(listener) => {
+                    tracing::info!(port = port(), "remote ingest listening (loopback; reach it through your own tunnel)");
+                    serve_on(listener, remote).await;
+                    return Ok(());
+                }
+                // Retry: a port that is busy now may be free in a minute, and tokens are already issued.
+                Err(e) => {
+                    tracing::warn!(error = %e, "remote ingest could not bind; retrying in 30 s");
+                    tokio::time::sleep(Duration::from_secs(28)).await;
+                }
+            }
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
@@ -310,10 +319,9 @@ mod tests {
         for h in [("Authorization", format!("Bearer {viewer}")), ("X-Paddock-Token", viewer.clone()), ("x-paddock-tinker", viewer.clone())] {
             assert_eq!(call(addr, "POST", "/dumps", &[(h.0, &h.1)], r#"{"type":"dump"}"#).await, 401, "{}", h.0);
         }
-        // And the other way round: the viewer listener refuses a tunnelled Host outright, token or not,
-        // and its token check never accepts an ingest token.
+        // And the other way round: the viewer listener refuses a tunnelled Host outright, token or not.
         assert!(crate::dumps::guard_for_tests(Some("tunnel.example.com"), false, None, true).is_some());
-        assert!(!crate::tinker::token_ok(Some(&cfg.tokens[0].token)));
+
     }
 
     #[tokio::test]

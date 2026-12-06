@@ -33,7 +33,7 @@ Remote ingest is **off by default** and **opt-in per environment**.
 paddock ingest enable --env production --tunnel https://paddock.example.com
 ```
 
-This writes a token to `~/.paddock/state/ingest.json` (mode 0600) and prints how to configure the app. Within a couple of seconds the daemon starts a listener on **127.0.0.1:9913** (`PADDOCK_INGEST_PORT`). Nothing is exposed until you make it reachable yourself.
+This writes a token to `~/.paddock/state/ingest.json` (mode 0600) and prints how to configure the app. Within a couple of seconds the daemon starts a listener on **127.0.0.1:9915** (`PADDOCK_INGEST_PORT`). Nothing is exposed until you make it reachable yourself.
 
 Configure the app (the token decides the environment, whatever the payload claims):
 
@@ -54,8 +54,8 @@ paddock ingest disable --env production    # or --all
 
 ### Tunnel recipes (you run these)
 
-- **Cloudflare quick tunnel**: `cloudflared tunnel --url http://127.0.0.1:9913` prints a `https://….trycloudflare.com` URL. Use it as `--tunnel`. A named tunnel gives a stable hostname.
-- **SSH reverse tunnel** to a server you control: `ssh -R 127.0.0.1:9913:127.0.0.1:9913 you@server`, then put TLS in front of the server's port 9913 (nginx or Caddy) so the app can reach `https://paddock.example.com`.
+- **Cloudflare quick tunnel**: `cloudflared tunnel --url http://127.0.0.1:9915` prints a `https://….trycloudflare.com` URL. Use it as `--tunnel`. A named tunnel gives a stable hostname.
+- **SSH reverse tunnel** to a server you control: `ssh -R 127.0.0.1:9915:127.0.0.1:9915 you@server`, then put TLS in front of the server's port 9915 (nginx or Caddy) so the app can reach `https://paddock.example.com`.
 - **Tailscale or WireGuard**: no public tunnel needed; use the machine's tailnet address with a TLS terminator, or `tailscale serve`.
 
 Always use HTTPS between the app and the tunnel; the token is a bearer credential.

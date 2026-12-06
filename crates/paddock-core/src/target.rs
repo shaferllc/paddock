@@ -82,8 +82,39 @@ impl Target {
     }
 }
 
+/// A routable public address: not loopback, link-local, private (RFC 1918, fc00::/7, CGNAT),
+/// unspecified, multicast or documentation space. Mapped IPv4 in IPv6 is judged as IPv4.
+pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v) => {
+            let o = v.octets();
+            !(v.is_loopback() || v.is_private() || v.is_link_local() || v.is_unspecified() || v.is_broadcast() || v.is_multicast()
+                || v.is_documentation() || (o[0] == 100 && (64..128).contains(&o[1])) || o[0] == 0 || o[0] >= 240)
+        }
+        IpAddr::V6(v) => {
+            if let Some(m) = v.to_ipv4_mapped() {
+                return is_public_ip(IpAddr::V4(m));
+            }
+            let s = v.segments();
+            !(v.is_loopback() || v.is_unspecified() || v.is_multicast() || (s[0] & 0xfe00) == 0xfc00 || (s[0] & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_public_addresses_pass() {
+        use super::is_public_ip;
+        for ok in ["8.8.8.8", "93.184.216.34", "2606:4700::1111"] {
+            assert!(is_public_ip(ok.parse().unwrap()), "{ok}");
+        }
+        for bad in ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "0.0.0.0", "100.64.0.1", "::1", "::", "fe80::1", "fc00::1", "fd12::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "224.0.0.1"] {
+            assert!(!is_public_ip(bad.parse().unwrap()), "{bad}");
+        }
+    }
+
     use super::*;
 
     #[test]
