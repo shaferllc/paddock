@@ -313,12 +313,19 @@ pub enum Command {
         #[arg(long, value_name = "NAME")]
         as_user: Option<String>,
     },
-    /// Set a linked site's runtime (fpm or an already-installed Octane server).
+    /// Set a linked site's PHP runtime (fpm or an already-installed Octane
+    /// server): `paddock runtime <site> <runtime>`. Or manage the language
+    /// runtimes Paddock installs itself (Go, Rust, Ruby, Node, Python, Bun, Deno,
+    /// Java): `paddock runtime list|install|use|default|remove|which`.
+    #[command(args_conflicts_with_subcommands = true)]
     Runtime {
+        #[command(subcommand)]
+        cmd: Option<RuntimeCmd>,
         /// Linked site name.
-        site: String,
+        #[arg(requires = "runtime")]
+        site: Option<String>,
         /// fpm | octane-swoole | octane-roadrunner | octane-frankenphp.
-        runtime: String,
+        runtime: Option<String>,
     },
     /// Webhook inbox: capture Stripe/GitHub/... webhooks locally, inspect and
     /// replay them (viewer at http://127.0.0.1:9912/webhooks).
@@ -1440,6 +1447,63 @@ pub enum TagsCmd {
 /// Sharing is opt-in per site. Every provider has the same verbs: `on`, `off`,
 /// `restart`, `status`, `logs`. Add `--auth` to put a password in front of the
 /// site, and `--expires 2h` to have it switch itself off.
+/// Managed language runtimes under `~/.paddock/runtimes`. A project picks its
+/// version with its own pin file (`.python-version`, `go.mod`, `.nvmrc`,
+/// `rust-toolchain.toml`, `.ruby-version`, `.java-version`, `.bun-version`,
+/// `.dvmrc`, or `paddock.toml`); the terminal shims and the site's supervised
+/// processes follow it. Downloads are HTTPS from the vendor with a published
+/// sha256, checked before anything is unpacked.
+#[derive(Subcommand)]
+pub enum RuntimeCmd {
+    /// Installed versions of every language (or one), and with --available what
+    /// the vendor offers.
+    List {
+        /// go | rust | ruby | node | python | bun | deno | java
+        lang: Option<String>,
+        /// Also ask the vendor which versions can be installed (needs network).
+        #[arg(long)]
+        available: bool,
+    },
+    /// Download, verify and install a version (`3.12` picks the newest 3.12.x;
+    /// default: the latest). The first install of a language becomes its default.
+    Install {
+        lang: String,
+        version: Option<String>,
+    },
+    /// Pin an installed version for a project: writes its pin file (for example
+    /// `.python-version`) in the site's folder, a path, or here.
+    Use {
+        lang: String,
+        version: String,
+        /// Linked site name.
+        #[arg(long, conflicts_with = "path")]
+        site: Option<String>,
+        /// Project folder (default: the current directory).
+        #[arg(long)]
+        path: Option<std::path::PathBuf>,
+    },
+    /// Show or set the version used outside any pinned project.
+    Default {
+        lang: String,
+        version: Option<String>,
+        /// Remove the default.
+        #[arg(long)]
+        clear: bool,
+    },
+    /// Delete an installed version.
+    Remove { lang: String, version: String },
+    /// What a folder resolves to, and why: for every language it uses, or one.
+    Which {
+        lang: Option<String>,
+        /// Linked site name.
+        #[arg(long, conflicts_with = "path")]
+        site: Option<String>,
+        /// Project folder (default: the current directory).
+        #[arg(long)]
+        path: Option<std::path::PathBuf>,
+    },
+}
+
 #[derive(Subcommand)]
 pub enum TracesCmd {
     /// Print the OTLP/HTTP (JSON) endpoint and the Sentry DSN to point an app at.

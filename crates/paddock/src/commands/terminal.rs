@@ -96,6 +96,9 @@ pub fn exec_shim(tool: &str, args: Vec<OsString>) -> ! {
         cmd.args(&args);
     }
     cmd.envs(plan.env.iter().map(|(k, v)| (k, v)));
+    for k in &plan.env_remove {
+        cmd.env_remove(k);
+    }
     cmd.env("PADDOCK_SHIM_DEPTH", (depth + 1).to_string());
 
     #[cfg(unix)]
@@ -355,6 +358,7 @@ pub fn which(home: Option<&str>, tool: &str, json: bool) -> Result<()> {
             Source::Path => "PATH",
             Source::NodePin => "node pin",
             Source::RuntimePin => "runtime pin",
+            Source::Venv => "project .venv",
         }
     );
     for w in &plan.warnings {
