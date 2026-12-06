@@ -630,7 +630,8 @@ fn plan_managed(lang: Lang, tool: &str, cwd: &Path, env: &Env) -> Result<Plan> {
         .as_ref()
         .map(|s| s.path.canonicalize().unwrap_or_else(|_| s.path.clone()));
     // A project's own virtualenv beats any interpreter we could pick.
-    if lang == Lang::Python {
+    // Only inside a registered site: a `.venv` in some other checkout is not ours to run.
+    if lang == Lang::Python && top.is_some() {
         if let Some(venv) = runtimes::find_venv(&canon, top.as_deref()) {
             let bin = venv.join("bin").join(tool);
             if bin.is_file() {

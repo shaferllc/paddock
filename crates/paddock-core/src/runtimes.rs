@@ -1440,6 +1440,13 @@ pub fn ruby_plan(index: &str, version: &str) -> Result<Plan> {
     })
 }
 
+/// A `%2e`, `%2f` or `%5c` hides a dot, slash or backslash from the checks in
+/// [`allowed_host`] while the server still reads it. (`%2B` for `+` is normal.)
+fn has_dangerous_escape(s: &str) -> bool {
+    let l = s.to_ascii_lowercase();
+    ["%2e", "%2f", "%5c", "%00"].iter().any(|e| l.contains(e))
+}
+
 /// Where a download may come from, per language: HTTPS, the vendor's own host
 /// and, for GitHub (where anyone can publish), the vendor's own repository. A
 /// listing is not trusted to point somewhere else.
@@ -1448,7 +1455,7 @@ pub fn allowed_host(lang: Lang, url: &str) -> bool {
         return false;
     };
     // No userinfo, port, query, fragment, backslash, dot-dot or whitespace.
-    if rest.contains(['@', '\\', '?', '#', ' ', '\t', '\n']) || rest.contains("..") {
+    if rest.contains(['@', '\\', '?', '#', ' ', '\t', '\n']) || rest.contains("..") || rest.contains("/./") || has_dangerous_escape(rest) {
         return false;
     }
     let Some((host, path)) = rest.split_once('/') else {
@@ -2652,6 +2659,9 @@ not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
         let py = "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/x.tar.gz";
         assert!(ok(Lang::Python, py));
         for bad in [
+            "https://github.com/astral-sh/python-build-standalone/releases/download/%2e%2E/%2e%2e/evil/x.tar.gz",
+            "https://github.com/astral-sh/python-build-standalone/releases/download/a%2Fb/x.tar.gz",
+            "https://github.com/astral-sh/python-build-standalone/releases/download/./x.tar.gz",
             "https://github.com/evil/python-build-standalone/releases/download/1/x.tar.gz",
             "https://github.com/astral-sh/python-build-standalone-evil/releases/download/1/x",
             "http://github.com/astral-sh/python-build-standalone/releases/download/1/x",
