@@ -507,9 +507,11 @@ pub fn verify(
                 hint_for(&warns)
             ))
         }
-        Some(false) if mods.contains(name) => return Err(format!(
+        Some(false) if mods.contains(name) => {
+            return Err(format!(
             "{name} is still loaded for PHP {version}; its ini is not one Paddock can switch off"
-        )),
+        ))
+        }
         _ => {}
     }
     if let Some(fpm) = fpm_binary(php) {
