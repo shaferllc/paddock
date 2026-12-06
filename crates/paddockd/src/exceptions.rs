@@ -538,8 +538,169 @@ pub fn json() -> String {
     json!(rows).to_string()
 }
 
+/// Replay snippets for a site's recent PHP exception groups (newest first, capped).
+fn tinker_list(site: &str) -> Vec<Value> {
+    let mut v: Vec<Group> = store().lock().unwrap().values().filter(|g| g.site == site && g.language == "php").cloned().collect();
+    v.sort_by(|a, b| b.last_ms.cmp(&a.last_ms));
+    v.iter()
+        .take(MAX_TINKER)
+        .filter_map(|g| {
+            let snippet = tinker_snippet(&g.class, &g.message, &g.trace, &g.frames, g.language)?;
+            Some(json!({"id": g.id, "class": g.class, "message": mask(&g.message).chars().take(160).collect::<String>(), "last": g.last, "snippet": snippet}))
+        })
+        .collect()
+}
+
+const MAX_TINKER: usize = 20;
+const SECRET_KEYS: &[&str] = &["password", "passwd", "secret", "token", "api_key", "apikey", "api-key", "authorization", "bearer", "cookie", "session", "credential", "private_key", "signature"];
+
+/// Hide secret-looking values (`password=..`, `"token":".."`, `Bearer ..`, `user:pass@`, long opaque tokens).
+/// Conservative: it masks too much rather than too little.
+pub(crate) fn mask(s: &str) -> String {
+    let (low, b) = (s.to_ascii_lowercase(), s.as_bytes());
+    let stop = |c: u8| c.is_ascii_whitespace() || matches!(c, b',' | b'"' | b'\'' | b'}' | b'&' | b')' | b';' | b'@');
+    let (mut out, mut i) = (String::new(), 0);
+    while i < b.len() {
+        if let Some(k) = SECRET_KEYS.iter().find(|k| low[i..].starts_with(**k)) {
+            let mut j = i + k.len();
+            let mut sep = false;
+            while j < b.len() && matches!(b[j], b'"' | b'\'' | b']' | b' ' | b'-' | b'_' | b'=' | b':' | b'>') {
+                sep |= matches!(b[j], b'=' | b':' | b'>') || (*k == "bearer" && b[j] == b' ');
+                j += 1;
+            }
+            if sep {
+                let mut e = j;
+                while e < b.len() && !stop(b[e]) {
+                    e += 1;
+                }
+                if matches!(&low[j..e], "bearer" | "basic") {
+                    while e < b.len() && b[e] == b' ' {
+                        e += 1;
+                    }
+                    while e < b.len() && !stop(b[e]) {
+                        e += 1;
+                    }
+                }
+                out.push_str(&s[i..j]);
+                out.push_str("***");
+                i = e;
+                continue;
+            }
+        }
+        // `scheme://user:pass@host`
+        if b[i] == b':' && low[..i].rsplit(|c: char| c.is_whitespace()).next().is_some_and(|w| w.contains("://") && !w[w.find("://").unwrap() + 3..].contains('/')) {
+            if let Some(at) = s[i..].find('@').filter(|&a| !s[i + 1..i + a].contains(|c: char| c.is_whitespace() || c == '/')) {
+                out.push_str(":***");
+                i += at;
+                continue;
+            }
+        }
+        let c = s[i..].chars().next().unwrap();
+        out.push(c);
+        i += c.len_utf8();
+    }
+    // Long opaque runs that mix letters and digits (API keys, JWT parts, hashes).
+    let mut res = String::new();
+    let mut run = String::new();
+    let flush = |run: &mut String, res: &mut String| {
+        let opaque = run.len() >= 32 && run.bytes().any(|c| c.is_ascii_digit()) && run.bytes().any(|c| c.is_ascii_alphabetic());
+        res.push_str(if opaque { "***" } else { run });
+        run.clear();
+    };
+    for c in out.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+            run.push(c);
+        } else {
+            flush(&mut run, &mut res);
+            res.push(c);
+        }
+    }
+    flush(&mut run, &mut res);
+    res
+}
+
+/// A PHP class name safe to put in code: `\App\Models\User` shaped, nothing else.
+fn php_class(s: &str) -> Option<String> {
+    let s = s.trim().trim_start_matches('\\');
+    let ok = !s.is_empty()
+        && s.len() <= 200
+        && s.split('\\').all(|p| p.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+    ok.then(|| format!("\\{s}"))
+}
+
+/// One safe PHP literal for an id: digits stay bare, short slug/uuid-like strings are quoted.
+fn php_id(s: &str) -> Option<String> {
+    let ok = !s.is_empty() && s.len() <= 40 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
+    ok.then(|| if s.bytes().all(|c| c.is_ascii_digit()) && s.len() <= 18 { s.to_string() } else { format!("'{s}'") })
+}
+
+/// `// ` comment text on one line, so nothing in a log line can end the comment or open PHP code.
+fn comment(s: &str) -> String {
+    mask(s).chars().map(|c| if c.is_control() { ' ' } else { c }).take(300).collect::<String>().replace("?>", "? >")
+}
+
+/// A scratch Tinker snippet for a PHP exception: the facts as comments, then a few conservative
+/// starter lines (read-only lookups) derived from the message, stack and log context. `None` for
+/// other languages: Web Tinker only runs PHP.
+pub(crate) fn tinker_snippet(class: &str, message: &str, trace: &str, frames: &[Frame], language: &str) -> Option<String> {
+    if language != "php" {
+        return None;
+    }
+    let mut l = vec!["// Paddock: replay of an exception. Nothing has run; press Run when ready.".to_string(), format!("// Exception: {}", comment(class)), format!("// Message: {}", comment(message))];
+    if let Some(f) = frames.iter().find(|f| !f.vendor && !f.file.is_empty()) {
+        l.push(format!("// Thrown at: {}:{}", comment(&f.file), f.line));
+    }
+    l.push(String::new());
+    let mut starters: Vec<String> = vec![];
+    // "No query results for model [App\Models\User] 5" (also "1, 2").
+    if let Some((_, rest)) = message.split_once("No query results for model [") {
+        if let Some((m, ids)) = rest.split_once(']') {
+            let ids: Vec<String> = ids.split(',').filter_map(|i| php_id(i.split_whitespace().next()?.trim_end_matches('.'))).take(10).collect();
+            if let (Some(m), false) = (php_class(m), ids.is_empty()) {
+                let arg = if ids.len() == 1 { ids[0].clone() } else { format!("[{}]", ids.join(", ")) };
+                starters.push(format!("{m}::find({arg});"));
+            }
+        }
+    }
+    // A model named in the app's own frames: look at one row.
+    for f in frames.iter().filter(|f| !f.vendor).take(8) {
+        let cls = f.call.split("->").next().unwrap_or("").split("::").next().unwrap_or("");
+        if cls.contains("\\Models\\") {
+            if let Some(m) = php_class(cls) {
+                if !starters.iter().any(|x| x.starts_with(&format!("{m}::"))) {
+                    starters.push(format!("{m}::query()->first();"));
+                }
+                break;
+            }
+        }
+    }
+    // Ids in the log context (`{"userId":12}`): suggested, not active, because the model is a guess.
+    let head = trace.lines().next().unwrap_or("");
+    let ctx = head.split("\"exception\"").next().unwrap_or(head);
+    let mut hints = 0;
+    for kv in ctx.split(['{', ',']) {
+        let Some((k, v)) = kv.split_once("\":") else { continue };
+        let key = k.trim_start_matches('"');
+        let base = key.strip_suffix("_id").or_else(|| key.strip_suffix("Id")).unwrap_or("");
+        let num: String = v.chars().take_while(|c| c.is_ascii_digit()).take(18).collect();
+        let model: String = base.split('_').filter(|w| !w.is_empty()).map(|w| w[..1].to_uppercase() + &w[1..]).collect();
+        if hints < 3 && !num.is_empty() && !model.is_empty() && model.chars().all(|c| c.is_ascii_alphanumeric()) {
+            starters.push(format!("// \\App\\Models\\{model}::find({num});  // from the log context; adjust the model"));
+            hints += 1;
+        }
+    }
+    if class.contains("QueryException") || message.contains("SQLSTATE") {
+        starters.push("\\DB::connection()->getDatabaseName();".to_string());
+    }
+    if starters.is_empty() {
+        starters.push("// No starter derived. Try the failing call here, e.g. app()->make(...).".to_string());
+    }
+    l.extend(starters);
+    Some(l.join("\n") + "\n")
+}
+
 pub fn handles(path: &str) -> bool {
-    matches!(path, "/exceptions" | "/exceptions.json" | "/exceptions/state")
+    matches!(path, "/exceptions" | "/exceptions.json" | "/exceptions/state" | "/exceptions/tinker.json")
 }
 
 pub async fn handle(req: Request<Incoming>) -> Response<crate::dumps::DumpsBody> {
@@ -552,6 +713,13 @@ pub async fn handle(req: Request<Incoming>) -> Response<crate::dumps::DumpsBody>
     match (&method, path.as_str()) {
         (&Method::GET, "/exceptions") => reply(StatusCode::OK, "text/html; charset=utf-8", PAGE),
         (&Method::GET, "/exceptions.json") => reply(StatusCode::OK, "application/json", &json()),
+        (&Method::GET, "/exceptions/tinker.json") => {
+            let site = req.uri().query().and_then(|q| crate::dbbrowse::param(q, "site")).unwrap_or_default();
+            if site.is_empty() || site.len() > 128 {
+                return reply(StatusCode::BAD_REQUEST, "application/json", "[]");
+            }
+            reply(StatusCode::OK, "application/json", &json!(tinker_list(&site)).to_string())
+        }
         (&Method::POST, "/exceptions/state") => {
             if !token_ok(hdr("x-paddock-tinker").as_deref()) {
                 return reply(StatusCode::FORBIDDEN, "text/plain", "forbidden");
@@ -862,6 +1030,58 @@ mod tests {
         assert_eq!(fr[1].call, "App\\Http\\Controllers\\UserController->show()");
         // A different root: nothing is openable.
         assert!(frames(&e.location, &e.trace, Path::new("/other")).iter().all(|f| !f.open));
+    }
+
+    fn f(file: &str, call: &str, vendor: bool) -> Frame {
+        Frame { file: file.into(), line: 7, call: call.into(), vendor, open: !vendor }
+    }
+
+    #[test]
+    fn mask_hides_secrets_and_keeps_the_rest() {
+        for (i, want) in [
+            ("password=hunter2 failed", "password=*** failed"),
+            ("{\"api_key\":\"abc123\",\"id\":4}", "{\"api_key\":\"***\",\"id\":4}"),
+            ("Authorization: Bearer abc.def", "Authorization: ***"),
+            ("mysql://root:s3cr3t@127.0.0.1/db", "mysql://root:***@127.0.0.1/db"),
+            ("key sk_live_0123456789abcdef0123456789abcdef used", "key *** used"),
+            ("Undefined index: name", "Undefined index: name"),
+        ] {
+            assert_eq!(mask(i), want, "{i}");
+        }
+    }
+
+    #[test]
+    fn snippet_is_php_only_and_derives_conservative_starters() {
+        assert!(tinker_snippet("Err", "x", "", &[], "go").is_none());
+        let fr = [f("/s/vendor/x.php", "Illuminate\\Foo->bar()", true), f("/s/app/Http/C.php", "App\\Models\\Post->publish()", false)];
+        let s = tinker_snippet("Illuminate\\Database\\Eloquent\\ModelNotFoundException", "No query results for model [App\\Models\\User] 5", "", &fr, "php").unwrap();
+        assert!(s.contains("// Thrown at: /s/app/Http/C.php:7"));
+        assert!(s.contains("\n\\App\\Models\\User::find(5);\n"));
+        assert!(s.contains("\\App\\Models\\Post::query()->first();"));
+        let multi = tinker_snippet("E", "No query results for model [App\\Models\\User] 1, 2", "", &[], "php").unwrap();
+        assert!(multi.contains("::find([1, 2]);"));
+        // Hostile model names and ids never reach code.
+        let evil = tinker_snippet("E", "No query results for model [A\\B;system('x')] 5", "", &[], "php").unwrap();
+        assert!(evil.lines().filter(|l| !l.starts_with("//")).all(|l| !l.contains("system")), "{evil}");
+        let evil = tinker_snippet("E", "No query results for model [App\\U] 5);system('x'", "", &[], "php").unwrap();
+        assert!(evil.lines().filter(|l| !l.starts_with("//")).all(|l| !l.contains("system")), "{evil}");
+    }
+
+    #[test]
+    fn snippet_comments_cannot_break_out_and_hide_secrets() {
+        let s = tinker_snippet("E\nsystem('x');", "boom ?> <?php evil(); password=hunter2\nrm -rf", "", &[], "php").unwrap();
+        assert!(s.lines().filter(|l| !l.is_empty()).all(|l| l.starts_with("//")), "{s}");
+        assert!(!s.contains("?>") && !s.contains("hunter2"), "{s}");
+    }
+
+    #[test]
+    fn snippet_suggests_log_context_ids_as_comments_only() {
+        let trace = "Payment failed {\"userId\":12,\"order_id\":99,\"exception\":\"x\"}";
+        let s = tinker_snippet("RuntimeException", "Payment failed", trace, &[], "php").unwrap();
+        assert!(s.contains("\n// \\App\\Models\\User::find(12);"), "{s}");
+        assert!(s.contains("// \\App\\Models\\Order::find(99);"), "{s}");
+        let q = tinker_snippet("Illuminate\\Database\\QueryException", "SQLSTATE[42S02]: Base table", "", &[], "php").unwrap();
+        assert!(q.contains("\\DB::connection()->getDatabaseName();"));
     }
 
     #[test]

@@ -91,6 +91,10 @@ function aiPrompt(r) {
     `Exception: ${r.class}\nMessage: ${r.message}\nThrown at: ${r.location || 'unknown'}\n\nApplication frames:\n${app || '  (none)'}\n\n` +
     `Full log entry:\n${r.trace}\n\nExplain the likely root cause and suggest a fix. Ask for the files you need.`;
 }
+// The snippet is built (and secrets masked) by the daemon: /exceptions/tinker.json?site=
+async function tinkerSnippet(r) {
+  try { const l = await (await fetch('/exceptions/tinker.json?site=' + encodeURIComponent(r.site))).json(); const m = l.find(x => x.id === r.id); return m ? m.snippet : ''; } catch { return ''; }
+}
 async function mark(r, state) {
   if (!authed()) return toast('Resolving needs the access token: open this page from the Paddock app (Debug > Tools).', 5000);
   const res = await api('/exceptions/state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: r.id, state }) });
@@ -113,6 +117,10 @@ function item(r) {
 function detail(r) {
   const x = el('div', 'stack'), acts = el('div', 'acts'), b = (t, fn, cls) => { const y = el('button', 'btn sm' + (cls ? ' ' + cls : ''), t, { type: 'button' }); y.onclick = fn; acts.append(y); return y; };
   b('Copy for AI', async e => { try { await navigator.clipboard.writeText(aiPrompt(r)); e.target.textContent = 'Copied'; setTimeout(() => e.target.textContent = 'Copy for AI', 1500); } catch { e.target.textContent = 'Copy failed'; } });
+  if (langOfGroup(r) === 'php') {
+    b('Debug in Tinker', () => { location.href = '/tinker?site=' + encodeURIComponent(r.site) + '&exc=' + encodeURIComponent(r.id) + (authed() ? '#' + TOKEN : ''); }, 'primary');
+    b('Copy tinker snippet', async () => { const x = await tinkerSnippet(r); x ? copy(x, 'Tinker snippet copied (secrets masked)') : toast('No snippet for this entry'); });
+  }
   if (r.status === 'open') { b('Resolve', () => mark(r, 'resolved'), 'primary'); b('Ignore', () => mark(r, 'ignored')); } else b('Reopen', () => mark(r, 'open'));
   const fr = el('div', 'frames'), vend = r.frames.filter(f => f.vendor).length, sv = showVendor.has(r.id);
   const mk = f => { const w = f.open ? el('a', 'fa', null, { href: editorUrl(f), title: 'Open in ' + $('ed').selectedOptions[0].text }) : el('div', 'fa'); w.append(frameLine({ file: f.file || '[internal]', line: f.line, fn: f.call, vendor: f.vendor })); return w; };
