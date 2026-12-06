@@ -616,6 +616,11 @@ impl Registry {
         self.config.proxies.get(site_name).or_else(|| self.mocks.get(site_name)).cloned()
     }
 
+    /// A site's project root, for reading source around a failing line.
+    pub fn site_root(&self, site_name: &str) -> Option<PathBuf> {
+        self.routes.get(site_name).map(|r| r.path.clone())
+    }
+
     /// Give the proxy the route for a host's site, if it's currently servable.
     pub fn resolve_request(&self, site_name: &str) -> Option<SiteRoute> {
         let route = self.routes.get(site_name)?;

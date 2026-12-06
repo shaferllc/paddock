@@ -510,6 +510,12 @@ pub enum Command {
         #[command(subcommand)]
         command: DebugbarCmd,
     },
+    /// The Paddock error page the proxy shows for a failed page load with no body of its own
+    /// (on by default; opt a site out here, or everything with PADDOCK_ERRORPAGE=0).
+    Errorpage {
+        #[command(subcommand)]
+        command: ErrorpageCmd,
+    },
     /// Capture, inspect and replay a site's proxied requests (off until enabled
     /// per site; secrets redacted unless `--raw`).
     Requests {
@@ -2424,6 +2430,17 @@ pub enum QueriesCmd {
         #[arg(long)]
         site: Option<String>,
     },
+}
+
+/// `paddock errorpage` subcommands.
+#[derive(Subcommand)]
+pub enum ErrorpageCmd {
+    /// Show which sites opted out.
+    Status,
+    /// Stop showing the error page for this site.
+    Off { site: Option<String> },
+    /// Show it again.
+    On { site: Option<String> },
 }
 
 /// `paddock debugbar` subcommands.

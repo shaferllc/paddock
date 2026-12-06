@@ -30,6 +30,7 @@ mod devserver;
 mod dns;
 mod debugbar;
 mod dumps;
+mod errorpage;
 mod dumpview;
 mod events;
 mod exceptions;
