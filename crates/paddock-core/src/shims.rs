@@ -1274,30 +1274,47 @@ mod tests {
         let c = linked(&site, "api", None);
 
         // go.mod `toolchain` pin -> that exact install, with its bin first on PATH.
-        std::fs::write(site.join("go.mod"), "module a\ngo 1.21\ntoolchain go1.21.9\n").unwrap();
+        std::fs::write(
+            site.join("go.mod"),
+            "module a\ngo 1.21\ntoolchain go1.21.9\n",
+        )
+        .unwrap();
         let p = run_managed(&c, &site, "gofmt", go.clone(), Some("1.23.4")).unwrap();
         assert_eq!(p.source, Source::RuntimePin);
         assert_eq!(p.version.as_deref(), Some("1.21.9"));
         assert_eq!(p.program, root.join("go/1.21.9/bin/gofmt"));
-        assert!(p.env.iter().any(|(k, v)| k == "PATH" && v.starts_with(&root.join("go/1.21.9/bin").to_string_lossy().to_string())));
+        assert!(p.env.iter().any(|(k, v)| k == "PATH"
+            && v.starts_with(&root.join("go/1.21.9/bin").to_string_lossy().to_string())));
         assert!(p.env.contains(&("GOTOOLCHAIN".into(), "local".into())));
 
         // No pin: the default. No default: PATH.
         std::fs::remove_file(site.join("go.mod")).unwrap();
         let p = run_managed(&c, &site, "go", go.clone(), Some("1.23.4")).unwrap();
-        assert_eq!((p.source, p.version.as_deref()), (Source::Default, Some("1.23.4")));
+        assert_eq!(
+            (p.source, p.version.as_deref()),
+            (Source::Default, Some("1.23.4"))
+        );
         let p = run_managed(&c, &site, "go", go.clone(), None).unwrap();
         assert_eq!(p.source, Source::Path);
         assert_eq!(p.program, PathBuf::from("/usr/bin/go"));
 
         // Pin that is not installed warns and uses the default.
-        std::fs::write(site.join("go.mod"), "module a\ngo 1.19\ntoolchain go1.19.2\n").unwrap();
+        std::fs::write(
+            site.join("go.mod"),
+            "module a\ngo 1.19\ntoolchain go1.19.2\n",
+        )
+        .unwrap();
         let p = run_managed(&c, &site, "go", go, Some("1.23.4")).unwrap();
         assert_eq!(p.version.as_deref(), Some("1.23.4"));
         assert_eq!(p.warnings.len(), 1);
 
         // Rust: rust-toolchain.toml; `rustup` is never ours.
-        let rust = vec![managed_install(&root, Lang::Rust, "1.82.0", &["cargo", "rustc"])];
+        let rust = vec![managed_install(
+            &root,
+            Lang::Rust,
+            "1.82.0",
+            &["cargo", "rustc"],
+        )];
         std::fs::write(
             site.join("rust-toolchain.toml"),
             "[toolchain]\nchannel = \"1.82.0\"\n",
@@ -1310,7 +1327,12 @@ mod tests {
         assert_eq!(p.program, PathBuf::from("/usr/bin/rustup"));
 
         // Ruby: .ruby-version; `rails` needs the gem or the project's binstub.
-        let ruby = vec![managed_install(&root, Lang::Ruby, "3.3.0", &["ruby", "bundle"])];
+        let ruby = vec![managed_install(
+            &root,
+            Lang::Ruby,
+            "3.3.0",
+            &["ruby", "bundle"],
+        )];
         std::fs::write(site.join(".ruby-version"), "3.3\n").unwrap();
         let p = run_managed(&c, &site, "bundle", ruby.clone(), None).unwrap();
         assert_eq!(p.version.as_deref(), Some("3.3.0"));
@@ -1329,7 +1351,12 @@ mod tests {
     fn managed_node_beats_the_manager_only_when_it_satisfies_the_pin() {
         let d = scratch("mnode");
         let root = d.join("rt");
-        let node = vec![managed_install(&root, Lang::Node, "22.11.0", &["node", "npm"])];
+        let node = vec![managed_install(
+            &root,
+            Lang::Node,
+            "22.11.0",
+            &["node", "npm"],
+        )];
         std::fs::write(d.join(".nvmrc"), "22\n").unwrap();
         let c = LocalConfig::default();
         let p = run_managed(&c, &d, "npm", node.clone(), None).unwrap();
@@ -1348,7 +1375,9 @@ mod tests {
 
     #[test]
     fn every_new_tool_has_a_family() {
-        for t in ["go", "gofmt", "cargo", "rustc", "rustup", "ruby", "gem", "bundle", "rails"] {
+        for t in [
+            "go", "gofmt", "cargo", "rustc", "rustup", "ruby", "gem", "bundle", "rails",
+        ] {
             assert!(family(t).is_some(), "{t}");
         }
         assert_eq!(family("cargo").and_then(Family::lang), Some(Lang::Rust));
@@ -1361,7 +1390,10 @@ mod tests {
         let site = d.join("app");
         std::fs::create_dir_all(&site).unwrap();
         let c = linked(&site, "app", None);
-        for t in ["python", "python3", "pip", "pip3", "bun", "bunx", "deno", "java", "javac", "jar", "jshell", "corepack"] {
+        for t in [
+            "python", "python3", "pip", "pip3", "bun", "bunx", "deno", "java", "javac", "jar",
+            "jshell", "corepack",
+        ] {
             assert!(family(t).is_some(), "{t}");
             assert!(all_tools().any(|a| a == t), "{t}");
         }
@@ -1371,7 +1403,10 @@ mod tests {
         ];
         std::fs::write(site.join(".python-version"), "3.11\n").unwrap();
         let p = run_managed(&c, &site, "python3", py.clone(), Some("3.12.7")).unwrap();
-        assert_eq!((p.source, p.version.as_deref()), (Source::RuntimePin, Some("3.11.9")));
+        assert_eq!(
+            (p.source, p.version.as_deref()),
+            (Source::RuntimePin, Some("3.11.9"))
+        );
         assert!(p.env_remove.contains(&"PYTHONHOME".to_string()));
         // A project .venv beats the pin: its python, VIRTUAL_ENV, no PYTHONHOME.
         std::fs::create_dir_all(site.join(".venv/bin")).unwrap();
@@ -1379,9 +1414,15 @@ mod tests {
         std::fs::write(site.join(".venv/bin/python"), "").unwrap();
         std::fs::write(site.join(".venv/bin/pip"), "").unwrap();
         let p = run_managed(&c, &site, "pip", py.clone(), None).unwrap();
-        assert_eq!((p.source, p.version.as_deref()), (Source::Venv, Some("3.10.1")));
+        assert_eq!(
+            (p.source, p.version.as_deref()),
+            (Source::Venv, Some("3.10.1"))
+        );
         assert_eq!(p.program, site.join(".venv/bin/pip"));
-        assert!(p.env.iter().any(|(k, v)| k == "VIRTUAL_ENV" && *v == site.join(".venv").to_string_lossy()));
+        assert!(p
+            .env
+            .iter()
+            .any(|(k, v)| k == "VIRTUAL_ENV" && *v == site.join(".venv").to_string_lossy()));
         // `python3` is not in the venv here, so the pinned interpreter runs.
         let p = run_managed(&c, &site, "python3", py, None).unwrap();
         assert_eq!(p.source, Source::RuntimePin);
@@ -1397,25 +1438,48 @@ mod tests {
         let java = vec![managed_install(&root, Lang::Java, "21.0.5", &["java"])];
         std::fs::write(site.join(".java-version"), "21\n").unwrap();
         let p = run_managed(&c, &site, "java", java, None).unwrap();
-        assert!(p.env.iter().any(|(k, v)| k == "JAVA_HOME" && v.ends_with("java/21.0.5")));
+        assert!(p
+            .env
+            .iter()
+            .any(|(k, v)| k == "JAVA_HOME" && v.ends_with("java/21.0.5")));
 
         // Rust and Ruby drop the variables that would point another toolchain at it.
         let rust = vec![managed_install(&root, Lang::Rust, "1.82.0", &["cargo"])];
-        std::fs::write(site.join("rust-toolchain.toml"), "[toolchain]\nchannel = \"1.82.0\"\n").unwrap();
+        std::fs::write(
+            site.join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"1.82.0\"\n",
+        )
+        .unwrap();
         let p = run_managed(&c, &site, "cargo", rust, None).unwrap();
         assert!(p.env_remove.contains(&"RUSTUP_TOOLCHAIN".to_string()));
         let ruby = vec![managed_install(&root, Lang::Ruby, "3.3.0", &["ruby"])];
         std::fs::write(site.join(".ruby-version"), "3.3\n").unwrap();
         let p = run_managed(&c, &site, "ruby", ruby, None).unwrap();
-        assert!(p.env.iter().any(|(k, v)| k == "GEM_HOME" && v.contains("ruby/3.3.0")));
+        assert!(p
+            .env
+            .iter()
+            .any(|(k, v)| k == "GEM_HOME" && v.contains("ruby/3.3.0")));
         assert!(p.env_remove.contains(&"GEM_PATH".to_string()));
 
         // pnpm: a project that names it goes through the Node's corepack.
-        let node = vec![managed_install(&root, Lang::Node, "22.11.0", &["node", "npm", "corepack"])];
+        let node = vec![managed_install(
+            &root,
+            Lang::Node,
+            "22.11.0",
+            &["node", "npm", "corepack"],
+        )];
         std::fs::write(site.join(".nvmrc"), "22\n").unwrap();
         let p = run_managed(&c, &site, "pnpm", node.clone(), None).unwrap();
-        assert_eq!(p.program, PathBuf::from("/usr/bin/pnpm"), "no packageManager: PATH's pnpm");
-        std::fs::write(site.join("package.json"), r#"{"packageManager":"pnpm@9.1.0"}"#).unwrap();
+        assert_eq!(
+            p.program,
+            PathBuf::from("/usr/bin/pnpm"),
+            "no packageManager: PATH's pnpm"
+        );
+        std::fs::write(
+            site.join("package.json"),
+            r#"{"packageManager":"pnpm@9.1.0"}"#,
+        )
+        .unwrap();
         let p = run_managed(&c, &site, "pnpm", node, None).unwrap();
         assert_eq!(p.program, root.join("node/22.11.0/bin/corepack"));
         assert_eq!(p.prefix, ["pnpm"]);

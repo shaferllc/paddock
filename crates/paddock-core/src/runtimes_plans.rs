@@ -13,7 +13,9 @@
 use serde::Deserialize;
 
 use crate::error::{CoreError, Result};
-use crate::runtimes::{hex64, matches_line, normalize, valid_version, version_key, Kind, Lang, Plan, Platform};
+use crate::runtimes::{
+    hex64, matches_line, normalize, valid_version, version_key, Kind, Lang, Plan, Platform,
+};
 
 fn msg(s: impl Into<String>) -> CoreError {
     CoreError::Message(s.into())
@@ -38,7 +40,9 @@ pub fn python_tag(json: &str) -> Result<String> {
 }
 
 pub fn python_sums_url(tag: &str) -> String {
-    format!("https://github.com/astral-sh/python-build-standalone/releases/download/{tag}/SHA256SUMS")
+    format!(
+        "https://github.com/astral-sh/python-build-standalone/releases/download/{tag}/SHA256SUMS"
+    )
 }
 
 /// `(version, file name, sha256)` of the plain `install_only` CPython builds
@@ -67,7 +71,10 @@ fn python_entries(sums: &str, tag: &str, triple: &str) -> Vec<(String, String, S
 
 pub fn python_versions(sums: &str, tag: &str, platform: Platform) -> Vec<String> {
     match platform.rust_triple() {
-        Some(t) => python_entries(sums, tag, &t).into_iter().map(|e| e.0).collect(),
+        Some(t) => python_entries(sums, tag, &t)
+            .into_iter()
+            .map(|e| e.0)
+            .collect(),
         None => vec![],
     }
 }
@@ -81,7 +88,11 @@ pub fn python_plan(sums: &str, tag: &str, version: &str, platform: Platform) -> 
     let (ver, name, sha) = python_entries(sums, tag, &triple)
         .into_iter()
         .find(|e| want == "latest" || want == "stable" || matches_line(&e.0, &want))
-        .ok_or_else(|| msg(format!("python-build-standalone lists no Python {version} for {triple}")))?;
+        .ok_or_else(|| {
+            msg(format!(
+                "python-build-standalone lists no Python {version} for {triple}"
+            ))
+        })?;
     Ok(Plan {
         lang: Lang::Python,
         version: ver,
@@ -119,7 +130,10 @@ pub fn gh_versions(json: &str, prefix: &str) -> Result<Vec<String>> {
         .filter_map(|r| r.tag_name.strip_prefix(prefix).map(str::to_string))
         .filter(|t| {
             let parts: Vec<&str> = t.split('.').collect();
-            parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+            parts.len() == 3
+                && parts
+                    .iter()
+                    .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
         })
         .collect();
     v.sort_by(|a, b| version_key(b).cmp(&version_key(a)));
@@ -240,7 +254,11 @@ pub fn java_major(version: &str) -> Result<u32> {
     let want = normalize(version);
     let mut parts = want.split('.');
     let first = parts.next().unwrap_or("");
-    let n = if first == "1" { parts.next().unwrap_or("") } else { first };
+    let n = if first == "1" {
+        parts.next().unwrap_or("")
+    } else {
+        first
+    };
     n.parse::<u32>()
         .ok()
         .filter(|n| (8..=99).contains(n))

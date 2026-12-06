@@ -39,7 +39,10 @@ impl HttpFetcher {
             let ok = attempt.url().scheme() == "https"
                 && attempt.url().port().is_none()
                 && attempt.url().username().is_empty()
-                && attempt.url().host_str().is_some_and(runtimes::redirect_host_ok);
+                && attempt
+                    .url()
+                    .host_str()
+                    .is_some_and(runtimes::redirect_host_ok);
             if attempt.previous().len() >= 5 {
                 attempt.error("too many redirects")
             } else if ok {
@@ -84,7 +87,9 @@ impl Fetcher for HttpFetcher {
             .read_to_string(&mut body)
             .map_err(|e| paddock_core::error::CoreError::Message(format!("reading {url}: {e}")))?;
         if body.len() as u64 > MAX_TEXT {
-            return Err(paddock_core::error::CoreError::Message(format!("{url} is too large")));
+            return Err(paddock_core::error::CoreError::Message(format!(
+                "{url} is too large"
+            )));
         }
         Ok(body)
     }
@@ -93,12 +98,17 @@ impl Fetcher for HttpFetcher {
         use paddock_core::error::CoreError;
         let resp = self.get(url)?;
         if resp.content_length().is_some_and(|n| n > MAX_FILE) {
-            return Err(CoreError::Message(format!("{url} is larger than the {MAX_FILE} byte limit")));
+            return Err(CoreError::Message(format!(
+                "{url} is larger than the {MAX_FILE} byte limit"
+            )));
         }
         let mut out = std::fs::File::create(dest).map_err(|e| CoreError::io(dest, e))?;
-        let n = std::io::copy(&mut resp.take(MAX_FILE + 1), &mut out).map_err(|e| CoreError::io(dest, e))?;
+        let n = std::io::copy(&mut resp.take(MAX_FILE + 1), &mut out)
+            .map_err(|e| CoreError::io(dest, e))?;
         if n > MAX_FILE {
-            return Err(CoreError::Message(format!("{url} is larger than the {MAX_FILE} byte limit")));
+            return Err(CoreError::Message(format!(
+                "{url} is larger than the {MAX_FILE} byte limit"
+            )));
         }
         Ok(())
     }
@@ -134,7 +144,11 @@ fn check_version(v: &str) -> Result<String> {
 
 /// The directory a command is about: a registered site, a path, or here.
 /// Returns `(dir, top, site name)`.
-fn target(home: Option<&str>, site: Option<&str>, path: Option<&Path>) -> Result<(PathBuf, Option<PathBuf>, Option<String>)> {
+fn target(
+    home: Option<&str>,
+    site: Option<&str>,
+    path: Option<&Path>,
+) -> Result<(PathBuf, Option<PathBuf>, Option<String>)> {
     if let Some(name) = site {
         let cfg = load_config(home);
         let s = sites::resolve_one(&cfg, name)
@@ -166,10 +180,32 @@ pub fn run(home: Option<&str>, cmd: RuntimeCmd, json: bool) -> Result<()> {
     match cmd {
         RuntimeCmd::List { lang, available } => list(home, lang.as_deref(), available, json),
         RuntimeCmd::Install { lang, version } => install(home, &lang, version.as_deref(), json),
-        RuntimeCmd::Use { lang, version, site, path } => use_version(home, &lang, &version, site.as_deref(), path.as_deref(), json),
-        RuntimeCmd::Default { lang, version, clear } => set_default(home, &lang, version.as_deref(), clear, json),
+        RuntimeCmd::Use {
+            lang,
+            version,
+            site,
+            path,
+        } => use_version(
+            home,
+            &lang,
+            &version,
+            site.as_deref(),
+            path.as_deref(),
+            json,
+        ),
+        RuntimeCmd::Default {
+            lang,
+            version,
+            clear,
+        } => set_default(home, &lang, version.as_deref(), clear, json),
         RuntimeCmd::Remove { lang, version } => remove(home, &lang, &version, json),
-        RuntimeCmd::Which { lang, site, path } => which(home, lang.as_deref(), site.as_deref(), path.as_deref(), json),
+        RuntimeCmd::Which { lang, site, path } => which(
+            home,
+            lang.as_deref(),
+            site.as_deref(),
+            path.as_deref(),
+            json,
+        ),
     }
 }
 
@@ -178,7 +214,11 @@ fn list(home: Option<&str>, lang: Option<&str>, available: bool, json: bool) -> 
         Some(l) => vec![parse_lang(l)?],
         None => Lang::ALL.to_vec(),
     };
-    let fetcher = if available { Some(HttpFetcher::new()?) } else { None };
+    let fetcher = if available {
+        Some(HttpFetcher::new()?)
+    } else {
+        None
+    };
     let mut rows = Vec::new();
     for l in langs {
         let inst = runtimes::installed(home, l);
@@ -216,10 +256,17 @@ fn list(home: Option<&str>, lang: Option<&str>, available: bool, json: bool) -> 
     for (l, inst, def, avail) in rows {
         println!("{}", l.label());
         if inst.is_empty() {
-            println!("  (none installed; `paddock runtime install {} <version>`)", l.as_str());
+            println!(
+                "  (none installed; `paddock runtime install {} <version>`)",
+                l.as_str()
+            );
         }
         for i in &inst {
-            let star = if def.as_deref() == Some(i.version.as_str()) { "  (default)" } else { "" };
+            let star = if def.as_deref() == Some(i.version.as_str()) {
+                "  (default)"
+            } else {
+                ""
+            };
             println!("  {}{}  {}", i.version, star, i.dir.display());
         }
         if let Some(a) = avail {
@@ -260,7 +307,12 @@ fn install(home: Option<&str>, lang: &str, version: Option<&str>, json: bool) ->
             serde_json::json!({"lang": lang.as_str(), "version": inst.version, "dir": inst.dir, "default": made_default})
         );
     } else {
-        println!("Installed {} {} at {}", lang.label(), inst.version, inst.dir.display());
+        println!(
+            "Installed {} {} at {}",
+            lang.label(),
+            inst.version,
+            inst.dir.display()
+        );
         if made_default {
             println!("It is now the default {}.", lang.label());
         }
@@ -268,13 +320,25 @@ fn install(home: Option<&str>, lang: &str, version: Option<&str>, json: bool) ->
     Ok(())
 }
 
-fn use_version(home: Option<&str>, lang: &str, version: &str, site: Option<&str>, path: Option<&Path>, json: bool) -> Result<()> {
+fn use_version(
+    home: Option<&str>,
+    lang: &str,
+    version: &str,
+    site: Option<&str>,
+    path: Option<&Path>,
+    json: bool,
+) -> Result<()> {
     let lang = parse_lang(lang)?;
     let want = check_version(version)?;
     // Pin the installed version the words resolve to, so the file says what runs.
     let all = runtimes::installed(home, lang);
-    let hit = runtimes::pick(&all, &want, false)
-        .with_context(|| format!("{} {version} is not installed (`paddock runtime install {} {version}`)", lang.label(), lang.as_str()))?;
+    let hit = runtimes::pick(&all, &want, false).with_context(|| {
+        format!(
+            "{} {version} is not installed (`paddock runtime install {} {version}`)",
+            lang.label(),
+            lang.as_str()
+        )
+    })?;
     let (dir, _, name) = target(home, site, path)?;
     let file = runtimes::write_pin(lang, &dir, &hit.version)?;
     if json {
@@ -283,12 +347,24 @@ fn use_version(home: Option<&str>, lang: &str, version: &str, site: Option<&str>
             serde_json::json!({"lang": lang.as_str(), "version": hit.version, "file": file, "site": name})
         );
     } else {
-        println!("{} is pinned to {} {} ({})", name.as_deref().unwrap_or("this folder"), lang.label(), hit.version, file.display());
+        println!(
+            "{} is pinned to {} {} ({})",
+            name.as_deref().unwrap_or("this folder"),
+            lang.label(),
+            hit.version,
+            file.display()
+        );
     }
     Ok(())
 }
 
-fn set_default(home: Option<&str>, lang: &str, version: Option<&str>, clear: bool, json: bool) -> Result<()> {
+fn set_default(
+    home: Option<&str>,
+    lang: &str,
+    version: Option<&str>,
+    clear: bool,
+    json: bool,
+) -> Result<()> {
     let lang = parse_lang(lang)?;
     match (version, clear) {
         (Some(v), false) => runtimes::set_default(home, lang, Some(&check_version(v)?))?,
@@ -296,7 +372,10 @@ fn set_default(home: Option<&str>, lang: &str, version: Option<&str>, clear: boo
         (None, false) => {
             let d = runtimes::default_of(home, lang);
             if json {
-                println!("{}", serde_json::json!({"lang": lang.as_str(), "default": d}));
+                println!(
+                    "{}",
+                    serde_json::json!({"lang": lang.as_str(), "default": d})
+                );
             } else {
                 println!("{}", d.as_deref().unwrap_or("(none)"));
             }
@@ -306,9 +385,16 @@ fn set_default(home: Option<&str>, lang: &str, version: Option<&str>, clear: boo
     }
     let d = runtimes::default_of(home, lang);
     if json {
-        println!("{}", serde_json::json!({"lang": lang.as_str(), "default": d}));
+        println!(
+            "{}",
+            serde_json::json!({"lang": lang.as_str(), "default": d})
+        );
     } else {
-        println!("Default {}: {}", lang.label(), d.as_deref().unwrap_or("(none)"));
+        println!(
+            "Default {}: {}",
+            lang.label(),
+            d.as_deref().unwrap_or("(none)")
+        );
     }
     Ok(())
 }
@@ -318,14 +404,23 @@ fn remove(home: Option<&str>, lang: &str, version: &str, json: bool) -> Result<(
     let want = check_version(version)?;
     runtimes::remove(home, lang, &want)?;
     if json {
-        println!("{}", serde_json::json!({"lang": lang.as_str(), "removed": want}));
+        println!(
+            "{}",
+            serde_json::json!({"lang": lang.as_str(), "removed": want})
+        );
     } else {
         println!("Removed {} {want}", lang.label());
     }
     Ok(())
 }
 
-fn which(home: Option<&str>, lang: Option<&str>, site: Option<&str>, path: Option<&Path>, json: bool) -> Result<()> {
+fn which(
+    home: Option<&str>,
+    lang: Option<&str>,
+    site: Option<&str>,
+    path: Option<&Path>,
+    json: bool,
+) -> Result<()> {
     let (dir, top, name) = target(home, site, path)?;
     let langs: Vec<Lang> = match lang {
         Some(l) => vec![parse_lang(l)?],

@@ -6,6 +6,7 @@ import { mailJson, mailRun } from "./mock-mail";
 import { deployJson, deployRun } from "./mock-deploy";
 import { smsJson, smsRun } from "./mock-sms";
 import { wpStatus, wpImportStream } from "./mock-wp";
+import { runtimeJson, runtimeRun, RUNTIME_VERBS } from "./mock-runtimes";
 import { opsJson, opsRun, seedSites, decorateSites, serviceJson, serviceRun, shareJson, shareRun, OPS_NEED_DAEMON } from "./mock-ops";
 
 const params = new URLSearchParams(location.search);
@@ -143,7 +144,8 @@ const dumps: Row[] = [
   { id: 7, type: "log", site: "beacon", level: "error", message: "SQLSTATE[23505]: duplicate key value violates unique constraint \"users_email_unique\"" },
 ];
 
-function needDaemon(args: string[]) { if (!daemonUp && NEEDS_DAEMON.has(args[0])) throw DOWN(); }
+// `paddock runtime list|which|use|...` reads and writes files only; `runtime <site> <runtime>` talks to the daemon.
+function needDaemon(args: string[]) { if (!daemonUp && NEEDS_DAEMON.has(args[0]) && !(args[0] === "runtime" && RUNTIME_VERBS.includes(args[1]))) throw DOWN(); }
 const site = (n: string) => sites.find((s) => s.name === n);
 
 export const mockHas = (name: string) => name !== "import";
@@ -256,6 +258,7 @@ export async function mockJson(args: string[]): Promise<any> {
       if (b === "show") { const { preview, has_html, attachments_n, ...full } = mails.find((m) => m.id === args[2]) ?? mails[0]; return full; }
       return mails.map(({ id, mailbox, subject, from, to, date, size, preview, has_html, attachments }) => ({ id, mailbox, subject, from, to, date, size, preview, has_html, attachments: attachments.length }));
     case "sms": return smsJson(args);
+    case "runtime": return runtimeJson(args, site);
     case "wp": { const s = site(args[2]); if (b !== "status" || !s) throw new DplError(`no site named \`${args[2]}\` (see \`paddock sites\`)`); return wpStatus(s); }
     case "doctor": return doctor();
     case "mcp": return mcpClients;
@@ -297,7 +300,7 @@ export async function mockRun(args: string[]): Promise<string> {
     case "use": { const x = s(c); if (x) x.php = b; else phpVersions.forEach((p) => (p.active = p.version === b)); return "ok"; }
     case "unlink": { const i = sites.findIndex((x) => x.name === b); if (i >= 0) sites.splice(i, 1); return "ok"; }
     case "link": { const n = args.includes("--name") ? args[args.indexOf("--name") + 1] : (b ?? "").split("/").pop()!; sites.push(mk(n, { path: b, source: "linked" })); return `Linked ${n}.test`; }
-    case "runtime": { const x = s(b); if (x) x.runtime = c === "fpm" ? null : c; return "ok"; }
+    case "runtime": if (RUNTIME_VERBS.includes(b)) return runtimeRun(args); { const x = s(b); if (x) x.runtime = c === "fpm" ? null : c; return "ok"; }
     case "adapter": {
       const x = s(c);
       if (x) {

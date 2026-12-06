@@ -57,7 +57,7 @@ Commands:
   health        Compare each site's environment with what its project declares: PHP and extensions, Node, Go, Rust, database service, .env, vendor
   parity        Diff a local site against the dply site it deploys to: PHP, extensions, env key names, branch, and document root. Never reads env values
   setup         One-time privileged setup: trust the CA, route .test, claim :80/:443
-  runtime       Set a linked site's runtime (fpm or an already-installed Octane server)
+  runtime       Set a linked site's PHP runtime (fpm or an already-installed Octane server): `paddock runtime <site> <runtime>`. Or manage the language runtimes Paddock installs itself (Go, Rust, Ruby, Node, Python, Bun, Deno, Java): `paddock runtime list|install|use|default|remove|which`
   webhooks      Webhook inbox: capture Stripe/GitHub/... webhooks locally, inspect and replay them (viewer at http://127.0.0.1:9912/webhooks)
   traces        Receive OpenTelemetry traces and Sentry SDK events locally (viewer at http://127.0.0.1:9912/traces)
   share         Give a site a permanent public URL through a Jetty tunnel
@@ -83,6 +83,7 @@ Commands:
   reverb        Laravel Reverb (websockets) per site. The daemon supervises `reverb:start` on the site's PHP, routes `/app` and `/apps` to it, and writes the REVERB_* settings to `.env`. With no subcommand: status
   device        Test on a phone: LAN URL, QR code, and the CA certificate. Off by default. `paddock device [site]` shows status; `on [site]` starts the LAN helper (auto-off after 15 minutes); `off` stops it; `url <site>` prints a site's LAN URL
   flags         Local feature flags per site and git branch, injected into the site's PHP requests as `PADDOCK_FLAG_<NAME>` (stored in ~/.paddock, never in the project's .env)
+  debugbar      A small opt-in toolbar the proxy adds to a site's HTML pages: request time, status, queries (N+1, DB time) and exceptions, with links into the viewers
   requests      Capture, inspect and replay a site's proxied requests (off until enabled per site; secrets redacted unless `--raw`)
   loadtest      Load-test a local site through the proxy (capped at 60 s and 64 connections)
   outbound      See what your local apps send to third parties (Stripe, Mailgun, ...)
@@ -97,6 +98,7 @@ Commands:
   untrust       Remove the local CA from the system keychain (needs sudo)
   services      List database/cache services and instances (`--json` adds the Laravel `.env` variables for each), or `create-db <service> <name>`
   wp            Run wp-cli for a WordPress site with the site's own PHP, in the right directory: `paddock wp blog -- plugin list`. `paddock wp import <site> <dump.sql|.sql.gz|url> [--from <old URL>]` loads a dump and rewrites its URLs (serialized data included) to this site's
+  studio        Detect a site's ORM / data tool and print the command (and env) that opens it on the site's Paddock database: Prisma, Drizzle, Django, Rails, Laravel, Diesel/SeaORM/sqlx, Go (migrate/sqlc/ent/gorm), Phoenix/Ecto
   wire          Point a site's .env at the running services and the mail catcher
   changelog     Print the changelog (embedded, works offline)
   update        Check for a newer release, or choose the update channel. Never downloads or installs anything
@@ -2177,17 +2179,139 @@ Options:
 ### `paddock runtime`
 
 ```text
-Set a linked site's runtime (fpm or an already-installed Octane server)
+Set a linked site's PHP runtime (fpm or an already-installed Octane server): `paddock runtime <site> <runtime>`. Or manage the language runtimes Paddock installs itself (Go, Rust, Ruby, Node, Python, Bun, Deno, Java): `paddock runtime list|install|use|default|remove|which`
 
-Usage: paddock runtime [OPTIONS] <SITE> <RUNTIME>
+Usage: paddock runtime [OPTIONS] [SITE] [RUNTIME]
+       paddock runtime <COMMAND>
+
+Commands:
+  list     Installed versions of every language (or one), and with --available what the vendor offers
+  install  Download, verify and install a version (`3.12` picks the newest 3.12.x; default: the latest). The first install of a language becomes its default
+  use      Pin an installed version for a project: writes its pin file (for example `.python-version`) in the site's folder, a path, or here
+  default  Show or set the version used outside any pinned project
+  remove   Delete an installed version
+  which    What a folder resolves to, and why: for every language it uses, or one
+  help     Print this message or the help of the given subcommand(s)
 
 Arguments:
-  <SITE>     Linked site name
-  <RUNTIME>  fpm | octane-swoole | octane-roadrunner | octane-frankenphp
+  [SITE]     Linked site name
+  [RUNTIME]  fpm | octane-swoole | octane-roadrunner | octane-frankenphp
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
       --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock runtime list`
+
+```text
+Installed versions of every language (or one), and with --available what the vendor offers
+
+Usage: paddock runtime list [OPTIONS] [LANG]
+
+Arguments:
+  [LANG]  go | rust | ruby | node | python | bun | deno | java
+
+Options:
+      --available                Also ask the vendor which versions can be installed (needs network)
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock runtime install`
+
+```text
+Download, verify and install a version (`3.12` picks the newest 3.12.x; default: the latest). The first install of a language becomes its default
+
+Usage: paddock runtime install [OPTIONS] <LANG> [VERSION]
+
+Arguments:
+  <LANG>
+  [VERSION]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock runtime use`
+
+```text
+Pin an installed version for a project: writes its pin file (for example `.python-version`) in the site's folder, a path, or here
+
+Usage: paddock runtime use [OPTIONS] <LANG> <VERSION>
+
+Arguments:
+  <LANG>
+  <VERSION>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --site <SITE>              Linked site name
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --path <PATH>              Project folder (default: the current directory)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock runtime default`
+
+```text
+Show or set the version used outside any pinned project
+
+Usage: paddock runtime default [OPTIONS] <LANG> [VERSION]
+
+Arguments:
+  <LANG>
+  [VERSION]
+
+Options:
+      --clear                    Remove the default
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock runtime remove`
+
+```text
+Delete an installed version
+
+Usage: paddock runtime remove [OPTIONS] <LANG> <VERSION>
+
+Arguments:
+  <LANG>
+  <VERSION>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock runtime which`
+
+```text
+What a folder resolves to, and why: for every language it uses, or one
+
+Usage: paddock runtime which [OPTIONS] [LANG]
+
+Arguments:
+  [LANG]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --site <SITE>              Linked site name
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --path <PATH>              Project folder (default: the current directory)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help
 ```
@@ -4739,6 +4863,75 @@ Options:
   -h, --help                     Print help
 ```
 
+### `paddock debugbar`
+
+```text
+A small opt-in toolbar the proxy adds to a site's HTML pages: request time, status, queries (N+1, DB time) and exceptions, with links into the viewers
+
+Usage: paddock debugbar [OPTIONS] <COMMAND>
+
+Commands:
+  status  Show which sites have the bar on
+  on      Inject the bar into the site's HTML pages (live on the next page load)
+  off     Stop injecting it. `--all` is the kill-switch: every site, at once
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock debugbar status`
+
+```text
+Show which sites have the bar on
+
+Usage: paddock debugbar status [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock debugbar on`
+
+```text
+Inject the bar into the site's HTML pages (live on the next page load)
+
+Usage: paddock debugbar on [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock debugbar off`
+
+```text
+Stop injecting it. `--all` is the kill-switch: every site, at once
+
+Usage: paddock debugbar off [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --all
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
 ### `paddock requests`
 
 ```text
@@ -5329,6 +5522,39 @@ Options:
   -h, --help                     Print help
 ```
 
+### `paddock studio`
+
+```text
+Detect a site's ORM / data tool and print the command (and env) that opens it on the site's Paddock database: Prisma, Drizzle, Django, Rails, Laravel, Diesel/SeaORM/sqlx, Go (migrate/sqlc/ent/gorm), Phoenix/Ecto.
+
+Prints by default. --run starts the tool in the site directory (only Prisma, Drizzle, Django dbshell, Rails dbconsole and Laravel `artisan db`; migrations only ever print).
+
+Usage: paddock studio [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+          Site name (default: the current directory)
+
+Options:
+      --host <HOST>
+          Target a specific dply host for this invocation (else the stored default)
+
+      --tool <TOOL>
+          Which detected tool, when the project has several (e.g. prisma, rails, sqlx)
+
+      --json
+          Emit raw JSON instead of tables (dply commands)
+
+      --run
+          Run the command instead of printing it
+
+      --config-dir <CONFIG_DIR>
+          Override $HOME for config/socket resolution (testing / sandboxes)
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
 ### `paddock wire`
 
 ```text
@@ -5468,7 +5694,7 @@ Manage databases on a running service/instance
 Usage: paddock db [OPTIONS] <ACTION> [NAME] [BRANCH] [REST]...
 
 Arguments:
-  <ACTION>   list|create|drop|backup|restore <db>, or the branch-aware family: attach|detach|switch|branches|drop-branch|prune <site> [branch], or the read-only browser: `browse <service> <database> tables | describe <table> | rows <table> [--limit N] | query "<sql>" [--write] [--json]`
+  <ACTION>   list|create|drop|backup|restore <db>, or the branch-aware family: attach|detach|switch|branches|drop-branch|prune <site> [branch], or the testing/sharing family: `test <site> [create|refresh|drop|list|env]`, `share <owner> --with <site>`, `unshare <site>`, `shares`, `export <site> [--no-data] [--redact]`, `import <bundle> --site <site>`, or the read-only browser: `browse <service> <database> tables | describe <table> | rows <table> [--limit N] | query "<sql>" [--write] [--json]`
   [NAME]     Database name (create/drop/backup/restore) or site name (branch family)
   [BRANCH]   Branch for `switch` (default: the checked-out branch) / `drop-branch`
   [REST]...  `browse` only: the verb and its argument (tables | describe T | rows T | query SQL)
@@ -5483,6 +5709,15 @@ Options:
       --database <DATABASE>      Base database for `attach` (default: the project's .env DB_DATABASE)
       --limit <LIMIT>            `browse rows`: max rows (default 50, max 10000)
       --write                    `browse query`: allow statements that change data or schema
+      --token <TOKEN>            `test`: parallel worker number (digits); defaults to $TEST_TOKEN, else the plain `_test` database
+      --workers <WORKERS>        `test`: create/refresh/drop `_test_1` .. `_test_N` at once
+      --data                     `test`: copy the data too (default: schema only)
+      --with <WITH_SITE>         `share`: the site that should use the owner's database
+      --site <SITE>              `import`: the site whose database is replaced
+      --no-data                  `export`: schema only
+      --redact                   `export`: scrub password/token/secret/api_key columns and fake emails
+      --yes                      `import`: skip the typed confirmation
+      --trust                    `import`: skip the dump scanner (only for bundles from someone you trust)
   -h, --help                     Print help
 ```
 

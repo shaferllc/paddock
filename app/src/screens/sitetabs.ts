@@ -5,6 +5,7 @@ import { icon } from "../lib/icons";
 import { json, run, toArray, friendly, type Row } from "../lib/api";
 import { act } from "../lib/ctx";
 import { wordpressBlock } from "./wordpress";
+import { runtimesBlock } from "./site-runtimes";
 import { section, failureRow, pre, bytes, ago, note, type DAct } from "../lib/ui";
 
 const isPhp = (s: Row) => !!s.php;
@@ -22,8 +23,11 @@ function logDialog(title: string, fetch: () => Promise<string>) {
 
 /* ================================== SERVER ================================== */
 export async function serverTab(s: Row, dact: DAct): Promise<Node[]> {
-  if (!isPhp(s)) return [card(empty("bolt", "Nothing here for this site", "Reverb, queues and the scheduler are for Laravel and PHP sites."))];
+  // Language versions apply to every kind of site; the rest of this tab is for PHP.
+  const runtimes = section("Runtimes", () => runtimesBlock(s, dact));
+  if (!isPhp(s)) return [runtimes, h("p", { class: "dim" }, "Reverb, queues and the scheduler are for Laravel and PHP sites.")];
   return [
+    runtimes,
     section("WordPress", () => wordpressBlock(s, dact)),
     section("Reverb", () => reverbBlock(s, dact)),
     section("Queue", () => queueBlock(s, dact)),
