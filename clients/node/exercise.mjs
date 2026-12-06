@@ -1,6 +1,12 @@
 import { EventEmitter } from "node:events";
 import * as p from "./paddock.mjs";
 
+if (process.env.PADDOCK_EXERCISE === "log") {
+  p.log("warning", "remote slow 12 password=hunter2", "t");
+  await p.flush();
+  process.exit(0);
+}
+
 p.dump({ a: 1 }, { label: "lbl", color: "green", request: "/x" });
 p.dump(1n, { label: "bigint" });
 p.measure("work")();

@@ -21,6 +21,15 @@ staging/production app, set `PADDOCK_INGEST_URL` (an https tunnel URL, e.g.
 The token is never logged. The Rust kit has no TLS, so remote ingest needs an
 `http://` URL there (a local forwarder).
 
+Remote logs: with the two env vars above set, log lines (`log` helpers, `slog`, `tracing`,
+`logging.Handler`, Monolog, Ruby `Logger`) are POSTed one per request to `<url>/logs` as
+`{level, message, logger, site, environment, release, time}` (level: error, warning, info,
+debug, critical; message cut to 4000 chars; `time` is epoch milliseconds). The kits do not
+redact: the daemon masks Bearer, password and token-looking values. Limits: 128 KB per
+request and 600 requests per minute per environment. Lines are not batched, so logging at
+~10 lines/s hits 429 and the extra lines are dropped silently; log at warning and above in
+production. Without the env vars, the same calls post a dump labelled `log:LEVEL` locally.
+
 | | Go | Rust | PHP | Node | Python | Ruby |
 |---|---|---|---|---|---|---|
 | File | `go/paddock/paddock.go` | `rust/` (crate `paddock-client`) | `php/paddock.php` | `node/paddock.mjs` | `python/paddock.py` | `ruby/paddock.rb` |
@@ -30,7 +39,7 @@ The token is never logged. The Rust kit has no TLS, so remote ingest needs an
 | request timing | `net/http` `Middleware` | tower/axum `RequestLayer` (feature `axum`) | `paddock_track_request` | Express `expressMiddleware`, `fetchMiddleware` | WSGI + ASGI middleware | Rack `Paddock::Middleware` |
 | automatic query capture | `WrapDriver` for `database/sql` | no | `PaddockPDO` | no | no | no |
 | uncaught errors | `Recover` / `Capture` | `install_panic_hook` | `paddock_install_exception_handler` | `installExceptionHook` | `install_excepthook` | `install_exception_hook` |
-| log forwarding | `slog` handler | `tracing` layer (feature `tracing`) | no | no | `logging.Handler` | no |
+| log forwarding | `Log`, `slog` handler | `log`, `tracing` layer (feature `tracing`) | `paddock_log`, `PaddockMonologHandler` | `log` | `log`, `logging.Handler` | `Paddock.log`, `Paddock::LogDevice` / `Paddock::Logger` |
 | non-blocking | async worker (default) | `set_async(true)` | no | async | no | no |
 | tests | `go vet`, `go test` | `cargo test` | `test.sh` | `test.sh` | `test.sh` | `test.sh` |
 
@@ -55,6 +64,7 @@ http.ListenAndServe(":8080", paddock.Middleware(mux))      // request events
 defer paddock.Recover()                                    // panic -> Errors page, with stack (swallows; RecoverRepanic keeps crashing)
 slog.SetDefault(slog.New(paddock.SlogHandler()))           // logs -> Dumps
 sql.Register("pg+paddock", paddock.WrapDriver(pqDriver))   // every query -> Queries
+paddock.Log("warning", "disk 91% full")                    // remote: POST /logs, local: a log:WARNING dump
 defer paddock.Flush()                                      // before exit; posts are queued
 ```
 
@@ -72,6 +82,7 @@ let _t = paddock_client::measure("checkout");       // stop is sent on drop
 paddock_client::query("select 1", &["1"], std::time::Duration::from_millis(3));
 tracing_subscriber::registry().with(paddock_client::TracingLayer).init();
 let app = Router::new().layer(paddock_client::RequestLayer);
+paddock_client::log("warning", "disk 91% full");  // remote: POST /logs
 paddock_client::flush();                            // before exit
 ```
 
@@ -84,6 +95,7 @@ $stop = paddock_measure('checkout'); /* ... */ $stop();
 paddock_query('select * from users where id = ?', [1], 12.5);
 paddock_track_request();                            // request event at shutdown
 paddock_install_exception_handler();
+paddock_log('warning', 'disk 91% full', 'app');   // remote: POST /logs
 $pdo = new PaddockPDO($dsn, $user, $pass);          // queries recorded automatically
 // Laravel: DB::listen(fn ($q) => paddock_query($q->sql, $q->bindings, $q->time));
 ```
@@ -97,6 +109,7 @@ const stop = measure("checkout"); stop();
 query("select 1", [], 3);
 app.use(expressMiddleware());                       // Express / Connect
 export default { fetch: fetchMiddleware(handler) }; // Bun / Deno / Workers style
+log("warning", "disk 91% full", "app");          // import { log }; remote: POST /logs
 installExceptionHook();                             // uncaught exceptions + unhandled rejections
 await flush();                                      // before exit
 ```
@@ -110,7 +123,7 @@ with paddock.measure("checkout"): ...
 paddock.query("select 1", [], 3)
 app = paddock.WSGIMiddleware(app)                      # or paddock.ASGIMiddleware(app)
 paddock.install_excepthook()
-logging.getLogger().addHandler(paddock.Handler())
+logging.getLogger().addHandler(paddock.Handler())       # or paddock.log("warning", "msg", "name")
 ```
 
 ### Ruby (2.6+)
@@ -122,6 +135,15 @@ Paddock.measure("checkout") { ... }                    # or stop = Paddock.measu
 Paddock.query("select 1", [], 3)
 use Paddock::Middleware                                # Rack, Rails, Sinatra
 Paddock.install_exception_hook
+Paddock.log("warning", "disk 91% full", "app")         # remote: POST /logs
+Logger.new(Paddock::LogDevice.new)                    # or Paddock::Logger.new, which keeps the severity
+```
+
+Monolog (PHP):
+
+```php
+$logger->pushHandler(new PaddockMonologHandler(Monolog\Level::Warning)); // Monolog 3; Monolog 2: Monolog\Logger::WARNING
+// Laravel config/logging.php: 'paddock' => ['driver' => 'monolog', 'handler' => PaddockMonologHandler::class, 'level' => 'warning']
 ```
 
 ## Notes

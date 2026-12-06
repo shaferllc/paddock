@@ -1,6 +1,11 @@
 <?php
 require __DIR__ . '/paddock.php';
 
+if (getenv('PADDOCK_EXERCISE') === 'log') {
+    paddock_log('warning', 'remote slow 12 password=hunter2', 't');
+    exit(0);
+}
+
 $_SERVER['REQUEST_URI'] = '/x';
 paddock_dump(['a' => 1], 'lbl', 'green');
 paddock_dump("bad \xB1 utf8", 'odd');

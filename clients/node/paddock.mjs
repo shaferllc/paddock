@@ -47,6 +47,17 @@ function send(payload) {
   return (chain = chain.then(() => post(url, body, "application/json", 1000)));
 }
 
+/** Remote: POST one line to <ingest>/logs (the daemon redacts secrets). Local: a dump labelled `log:LEVEL`. */
+export function log(level, message, logger = null) {
+  try {
+    level = String(level).toLowerCase();
+    message = String(message);
+    if (!remote()) return dump({ message, logger }, { label: `log:${level.toUpperCase()}`, color: /^(error|critical|fatal)$/.test(level) ? "red" : /^warn/.test(level) ? "orange" : "gray" });
+    const body = safeJson({ level, message: message.slice(0, 4000), logger, site: site(), environment: env_(), ...(process.env.PADDOCK_RELEASE ? { release: process.env.PADDOCK_RELEASE } : {}), time: Date.now() });
+    return (chain = chain.then(() => post(`${remote()}/logs`, body, "application/json", 1000)));
+  } catch {}
+}
+
 /** Resolves once everything queued has been posted. Await it before exiting. */
 export const flush = () => chain;
 

@@ -4,6 +4,18 @@ use std::time::Duration;
 
 #[test]
 fn exercise() {
+    if std::env::var("PADDOCK_EXERCISE").as_deref() == Ok("log") {
+        #[cfg(feature = "tracing")]
+        {
+            use tracing_subscriber::layer::SubscriberExt;
+            let sub = tracing_subscriber::registry().with(p::TracingLayer);
+            tracing::subscriber::with_default(sub, || tracing::warn!(target: "t", "remote slow 12 password=hunter2"));
+        }
+        #[cfg(not(feature = "tracing"))]
+        p::log("warning", "remote slow 12 password=hunter2");
+        p::flush();
+        return;
+    }
     p::dump!(vec![("a", 1)], "lbl", "green");
     {
         let _t = p::measure("work");

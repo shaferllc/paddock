@@ -28,7 +28,18 @@ run() {
   fi
   [ "$lang" = rust ] && [ -f "$TMP/rust-nolog" ] && extra=nolog
   local res; res=$(python3 testdata/harness.py check "$lang" "$TMP/out" $extra)
-  if [ $? -eq 0 ]; then SUMMARY+=("PASS  $lang (${res##*$'\n'} payload checks)"); else SUMMARY+=("FAIL  $lang (${res##*$'\n'} payload checks)"); echo "$res" | grep FAIL; FAILED=1; fi
+  local rc=$? n=${res##*$'\n'}
+  [ $rc -eq 0 ] || echo "$res" | grep FAIL
+  # Remote log shipping: same command, one log line through the integration, remote mode.
+  : > "$TMP/out"
+  if ! (cd "$HERE" && PADDOCK_INGEST_URL="http://127.0.0.1:$PORT/ingest" PADDOCK_INGEST_TOKEN=pdk_test PADDOCK_EXERCISE=log "$@") >"$log" 2>&1; then
+    echo "    FAIL $lang remote log exercise exited non-zero"; tail -15 "$log" | sed 's/^/    /'; rc=1
+  fi
+  local lres; lres=$(python3 testdata/harness.py checklog "$lang" "$TMP/out")
+  [ $? -eq 0 ] || { echo "$lres" | grep FAIL; rc=1; }
+  local ln=${lres##*$'\n'}
+  n="$(( ${n%/*} + ${ln%/*} ))/$(( ${n#*/} + ${ln#*/} ))"
+  if [ $rc -eq 0 ]; then SUMMARY+=("PASS  $lang ($n payload checks)"); else SUMMARY+=("FAIL  $lang ($n payload checks)"); FAILED=1; fi
 }
 
 run go go bash -c 'cd go && go vet ./... && go test -count=1 ./...'
