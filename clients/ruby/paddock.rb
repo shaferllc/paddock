@@ -95,14 +95,15 @@ module Paddock
 
   def capture_exception(e, level = "error")
     frames = (e.backtrace || []).map do |l|
-      m = /\A(.*?):(\d+)(?::in `(.*)')?\z/.match(l)
+      m = /\A(.*?):(\d+)(?::in [`'](.*)')?\z/.match(l)
       m && { filename: m[1], lineno: m[2].to_i, function: m[3], in_app: !m[1].include?("/gems/") && !m[1].include?("/rubies/") }
     end.compact.reverse # oldest first
     id = SecureRandom.hex(16)
     now = Time.now.utc.iso8601(3)
     event = { event_id: id, timestamp: now, platform: "ruby", level: level, server_name: site,
               exception: { values: [{ type: e.class.name, value: e.message, stacktrace: { frames: frames } }] } }
-    body = "#{{ event_id: id, sent_at: now }.to_json}\n{\"type\":\"event\"}\n#{event.to_json}\n"
+    # The DSN key is how Paddock files the error under this site.
+    body = "#{{ event_id: id, sent_at: now, dsn: "http://#{site}@#{host}/1" }.to_json}\n{\"type\":\"event\"}\n#{event.to_json}\n"
     post(ENV["PADDOCK_TRACES_PORT"] || 4318, "/api/1/envelope/", body, "application/x-sentry-envelope")
   rescue StandardError
     nil

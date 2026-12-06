@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Framework site types: built-in presets with detection, loopback binding and host allow-lists for Rails (verified end to end on Rails 8.1 / Ruby 4.0), Sinatra, SvelteKit, Astro, Remix / React Router, NestJS, Deno and Fresh, Flask, Gin, Echo, Fiber, Chi, Axum, Actix, Rocket, Phoenix, Spring Boot and ASP.NET Core, next to the existing Next.js, Nuxt, Vite, Express-style, FastAPI, Django and Bun types. Detection markers may use one `*` in a filename (`*.csproj`). Django, FastAPI and Flask use a project `.venv`; Django gets `DJANGO_ALLOWED_HOSTS` and Rails `RAILS_DEVELOPMENT_HOSTS`. `paddock new <name> --stack rails` wraps `rails new` (database from a running service, `db:prepare` with its `DATABASE_URL`). A table in `docs/site-types.md`, per-framework clicks in `docs/manual-tests/frameworks.md`, and `clients/ruby/rails_initializer.rb` (requests, ActiveRecord queries and reported errors to the debug tools).
+- Site processes now get `DUMPS_HOST`, `DUMPS_PORT`, `PADDOCK_TRACES_PORT` and `PADDOCK_SITE`, so the `clients/` kits work with no setup.
+
+- Fix: a site's managed runtime (`paddock runtime`: `.ruby-version`, `.nvmrc`, `go.mod`, the default) is now first on `PATH` for its adapter process; before, the pin never reached the process and a login shell's `path_helper` put `/usr/bin` ahead of everything.
+- Fix: the Ruby and Python clients' Sentry envelopes name their site, so errors no longer land under `sentry`; the Ruby client's stack parser reads Ruby 3.4 backtraces.
+
 - `paddock studio <site>`: detects the site's ORM or data tool (Prisma, Drizzle, Django, Rails, Laravel, Diesel, SeaORM, sqlx, golang-migrate, sqlc, ent, GORM, Phoenix/Ecto) from its files and prints the exact command plus the environment that points it at the site's Paddock database. `--run` starts only Prisma Studio, Drizzle Studio, Django `dbshell`, Rails `dbconsole` and `artisan db`, as an argv array in the site directory; migrations and generators are print-only. `docs/manual-tests/studio.md`.
 
 - A WordPress panel in the app's site drawer (Server tab): layout, multisite kind, PHP limits, what `wire` has set up, Wire database/mail/everything, the cron switch, a confirmed database import with progress, wp-admin, debug.log in Live logs and a read-only wp-cli box (allow-listed in the app). `paddock wp status <site>` prints the same facts as JSON.

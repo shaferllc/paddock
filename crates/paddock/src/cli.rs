@@ -110,7 +110,7 @@ pub enum Command {
     New {
         /// Project name: lowercase letters, numbers and hyphens (it becomes <name>.test).
         name: String,
-        /// laravel | laravel-go | laravel-rust | wordpress | php | static | node.
+        /// laravel | laravel-go | laravel-rust | wordpress | php | static | node | rails.
         #[arg(long, default_value = "laravel")]
         stack: String,
         /// Starter kit: react | vue | livewire | none (Laravel; react and vue also for node).
