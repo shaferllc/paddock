@@ -352,7 +352,7 @@ Options:
           Target a specific dply host for this invocation (else the stored default)
 
       --stack <STACK>
-          laravel | laravel-go | laravel-rust | wordpress | php | static | node
+          laravel | laravel-go | laravel-rust | wordpress | php | static | node | rails
 
           [default: laravel]
 

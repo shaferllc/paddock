@@ -1667,6 +1667,16 @@ impl Registry {
         for (k, v) in adapter_db_env(a, &site.name, &site.path) {
             env.entry(k).or_insert(v);
         }
+        // Zero-config debug tools: the clients/ kits read these (a user's own
+        // adapter `env` wins).
+        for (k, v) in [
+            ("DUMPS_HOST", "127.0.0.1".to_string()),
+            ("DUMPS_PORT", crate::dumps::port().to_string()),
+            ("PADDOCK_TRACES_PORT", crate::traces::port().to_string()),
+            ("PADDOCK_SITE", site.name.clone()),
+        ] {
+            env.entry(k.into()).or_insert(v);
+        }
         let spec = crate::devserver::CommandSpec {
             label: if a.label.is_empty() {
                 name.to_string()

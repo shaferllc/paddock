@@ -40,14 +40,44 @@ pub struct Marker {
 
 impl Marker {
     fn matches(&self, project: &Path) -> bool {
-        let path = project.join(&self.file);
+        let found = paths_matching(project, &self.file);
         match &self.text {
-            None => path.exists(),
-            Some(needle) => std::fs::read_to_string(&path)
-                .map(|t| t.to_lowercase().contains(&needle.to_lowercase()))
-                .unwrap_or(false),
+            None => !found.is_empty(),
+            Some(needle) => found.iter().any(|p| {
+                std::fs::read_to_string(p)
+                    .map(|t| t.to_lowercase().contains(&needle.to_lowercase()))
+                    .unwrap_or(false)
+            }),
         }
     }
+}
+
+/// The files a marker path names. A plain path is itself (when it exists); a
+/// last segment with one `*` (`*.csproj`) matches the files of that folder, so
+/// projects named after the app (.NET) can be recognised. Nothing else is
+/// glob-like: no `**`, no `?`, and the folder part is literal.
+fn paths_matching(project: &Path, pat: &str) -> Vec<std::path::PathBuf> {
+    let full = project.join(pat);
+    let Some((pre, post)) = full
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.split_once('*'))
+    else {
+        return if full.exists() { vec![full] } else { vec![] };
+    };
+    if post.contains('*') {
+        return vec![];
+    }
+    let Ok(rd) = std::fs::read_dir(full.parent().unwrap_or(project)) else {
+        return vec![];
+    };
+    rd.flatten()
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.len() >= pre.len() + post.len() && n.starts_with(pre) && n.ends_with(post)
+        })
+        .map(|e| e.path())
+        .collect()
 }
 
 /// How a project is recognised as this site type.
@@ -361,23 +391,53 @@ install = "paddock rust install"
 [rust.detect]
 files = ["Cargo.toml"]
 
+# Python. A project `.venv` is used when it has one. Django answers 400 to a
+# Host it does not allow, and `.test` is not in its development default, so the
+# site's host goes in DJANGO_ALLOWED_HOSTS (the name django-environ style
+# settings read); a project that hard-codes ALLOWED_HOSTS needs ".test" there.
 [django]
 label = "Django"
-command = "python3 manage.py runserver 127.0.0.1:{port}"
+priority = 30
+command = 'PY=python3; [ -x .venv/bin/python ] && PY=.venv/bin/python; exec $PY manage.py runserver 127.0.0.1:{port}'
 install = "brew install python"
+db = "postgres"
 [django.detect]
 files = ["manage.py"]
+[django.env]
+PYTHONUNBUFFERED = "1"
+DJANGO_ALLOWED_HOSTS = "{site}.test,127.0.0.1,localhost"
 
+# uvicorn does not check Host. `main:app` is the convention; `app/main.py` too.
 [fastapi]
-label = "FastAPI"
-command = "python3 -m uvicorn main:app --reload --port {port}"
-install = "pip install uvicorn"
+label = "FastAPI (uvicorn)"
+priority = 30
+command = 'PY=python3; [ -x .venv/bin/python ] && PY=.venv/bin/python; M=main; [ -f main.py ] || M=app.main; exec $PY -m uvicorn $M:app --reload --host 127.0.0.1 --port {port}'
+install = "pip install fastapi uvicorn"
 [fastapi.detect]
-files = ["main.py"]
 any = [
   { file = "requirements.txt", text = "fastapi" },
   { file = "pyproject.toml", text = "fastapi" },
+  { file = "Pipfile", text = "fastapi" },
 ]
+[fastapi.env]
+PYTHONUNBUFFERED = "1"
+
+# `flask run` finds app.py / wsgi.py by itself. Flask only checks Host when
+# SERVER_NAME or TRUSTED_HOSTS is configured.
+[flask]
+label = "Flask"
+priority = 25
+command = 'PY=python3; [ -x .venv/bin/python ] && PY=.venv/bin/python; exec $PY -m flask run --host 127.0.0.1 --port {port}'
+install = "pip install flask"
+[flask.detect]
+any = [
+  { file = "requirements.txt", text = "flask" },
+  { file = "pyproject.toml", text = "flask" },
+  { file = "Pipfile", text = "flask" },
+]
+[flask.env]
+FLASK_DEBUG = "1"
+PYTHONUNBUFFERED = "1"
 
 # Rails runs Puma (Rails' own default server) on the allocated port, behind
 # the proxy as <site>.test. `.test` is on Rails' development allow-list, so
@@ -399,6 +459,7 @@ any = [{ file = "Gemfile", text = "rails" }]
 [rails.env]
 RAILS_ENV = "development"
 RAILS_LOG_TO_STDOUT = "1"
+RAILS_DEVELOPMENT_HOSTS = "{site}.test"
 
 [rack]
 label = "Rack"
@@ -469,6 +530,258 @@ command = "bun run dev"
 install = "brew install oven-sh/bun/bun"
 [bun.detect]
 any = [{ file = "bun.lockb" }, { file = "bun.lock" }, { file = "bunfig.toml" }]
+
+# Sinatra (4.1+ allows `.test` in development; older ones do not check Host).
+[sinatra]
+label = "Sinatra"
+priority = 45
+command = 'if [ -f config.ru ]; then exec bundle exec rackup --host 127.0.0.1 -p {port}; else exec bundle exec ruby app.rb -o 127.0.0.1 -p {port}; fi'
+install = "paddock runtime install ruby 3.3"
+[sinatra.detect]
+files = ["Gemfile"]
+any = [{ file = "Gemfile", text = "sinatra" }]
+[sinatra.env]
+APP_ENV = "development"
+
+# More Node frameworks. SvelteKit, Astro, Remix and React Router are Vite
+# apps, so the Vite host allow-list variable covers them.
+[sveltekit]
+label = "SvelteKit"
+priority = 55
+command = "{pm_run} dev {pm_sep} --host 127.0.0.1 --port {port} --strictPort"
+idle_timeout = 3600
+install = "paddock runtime install node lts"
+[sveltekit.detect]
+files = ["package.json"]
+any = [{ file = "package.json", text = '"@sveltejs/kit"' }]
+[sveltekit.env]
+__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = "{site}.test"
+
+[astro]
+label = "Astro"
+priority = 55
+command = "{pm_run} dev {pm_sep} --host 127.0.0.1 --port {port}"
+idle_timeout = 3600
+install = "paddock runtime install node lts"
+[astro.detect]
+files = ["package.json"]
+any = [{ file = "package.json", text = '"astro"' }]
+[astro.env]
+__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = "{site}.test"
+
+[remix]
+label = "Remix / React Router"
+priority = 55
+command = "{pm_run} dev {pm_sep} --host 127.0.0.1 --port {port}"
+idle_timeout = 3600
+install = "paddock runtime install node lts"
+[remix.detect]
+files = ["package.json"]
+any = [
+  { file = "package.json", text = '"@remix-run/dev"' },
+  { file = "package.json", text = '"@react-router/dev"' },
+]
+[remix.env]
+__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = "{site}.test"
+
+# NestJS: `start:dev` is the watch mode every Nest project ships. The app reads
+# PORT in main.ts (`app.listen(process.env.PORT ?? 3000)`).
+[nestjs]
+label = "NestJS"
+priority = 40
+command = "{pm_run} start:dev"
+idle_timeout = 3600
+install = "paddock runtime install node lts"
+[nestjs.detect]
+files = ["package.json"]
+any = [{ file = "package.json", text = '"@nestjs/core"' }]
+[nestjs.env]
+HOST = "127.0.0.1"
+
+# Deno. Deno apps read PORT with `Deno.serve({ port })`; Fresh 1.x ignores it
+# and needs `port = 8000` in a custom adapter (not verified here).
+[deno]
+label = "Deno"
+priority = 20
+command = "deno task dev"
+idle_timeout = 3600
+install = "brew install deno"
+[deno.detect]
+any = [{ file = "deno.json" }, { file = "deno.jsonc" }]
+[deno.env]
+HOST = "127.0.0.1"
+
+[fresh]
+label = "Fresh (Deno)"
+priority = 40
+command = "deno task dev"
+idle_timeout = 3600
+install = "brew install deno"
+[fresh.detect]
+any = [
+  { file = "deno.json", text = "fresh" },
+  { file = "deno.jsonc", text = "fresh" },
+]
+[fresh.env]
+HOST = "127.0.0.1"
+
+# Go web frameworks: `go run .` (or `air` when the project has .air.toml). They
+# choose their own address, so every common name for it is exported.
+[gin]
+label = "Gin"
+priority = 20
+command = 'if [ -f .air.toml ] && command -v air >/dev/null 2>&1; then exec air; else exec go run .; fi'
+progress = "go"
+install = "paddock go install"
+[gin.detect]
+files = ["go.mod"]
+any = [{ file = "go.mod", text = "github.com/gin-gonic/gin" }]
+[gin.env]
+GIN_MODE = "debug"
+HOST = "127.0.0.1"
+ADDR = "127.0.0.1:{port}"
+
+[echo]
+label = "Echo"
+priority = 20
+command = 'if [ -f .air.toml ] && command -v air >/dev/null 2>&1; then exec air; else exec go run .; fi'
+progress = "go"
+install = "paddock go install"
+[echo.detect]
+files = ["go.mod"]
+any = [{ file = "go.mod", text = "github.com/labstack/echo" }]
+[echo.env]
+HOST = "127.0.0.1"
+ADDR = "127.0.0.1:{port}"
+
+[fiber]
+label = "Fiber"
+priority = 20
+command = 'if [ -f .air.toml ] && command -v air >/dev/null 2>&1; then exec air; else exec go run .; fi'
+progress = "go"
+install = "paddock go install"
+[fiber.detect]
+files = ["go.mod"]
+any = [{ file = "go.mod", text = "github.com/gofiber/fiber" }]
+[fiber.env]
+HOST = "127.0.0.1"
+ADDR = "127.0.0.1:{port}"
+
+[chi]
+label = "Chi"
+priority = 20
+command = 'if [ -f .air.toml ] && command -v air >/dev/null 2>&1; then exec air; else exec go run .; fi'
+progress = "go"
+install = "paddock go install"
+[chi.detect]
+files = ["go.mod"]
+any = [{ file = "go.mod", text = "github.com/go-chi/chi" }]
+[chi.env]
+HOST = "127.0.0.1"
+ADDR = "127.0.0.1:{port}"
+
+# Rust web frameworks. Rocket reads ROCKET_ADDRESS / ROCKET_PORT itself; Axum
+# and Actix take their address from the app, so the common names are exported.
+[axum]
+label = "Axum"
+priority = 20
+command = "cargo run"
+progress = "cargo"
+db = "postgres"
+db_env = "url"
+idle_timeout = 3600
+install = "paddock rust install"
+[axum.detect]
+files = ["Cargo.toml"]
+any = [{ file = "Cargo.toml", text = "axum" }]
+[axum.env]
+BIND_ADDR = "127.0.0.1:{port}"
+HOST = "127.0.0.1"
+
+[actix]
+label = "Actix Web"
+priority = 20
+command = "cargo run"
+progress = "cargo"
+db = "postgres"
+db_env = "url"
+idle_timeout = 3600
+install = "paddock rust install"
+[actix.detect]
+files = ["Cargo.toml"]
+any = [{ file = "Cargo.toml", text = "actix-web" }]
+[actix.env]
+BIND_ADDR = "127.0.0.1:{port}"
+HOST = "127.0.0.1"
+
+[rocket]
+label = "Rocket"
+priority = 20
+command = "cargo run"
+progress = "cargo"
+db = "postgres"
+db_env = "url"
+idle_timeout = 3600
+install = "paddock rust install"
+[rocket.detect]
+files = ["Cargo.toml"]
+any = [{ file = "Cargo.toml", text = "rocket =" }]
+[rocket.env]
+ROCKET_ADDRESS = "127.0.0.1"
+ROCKET_PORT = "{port}"
+
+# Phoenix. A fresh app's config/dev.exs pins port 4000 and ignores PORT; change
+# it to `port: String.to_integer(System.get_env("PORT") || "4000")` (see
+# docs/site-types.md). dev.exs ships `check_origin: false`, so the .test host
+# and the live-reload websocket work.
+[phoenix]
+label = "Phoenix"
+priority = 40
+command = "mix phx.server"
+db = "postgres"
+db_env = "url"
+idle_timeout = 3600
+install = "brew install elixir"
+[phoenix.detect]
+files = ["mix.exs"]
+any = [{ file = "mix.exs", text = ":phoenix" }]
+[phoenix.env]
+MIX_ENV = "dev"
+PHX_HOST = "{site}.test"
+
+# Spring Boot: relaxed binding turns SERVER_PORT / SERVER_ADDRESS into
+# server.port / server.address. Wrapper scripts win over a system Maven/Gradle.
+[spring-boot]
+label = "Spring Boot"
+priority = 40
+command = 'if [ -x ./mvnw ]; then exec ./mvnw spring-boot:run; elif [ -f pom.xml ]; then exec mvn spring-boot:run; elif [ -x ./gradlew ]; then exec ./gradlew bootRun; else exec gradle bootRun; fi'
+idle_timeout = 3600
+install = "brew install openjdk maven"
+[spring-boot.detect]
+any = [
+  { file = "pom.xml", text = "spring-boot" },
+  { file = "build.gradle", text = "spring-boot" },
+  { file = "build.gradle.kts", text = "spring-boot" },
+]
+[spring-boot.env]
+SERVER_PORT = "{port}"
+SERVER_ADDRESS = "127.0.0.1"
+SERVER_FORWARD_HEADERS_STRATEGY = "framework"
+
+# ASP.NET Core. `--no-launch-profile` keeps launchSettings.json from
+# overriding ASPNETCORE_URLS. AllowedHosts is `*` in the default template.
+[aspnet]
+label = "ASP.NET Core"
+priority = 40
+command = "dotnet watch run --no-launch-profile"
+idle_timeout = 3600
+install = "brew install dotnet"
+[aspnet.detect]
+any = [{ file = "*.csproj", text = "Microsoft.NET.Sdk.Web" }]
+[aspnet.env]
+ASPNETCORE_URLS = "http://127.0.0.1:{port}"
+ASPNETCORE_ENVIRONMENT = "Development"
+DOTNET_WATCH_SUPPRESS_LAUNCH_BROWSER = "1"
 "#;
 
 /// Parse a TOML document of `[name]` tables into adapters. Invalid adapters are
@@ -1076,6 +1389,13 @@ mod tests {
             "nuxt",
             "vite",
             "node-server",
+            "sinatra",
+            "flask",
+            "gin",
+            "axum",
+            "phoenix",
+            "spring-boot",
+            "aspnet",
         ] {
             assert!(b.contains_key(name), "missing preset {name}");
         }
@@ -1119,7 +1439,7 @@ mod tests {
         assert_eq!(detected(&[("Cargo.toml", cargo)]).as_deref(), Some("rust"));
         assert_eq!(
             detected(&[("Cargo.toml", "[dependencies]\naxum=\"0.7\"\n")]).as_deref(),
-            Some("rust")
+            Some("axum")
         );
         assert_eq!(detected(&[("src/app.rs", "")]), None);
     }
@@ -1174,6 +1494,151 @@ mod tests {
         );
         assert_eq!(detected(&[("bun.lock", "")]).as_deref(), Some("bun"));
         assert_eq!(detected(&[("package.json", "{}")]), None);
+    }
+
+    /// One fixture project per framework: (adapter, files). Detection must pick
+    /// exactly that adapter, and the adapter must bind loopback on its port.
+    fn framework_fixtures() -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
+        let pkg = |dep: &str| -> &'static str {
+            Box::leak(
+                format!(r#"{{"scripts":{{"dev":"x","start":"y","start:dev":"z"}},"dependencies":{{{dep}}}}}"#)
+                    .into_boxed_str(),
+            )
+        };
+        vec![
+            ("nextjs", vec![("package.json", pkg(r#""next":"15""#))]),
+            ("nuxt", vec![("package.json", pkg(r#""nuxt":"3","vite":"6""#))]),
+            ("sveltekit", vec![("package.json", pkg(r#""@sveltejs/kit":"2","vite":"6""#))]),
+            ("remix", vec![("package.json", pkg(r#""@remix-run/dev":"2","vite":"6""#))]),
+            ("remix", vec![("package.json", pkg(r#""@react-router/dev":"7","vite":"6""#))]),
+            ("astro", vec![("package.json", pkg(r#""astro":"5","vite":"6""#))]),
+            ("vite", vec![("package.json", pkg(r#""vite":"6","react":"19""#))]),
+            ("node-server", vec![("package.json", pkg(r#""express":"4""#))]),
+            ("node-server", vec![("package.json", pkg(r#""fastify":"5""#))]),
+            ("node-server", vec![("package.json", pkg(r#""hono":"4""#))]),
+            ("nestjs", vec![("package.json", pkg(r#""@nestjs/core":"11","express":"4""#))]),
+            ("fastapi", vec![("main.py", ""), ("requirements.txt", "fastapi\nuvicorn")]),
+            ("fastapi", vec![("app/main.py", ""), ("pyproject.toml", "dependencies = [\"fastapi\"]")]),
+            ("flask", vec![("app.py", ""), ("requirements.txt", "Flask==3.0")]),
+            ("django", vec![("manage.py", ""), ("requirements.txt", "django\nflask-cors")]),
+            ("gin", vec![("go.mod", "module x\nrequire github.com/gin-gonic/gin v1.10.0"), ("main.go", "")]),
+            ("echo", vec![("go.mod", "module x\nrequire github.com/labstack/echo/v4 v4.12.0")]),
+            ("fiber", vec![("go.mod", "module x\nrequire github.com/gofiber/fiber/v2 v2.52.0")]),
+            ("chi", vec![("go.mod", "module x\nrequire github.com/go-chi/chi/v5 v5.1.0")]),
+            ("axum", vec![("Cargo.toml", "[dependencies]\naxum = \"0.8\"")]),
+            ("actix", vec![("Cargo.toml", "[dependencies]\nactix-web = \"4\"")]),
+            ("rocket", vec![("Cargo.toml", "[dependencies]\nrocket = \"0.5\"")]),
+            ("phoenix", vec![("mix.exs", "defp deps do [{:phoenix, \"~> 1.7\"}] end")]),
+            ("spring-boot", vec![("pom.xml", "<parent><artifactId>spring-boot-starter-parent</artifactId></parent>")]),
+            ("spring-boot", vec![("build.gradle.kts", "id(\"org.springframework.boot\") // spring-boot")]),
+            ("aspnet", vec![("Web.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\"></Project>")]),
+            ("rails", vec![("Gemfile", "gem \"rails\""), ("config/application.rb", "")]),
+            ("sinatra", vec![("Gemfile", "gem \"sinatra\""), ("app.rb", "")]),
+            ("rack", vec![("Gemfile", "gem \"rack\""), ("config.ru", "")]),
+            ("fresh", vec![("deno.json", r#"{"imports":{"fresh":"jsr:@fresh/core"}}"#)]),
+            ("deno", vec![("deno.json", r#"{"tasks":{"dev":"deno run main.ts"}}"#)]),
+            ("bun", vec![("bun.lock", "")]),
+            ("go", vec![("go.mod", "module x"), ("main.go", "")]),
+        ]
+    }
+
+    #[test]
+    fn every_framework_is_detected_and_binds_loopback_on_its_port() {
+        let b = builtin();
+        for (want, files) in framework_fixtures() {
+            let dir = project(&files);
+            let (name, a) = detect(&dir, &b).unwrap_or_else(|| panic!("{want}: nothing detected"));
+            assert_eq!(name, want, "fixture for {want} detected as {name}");
+            let cmd = a.render_command("shop", &dir, 4321);
+            let env = a.render_env("shop", &dir, 4321);
+            let all = format!("{cmd} {env:?}");
+            assert!(!all.contains("{port}") && !all.contains("{site}") && !all.contains("{path}"), "{want}: placeholder left in {all}");
+            assert!(!all.contains("0.0.0.0"), "{want} binds every interface: {all}");
+            if a.port.is_none() {
+                assert!(all.contains("4321"), "{want}: port never reaches the process: {all}");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn dev_servers_that_check_the_host_are_told_the_site_name() {
+        let b = builtin();
+        let dir = project(&[("package.json", "{}")]);
+        for n in ["vite", "nuxt", "sveltekit", "astro", "remix"] {
+            assert_eq!(
+                b[n].render_env("shop", &dir, 1)["__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS"],
+                "shop.test",
+                "{n}"
+            );
+        }
+        assert_eq!(b["rails"].render_env("shop", &dir, 1)["RAILS_DEVELOPMENT_HOSTS"], "shop.test");
+        assert!(b["django"].render_env("shop", &dir, 1)["DJANGO_ALLOWED_HOSTS"].contains("shop.test"));
+        assert_eq!(b["phoenix"].render_env("shop", &dir, 1)["PHX_HOST"], "shop.test");
+        assert_eq!(b["rocket"].render_env("shop", &dir, 1)["ROCKET_ADDRESS"], "127.0.0.1");
+        assert_eq!(b["aspnet"].render_env("shop", &dir, 7)["ASPNETCORE_URLS"], "http://127.0.0.1:7");
+        assert_eq!(b["spring-boot"].render_env("shop", &dir, 7)["SERVER_PORT"], "7");
+        assert_eq!(b["spring-boot"].render_env("shop", &dir, 7)["SERVER_ADDRESS"], "127.0.0.1");
+    }
+
+    #[test]
+    fn precedence_between_overlapping_frameworks() {
+        let pkg = |d: &str| format!(r#"{{"dependencies":{{{d}}}}}"#);
+        // A Vite-based meta-framework is that framework, not plain Vite.
+        assert_eq!(
+            detected(&[("package.json", &pkg(r#""astro":"5","vite":"6","express":"4""#))]).as_deref(),
+            Some("astro")
+        );
+        // Django wins over a Flask mention (flask-cors) and over FastAPI.
+        assert_eq!(
+            detected(&[("manage.py", ""), ("requirements.txt", "flask-cors\nfastapi")]).as_deref(),
+            Some("django")
+        );
+        // A community Rust framework beats the generic web-framework presets.
+        assert_eq!(
+            detected(&[("Cargo.toml", "renox = \"1\"\naxum = \"0.8\"")]).as_deref(),
+            Some("renox")
+        );
+        // Rails beats Sinatra and Rack when all three are present.
+        assert_eq!(
+            detected(&[
+                ("Gemfile", "gem \"rails\"\ngem \"sinatra\""),
+                ("config/application.rb", ""),
+                ("config.ru", "")
+            ])
+            .as_deref(),
+            Some("rails")
+        );
+        // Not frameworks.
+        assert_eq!(detected(&[("requirements.txt", "requests")]), None);
+        assert_eq!(detected(&[("pom.xml", "<project/>")]), None);
+        assert_eq!(
+            detected(&[("Cargo.toml", "[dependencies]\nserde = \"1\"")]).as_deref(),
+            Some("rust")
+        );
+    }
+
+    #[test]
+    fn wildcard_markers_match_one_folder_and_nothing_else() {
+        let dir = project(&[("App.csproj", "Microsoft.NET.Sdk.Web"), ("sub/Other.csproj", "x")]);
+        let m = |file: &str, text: Option<&str>| Marker { file: file.into(), text: text.map(Into::into) }.matches(&dir);
+        assert!(m("*.csproj", None));
+        assert!(m("*.csproj", Some("sdk.web")));
+        assert!(!m("*.csproj", Some("Worker")));
+        assert!(!m("*.sln", None));
+        assert!(m("sub/*.csproj", None));
+        assert!(!m("**.csproj", None));
+        assert!(!m("a*b*c", None));
+        // Never shorter than prefix + suffix.
+        assert!(!m("App*App.csproj", None));
+    }
+
+    #[test]
+    fn detect_a_site_that_is_a_php_project_is_left_to_php() {
+        // Symfony, Laravel Octane and FrankenPHP are PHP: served by FPM or the
+        // Octane runtime, never suggested an adapter (see registry::suggest_adapter).
+        let dir = project(&[("composer.json", r#"{"require":{"symfony/framework-bundle":"7"}}"#)]);
+        assert!(detect(&dir, &builtin()).is_none());
     }
 
     #[test]
@@ -1333,10 +1798,9 @@ mod tests {
         assert_eq!(env["PORT"], "4100");
         let g = builtin()["goravel"].render_env("blog", Path::new("/p"), 4101);
         assert_eq!(g["APP_PORT"], "4101");
-        assert_eq!(
-            builtin()["django"].render_command("b", Path::new("/p"), 9),
-            "python3 manage.py runserver 127.0.0.1:9"
-        );
+        let django = builtin()["django"].render_command("b", Path::new("/p"), 9);
+        assert!(django.ends_with("manage.py runserver 127.0.0.1:9"), "{django}");
+        assert!(django.contains(".venv/bin/python"), "a project venv is preferred: {django}");
     }
 
     #[test]

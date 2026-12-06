@@ -34,10 +34,11 @@ pub enum Stack {
     Php,
     Static,
     Node,
+    Rails,
 }
 
 impl Stack {
-    pub const ALL: [&'static str; 7] = [
+    pub const ALL: [&'static str; 8] = [
         "laravel",
         "laravel-go",
         "laravel-rust",
@@ -45,6 +46,7 @@ impl Stack {
         "php",
         "static",
         "node",
+        "rails",
     ];
 
     pub fn parse(s: &str) -> Result<Stack, String> {
@@ -56,6 +58,7 @@ impl Stack {
             "php" => Stack::Php,
             "static" => Stack::Static,
             "node" => Stack::Node,
+            "rails" | "ruby-on-rails" => Stack::Rails,
             other => {
                 return Err(format!(
                     "unknown stack `{other}` (choose one of: {})",
@@ -78,6 +81,7 @@ impl Stack {
             Stack::Php => "PHP",
             Stack::Static => "Static site",
             Stack::Node => "Node / Vite",
+            Stack::Rails => "Ruby on Rails",
         }
     }
 
@@ -90,6 +94,7 @@ impl Stack {
         match self {
             Stack::LaravelGo => Some("laravel-go"),
             Stack::LaravelRust => Some("laravel-rust"),
+            Stack::Rails => Some("rails"),
             _ => None,
         }
     }
@@ -191,6 +196,8 @@ pub struct Machine {
     pub git: bool,
     pub go: bool,
     pub cargo: bool,
+    /// The `rails` generator (a Ruby with the rails gem).
+    pub rails: bool,
 }
 
 /// Find `name` in the directories of `path` (no fallback directories: tests and
@@ -229,6 +236,7 @@ impl Machine {
             git: has("git"),
             go: has("go"),
             cargo: has("cargo"),
+            rails: has("rails"),
         }
     }
 }
@@ -625,6 +633,15 @@ pub fn build(opts: &Options, env: &Env) -> Result<Plan, String> {
             }
         }
         Stack::Static => {}
+        Stack::Rails => {
+            if !m.rails {
+                missing.push(miss(
+                    "rails",
+                    "the official generator creates the project",
+                    "paddock runtime install ruby 3.3   then   gem install rails",
+                ));
+            }
+        }
         Stack::Node => {
             if !m.npm {
                 missing.push(miss(
@@ -729,6 +746,24 @@ pub fn build(opts: &Options, env: &Env) -> Result<Plan, String> {
                 notes.push("WordPress came from Composer, so the site root is the `wordpress` folder inside the project.".to_string());
             }
         }
+        Stack::Rails => {
+            // A thin wrapper of `rails new`; it runs `bundle install` itself.
+            let mut a = vec!["new".to_string(), name.to_string()];
+            match db {
+                Db::Postgres => a.push("--database=postgresql".into()),
+                Db::Mysql | Db::Mariadb => a.push("--database=mysql".into()),
+                Db::Sqlite => a.push("--database=sqlite3".into()),
+                Db::None => a.push("--skip-active-record".into()),
+            }
+            if env.dir_exists {
+                a.push("--force".into());
+            }
+            steps.push(
+                Step::run("create", "Create the Rails project", "rails")
+                    .args(a)
+                    .cwd(&opts.dir),
+            );
+        }
         Stack::Php => steps.push(Step::action(
             "create",
             "Create the starter files",
@@ -813,6 +848,11 @@ pub fn build(opts: &Options, env: &Env) -> Result<Plan, String> {
                     notes.push(format!("Finish the database in the browser: host 127.0.0.1:{}, user root, no password, database {dbn}.", svc.port));
                 }
             }
+            // Rails reads DATABASE_URL from the process environment, not .env:
+            // Paddock hands it over when the site starts (adapter `db_env`).
+            Stack::Rails => notes.push(format!(
+                "Rails will get DATABASE_URL for {dbn} from Paddock when the site starts; there is no .env to edit."
+            )),
             _ => {
                 let mut vars: Vec<(String, String)> =
                     adapter::db_env_vars(&style, &svc.engine, svc.port, dbn)
@@ -887,6 +927,17 @@ pub fn build(opts: &Options, env: &Env) -> Result<Plan, String> {
             }
         }
         _ => {}
+    }
+    if stack == Stack::Rails && db != Db::None {
+        let mut s = Step::run("migrate", "Set up the database", "rails")
+            .args(["db:prepare"])
+            .cwd(&target);
+        if let (Some(svc), Some(dbn)) = (&service, &db_name) {
+            s.env = adapter::db_env_vars("rails", &svc.engine, svc.port, dbn)
+                .into_iter()
+                .collect();
+        }
+        steps.push(s);
     }
     match stack {
         Stack::LaravelGo => steps.push(
@@ -1006,6 +1057,7 @@ mod tests {
             git: true,
             go: true,
             cargo: true,
+            rails: true,
         }
     }
 
@@ -1185,6 +1237,40 @@ mod tests {
         o.db = Some(Db::Mysql);
         let err = build(&o, &env()).unwrap_err();
         assert!(err.contains("no running mysql service"), "{err}");
+    }
+
+    #[test]
+    fn rails_is_a_thin_wrapper_of_rails_new() {
+        let p = build(&opts(Stack::Rails), &env()).unwrap();
+        assert_eq!(ids(&p), ["create", "link", "adapter", "secure", "migrate", "open"]);
+        assert_eq!((p.steps[0].command.as_str(), p.steps[0].cwd.as_deref()), ("rails", Some(Path::new("/Sites"))));
+        assert_eq!(p.steps[0].args, ["new", "blog", "--database=sqlite3"]);
+        assert_eq!(p.steps[2].args, ["adapter", "set", "blog", "rails"]);
+        let mig = p.steps.iter().find(|s| s.id == "migrate").unwrap();
+        assert_eq!(mig.args, ["db:prepare"]);
+        assert!(mig.env.is_empty(), "SQLite needs no DATABASE_URL");
+
+        // A running Postgres: its URL goes to the migration step, never to .env.
+        let mut e = env();
+        e.services = vec![pg()];
+        let p = build(&opts(Stack::Rails), &e).unwrap();
+        assert_eq!(p.steps[0].args, ["new", "blog", "--database=postgresql"]);
+        assert!(p.steps.iter().all(|s| !matches!(s.action, Action::MergeEnv { .. })));
+        let mig = p.steps.iter().find(|s| s.id == "migrate").unwrap();
+        assert!(mig.env.contains(&("DATABASE_URL".into(), "postgresql://postgres@127.0.0.1:5433/blog".into())));
+
+        // Missing generator is reported with its install command; bad requests fail.
+        let mut e = env();
+        e.machine.rails = false;
+        let p = build(&opts(Stack::Rails), &e).unwrap();
+        assert_eq!(p.missing[0].tool, "rails");
+        let mut o = opts(Stack::Rails);
+        o.starter = Starter::React;
+        assert!(build(&o, &env()).is_err());
+        o.starter = Starter::None;
+        o.php = Some("8.3".into());
+        assert!(build(&o, &env()).is_err());
+        assert_eq!(Stack::parse("rails").unwrap().id(), "rails");
     }
 
     #[test]

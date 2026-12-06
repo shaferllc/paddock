@@ -1,67 +1,63 @@
 [
   {
-    "command": "bun run dev",
+    "command": "cargo run",
+    "custom": false,
+    "db": "postgres",
+    "detect": {
+      "any": [
+        {
+          "file": "Cargo.toml",
+          "text": "actix-web"
+        }
+      ],
+      "files": [
+        "Cargo.toml"
+      ]
+    },
+    "idle_timeout": 3600,
+    "install": "paddock rust install",
+    "label": "Actix Web",
+    "name": "actix",
+    "ready": "tcp"
+  },
+  {
+    "command": "dotnet watch run --no-launch-profile",
     "custom": false,
     "db": null,
     "detect": {
       "any": [
         {
-          "file": "bun.lockb"
-        },
-        {
-          "file": "bun.lock"
-        },
-        {
-          "file": "bunfig.toml"
+          "file": "*.csproj",
+          "text": "Microsoft.NET.Sdk.Web"
         }
       ],
       "files": []
     },
-    "idle_timeout": 1800,
-    "install": "brew install oven-sh/bun/bun",
-    "label": "Bun",
-    "name": "bun",
+    "idle_timeout": 3600,
+    "install": "brew install dotnet",
+    "label": "ASP.NET Core",
+    "name": "aspnet",
     "ready": "tcp"
   },
   {
-    "command": "python3 manage.py runserver 127.0.0.1:{port}",
-    "custom": false,
-    "db": null,
-    "detect": {
-      "any": [],
-      "files": [
-        "manage.py"
-      ]
-    },
-    "idle_timeout": 1800,
-    "install": "brew install python",
-    "label": "Django",
-    "name": "django",
-    "ready": "tcp"
-  },
-  {
-    "command": "python3 -m uvicorn main:app --reload --port {port}",
+    "command": "{pm_run} dev {pm_sep} --host 127.0.0.1 --port {port}",
     "custom": false,
     "db": null,
     "detect": {
       "any": [
         {
-          "file": "requirements.txt",
-          "text": "fastapi"
-        },
-        {
-          "file": "pyproject.toml",
-          "text": "fastapi"
+          "file": "package.json",
+          "text": "\"astro\""
         }
       ],
       "files": [
-        "main.py"
+        "package.json"
       ]
     },
-    "idle_timeout": 1800,
-    "install": "pip install uvicorn",
-    "label": "FastAPI",
-    "name": "fastapi",
+    "idle_timeout": 3600,
+    "install": "paddock runtime install node lts",
+    "label": "Astro",
+    "name": "astro",
     "ready": "tcp"
   }
 ]

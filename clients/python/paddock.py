@@ -163,7 +163,7 @@ def capture_exception(exc=None, level="error"):
         event = {"event_id": eid, "timestamp": now, "platform": "python", "level": level, "environment": _env(),
                  "release": os.environ.get("PADDOCK_RELEASE"), "server_name": _site(),
                  "exception": {"values": [{"type": type(exc).__name__, "value": str(exc), "stacktrace": {"frames": frames}}]}}
-        body = "%s\n{\"type\":\"event\"}\n%s\n" % (json.dumps({"event_id": eid, "sent_at": now}), json.dumps(event, default=str))
+        body = "%s\n{\"type\":\"event\"}\n%s\n" % (json.dumps({"event_id": eid, "sent_at": now, "dsn": "http://%s@%s/1" % (_site(), _host())}), json.dumps(event, default=str))
         _post(_remote()[0] + "/api/1/envelope/" if _remote() else
               "http://%s:%s/api/1/envelope/" % (_host(), os.environ.get("PADDOCK_TRACES_PORT") or "4318"),
               body.encode(), "application/x-sentry-envelope", 1)

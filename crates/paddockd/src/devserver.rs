@@ -591,7 +591,19 @@ impl Dev {
     /// terminal. `~/.cargo/bin` is prepended because launchd's PATH never has it.
     fn start_command(&mut self, site: &str) {
         let Some(spec) = self.cmd.clone() else { return };
-        let mut cmd = crate::proc::shell(&spec.command);
+        // The project's managed runtimes (`paddock runtime`: pins, defaults) go
+        // first on PATH. A login shell's own profile (macOS path_helper, rvm)
+        // reorders PATH, so the prefix is applied inside the shell, after it.
+        let managed = std::env::join_paths(paddock_core::runtimes::project_bin_dirs(None, &self.project))
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let line = if managed.is_empty() || !cfg!(unix) {
+            spec.command.clone()
+        } else {
+            format!("PATH=\"$PADDOCK_PATH_PREFIX:$PATH\"; export PATH; {}", spec.command)
+        };
+        let mut cmd = crate::proc::shell(&line);
+        cmd.env("PADDOCK_PATH_PREFIX", &managed);
         cmd.current_dir(&self.project)
             .envs(&spec.env)
             .env("PATH", path_with_toolchains())
