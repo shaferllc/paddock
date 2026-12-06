@@ -55,6 +55,7 @@
 <script>
 let rows = [], raw = '', selId = null, loaded = false, down = false, lvlV = '', stV = 'open';
 const showVendor = new Set();
+const envf = envFilter('exceptions', () => render());
 const store = { get(k, d) { try { return localStorage.getItem(k) || d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
 $('ed').value = ['vscode', 'phpstorm'].includes(store.get('paddock.editor', 'vscode')) ? store.get('paddock.editor', 'vscode') : 'vscode';
 $('ed').onchange = () => { store.set('paddock.editor', $('ed').value); render(); };
@@ -103,7 +104,7 @@ const LANGNAME = { php: 'PHP', go: 'Go', rust: 'Rust', node: 'Node', python: 'Py
 const lvlBadge = l => el('span', 'badge ' + (l === 'ERROR' ? 'warn' : 'bad'), l);
 function item(r) {
   const d = el('div', 'row' + (r.status !== 'open' ? ' gone' : '')), m = el('div', 'main'), top = el('div', 'top');
-  const lb = langBadge(langOfGroup(r)); top.append(...(lb ? [lb] : []), lvlBadge(r.level), el('span', 'cls', r.class, { title: r.class }));
+  const lb = langBadge(langOfGroup(r)); top.append(...(lb ? [lb] : []), lvlBadge(r.level), envBadge(r), el('span', 'cls', r.class, { title: r.class }));
   if (r.source === 'sentry') top.append(el('span', 'badge', 'sentry', { title: 'Reported through the Sentry endpoint' }));
   if (r.status !== 'open') top.append(el('span', 'badge', r.status));
   m.append(top, el('span', 'msg', r.message, { title: r.message }), el('span', 'sub', r.site + ' · last ' + r.last, { title: r.site + ' · last ' + r.last }));
@@ -123,7 +124,7 @@ function detail(r) {
   const head = el('div'); head.append(el('h2', 'big', r.class), el('p', 'dim', r.message));
   x.append(head, el('div', 'acts'), acts,
     el('dl', 'kv'), el('div', 'sec', 'Stack frames' + (vend && !sv ? ' (' + vend + ' vendor collapsed)' : '')), fr, rawD);
-  const dl = x.children[3], pairs = [['Level', r.level], ['Site', r.site], ['Source', r.source === 'sentry' ? 'Sentry' : 'Log file'], ['Status', r.status], ['Occurrences', String(r.count)], ['First seen', r.first], ['Last seen', r.last], ['Thrown at', r.location]];
+  const dl = x.children[3], pairs = [['Level', r.level], ['Environment', envOf(r)], ['Site', r.site], ['Source', r.source === 'sentry' ? 'Sentry' : 'Log file'], ['Status', r.status], ['Occurrences', String(r.count)], ['First seen', r.first], ['Last seen', r.last], ['Thrown at', r.location]];
   for (const [k, v] of pairs) if (v) dl.append(el('dt', null, k), el('dd', null, v));
   const bd = x.children[1]; bd.append(...(langOfGroup(r) ? [langBadge(langOfGroup(r))] : []), lvlBadge(r.level), el('span', 'badge', r.count + '×'), el('span', 'dimmer', 'last 24h'), bars(r.spark));
   return x;
@@ -155,7 +156,8 @@ function render() {
   x.onclick = () => { picker.clear(); render(); }; chip.append(x);
   $('sitechip').replaceChildren(...(chosen.size ? [chip] : []));
   $('lvl').sync(); $('st').sync();
-  const vis = rows.filter(r => (!stV || r.status === stV) && (!sites.size || sites.has(r.site)) && (!lvlV || r.level === lvlV) &&
+  envf.update(rows);
+  const vis = rows.filter(r => envf.ok(r) && (!stV || r.status === stV) && (!sites.size || sites.has(r.site)) && (!lvlV || r.level === lvlV) &&
     (!f || (r.site + r.class + r.message + r.location + r.trace).toLowerCase().includes(f)));
   flat = vis.map(item);
   list.replaceChildren(...(flat.length ? flat : [!loaded ? emptyState('Loading…', 'Reading the sites\' Laravel logs.')

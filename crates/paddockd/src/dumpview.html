@@ -56,6 +56,7 @@ let rows = [], held = new Set(), pending = false, statT, color = '', gb = '', pa
 const picker = sitePicker({ label: 'All sites', multi: false, onChange: () => { drawChip(); later(); } });
 $('sitepick').append(picker.el);
 const site = () => [...picker.selected()][0] || '';
+const envf = envFilter('dumps', () => later());
 
 const val = p => { for (const k of ['value', 'data', 'payload', 'dump', 'message']) if (p[k] !== undefined) return p[k]; const o = {}; for (const k in p) if (!SKIP.has(k)) o[k] = p[k]; return Object.keys(o).length ? o : undefined; };
 const reqOf = p => p.request == null ? '' : typeof p.request === 'object' ? JSON.stringify(p.request) : String(p.request);
@@ -110,6 +111,7 @@ function card(p) {
   const m = el('div', 'meta');
   if (p.label) m.append(el('span', 'lab', String(p.label)));
   if (p.type && p.type !== 'dump') m.append(el('span', 'badge', String(p.type)));
+  m.append(envBadge(p));
   if (p.site) m.append(el('span', 'badge', String(p.site)));
   const lb = langBadge(langOfDump(p)); if (lb) m.append(lb);
   if (srcOf(p)) m.append(el('span', 'src', srcOf(p), { title: srcOf(p) }));
@@ -156,7 +158,8 @@ function draw() {
   let start = 0; if (!older) rows.forEach((p, i) => { if (p.screen === 'clear') start = i; });
   const sites = new Set(rows.map(p => p.site).filter(Boolean));
   if (picker.known !== sites.size) { picker.known = sites.size; picker.set(sites); }
-  const shown = rows.slice(start).filter(p => (!s || p.site === s) && (!color || p.color === color) && (!q || text(p).includes(q)));
+  envf.update(rows);
+  const shown = rows.slice(start).filter(p => envf.ok(p) && (!s || p.site === s) && (!color || p.color === color) && (!q || text(p).includes(q)));
   const list = $('list'); list.replaceChildren();
   if (!shown.length) list.append(empty(rows.length > 0));
   const put = p => {

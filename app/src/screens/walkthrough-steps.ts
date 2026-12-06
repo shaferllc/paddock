@@ -124,6 +124,13 @@ export const STEPS: Step[] = [
     expect: ["A protobuf trace from the Rust OTLP exporter.", "The panic shows a Rust badge.", "The dump, timer and queries appear."],
     actions: [{ id: "seed_rust", label: "Run the Rust demo" }], checks: ["rustlang"],
   },
+  {
+    id: "environments", section: "A", tool: "Environments", title: "Tag events as local, staging or production", openTool: "dumps-view",
+    why: "Real staging and production apps can send events here too. Every event carries an environment, and every viewer can filter on it.",
+    do: ["Press \"Send one dump per environment\".", "Open Dumps: the toolbar shows All, local, staging and production with counts.", "Click staging: only the Staging dump is left, with a staging badge. Reload the page: the choice is remembered."],
+    expect: ["Three \"env demo\" dumps, badged local, staging and production (\"Staging\" and \"prod\" were normalised).", "The staging filter shows exactly one.", "`paddock ingest status` says remote ingest is off until you enable it."],
+    actions: [{ id: "seed_envs", label: "Send one dump per environment" }], checks: ["environments"],
+  },
 
   /* ---- B. Fake and inspect the outside world ---- */
   {

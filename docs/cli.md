@@ -83,8 +83,10 @@ Commands:
   reverb        Laravel Reverb (websockets) per site. The daemon supervises `reverb:start` on the site's PHP, routes `/app` and `/apps` to it, and writes the REVERB_* settings to `.env`. With no subcommand: status
   device        Test on a phone: LAN URL, QR code, and the CA certificate. Off by default. `paddock device [site]` shows status; `on [site]` starts the LAN helper (auto-off after 15 minutes); `off` stops it; `url <site>` prints a site's LAN URL
   flags         Local feature flags per site and git branch, injected into the site's PHP requests as `PADDOCK_FLAG_<NAME>` (stored in ~/.paddock, never in the project's .env)
+  debugbar      A small opt-in toolbar the proxy adds to a site's HTML pages: request time, status, queries (N+1, DB time) and exceptions, with links into the viewers
   requests      Capture, inspect and replay a site's proxied requests (off until enabled per site; secrets redacted unless `--raw`)
-  loadtest      Load-test a local site through the proxy (capped at 60 s and 64 connections)
+  loadtest      Load-test a local site through the proxy (capped at 60 s and 64 connections), or a real staging/production site with `--url` and `--i-own-this` (capped at 30 s, 16 connections, 100 req/s)
+  ingest        Let a staging or production app send events here, through a tunnel you run yourself
   outbound      See what your local apps send to third parties (Stripe, Mailgun, ...)
   queries       Query diagnostics from the daemon's recent query events
   xdebug        Control Xdebug per site: step debugging, profiling, tracing
@@ -97,6 +99,7 @@ Commands:
   untrust       Remove the local CA from the system keychain (needs sudo)
   services      List database/cache services and instances (`--json` adds the Laravel `.env` variables for each), or `create-db <service> <name>`
   wp            Run wp-cli for a WordPress site with the site's own PHP, in the right directory: `paddock wp blog -- plugin list`. `paddock wp import <site> <dump.sql|.sql.gz|url> [--from <old URL>]` loads a dump and rewrites its URLs (serialized data included) to this site's
+  studio        Detect a site's ORM / data tool and print the command (and env) that opens it on the site's Paddock database: Prisma, Drizzle, Django, Rails, Laravel, Diesel/SeaORM/sqlx, Go (migrate/sqlc/ent/gorm), Phoenix/Ecto
   wire          Point a site's .env at the running services and the mail catcher
   changelog     Print the changelog (embedded, works offline)
   update        Check for a newer release, or choose the update channel. Never downloads or installs anything
@@ -4739,6 +4742,75 @@ Options:
   -h, --help                     Print help
 ```
 
+### `paddock debugbar`
+
+```text
+A small opt-in toolbar the proxy adds to a site's HTML pages: request time, status, queries (N+1, DB time) and exceptions, with links into the viewers
+
+Usage: paddock debugbar [OPTIONS] <COMMAND>
+
+Commands:
+  status  Show which sites have the bar on
+  on      Inject the bar into the site's HTML pages (live on the next page load)
+  off     Stop injecting it. `--all` is the kill-switch: every site, at once
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock debugbar status`
+
+```text
+Show which sites have the bar on
+
+Usage: paddock debugbar status [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock debugbar on`
+
+```text
+Inject the bar into the site's HTML pages (live on the next page load)
+
+Usage: paddock debugbar on [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock debugbar off`
+
+```text
+Stop injecting it. `--all` is the kill-switch: every site, at once
+
+Usage: paddock debugbar off [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --all
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
 ### `paddock requests`
 
 ```text
@@ -4889,21 +4961,110 @@ Options:
 ### `paddock loadtest`
 
 ```text
-Load-test a local site through the proxy (capped at 60 s and 64 connections)
+Load-test a local site through the proxy (capped at 60 s and 64 connections), or a real staging/production site with `--url` and `--i-own-this` (capped at 30 s, 16 connections, 100 req/s)
 
-Usage: paddock loadtest [OPTIONS] <SITE> [PATH]
+Usage: paddock loadtest [OPTIONS] [SITE] [PATH]
 
 Arguments:
-  <SITE>  A site from `paddock sites`
+  [SITE]  A site from `paddock sites` (omit when using --url)
   [PATH]  Path (and query) to request [default: /]
 
 Options:
-      --duration <DURATION>        Seconds to run, 1-60 [default: 10]
       --host <HOST>                Target a specific dply host for this invocation (else the stored default)
-      --concurrency <CONCURRENCY>  Parallel connections, 1-64 [default: 8]
+      --url <URL>                  Test a real http(s) site instead, e.g. https://staging.example.com/health. No credentials in the URL
+      --i-own-this                 Required for a non-local --url: you own this site or have permission to load-test it
       --json                       Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>    Override $HOME for config/socket resolution (testing / sandboxes)
+      --rps <RPS>                  Requests per second ceiling for a --url run (default 20, max 100)
+      --duration <DURATION>        Seconds to run, 1-60 [default: 10]
+      --concurrency <CONCURRENCY>  Parallel connections, 1-64 [default: 8]
   -h, --help                       Print help
+```
+
+### `paddock ingest`
+
+```text
+Let a staging or production app send events here, through a tunnel you run yourself
+
+Usage: paddock ingest [OPTIONS] <COMMAND>
+
+Commands:
+  enable   Issue (or show) the token for an environment and print how to point an app at it
+  status   Show enabled environments; add --show-tokens to print the secrets
+  rotate   Replace an environment's token; the old one stops working immediately
+  disable  Remove one environment's token (or every token with --all); remote ingest then refuses it
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock ingest enable`
+
+```text
+Issue (or show) the token for an environment and print how to point an app at it
+
+Usage: paddock ingest enable [OPTIONS]
+
+Options:
+      --env <ENV>                production, staging, or a name of your own (not local) [default: production]
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --site <SITE>              Label events from this environment with a fixed site name
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --tunnel <TUNNEL>          Public base URL of your tunnel, used only to print the DSN (e.g. https://paddock.example.com)
+  -h, --help                     Print help
+```
+
+#### `paddock ingest status`
+
+```text
+Show enabled environments; add --show-tokens to print the secrets
+
+Usage: paddock ingest status [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --show-tokens
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --tunnel <TUNNEL>
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock ingest rotate`
+
+```text
+Replace an environment's token; the old one stops working immediately
+
+Usage: paddock ingest rotate [OPTIONS]
+
+Options:
+      --env <ENV>                [default: production]
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --tunnel <TUNNEL>
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock ingest disable`
+
+```text
+Remove one environment's token (or every token with --all); remote ingest then refuses it
+
+Usage: paddock ingest disable [OPTIONS]
+
+Options:
+      --env <ENV>
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --all
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
 ```
 
 ### `paddock outbound`
@@ -5329,6 +5490,39 @@ Options:
   -h, --help                     Print help
 ```
 
+### `paddock studio`
+
+```text
+Detect a site's ORM / data tool and print the command (and env) that opens it on the site's Paddock database: Prisma, Drizzle, Django, Rails, Laravel, Diesel/SeaORM/sqlx, Go (migrate/sqlc/ent/gorm), Phoenix/Ecto.
+
+Prints by default. --run starts the tool in the site directory (only Prisma, Drizzle, Django dbshell, Rails dbconsole and Laravel `artisan db`; migrations only ever print).
+
+Usage: paddock studio [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+          Site name (default: the current directory)
+
+Options:
+      --host <HOST>
+          Target a specific dply host for this invocation (else the stored default)
+
+      --tool <TOOL>
+          Which detected tool, when the project has several (e.g. prisma, rails, sqlx)
+
+      --json
+          Emit raw JSON instead of tables (dply commands)
+
+      --run
+          Run the command instead of printing it
+
+      --config-dir <CONFIG_DIR>
+          Override $HOME for config/socket resolution (testing / sandboxes)
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
 ### `paddock wire`
 
 ```text
@@ -5468,7 +5662,7 @@ Manage databases on a running service/instance
 Usage: paddock db [OPTIONS] <ACTION> [NAME] [BRANCH] [REST]...
 
 Arguments:
-  <ACTION>   list|create|drop|backup|restore <db>, or the branch-aware family: attach|detach|switch|branches|drop-branch|prune <site> [branch], or the read-only browser: `browse <service> <database> tables | describe <table> | rows <table> [--limit N] | query "<sql>" [--write] [--json]`
+  <ACTION>   list|create|drop|backup|restore <db>, or the branch-aware family: attach|detach|switch|branches|drop-branch|prune <site> [branch], or the testing/sharing family: `test <site> [create|refresh|drop|list|env]`, `share <owner> --with <site>`, `unshare <site>`, `shares`, `export <site> [--no-data] [--redact]`, `import <bundle> --site <site>`, or the read-only browser: `browse <service> <database> tables | describe <table> | rows <table> [--limit N] | query "<sql>" [--write] [--json]`
   [NAME]     Database name (create/drop/backup/restore) or site name (branch family)
   [BRANCH]   Branch for `switch` (default: the checked-out branch) / `drop-branch`
   [REST]...  `browse` only: the verb and its argument (tables | describe T | rows T | query SQL)
@@ -5483,6 +5677,15 @@ Options:
       --database <DATABASE>      Base database for `attach` (default: the project's .env DB_DATABASE)
       --limit <LIMIT>            `browse rows`: max rows (default 50, max 10000)
       --write                    `browse query`: allow statements that change data or schema
+      --token <TOKEN>            `test`: parallel worker number (digits); defaults to $TEST_TOKEN, else the plain `_test` database
+      --workers <WORKERS>        `test`: create/refresh/drop `_test_1` .. `_test_N` at once
+      --data                     `test`: copy the data too (default: schema only)
+      --with <WITH_SITE>         `share`: the site that should use the owner's database
+      --site <SITE>              `import`: the site whose database is replaced
+      --no-data                  `export`: schema only
+      --redact                   `export`: scrub password/token/secret/api_key columns and fake emails
+      --yes                      `import`: skip the typed confirmation
+      --trust                    `import`: skip the dump scanner (only for bundles from someone you trust)
   -h, --help                     Print help
 ```
 

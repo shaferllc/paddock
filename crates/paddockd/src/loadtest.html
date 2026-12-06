@@ -39,6 +39,12 @@
   <label class="f">Seconds <input id="dur" type="number" min="1" max="60" value="10"></label>
   <label class="f">Connections <input id="conc" type="number" min="1" max="64" value="8"></label>
 </div>
+<div class="toolbar">
+  <label class="f">Real site URL <input id="url" type="url" placeholder="https://staging.example.com/health (optional)" aria-label="Real site URL" spellcheck="false" style="width:26em"></label>
+  <label class="f">Max requests/s <input id="rps" type="number" min="1" max="100" value="20"></label>
+  <label class="f" title="Required for any URL that is not a local site"><input id="own" type="checkbox"> I own this site or have permission to test it</label>
+  <span class="dimmer">With a URL the site and path above are ignored; real sites are capped at 30 s, 16 connections and 100 requests/s.</span>
+</div>
 <div class="split">
   <div class="pane" id="runs"></div>
   <div class="pane pad stack" id="det"></div>
@@ -189,8 +195,8 @@ async function start() {
   if ($('go').disabled) return;
   $('go').disabled = true; $('msg').className = 'dim'; $('msg').textContent = 'Starting…';
   try {
-    const j = await (await api('/loadtest/start', jpost({ site: $('site').value, path: $('path').value, duration: +$('dur').value, concurrency: +$('conc').value }))).json();
-    $('msg').className = j.ok ? 'ok' : 'bad'; $('msg').textContent = j.ok ? 'Running…' : j.error;
+    const j = await (await api('/loadtest/start', jpost({ site: $('site').value, path: $('path').value, duration: +$('dur').value, concurrency: +$('conc').value, url: $('url').value.trim(), rps: +$('rps').value, confirm: $('own').checked }))).json();
+    $('msg').className = j.ok ? 'ok' : 'bad'; $('msg').textContent = j.ok ? (j.warning || 'Running…') : j.error;
     if (j.ok) { pick = j.id; base = null; }
   } catch { $('msg').className = 'bad'; $('msg').textContent = 'Could not start'; }
   poll();

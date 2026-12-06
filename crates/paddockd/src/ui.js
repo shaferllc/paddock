@@ -62,6 +62,32 @@ function frameLine(fr) {
   return row;
 }
 
+/* ---- environments ------------------------------------------------------------------------- */
+// A row's environment (`local` when the source did not say). Staging/production rows come from remote ingest or a tagged app.
+const envOf = r => String((r && (r.environment || (r.tags && !Array.isArray(r.tags) && r.tags.environment))) || 'local').toLowerCase();
+function envBadge(r) { const e = typeof r === 'string' ? r : envOf(r); return el('span', 'env ' + (['local', 'staging', 'production'].includes(e) ? e : 'custom'), e, { title: 'Environment: ' + e }); }
+// All / local / staging / production (+ any custom name seen) with counts. Mounts into the page's .toolbar and
+// remembers the choice per page. ok(row) filters; update(rows) refreshes the counts; onChange() should re-render.
+function envFilter(page, onChange) {
+  const key = 'paddock.env.' + page, root = el('span', 'seg env-filter', null, { role: 'group', 'aria-label': 'Environment' });
+  let cur = 'all', counts = {}, sig = '';
+  try { cur = new URLSearchParams(location.search).get('env') || localStorage.getItem(key) || 'all'; } catch {}
+  const draw = () => {
+    const names = ['local', 'staging', 'production', ...Object.keys(counts).filter(n => !['local', 'staging', 'production'].includes(n)).sort()];
+    root.replaceChildren();
+    for (const n of ['all', ...names]) {
+      const b = el('button', null, n === 'all' ? 'All' : n, { type: 'button', 'aria-pressed': String(cur === n), 'data-env': n });
+      b.append(el('span', 'n', String(n === 'all' ? Object.values(counts).reduce((a, c) => a + c, 0) : counts[n] || 0)));
+      b.onclick = () => { cur = n; try { localStorage.setItem(key, n); } catch {} draw(); onChange && onChange(); };
+      root.append(b);
+    }
+  };
+  const mount = () => { const t = document.querySelector('.toolbar') || document.querySelector('.topbar'); t ? t.append(root) : document.body.prepend(root); };
+  draw(); if (document.readyState === 'loading') addEventListener('DOMContentLoaded', mount); else mount();
+  return { el: root, get cur() { return cur; }, ok: r => cur === 'all' || envOf(r) === cur,
+    update(rows) { counts = {}; for (const r of rows) { const e = envOf(r); counts[e] = (counts[e] || 0) + 1; } const s = JSON.stringify(counts) + cur; if (s !== sig) { sig = s; draw(); } } };
+}
+
 /* ---- components ---------------------------------------------------------------------------- */
 // stat strip: statStrip([{label, value, sub, tone:'ok|warn|bad'}])
 function statStrip(items) {

@@ -21,6 +21,7 @@ const MESSAGES: Record<string, string> = {
   loadtest_run: "Load test finished. 4,332 rps",
   seed_go: "Go demo: demo-go sent: dump, timer, 2 queries, panic, protobuf trace",
   seed_rust: "Rust demo: demo-rust sent: dump, timer, 2 queries, panic, protobuf trace",
+  seed_envs: "Sent three \"env demo\" dumps: one untagged (local), one Staging, one prod.",
 };
 
 export async function mockAction(id: string, arg?: string): Promise<ActionResult> {
@@ -56,6 +57,7 @@ const CHECKS: Record<string, CheckResult> = {
   tinker: ok("Web Tinker lists your sites", "5 sites"),
   golang: ok("a panic event and a protobuf trace from the demo", "1 go errors, 1 traces from demo-go"),
   rustlang: ok("a panic event and a protobuf trace from the demo", "1 rust errors, 1 traces from demo-rust"),
+  environments: ok("\"env demo\" dumps filed under local, staging and production", "environments seen: local, staging, production"),
   wordpress: ok("demo-wordpress detected as WordPress, with its cron job in the Cron monitor", "layout classic; cron job present"),
   logs: ok("log sources for your sites", "12 sources"),
   cron: ok("at least one scheduled job", "3 jobs"),

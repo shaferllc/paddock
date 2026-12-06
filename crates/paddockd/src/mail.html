@@ -43,6 +43,7 @@
   <span class="hint"><span><kbd>/</kbd> search</span><span><kbd>j</kbd>/<kbd>k</kbd> next / previous</span></span>
 </div>
 <script>
+const envf = envFilter('mail', () => load());
 let rows = [], sel = null, tab = 'html', remote = false, detail = null, linkRes = null, down = false, total = 0, boxes = {};
 const kb = fmtBytes;
 const post = (p, b) => api(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.ok ? r.json() : Promise.reject(new Error('needs the access token (open from the Paddock app)')));
@@ -82,6 +83,7 @@ async function load() {
   } catch { down = true; $('stat').textContent = ''; }
   const lv = $('live'); lv.className = 'live ' + (down ? 'down' : 'on'); lv.textContent = down ? 'Unreachable' : 'Live';
   strip();
+  envf.update(rows); const all = rows; rows = rows.filter(envf.ok);
   const l = $('list'); l.replaceChildren();
   if (down) { l.append(teach({ icon: '\u2709', title: 'Cannot reach the daemon', body: 'Retrying every few seconds.' })); return; }
   if (!rows.length) {
@@ -93,7 +95,7 @@ async function load() {
     const x = el('div', 'row' + (r.id === sel ? ' sel' : ''), null, { tabindex: '0' });
     const l1 = el('div', 'l1'), l2 = el('div', 'l2');
     l1.append(el('span', 'sub', r.subject || '(no subject)', { title: r.subject || '' }), el('span', 't', when(r.date) || ''));
-    l2.append(el('span', 'who', r.from + ' \u2192 ' + r.to, { title: r.from + ' to ' + r.to }), el('span', 'badge', r.mailbox), el('span', 't', kb(r.size)));
+    l2.append(el('span', 'who', r.from + ' \u2192 ' + r.to, { title: r.from + ' to ' + r.to }), envBadge(r), el('span', 'badge', r.mailbox), el('span', 't', kb(r.size)));
     x.append(l1, l2);
     x.onclick = () => choose(r.id); x.onkeydown = e => { if (e.key === 'Enter') choose(r.id); };
     l.append(x);
