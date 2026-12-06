@@ -180,7 +180,9 @@ fn list_json(q: &str, mailbox: &str) -> Value {
         if rows.len() < LIST_MAX {
             let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(raw.len() as u64);
             rows.push(json!({"id": id, "mailbox": mb, "from": addrs(m.from()), "to": addrs(m.to()),
-                "subject": m.subject().unwrap_or_default(), "date": m.date().map(|d| d.to_rfc3339()), "size": size}));
+                "subject": m.subject().unwrap_or_default(), "date": m.date().map(|d| d.to_rfc3339()), "size": size,
+                "environment": paddock_core::ingest::normalize_env(
+                    m.header_raw(mail_parser::HeaderName::Other("X-Paddock-Env".into())).unwrap_or(""))}));
         }
     }
     json!({"rows": rows, "mailboxes": boxes, "total": all.len(), "list_cap": LIST_MAX, "scan_cap": SEARCH_SCAN})

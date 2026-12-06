@@ -139,7 +139,15 @@ fn summary(c: &Capture) -> Value {
         "id": c.id, "hook": c.hook, "method": c.method, "path": c.path, "query": c.query,
         "received_at": c.received_ms, "body_len": c.body.len(), "truncated": c.truncated,
         "sig": detect_scheme(&c.headers),
+        "environment": env_of(&c.headers),
     })
+}
+
+/// A sender (a staging app firing its own webhook, a replay script) may label a capture with
+/// `X-Paddock-Env`; everything else is `local`.
+fn env_of(h: &[(String, String)]) -> String {
+    let v = h.iter().find(|(k, _)| k.eq_ignore_ascii_case("x-paddock-env")).map_or("", |(_, v)| v.as_str());
+    paddock_core::ingest::normalize_env(v)
 }
 
 /// Case-insensitive substring test on bytes; `needle` must already be lowercase.

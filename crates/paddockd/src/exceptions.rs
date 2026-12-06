@@ -66,6 +66,8 @@ struct Group {
     frames: Vec<Frame>,
     times: Vec<i64>,
     site: String,
+    /// `local`, `staging`, `production`, ... (the Sentry event's `environment`, or the token's).
+    environment: String,
     /// `log` (read from a log file) or `sentry` (posted to the Sentry ingest).
     source: &'static str,
     class: String,
@@ -282,12 +284,12 @@ fn now_ms() -> u64 {
 
 /// Record one entry; true when its fingerprint is new.
 fn record(site: &str, root: &Path, e: Entry) -> bool {
-    record_src(site, site, root, e, "log")
+    record_src(site, site, root, e, "log", paddock_core::ingest::LOCAL)
 }
 
 /// `key_site` is what the fingerprint is built from: the site for log entries, `<site>|sentry` for
 /// Sentry ones, so the same failure seen both ways stays two groups with their own marks.
-fn record_src(site: &str, key_site: &str, root: &Path, e: Entry, source: &'static str) -> bool {
+fn record_src(site: &str, key_site: &str, root: &Path, e: Entry, source: &'static str, environment: &str) -> bool {
     let key = fingerprint(key_site, &e);
     let ts = parse_ts(&e.timestamp);
     let frames = if e.frames.is_empty() { frames(&e.location, &e.trace, root) } else { e.frames.clone() };
@@ -319,6 +321,7 @@ fn record_src(site: &str, key_site: &str, root: &Path, e: Entry, source: &'stati
             frames,
             times: vec![ts],
             site: site.to_string(),
+            environment: environment.to_string(),
             source,
             class: e.class,
             message: e.message,
@@ -530,7 +533,7 @@ pub fn json() -> String {
                 .iter()
                 .map(|f| json!({"file": f.file, "line": f.line, "call": f.call, "vendor": f.vendor, "in_app": !f.vendor, "open": f.open}))
                 .collect();
-            json!({"id": g.id, "site": g.site, "source": g.source, "language": g.language, "level": g.level, "class": g.class, "message": g.message,
+            json!({"id": g.id, "site": g.site, "environment": g.environment, "source": g.source, "language": g.language, "level": g.level, "class": g.class, "message": g.message,
                    "location": g.location, "trace": g.trace, "frames": fr, "count": g.count,
                    "first": g.first, "last": g.last, "spark": spark, "status": status_of(&m, g)})
         })
@@ -772,21 +775,23 @@ fn sentry_alert_budget(now: std::time::Instant) -> bool {
 pub fn ingest_sentry(sink: Option<&crate::dumps::Dumps>, site: &str, ev: &Value) {
     static SEEN: Mutex<Option<HashMap<String, std::time::Instant>>> = Mutex::new(None);
     let Some(e) = entry_from_sentry(ev) else { return };
-    let key_site = format!("{site}|sentry");
+    let env = paddock_core::ingest::normalize_env(ev["environment"].as_str().unwrap_or(""));
+    // Staging and production failures of the same bug stay separate groups (and separate marks).
+    let key_site = if env == paddock_core::ingest::LOCAL { format!("{site}|sentry") } else { format!("{site}|sentry|{env}") };
     let ignored = is_ignored(&key_site, &e);
     let id = id_of(&fingerprint(&key_site, &e));
     let (loud, class, message) = (e.level != "WARNING", e.class.clone(), e.message.clone());
-    let new = record_src(site, &key_site, Path::new(""), e, "sentry");
+    let new = record_src(site, &key_site, Path::new(""), e, "sentry", &env);
     let go = loud && !ignored && {
         let mut seen = SEEN.lock().unwrap_or_else(|p| p.into_inner());
         let now = std::time::Instant::now();
         // Cap across all failures too: a page that forges many distinct events cannot flood the alert stream.
-        sentry_alert_budget(now) && should_alert(seen.get_or_insert_with(Default::default), &id, now)
+        crate::notify::env_alerts(&env) && sentry_alert_budget(now) && should_alert(seen.get_or_insert_with(Default::default), &id, now)
     };
     if let (true, Some(d)) = (go, sink) {
         let body: String = format!("{class}: {message}").chars().take(200).collect();
         let title = if new { format!("New exception · {site}") } else { format!("Exception again · {site}") };
-        d.push_alert(json!({"type": "alert", "kind": "exception", "site": site, "title": title, "body": body}));
+        d.push_alert(json!({"type": "alert", "kind": "exception", "site": site, "title": crate::notify::tag_title(title, &env), "body": body, "environment": env}));
     }
 }
 

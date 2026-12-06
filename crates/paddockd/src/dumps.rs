@@ -113,6 +113,7 @@ impl Dumps {
         if let Value::Object(map) = &mut payload {
             map.insert("id".into(), Value::from(id));
             map.insert("received_at".into(), Value::from(now));
+            stamp_env(map, None);
             crate::dumpview::enrich(map, now);
             // The Query inspector groups duplicates by the same shape the N+1 detector uses.
             if map.get("type").and_then(Value::as_str) == Some("query") {
@@ -165,6 +166,26 @@ pub(crate) fn set_global(d: &Arc<Dumps>) {
 
 pub(crate) fn global() -> Option<&'static Arc<Dumps>> {
     GLOBAL.get()
+}
+
+/// Give a payload a normalised `environment` (default `local`). A claim already in the
+/// payload wins over `fallback` (the `X-Paddock-Env` header); `release` and `host` are
+/// kept only when they are short strings.
+pub(crate) fn stamp_env(map: &mut serde_json::Map<String, Value>, fallback: Option<&str>) {
+    let claimed = map.get("environment").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).or(fallback).unwrap_or("");
+    map.insert("environment".into(), Value::from(paddock_core::ingest::normalize_env(claimed)));
+    for k in ["release", "host"] {
+        if map.get(k).is_some_and(|v| v.as_str().is_none_or(|s| s.len() > 128)) {
+            map.remove(k);
+        }
+    }
+}
+
+/// Fill `environment` from the header only when the payload did not say.
+fn stamp_env_default(map: &mut serde_json::Map<String, Value>, header: &str) {
+    if map.get("environment").and_then(Value::as_str).is_none_or(|s| s.trim().is_empty()) {
+        map.insert("environment".into(), Value::from(header));
+    }
 }
 
 /// Serve the receiver forever.
@@ -469,6 +490,7 @@ async fn pause(token: String, dumps: Arc<Dumps>) -> Response<DumpsBody> {
 }
 
 async fn ingest(req: Request<Incoming>, dumps: Arc<Dumps>) -> Response<DumpsBody> {
+    let env = req.headers().get("x-paddock-env").and_then(|v| v.to_str().ok()).map(str::to_string);
     let body = match req.into_body().collect().await {
         Ok(c) => c.to_bytes(),
         Err(_) => return text(StatusCode::BAD_REQUEST, "bad body"),
@@ -477,8 +499,11 @@ async fn ingest(req: Request<Incoming>, dumps: Arc<Dumps>) -> Response<DumpsBody
         // `alert` is reserved for the daemon's own detector (see `notify`): the app
         // turns alerts into native notifications, so a client must not forge one.
         Ok(payload) if payload["type"] == "alert" => text(StatusCode::BAD_REQUEST, "reserved type"),
-        Ok(payload) => {
+        Ok(mut payload) => {
             let paused = crate::dumpview::wants_pause(&payload);
+            if let (Some(m), Some(e)) = (payload.as_object_mut(), env.as_deref()) {
+                stamp_env_default(m, e);
+            }
             let id = dumps.push(payload);
             if paused {
                 crate::dumpview::hold(id).await; // the client's request stays open until Continue (or 60 s)
