@@ -31,6 +31,7 @@
 <div class="topbar">
   <span class="tool-ico" aria-hidden="true">T</span><h1>Web Tinker</h1>
   <select id="site" aria-label="Site"></select>
+  <select id="exc" aria-label="Recent exceptions" hidden></select>
   <span class="grow"></span>
   <span class="dimmer">runs <code>artisan tinker --execute</code> as you</span>
   <button class="btn primary" id="run" title="Run (Cmd/Ctrl+Enter)">Run <kbd>⌘↵</kbd></button>
@@ -121,7 +122,25 @@ $('code').addEventListener('keydown', e => {
 $('code').addEventListener('input', () => { gutter(); pos(); });
 $('code').addEventListener('keyup', pos); $('code').addEventListener('click', pos);
 $('code').addEventListener('scroll', () => { $('gut').scrollTop = $('code').scrollTop; });
-$('site').onchange = () => { $('site-s').textContent = $('site').value; };
+$('site').onchange = () => { $('site-s').textContent = $('site').value; loadExc(); };
+// Recent exceptions of the chosen site -> a scratch snippet (built and masked by the daemon). Never runs it.
+let excList = [];
+function setSnippet(x, msg) { $('code').value = x.snippet; save(['tinker-code', x.snippet]); gutter(); pos(); $('code').focus(); toast(msg); }
+async function loadExc(want) {
+  const sel = $('exc'); excList = []; sel.hidden = true; sel.replaceChildren();
+  try {
+    const r = await fetch('/exceptions/tinker.json?site=' + encodeURIComponent($('site').value));
+    excList = r.ok ? await r.json() : [];
+  } catch {}
+  if (!excList.length) return;
+  sel.append(new Option('Recent exceptions (' + excList.length + ')', ''));
+  for (const x of excList) sel.append(new Option(x.class.split('\\').pop() + ': ' + x.message.slice(0, 60), x.id));
+  sel.hidden = false;
+  const hit = want && excList.find(x => x.id === want);
+  if (hit) { sel.value = hit.id; setSnippet(hit, 'Exception snippet loaded. Press Run when ready.'); }
+  else if (want) toast('That exception is no longer in the log.');
+}
+$('exc').onchange = () => { const x = excList.find(y => y.id === $('exc').value); if (x) setSnippet(x, 'Exception snippet loaded. Press Run when ready.'); };
 document.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); run(); }
   if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); $('out').hidden = true; $('cp').hidden = true; $('res').replaceChildren(); blank(); }
@@ -135,6 +154,9 @@ else api('/tinker/sites').then(r => r.ok ? r.json() : Promise.reject('Access tok
   $('site').replaceChildren(...s.map(n => new Option(n)));
   let last = null; try { last = localStorage.getItem('tinker-site'); } catch {}
   if (last && s.includes(last)) $('site').value = last;
+  const qs = new URLSearchParams(location.search), qsite = qs.get('site'), qexc = qs.get('exc');
+  if (qsite && qsite.length <= 128 && s.includes(qsite)) $('site').value = qsite;
+  loadExc(qexc && /^[0-9a-f]{16}$/.test(qexc) ? qexc : '');
   $('site-s').textContent = $('site').value; $('run').disabled = !s.length;
   if (!s.length) showOut('No sites are linked yet.', true);
 }).catch(e => showOut(String(e), true));

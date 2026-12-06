@@ -304,3 +304,31 @@ fn sentry_errors_reach_the_exceptions_feed_and_raise_one_alert_per_cooldown() {
     assert!(shop[0]["body"].as_str().unwrap().contains("ValueError"));
     assert_eq!(a.iter().filter(|v| v["site"] == "sentry").count(), 1, "a distinct failure alerts on its own");
 }
+
+#[test]
+fn php_exceptions_offer_a_masked_tinker_snippet_and_other_languages_do_not() {
+    let sb = Sandbox::new("errrepl");
+    let tport = free_port();
+    sb.set_env("PADDOCK_TRACES_PORT", &tport.to_string());
+    sb.start_daemon();
+    assert!(wait_until(20, || TcpStream::connect(("127.0.0.1", tport)).is_ok()), "{}", sb.log_tail());
+
+    let msg = "No query results for model [App\\Models\\User] 5 password=hunter2";
+    assert_eq!(send_envelope(tport, &envelope("shopapp", "ModelNotFoundException", msg, "error", "php")), 200);
+    assert_eq!(send_envelope(tport, &envelope("shopapp", "ValueError", "bad amount", "error", "python")), 200);
+    let list = || -> Vec<Value> { serde_json::from_str(&viewer_get(&sb, "/exceptions/tinker.json?site=shopapp")).unwrap_or_default() };
+    assert!(wait_until(10, || !list().is_empty()), "{}", sb.log_tail());
+    let l = list();
+    assert_eq!(l.len(), 1, "python is not offered: {l:?}");
+    let snip = l[0]["snippet"].as_str().unwrap();
+    assert!(snip.contains("\\App\\Models\\User::find(5);"), "{snip}");
+    assert!(!snip.contains("hunter2") && !l[0]["message"].as_str().unwrap().contains("hunter2"));
+    // The Tinker page reads the deep link and the recent-exceptions feed; it never auto-runs.
+    let page = viewer_get(&sb, "/tinker");
+    assert!(page.contains("/exceptions/tinker.json") && page.contains("get('exc')"));
+    // Cross-site fetches and rebound hostnames are refused like the other viewer feeds.
+    let head = format!("GET /exceptions/tinker.json?site=shopapp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nSec-Fetch-Site: cross-site\r\nConnection: close\r\n\r\n", sb.ports.dumps);
+    assert_ne!(raw(sb.ports.dumps, &head, b"").0, 200);
+    let head = "GET /exceptions/tinker.json?site=shopapp HTTP/1.1\r\nHost: evil.example\r\nSec-Fetch-Site: same-origin\r\nConnection: close\r\n\r\n";
+    assert_ne!(raw(sb.ports.dumps, head, b"").0, 200);
+}
