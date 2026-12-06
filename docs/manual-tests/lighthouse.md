@@ -16,3 +16,5 @@
 - With the token, `{"site":"not-a-site"}` answers `{"ok":false,"error":"no site named ..."}`; `{"site":"demo-static","path":"//evil.test/"}` is rejected. Only registry sites are fetched, and only through the local proxy.
 
 **Note:** the optional full Lighthouse run does not disable certificate checks. It relies on Paddock's local CA being trusted by the system (done by `paddock setup`); if Chrome reports a certificate error, re-run setup.
+
+**Real staging/production sites:** see "Real staging and production sites" in `environments.md`. The Environment menu defaults to Local; a real target needs the "I own this site" tick (and the CLI's `--i-own-this`), makes about 40 requests, and is limited to 4 runs a minute. Results are labelled with the environment and filed as `site@environment`.

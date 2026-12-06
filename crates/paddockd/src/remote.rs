@@ -6,7 +6,8 @@
 //!   only once `paddock ingest enable` has issued a token. The daemon never opens a public
 //!   port itself; the tunnel is what makes it reachable.
 //! * It can reach **only** these routes (an optional `/ingest` prefix is stripped):
-//!   `POST /dumps`, `POST /v1/traces` (OTLP), `POST /api/<n>/envelope/` (Sentry), `GET /health`.
+//!   `POST /dumps`, `POST /logs`, `POST /v1/traces` (OTLP), `POST /api/<n>/envelope/` (Sentry),
+//!   `GET /health`.
 //!   Viewer, admin, tinker and every other path are a 404, whatever token is presented.
 //! * Every request needs a per-environment bearer token (`Authorization: Bearer`,
 //!   `X-Paddock-Token`, or the Sentry key of a DSN), compared in constant time. The token,
@@ -96,6 +97,7 @@ fn reply(status: StatusCode, v: Value) -> Response<DumpsBody> {
 #[derive(PartialEq, Debug)]
 enum Route {
     Dumps,
+    Logs,
     Otlp,
     Sentry,
     Health,
@@ -106,6 +108,8 @@ fn route(method: &Method, path: &str) -> Option<Route> {
     let p = path.strip_prefix("/ingest").filter(|r| r.is_empty() || r.starts_with('/')).unwrap_or(path);
     match (method, p) {
         (&Method::POST, "/dumps") => Some(Route::Dumps),
+        // Exactly this path and verb: `GET /logs` and `/logs/*.json` are the viewer's, and stay a 404 here.
+        (&Method::POST, "/logs") => Some(Route::Logs),
         (&Method::POST, "/v1/traces") => Some(Route::Otlp),
         (&Method::GET, "/health") => Some(Route::Health),
         (&Method::POST, p) if crate::traces::is_envelope_path(p) => Some(Route::Sentry),
@@ -150,7 +154,7 @@ pub async fn handle(req: Request<Incoming>, remote: Arc<Remote>) -> Result<Respo
     if hdr("content-encoding").is_some_and(|e| !e.eq_ignore_ascii_case("identity")) {
         return Ok(reply(StatusCode::UNSUPPORTED_MEDIA_TYPE, json!({"error": "compressed bodies are not supported; disable compression"})));
     }
-    let cap = if rt == Route::Dumps { MAX_DUMP_BODY } else { crate::traces::MAX_BODY };
+    let cap = if matches!(rt, Route::Dumps | Route::Logs) { MAX_DUMP_BODY } else { crate::traces::MAX_BODY };
     let Ok(body) = Limited::new(body, cap).collect().await.map(|c| c.to_bytes()) else {
         return Ok(reply(StatusCode::PAYLOAD_TOO_LARGE, json!({"error": format!("body over {} KB", cap / 1024)})));
     };
@@ -159,6 +163,13 @@ pub async fn handle(req: Request<Incoming>, remote: Arc<Remote>) -> Result<Respo
     tracing::debug!(environment = env, route = ?rt, bytes = body.len(), "remote ingest");
     let res = match rt {
         Route::Dumps => ingest_dump(&remote.dumps, &body, env, &site),
+        Route::Logs => match ingest_logs(&body, env, &site) {
+            Ok((n, 0)) => Ok(json!({"ok": true, "accepted": n})),
+            // Everything was over this environment's per-minute line budget.
+            Ok((0, d)) => return Ok(reply(StatusCode::TOO_MANY_REQUESTS, json!({"error": "log line rate limit exceeded", "dropped": d}))),
+            Ok((n, d)) => Ok(json!({"ok": true, "accepted": n, "dropped": d})),
+            Err(e) => Err(e),
+        },
         Route::Otlp => {
             let proto = hdr("content-type").is_some_and(|c| c.contains("protobuf"));
             crate::traces::process(&body, true, proto, &site, crate::traces::Origin { forced: Some(env), fallback: None }).map(|_| json!({}))
@@ -169,6 +180,12 @@ pub async fn handle(req: Request<Incoming>, remote: Arc<Remote>) -> Result<Respo
         Ok(v) => reply(StatusCode::OK, v),
         Err(e) => reply(StatusCode::BAD_REQUEST, json!({"error": e})),
     })
+}
+
+/// A log line (or a batch) from a real app: filed under the token's environment, masked, capped.
+fn ingest_logs(body: &[u8], env: &str, site: &str) -> Result<(usize, usize), String> {
+    let v: Value = serde_json::from_slice(body).map_err(|e| format!("invalid json: {e}"))?;
+    crate::logs::push_remote(env, site, &v)
 }
 
 fn ingest_dump(dumps: &Dumps, body: &[u8], env: &str, site: &str) -> Result<Value, String> {
@@ -271,10 +288,15 @@ mod tests {
         assert_eq!(route(&p, "/ingest/dumps"), Some(Route::Dumps));
         assert_eq!(route(&p, "/ingest/api/1/envelope/"), Some(Route::Sentry));
         assert_eq!(route(&p, "/v1/traces"), Some(Route::Otlp));
+        assert_eq!(route(&p, "/logs"), Some(Route::Logs));
+        assert_eq!(route(&p, "/ingest/logs"), Some(Route::Logs));
         for (m, path) in [
             (&g, "/"), (&g, "/dumps"), (&g, "/traces.json"), (&g, "/tinker"), (&p, "/tinker/run"), (&p, "/loadtest/start"), (&g, "/exceptions.json"),
             (&g, "/mail.json"), (&p, "/webhooks/replay"), (&p, "/dumps/clear"), (&p, "/traces/clear"), (&g, "/dumps/stream"), (&p, "/ingest"), (&p, "/ingestx/dumps"),
             (&p, "/ingest/../tinker"), (&g, "/api/1/envelope/"), (&p, "/api/x/envelope/"),
+            // The viewer's log routes are not the ingest route: only `POST /logs` is.
+            (&g, "/logs"), (&g, "/ingest/logs"), (&g, "/logs/sources.json"), (&g, "/logs/tail.json"), (&p, "/logs/tail.json"), (&p, "/logs/sources.json"),
+            (&p, "/logs/"), (&p, "/logsx"), (&Method::PUT, "/logs"), (&Method::DELETE, "/logs"),
         ] {
             assert_eq!(route(m, path), None, "{m} {path}");
         }
@@ -310,6 +332,7 @@ mod tests {
         for (m, p) in [
             ("GET", "/"), ("GET", "/tinker"), ("POST", "/tinker/run"), ("GET", "/exceptions.json"), ("GET", "/traces.json"), ("POST", "/traces/clear"),
             ("GET", "/mail.json"), ("POST", "/loadtest/start"), ("GET", "/dumps/stream"), ("POST", "/webhooks/replay"), ("GET", "/requests.json"),
+            ("GET", "/logs"), ("GET", "/logs/sources.json"), ("GET", "/logs/tail.json?source=daemon:paddockd"), ("POST", "/lighthouse/run"), ("POST", "/lighthouse/full"), ("GET", "/lighthouse.json"), ("POST", "/webhooks/trigger"),
         ] {
             assert_eq!(call(addr, m, p, &[("Authorization", &bearer), ("X-Paddock-Token", &cfg.tokens[0].token)], "{}").await, 404, "{m} {p}");
         }
@@ -321,6 +344,34 @@ mod tests {
         // And the other way round: the viewer listener refuses a tunnelled Host outright, token or not.
         assert!(crate::dumps::guard_for_tests(Some("tunnel.example.com"), false, None, true).is_some());
 
+    }
+
+    #[tokio::test]
+    async fn remote_log_lines_land_in_the_live_logs_under_the_token_environment() {
+        let (r, cfg, _) = setup("logs");
+        let addr = serve(r.clone()).await;
+        let stg = format!("Bearer {}", cfg.tokens.iter().find(|t| t.env == "staging").unwrap().token);
+        let site = [("Authorization", stg.as_str()), ("X-Paddock-Site", "logtest")];
+        let line = r#"{"level":"error","message":"charge failed password=hunter2 Authorization: Bearer abc.def.ghi","logger":"billing","environment":"production","site":"evil"}"#;
+        assert_eq!(call(addr, "POST", "/ingest/logs", &[], line).await, 401, "no token");
+        assert_eq!(call(addr, "POST", "/logs", &[("Authorization", "Bearer pdk_wrong")], line).await, 401);
+        assert_eq!(call(addr, "POST", "/logs", &[("Authorization", &stg), ("Origin", "https://evil.test")], line).await, 403);
+        assert_eq!(call(addr, "POST", "/ingest/logs", &site, line).await, 200);
+        assert_eq!(call(addr, "POST", "/logs", &site, "not json").await, 400);
+        assert_eq!(call(addr, "POST", "/logs", &site, &format!("{{\"lines\":[{}]}}", vec!["{\"message\":\"x\"}"; 101].join(","))).await, 400);
+        assert_eq!(call(addr, "POST", "/logs", &site, &format!("{{\"message\":\"{}\"}}", "a".repeat(MAX_DUMP_BODY))).await, 413);
+        // What the viewer's Live logs page sees: the source, tagged with the token's environment (not the payload's), secrets gone.
+        let srcs = crate::logs::route_for_tests("/logs/sources.json", "").unwrap();
+        let s = srcs["sources"].as_array().unwrap().iter().find(|s| s["id"] == "remote:staging/logtest").expect("source listed");
+        assert_eq!(s["environment"], "staging");
+        assert!(!srcs.to_string().contains("evil"), "the payload's site is ignored");
+        let tail = crate::logs::route_for_tests("/logs/tail.json", "source=remote%3Astaging%2Flogtest").unwrap();
+        let l = &tail["lines"][0];
+        assert_eq!((l["environment"].as_str(), l["level"].as_str()), (Some("staging"), Some("ERROR")));
+        let text = tail.to_string();
+        assert!(text.contains("charge failed") && !text.contains("hunter2") && !text.contains("abc.def"), "{text}");
+        // The daemon's dumps ring is not where logs go.
+        assert!(r.dumps.snapshot().is_empty(), "logs have their own ring; they never crowd out dumps");
     }
 
     #[tokio::test]

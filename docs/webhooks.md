@@ -46,3 +46,7 @@ is not restarted if it drops and does not survive a reboot.
 **The capture URL has no authentication.** Anyone who has it can post to it, which
 can fill the ring and push out real captures. Use an unguessable hook name
 (`paddock webhooks url stripe-8f3k2x9q`) and never treat captured data as trusted.
+
+## Replaying to a real site
+
+Replay goes to a local site by default. To send a capture to a staging or production URL (preview, typed host confirmation, header stripping, rate cap), see "Webhook replay" in [environments.md](environments.md#webhook-replay): `paddock webhooks replay <id> --env staging --path /hooks/stripe --preview`, then `--confirm-host <host>`.
