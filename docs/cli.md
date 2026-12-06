@@ -5448,7 +5448,7 @@ Arguments:
   [ARG]     Second argument: on|off (autostart), a port, a new name (clone/import), a label (backup) or a backup id (restore)
 
 Options:
-      --engine <ENGINE>          Engine for create/versions (see `paddock service versions`): postgres, mysql, mariadb, mongodb, valkey, redis, meilisearch, typesense, rustfs, opensearch, memcached
+      --engine <ENGINE>          Engine for create/versions (see `paddock service versions`): postgres, mysql, mariadb, mongodb, valkey, redis, meilisearch, typesense, rustfs, opensearch, memcached, clickhouse, cockroachdb, surrealdb, elasticsearch, rabbitmq, nats, keydb, influxdb
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
       --json                     Emit raw JSON instead of tables (dply commands)
       --version <VERSION>        Version for create (default: newest installed). See `service versions`

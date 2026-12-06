@@ -1173,12 +1173,17 @@ fn service_install(spec: &str) -> Result<()> {
     };
     let def = catalog::find(&engine)
         .with_context(|| format!("unknown service `{engine}` ({})", names()))?;
+    // The version lands in a Homebrew formula name or a download URL: only a version the
+    // catalog lists, or a plain dotted one, gets that far.
+    if let Some(v) = &version {
+        anyhow::ensure!(valid_install_version(def, v), "unknown version `{v}` for {} (known: {})", def.name, def.versions.join(", "));
+    }
     let has_brew = which("brew").is_some();
     let source = def
         .sources
         .iter()
         .find(|s| match s {
-            Source::Brew { .. } => has_brew,
+            Source::Brew { .. } | Source::BrewCask { .. } => has_brew,
             Source::Download { .. } => true,
         })
         .context("Homebrew not found. Install it from https://brew.sh, then re-run.")?;
@@ -1202,6 +1207,17 @@ fn service_install(spec: &str) -> Result<()> {
                 anyhow::bail!("`brew install {formula}` failed.");
             }
             println!("\nInstalled {formula}.");
+        }
+        Source::BrewCask { cask } => {
+            println!("Installing {cask} (cask) via Homebrew - this may take a minute...\n");
+            let status = std::process::Command::new("brew")
+                .args(["install", "--cask", cask])
+                .status()
+                .context("running brew")?;
+            if !status.success() {
+                anyhow::bail!("`brew install --cask {cask}` failed.");
+            }
+            println!("\nInstalled {cask}.");
         }
         Source::Download {
             url,
@@ -1228,6 +1244,16 @@ fn service_install(spec: &str) -> Result<()> {
         def.name
     );
     Ok(())
+}
+
+/// A version we are willing to substitute into a formula name or URL: one the catalog lists, or
+/// digits and dots only (`17`, `1.15.0`). Never a flag, a path or a second formula.
+fn valid_install_version(def: &paddock_core::catalog::ServiceDef, v: &str) -> bool {
+    def.versions.contains(&v)
+        || (!v.is_empty()
+            && v.len() <= 16
+            && v.starts_with(|c: char| c.is_ascii_digit())
+            && v.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
 }
 
 /// Fetch `url` and leave an executable named `bin` in `bin_dir`, using the
@@ -1366,6 +1392,9 @@ fn service_info(home: Option<&str>, target: &str) -> Result<()> {
     println!("  password  (none)");
     println!("  url       {url}");
     println!("  connect   {cmd}");
+    if let Some(ui) = conn.as_ref().and_then(|c| c.ui.as_deref()) {
+        println!("  web ui    {ui}");
+    }
     Ok(())
 }
 
@@ -2366,4 +2395,21 @@ pub(crate) fn open_in_browser(url: &str) -> Result<()> {
         .spawn()
         .with_context(|| format!("launching {program}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod install_tests {
+    #[test]
+    fn install_versions_are_plain() {
+        let pg = paddock_core::catalog::find("postgres").unwrap();
+        for ok in ["17", "16", "9.4", "1.15.0"] {
+            assert!(super::valid_install_version(pg, ok), "{ok}");
+        }
+        for bad in ["", "--cask", "17 --force", "../x", "17;rm", "latest/../x", "-1", "1e5", "9999999999999999999"] {
+            assert!(!super::valid_install_version(pg, bad), "{bad}");
+        }
+        let ch = paddock_core::catalog::find("clickhouse").unwrap();
+        assert!(super::valid_install_version(ch, "latest"));
+        assert!(!super::valid_install_version(ch, "latest/../x"));
+    }
 }

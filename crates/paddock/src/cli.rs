@@ -640,7 +640,7 @@ pub enum Command {
         /// Second argument: on|off (autostart), a port, a new name (clone/import),
         /// a label (backup) or a backup id (restore).
         arg: Option<String>,
-        /// Engine for create/versions (see `paddock service versions`): postgres, mysql, mariadb, mongodb, valkey, redis, meilisearch, typesense, rustfs, opensearch, memcached.
+        /// Engine for create/versions (see `paddock service versions`): postgres, mysql, mariadb, mongodb, valkey, redis, meilisearch, typesense, rustfs, opensearch, memcached, clickhouse, cockroachdb, surrealdb, elasticsearch, rabbitmq, nats, keydb, influxdb.
         #[arg(long)]
         engine: Option<String>,
         /// Version for create (default: newest installed). See `service versions`.

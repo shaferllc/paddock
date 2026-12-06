@@ -60,6 +60,7 @@ pub mod share;
 pub mod shellinit;
 pub mod shims;
 pub mod sites;
+pub mod sqlitefiles;
 pub mod sms;
 pub mod studio;
 pub mod snapshot;

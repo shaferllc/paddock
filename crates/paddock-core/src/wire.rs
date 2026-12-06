@@ -287,6 +287,16 @@ pub enum Target {
     Wordpress,
     /// A `[[services.custom]]` service by name.
     Custom(String),
+    /// A newer engine by catalog name (rabbitmq, nats, clickhouse, surrealdb,
+    /// influxdb): explicit only, never part of `all`.
+    Extra(String),
+}
+
+/// Engines `paddock wire <site> <name>` accepts by name, beyond the fixed targets.
+fn extra_engine(name: &str) -> Option<&'static str> {
+    let d = catalog::find(name)?;
+    matches!(d.conn, Conn::ClickHouse | Conn::Surreal | Conn::Amqp | Conn::Nats | Conn::Influx | Conn::Cockroach)
+        .then_some(d.name)
 }
 
 impl Target {
@@ -301,6 +311,7 @@ impl Target {
             Target::Database => "database".into(),
             Target::Wordpress => "wordpress".into(),
             Target::Custom(n) => n.clone(),
+            Target::Extra(n) => n.clone(),
         }
     }
 }
@@ -326,6 +337,7 @@ pub fn parse_target(s: &str, custom: &[CustomService]) -> Result<Vec<Target>, St
         "search" => Ok(vec![Target::Search]),
         "database" | "db" => Ok(vec![Target::Database]),
         "wordpress" | "wp" => Ok(vec![Target::Wordpress]),
+        other if extra_engine(other).is_some() => Ok(vec![Target::Extra(extra_engine(other).unwrap().into())]),
         other => custom
             .iter()
             .find(|c| c.name == other)
@@ -333,6 +345,7 @@ pub fn parse_target(s: &str, custom: &[CustomService]) -> Result<Vec<Target>, St
             .ok_or_else(|| {
                 let mut names = vec![
                     "mail", "sms", "s3", "redis", "cache", "search", "database", "wordpress", "all",
+                    "rabbitmq", "nats", "clickhouse", "surrealdb", "influxdb", "cockroachdb",
                 ]
                 .into_iter()
                 .map(String::from)
@@ -634,7 +647,7 @@ pub fn build_plan(
                 } else if let Some(s) = pick(
                     services,
                     "search",
-                    |c| matches!(c, Conn::Meilisearch | Conn::Typesense | Conn::OpenSearch),
+                    |c| matches!(c, Conn::Meilisearch | Conn::Typesense | Conn::OpenSearch | Conn::Elasticsearch),
                     &mut notes,
                 ) {
                     if let Some(def) = catalog::find(&s.engine) {
@@ -651,12 +664,12 @@ pub fn build_plan(
                 if let Some(s) = pick(
                     services,
                     "database",
-                    |c| matches!(c, Conn::Mysql(_)) || (!wp && c == Conn::Pgsql),
+                    |c| matches!(c, Conn::Mysql(_)) || (!wp && matches!(c, Conn::Pgsql | Conn::Cockroach)),
                     &mut notes,
                 ) {
                     if let Some(def) = catalog::find(&s.engine) {
                         let vars = catalog::env_vars(def, s.port, Some(&db));
-                        if go_or_rust {
+                        if go_or_rust && def.conn != Conn::Cockroach {
                             // Same keys the daemon gives adapter sites: Laravel Go
                             // reads DATABASE_URL; Laravel Rust also DB_CONNECTION.
                             let style = if fw == Framework::LaravelGo { "url" } else { "url+conn" };
@@ -673,12 +686,29 @@ pub fn build_plan(
                                 add(&mut plan, t, &k, v);
                             }
                         }
-                        notes.push(format!("database: `{db}` must exist (`paddock services create-db {} {db}`)", s.name));
+                        if def.conn == Conn::Cockroach {
+                            notes.push(format!("database: `{db}` must exist (`cockroach sql --insecure --host 127.0.0.1:{} -e 'CREATE DATABASE {db}'`)", s.port));
+                        } else {
+                            notes.push(format!("database: `{db}` must exist (`paddock services create-db {} {db}`)", s.name));
+                        }
                     }
                 }
             }
             // Planned by `wordpress_plan` (it needs the site's layout and URL).
             Target::Wordpress => {}
+            Target::Extra(engine) => {
+                let picked = pick(services, engine, |c| catalog::find(engine).is_some_and(|d| d.conn == c), &mut notes)
+                    .filter(|s| s.engine == *engine);
+                if let Some((s, def)) = picked.and_then(|s| catalog::find(&s.engine).map(|d| (s, d))) {
+                    let db = (def.conn == Conn::Cockroach).then(|| database_name(site, env));
+                    for (k, v) in catalog::env_vars(def, s.port, db.as_deref()) {
+                        add(&mut plan, t, &k, v);
+                    }
+                    if def.conn == Conn::Influx {
+                        notes.push("influxdb: run `influx setup` once and put the token it prints in INFLUXDB_TOKEN".into());
+                    }
+                }
+            }
             Target::Custom(name) => {
                 match custom.iter().find(|c| &c.name == name) {
                     Some(c) => {
@@ -988,6 +1018,46 @@ mod tests {
         // cache/queue are never part of `all`.
         assert_eq!(get("CACHE_STORE"), None);
         assert_eq!(get("QUEUE_CONNECTION"), None);
+    }
+
+    #[test]
+    fn newer_engines_wire_by_name_and_never_through_all() {
+        let services = vec![
+            svc("mq", "rabbitmq", 5673, true),
+            svc("bus", "nats", 4222, true),
+            svc("ch", "clickhouse", 8123, true),
+            svc("es", "elasticsearch", 9201, true),
+            svc("kdb", "keydb", 6381, true),
+            svc("crdb", "cockroachdb", 26257, true),
+        ];
+        let plan = |t: &str, fw: Framework| {
+            let targets = parse_target(t, &[]).unwrap();
+            build_plan("shop", fw, &targets, &services, 1025, &EnvFile::default(), &[])
+        };
+        let val = |p: &Plan, k: &str| p.keys.iter().find(|x| x.1 == k).map(|x| x.2.clone());
+        assert_eq!(parse_target("amqp", &[]).unwrap(), vec![Target::Extra("rabbitmq".into())]);
+        assert_eq!(val(&plan("rabbitmq", Framework::LaravelPhp), "AMQP_URL").as_deref(), Some("amqp://guest:guest@127.0.0.1:5673"));
+        assert_eq!(val(&plan("nats", Framework::LaravelGo), "NATS_URL").as_deref(), Some("nats://127.0.0.1:4222"));
+        assert_eq!(val(&plan("clickhouse", Framework::Other), "CLICKHOUSE_URL").as_deref(), Some("http://127.0.0.1:8123"));
+        // Elasticsearch is a search engine; KeyDB a Redis.
+        assert_eq!(val(&plan("search", Framework::LaravelPhp), "ELASTICSEARCH_URL").as_deref(), Some("http://127.0.0.1:9201"));
+        assert_eq!(val(&plan("redis", Framework::LaravelPhp), "REDIS_PORT").as_deref(), Some("6381"));
+        // CockroachDB is a database over the Postgres wire, even for Go/Rust.
+        for fw in [Framework::LaravelPhp, Framework::LaravelGo] {
+            let p = plan("database", fw);
+            assert_eq!(val(&p, "DB_USERNAME").as_deref(), Some("root"), "{fw:?}");
+            assert!(val(&p, "DATABASE_URL").unwrap().ends_with("/shop?sslmode=disable"));
+            assert!(p.notes.iter().any(|n| n.contains("CREATE DATABASE shop")));
+        }
+        // `all` is unchanged: none of the new names sneak in.
+        let all = plan("all", Framework::LaravelPhp);
+        for k in ["AMQP_URL", "NATS_URL", "CLICKHOUSE_URL"] {
+            assert!(val(&all, k).is_none(), "{k}");
+        }
+        // Not running -> a note, no keys.
+        let stopped = vec![svc("mq", "rabbitmq", 5672, false)];
+        let p = build_plan("x", Framework::LaravelPhp, &parse_target("rabbitmq", &[]).unwrap(), &stopped, 1025, &EnvFile::default(), &[]);
+        assert!(p.keys.is_empty() && p.notes.iter().any(|n| n.contains("not running")));
     }
 
     #[test]

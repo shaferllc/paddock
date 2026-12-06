@@ -9,12 +9,20 @@
 //! The runner needs the per-daemon token and additionally passes [`classify`], a tokenizer-level
 //! gate. That gate is defence in depth: the role and the read-only session are the fence.
 //! Browsing masks cells of secret-looking columns unless the token is given.
+//!
+//! Two more browsable kinds share the routes: ClickHouse (`clickhouse client` on the native port
+//! with `readonly=1`, which refuses writes, setting changes and table functions server-side) and
+//! SQLite files inside linked sites (the `sqlite3` shell with `-safe -readonly`; a request names a
+//! file only by an id that [`paddock_core::sqlitefiles::resolve`] confines to a site root).
+//! Every other running engine is listed too, as `browse: "none"`, so the Connect tab can show its
+//! URL, `.env` keys and per-language snippets; no data route will touch it.
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Limited};
 use hyper::body::Incoming;
 use hyper::{Method, Request, Response, StatusCode};
-use paddock_core::catalog::{self, Sql};
+use paddock_core::catalog::{self, Browse, Sql};
+use std::path::PathBuf;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -37,29 +45,81 @@ pub fn handles(path: &str) -> bool {
 enum Kind {
     Pg,
     My,
+    Ch,
+    Lite,
+    /// Listed for its connection details only.
+    Other,
 }
 
 #[derive(Clone)]
 struct Inst {
     name: String,
     engine: String,
+    /// 0 for a SQLite file.
     port: u16,
     kind: Kind,
+    /// What requests call it: the port, or a SQLite file id.
+    key: String,
+    file: Option<PathBuf>,
 }
 
-/// The listening SQL services, from the services config plus detected external engines.
+/// The browsable kinds read data; everything else only shows how to connect.
+fn browsable(k: Kind) -> bool {
+    k != Kind::Other
+}
+
+/// The `(site, root)` pairs SQLite files may live in: the linked and parked sites.
+fn site_roots() -> Vec<(String, PathBuf)> {
+    let Ok(path) = paddock_core::paths::local_config(None) else { return vec![] };
+    let Ok(cfg) = paddock_core::config::LocalConfig::load(&path) else { return vec![] };
+    paddock_core::sites::resolve(&cfg).into_iter().map(|s| (s.name, s.path)).collect()
+}
+
+/// Every running service (SQL, ClickHouse, the rest as connect-only), then the SQLite files of the sites.
 fn known() -> Vec<Inst> {
-    Services::new()
+    let mut v: Vec<Inst> = Services::new()
         .list()
         .into_iter()
         .filter_map(|s| {
-            let kind = match catalog::find(&s.engine)?.sql? {
-                Sql::Postgres => Kind::Pg,
-                Sql::Mysql => Kind::My,
+            let def = catalog::find(&s.engine)?;
+            let kind = match (def.sql, catalog::browse_level(def)) {
+                (Some(Sql::Postgres), _) => Kind::Pg,
+                (Some(Sql::Mysql), _) => Kind::My,
+                (None, Browse::ClickHouse) => Kind::Ch,
+                _ => Kind::Other,
             };
-            port_open(s.port).then(|| Inst { name: s.name, engine: s.engine, port: s.port, kind })
+            port_open(s.port).then(|| Inst { key: s.port.to_string(), name: s.name, engine: s.engine, port: s.port, kind, file: None })
         })
-        .collect()
+        .collect();
+    let roots = site_roots();
+    v.extend(paddock_core::sqlitefiles::find(&roots).into_iter().map(|f| Inst {
+        name: format!("{}: {}", f.site, f.rel),
+        engine: "sqlite".into(),
+        port: 0,
+        kind: Kind::Lite,
+        file: paddock_core::sqlitefiles::resolve(&f.id, &roots).ok(),
+        key: f.id,
+    }));
+    v
+}
+
+/// A language-snippet family for the Connect tab.
+fn family(i: &Inst) -> &'static str {
+    match (i.kind, catalog::find(&i.engine).map(|d| d.conn)) {
+        (Kind::Pg, _) => "pg",
+        (Kind::My, _) => "my",
+        (Kind::Ch, _) => "clickhouse",
+        (Kind::Lite, _) => "sqlite",
+        (_, Some(catalog::Conn::Cockroach)) => "cockroach",
+        (_, Some(catalog::Conn::Redis)) => "redis",
+        (_, Some(catalog::Conn::Mongo)) => "mongo",
+        (_, Some(catalog::Conn::Amqp)) => "amqp",
+        (_, Some(catalog::Conn::Nats)) => "nats",
+        (_, Some(catalog::Conn::Elasticsearch | catalog::Conn::OpenSearch)) => "elasticsearch",
+        (_, Some(catalog::Conn::Surreal)) => "surreal",
+        (_, Some(catalog::Conn::Influx)) => "influx",
+        _ => "other",
+    }
 }
 
 fn param(query: &str, name: &str) -> Option<String> {
@@ -86,8 +146,8 @@ fn valid_ident(s: &str) -> bool {
 
 fn quote_ident(kind: Kind, name: &str) -> String {
     match kind {
-        Kind::Pg => format!("\"{}\"", name.replace('"', "\"\"")),
-        Kind::My => format!("`{}`", name.replace('`', "``")),
+        Kind::My | Kind::Ch => format!("`{}`", name.replace('`', "``")),
+        _ => format!("\"{}\"", name.replace('"', "\"\"")),
     }
 }
 
@@ -176,7 +236,7 @@ fn parse_batch(text: &str) -> Vec<Vec<String>> {
 
 /// Header + at most `max` rows (cells cut), and whether rows were dropped.
 fn table_of(kind: Kind, text: &str, max: usize) -> (Vec<String>, Vec<Vec<String>>, bool) {
-    let mut all = if kind == Kind::Pg { parse_csv(text) } else { parse_batch(text) };
+    let mut all = if kind == Kind::My { parse_batch(text) } else { parse_csv(text) };
     if all.is_empty() {
         return (vec![], vec![], false);
     }
@@ -219,6 +279,21 @@ const DENY_PREFIX: [&str; 17] = [
 /// matching text, and refuses anything ambiguous between MySQL and Postgres: all comments,
 /// backslashes, dollar quoting, and non-ASCII outside quotes. `Err` carries a reason for the UI.
 fn classify(sql: &str) -> Result<(), String> {
+    classify_with(sql, &[])
+}
+
+/// Table functions and clauses that reach files, the network or other servers (ClickHouse). The
+/// server's `readonly=1` already refuses them; this is the second lock.
+const CH_DENY: &[&str] = &[
+    "settings", "url", "urlcluster", "file", "filecluster", "remote", "remotesecure", "s3", "s3cluster", "hdfs", "hdfscluster", "mysql",
+    "postgresql", "mongodb", "redis", "sqlite", "jdbc", "odbc", "executable", "input", "cluster", "clusterallreplicas", "azureblobstorage",
+    "gcs", "deltalake", "iceberg", "hudi", "format", "outfile", "infile",
+];
+/// SQLite shell functions that touch the filesystem (the shell's `-safe` removes them too).
+const LITE_DENY: &[&str] = &["attach", "detach", "pragma", "vacuum", "readfile", "writefile", "edit", "fsdir", "load_extension"];
+
+/// [`classify`] plus engine-specific words that may not appear (outside quotes).
+fn classify_with(sql: &str, extra_deny: &[&str]) -> Result<(), String> {
     let c: Vec<char> = sql.chars().collect();
     let (mut i, mut toks) = (0, Vec::new());
     while i < c.len() {
@@ -282,6 +357,9 @@ fn classify(sql: &str) -> Result<(), String> {
         if DENY_WORD.contains(&w.as_str()) && !(CALLABLE.contains(&w.as_str()) && called) && !(w == "create" && after_show) {
             return Err(format!("`{w}` isn't allowed in a read-only statement"));
         }
+        if extra_deny.contains(&w.as_str()) {
+            return Err(format!("`{w}` isn't allowed here"));
+        }
         if DENY_PREFIX.iter().any(|p| w.starts_with(p)) {
             return Err(format!("`{w}` isn't allowed in a read-only statement"));
         }
@@ -321,7 +399,15 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
 
 /// Run one daemon-built or classified statement and parse it.
 fn query(i: &Inst, db: &str, sql: &str, max: usize) -> anyhow::Result<(Vec<String>, Vec<Vec<String>>, bool)> {
-    let (text, cut_off) = Services::new().db_exec(&i.engine, i.port, db, sql, false, Some(TIMEOUT), MAX_BYTES)?;
+    let (text, cut_off) = match i.kind {
+        Kind::Ch => Services::new().ch_exec(i.port, db, sql, TIMEOUT, MAX_BYTES)?,
+        Kind::Lite => {
+            let file = i.file.as_deref().ok_or_else(|| anyhow::anyhow!("that SQLite file is no longer available"))?;
+            crate::services::sqlite_exec(file, sql, TIMEOUT, MAX_BYTES)?
+        }
+        Kind::Other => anyhow::bail!("this engine has no data browser"),
+        _ => Services::new().db_exec(&i.engine, i.port, db, sql, false, Some(TIMEOUT), MAX_BYTES)?,
+    };
     let (h, r, more) = table_of(i.kind, &text, max);
     Ok((h, r, more || cut_off))
 }
@@ -331,12 +417,16 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
     let body_v: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     let get = |k: &str| if body.is_empty() { param(q, k) } else { body_v[k].as_str().map(str::to_string).or_else(|| body_v[k].as_u64().map(|n| n.to_string())) };
     if (method, path) == (&Method::GET, "/database/instances.json") {
-        let rows: Vec<Value> = all.iter().map(|i| json!({"name": i.name, "engine": i.engine, "port": i.port})).collect();
+        let rows: Vec<Value> = all.iter().map(|i| instance_json(i)).collect();
         return json_reply(StatusCode::OK, json!(rows));
     }
-    let Some(inst) = get("port").and_then(|p| p.parse::<u16>().ok()).and_then(|p| all.iter().find(|i| i.port == p)) else {
+    // `port` is the instance key: a port the daemon runs, or a SQLite file id it listed itself.
+    let Some(inst) = get("port").and_then(|k| all.iter().find(|i| i.key == k)) else {
         return err(StatusCode::BAD_REQUEST, "unknown or stopped SQL service");
     };
+    if !browsable(inst.kind) {
+        return err(StatusCode::BAD_REQUEST, "this engine has no data browser; see Connect from code");
+    }
     let fail = |e: anyhow::Error| err(StatusCode::BAD_GATEWAY, &format!("{e:#}"));
     // The database name reaches `psql --dbname=` / the mysql argv: allow only plain identifiers,
     // never a connection string (`host=...`) or something option-shaped (`-x`).
@@ -344,17 +434,25 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
     if db.as_deref().is_some_and(|d| !valid_ident(d) || d.starts_with('-')) {
         return err(StatusCode::BAD_REQUEST, "invalid database name");
     }
-    let sys_db = if inst.kind == Kind::Pg { "postgres" } else { "information_schema" };
+    let sys_db = match inst.kind {
+        Kind::Pg => "postgres",
+        Kind::Ch => "default",
+        Kind::Lite => "main",
+        _ => "information_schema",
+    };
     match (method, path) {
         (&Method::GET, "/database/dbs.json") => {
-            let sql = if inst.kind == Kind::Pg {
-                "SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY 1"
-            } else {
-                "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA ORDER BY 1"
+            if inst.kind == Kind::Lite {
+                return json_reply(StatusCode::OK, json!(["main"]));
+            }
+            let sql = match inst.kind {
+                Kind::Pg => "SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY 1",
+                Kind::Ch => "SELECT name FROM system.databases ORDER BY 1",
+                _ => "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA ORDER BY 1",
             };
             match query(inst, sys_db, sql, 1000) {
                 Ok((_, rows, _)) => {
-                    let hidden = ["information_schema", "mysql", "performance_schema", "sys"];
+                    let hidden = ["information_schema", "mysql", "performance_schema", "sys", "system", "INFORMATION_SCHEMA"];
                     let names: Vec<_> = rows.into_iter().filter_map(|r| r.into_iter().next()).filter(|n| !hidden.contains(&n.as_str())).collect();
                     json_reply(StatusCode::OK, json!(names))
                 }
@@ -364,6 +462,9 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
         // Read-only overview for the "Test and shared" panel: the instance's `_test` databases and the
         // site-to-site shares. Acting on them stays in `paddock db test|share`.
         (&Method::GET, "/database/links.json") => {
+            if !matches!(inst.kind, Kind::Pg | Kind::My) {
+                return json_reply(StatusCode::OK, json!({"tests": [], "shares": []}));
+            }
             let sql = if inst.kind == Kind::Pg {
                 "SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY 1"
             } else {
@@ -380,11 +481,14 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
         (&Method::GET, "/database/tables.json") => {
             let Some(db) = db else { return err(StatusCode::BAD_REQUEST, "db required") };
             // Estimates (the catalog's own statistics), so a huge table never stalls the list.
-            let sql = if inst.kind == Kind::Pg {
-                "SELECT c.relname, c.reltuples::bigint FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
-                 WHERE n.nspname = 'public' AND c.relkind IN ('r','p') ORDER BY 1"
-            } else {
-                "SELECT TABLE_NAME, TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY 1"
+            let sql = match inst.kind {
+                Kind::Pg => {
+                    "SELECT c.relname, c.reltuples::bigint FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+                     WHERE n.nspname = 'public' AND c.relkind IN ('r','p') ORDER BY 1"
+                }
+                Kind::Ch => "SELECT name, total_rows FROM system.tables WHERE database = currentDatabase() ORDER BY 1",
+                Kind::Lite => "SELECT name, NULL FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY 1",
+                _ => "SELECT TABLE_NAME, TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY 1",
             };
             match query(inst, &db, sql, 2000) {
                 Ok((_, rows, more)) => {
@@ -402,7 +506,17 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
             let (size, page) = (get("size").and_then(|s| s.parse().ok()).unwrap_or(50u64).clamp(1, MAX_PAGE), get("page").and_then(|s| s.parse().ok()).unwrap_or(0u64));
             let k = inst.kind;
             let t = quote_lit(&table);
-            let (cols_sql, idx_sql) = if k == Kind::Pg {
+            let (cols_sql, idx_sql) = if k == Kind::Ch {
+                (
+                    format!("SELECT name, type, if(startsWith(type, 'Nullable'), 'YES', 'NO'), default_expression FROM system.columns WHERE database = currentDatabase() AND table = {t} ORDER BY position"),
+                    format!("SELECT name, concat(type, ' (', expr, ')') FROM system.data_skipping_indices WHERE database = currentDatabase() AND table = {t} ORDER BY 1"),
+                )
+            } else if k == Kind::Lite {
+                (
+                    format!("SELECT name, type, CASE WHEN \"notnull\" = 1 THEN 'NO' ELSE 'YES' END, dflt_value FROM pragma_table_info({t}) ORDER BY cid"),
+                    format!("SELECT name, COALESCE(sql, '(automatic)') FROM sqlite_master WHERE type = 'index' AND tbl_name = {t} ORDER BY 1"),
+                )
+            } else if k == Kind::Pg {
                 (
                     format!("SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'public' AND table_name = {t} ORDER BY ordinal_position"),
                     format!("SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = {t} ORDER BY 1"),
@@ -419,7 +533,8 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
                     anyhow::bail!("no such table: {table}");
                 }
                 let names: Vec<&str> = cols.iter().map(|c| c[0].as_str()).collect();
-                let sort = get("sort").filter(|s| names.contains(&s.as_str()));
+                // ClickHouse escapes a backtick with a backslash, not by doubling it: keep to plain names.
+                let sort = get("sort").filter(|s| names.contains(&s.as_str()) && (k != Kind::Ch || valid_ident(s)));
                 let desc = get("dir").as_deref() == Some("desc");
                 let (_, idx, _) = query(inst, &db, &idx_sql, 200)?;
                 let (_, n, _) = query(inst, &db, &format!("SELECT COUNT(*) FROM {}", quote_ident(k, &table)), 1)?;
@@ -450,7 +565,12 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
         }
         (&Method::POST, "/database/sql") => {
             let (Some(db), Some(sql)) = (db, get("sql")) else { return err(StatusCode::BAD_REQUEST, "db and sql required") };
-            if let Err(why) = classify(&sql) {
+            let checked = match inst.kind {
+                Kind::Ch => classify_with(&sql, CH_DENY),
+                Kind::Lite => classify_with(&sql, LITE_DENY),
+                _ => classify(&sql),
+            };
+            if let Err(why) = checked {
                 return err(StatusCode::BAD_REQUEST, &why);
             }
             let started = Instant::now();
@@ -461,6 +581,24 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
         }
         _ => reply(StatusCode::NOT_FOUND, "text/plain", "not found"),
     }
+}
+
+/// One row of `instances.json`: enough for the page to pick it, label it and show how to connect.
+fn instance_json(i: &Inst) -> Value {
+    let def = catalog::find(&i.engine);
+    let conn = def.map(|d| paddock_core::dbtools::connection(d, i.port, None));
+    json!({
+        "name": i.name, "engine": i.engine, "port": i.port, "id": i.key, "family": family(i),
+        "browse": match i.kind {
+            Kind::Pg | Kind::My => "sql",
+            Kind::Ch => "clickhouse",
+            Kind::Lite => "sqlite",
+            Kind::Other => "none",
+        },
+        "url": conn.as_ref().map(|c| c.url.clone()),
+        "ui": conn.as_ref().and_then(|c| c.ui.clone()),
+        "env": conn.map(|c| c.env),
+    })
 }
 
 /// The `links.json` body: test databases among `names`, and the shares (their saved `.env` values stay out).
@@ -598,6 +736,118 @@ mod tests {
         ] {
             assert!(classify(s).is_err(), "{s:?} should be refused");
         }
+    }
+
+    #[test]
+    fn clickhouse_denies_table_functions_and_settings() {
+        for ok in [
+            "select * from events limit 5",
+            "select count() from system.tables",
+            "show tables",
+            "describe events",
+            "select toDate(ts), count() from events group by 1 order by 1",
+            "select 'url' as note, 'settings' from t",
+        ] {
+            assert_eq!(classify_with(ok, CH_DENY), Ok(()), "{ok:?}");
+        }
+        for bad in [
+            "select * from url('http://evil.test/x', CSV)",
+            "select * from file('/etc/passwd', CSV)",
+            "select * from remote('10.0.0.1', db.t)",
+            "select * from remoteSecure('h', d.t)",
+            "select * from s3('https://b/x.csv')",
+            "select * from mysql('h:3306', 'd', 't', 'u', 'p')",
+            "select * from postgresql('h:5432', 'd', 't', 'u', 'p')",
+            "select * from executable('x', TSV, 'a String')",
+            "select * from input('a Int')",
+            "select * from cluster('c', d.t)",
+            "select * from t settings readonly = 0",
+            "select * from t settings max_threads = 1",
+            "select * from t format JSON",
+            "select 1 into outfile '/tmp/x'",
+            "insert into t values (1)",
+            "create table x (a Int) engine = Memory",
+            "drop table t",
+            "alter table t delete where 1",
+            "set readonly = 0",
+            "optimize table t",
+            "select * from t; drop table t",
+            "select 1 -- x",
+            "select '\\'' from t",
+            "select * from URL('http://x', CSV)",
+        ] {
+            assert!(classify_with(bad, CH_DENY).is_err(), "{bad:?} should be refused");
+        }
+    }
+
+    #[test]
+    fn sqlite_denies_file_functions_and_attach() {
+        for ok in ["select * from users limit 5", "select name from sqlite_master where type = 'table'", "select * from pragma_table_info('users')"] {
+            assert_eq!(classify_with(ok, LITE_DENY), Ok(()), "{ok:?}");
+        }
+        for bad in [
+            "select writefile('/tmp/x', 'y')",
+            "select readfile('/etc/passwd')",
+            "select edit('x')",
+            "select load_extension('x')",
+            "select * from fsdir('/')",
+            "attach database '/tmp/x.db' as x",
+            "pragma writable_schema = 1",
+            "vacuum into '/tmp/x.db'",
+            "select 1; attach database 'x' as y",
+            ".shell id",
+            ".open /tmp/x",
+            "insert into t values (1)",
+            "delete from t",
+            "with x as (select 1) insert into t select * from x",
+        ] {
+            assert!(classify_with(bad, LITE_DENY).is_err(), "{bad:?} should be refused");
+        }
+    }
+
+    #[test]
+    fn clickhouse_and_sqlite_pages_quote_like_their_dialect() {
+        assert_eq!(page_sql(Kind::Ch, "events", Some(("ts", true)), 25, 2), "SELECT * FROM `events` ORDER BY `ts` DESC LIMIT 25 OFFSET 50");
+        assert_eq!(page_sql(Kind::Lite, "users", None, 50, 0), "SELECT * FROM \"users\" LIMIT 50 OFFSET 0");
+        // SQLite and ClickHouse print CSV, MySQL prints tab-separated text.
+        assert_eq!(table_of(Kind::Lite, "a,b\n1,x\n", 5), (vec!["a".into(), "b".into()], vec![vec!["1".into(), "x".into()]], false));
+        assert_eq!(table_of(Kind::Ch, "\"a\"\n1\n", 5).1, vec![vec!["1".to_string()]]);
+    }
+
+    #[test]
+    fn every_family_has_snippets_in_all_six_languages() {
+        // The families `family()` can return, bar `pg`/`my` (their own builder) and `other`.
+        for fam in ["clickhouse", "sqlite", "cockroach", "redis", "mongo", "amqp", "nats", "elasticsearch", "surreal", "influx"] {
+            let block = PAGE.split(&format!("\n  {fam}: {{")).nth(1).unwrap_or_else(|| panic!("no snippets for {fam}")).split("\n  },").next().unwrap();
+            for lang in ["go", "rust", "php", "node", "python", "ruby"] {
+                assert!(block.contains(&format!("\n    {lang}: ")), "{fam} lacks {lang}");
+            }
+        }
+        // What the daemon calls a family is what the page keys its snippets by.
+        let mk = |e: &str| Inst { name: e.into(), engine: e.into(), port: 1, kind: Kind::Other, key: "1".into(), file: None };
+        for (engine, fam) in [("cockroachdb", "cockroach"), ("keydb", "redis"), ("mongodb", "mongo"), ("rabbitmq", "amqp"), ("nats", "nats"), ("elasticsearch", "elasticsearch"), ("opensearch", "elasticsearch"), ("surrealdb", "surreal"), ("influxdb", "influx")] {
+            assert_eq!(family(&mk(engine)), fam, "{engine}");
+            assert!(PAGE.contains(&format!("\n  {fam}: {{")), "{fam}");
+        }
+    }
+
+    #[test]
+    fn instances_say_what_they_can_browse() {
+        let mk = |engine: &str, kind: Kind, port: u16| Inst { name: engine.into(), engine: engine.into(), port, kind, key: port.to_string(), file: None };
+        let v = instance_json(&mk("rabbitmq", Kind::Other, 5672));
+        assert_eq!((v["browse"].as_str(), v["family"].as_str()), (Some("none"), Some("amqp")));
+        assert_eq!(v["ui"], "http://127.0.0.1:15672");
+        assert_eq!(v["env"]["AMQP_URL"], "amqp://guest:guest@127.0.0.1:5672");
+        let v = instance_json(&mk("clickhouse", Kind::Ch, 8123));
+        assert_eq!((v["browse"].as_str(), v["family"].as_str(), v["id"].as_str()), (Some("clickhouse"), Some("clickhouse"), Some("8123")));
+        assert_eq!(instance_json(&mk("postgres", Kind::Pg, 5432))["browse"], "sql");
+        assert_eq!(instance_json(&mk("mongodb", Kind::Other, 27017))["family"], "mongo");
+        assert_eq!(instance_json(&mk("keydb", Kind::Other, 6379))["family"], "redis");
+        assert_eq!(instance_json(&mk("cockroachdb", Kind::Other, 26257))["family"], "cockroach");
+        let lite = Inst { name: "shop: db.sqlite".into(), engine: "sqlite".into(), port: 0, kind: Kind::Lite, key: "sqlite:shop:db.sqlite".into(), file: None };
+        let v = instance_json(&lite);
+        assert_eq!((v["browse"].as_str(), v["family"].as_str(), v["id"].as_str()), (Some("sqlite"), Some("sqlite"), Some("sqlite:shop:db.sqlite")));
+        assert!(browsable(Kind::Ch) && browsable(Kind::Lite) && !browsable(Kind::Other));
     }
 
     #[test]

@@ -1,0 +1,47 @@
+import { test, expect, openApp } from "./fixtures";
+
+/* Mock mode: the Services screen with the newer engines (ClickHouse, CockroachDB, SurrealDB, Elasticsearch,
+ * RabbitMQ, NATS, KeyDB, InfluxDB). Everything here is the mock's data, not a real daemon. */
+
+test.describe("services: newer engines", () => {
+  test("a broker and an analytics database are listed under their own sections", async ({ page }) => {
+    await openApp(page, "services");
+    const view = page.locator("main .view");
+    await expect(view).toContainText("Message brokers");
+    await expect(view).toContainText("RabbitMQ");
+    await expect(view).toContainText("port 5672");
+    await expect(view).toContainText("ClickHouse");
+    await expect(view).toContainText("port 8123");
+    // The broker is stopped in the mock; ClickHouse is running.
+    await expect(page.locator("main .view").getByText("RabbitMQ latest").first()).toBeVisible();
+  });
+
+  test("Add a service offers every new engine", async ({ page }) => {
+    await openApp(page, "services");
+    await page.getByRole("button", { name: "Add a service" }).first().click();
+    const dlg = page.locator("dialog[aria-label='Add a service']");
+    await expect(dlg).toBeVisible();
+    for (const name of ["ClickHouse", "CockroachDB", "SurrealDB", "Elasticsearch", "RabbitMQ", "NATS", "KeyDB", "InfluxDB"]) {
+      await expect(dlg.getByText(name, { exact: true }).first(), name).toBeVisible();
+    }
+    // Brokers are their own kind in the picker.
+    await expect(dlg.getByText("Messaging").first()).toBeVisible();
+    await dlg.getByText("NATS", { exact: true }).first().click();
+    await expect(page.locator("dialog[aria-label='Add NATS instance']")).toBeVisible();
+  });
+
+  test("a running ClickHouse offers its web console; a broker says it is connect-only", async ({ page }) => {
+    await openApp(page, "services");
+    await page.locator("main .view").getByText("clickhouse", { exact: true }).first().click();
+    const dlg = page.locator("dialog[aria-label='clickhouse']");
+    await expect(dlg).toBeVisible();
+    await expect(dlg.getByText("Open the web console")).toBeVisible();
+    await expect(dlg.getByText("http://127.0.0.1:8123/play")).toBeVisible();
+    await dlg.getByRole("button", { name: "Close" }).click();
+
+    await page.locator("main .view").getByText("rabbitmq", { exact: true }).first().click();
+    const mq = page.locator("dialog[aria-label='rabbitmq']");
+    await expect(mq).toBeVisible();
+    await expect(mq.getByText("can't browse its data")).toBeVisible();
+  });
+});

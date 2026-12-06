@@ -132,7 +132,8 @@ project's `.env` has none of its own, or still has the installer default.
 
 The built-in catalog (`crates/paddock-core/src/catalog.rs`) is a static table
 compiled into the binary (Postgres, MySQL, MariaDB, Redis, Valkey, MongoDB,
-Meilisearch, Typesense, RustFS, MinIO, OpenSearch, Memcached, Stripe Mock), so it
+Meilisearch, Typesense, RustFS, MinIO, OpenSearch, Memcached, Stripe Mock, and the
+newer engines in [engines.md](engines.md)), so it
 **cannot** be extended by config. As a first step of a plugin API you can
 declare your own services under `[[services.custom]]`:
 

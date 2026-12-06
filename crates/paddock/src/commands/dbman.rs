@@ -239,6 +239,8 @@ pub fn connection_json(
         "database": c.database, "url": c.url, "cli": c.cli,
         "env": c.env, "env_text": dbtools::env_snippet(&c.env),
         "can_dump": def.sql.is_some(),
+        "browse": paddock_core::catalog::browse_level(def).id(),
+        "ui": c.ui,
         "data_dir": data.map(|(p, _)| p.to_string_lossy().into_owned()),
         "size_bytes": data.map(|(_, n)| n),
         "clients": clients,
