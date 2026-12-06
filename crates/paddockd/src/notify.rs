@@ -56,6 +56,19 @@ struct Route {
     samples: u32,
 }
 
+/// Which environments may raise alerts: `PADDOCK_ALERT_ENVS=production,staging` (default: all).
+pub(crate) fn env_alerts(env: &str) -> bool {
+    match paddock_core::env::var("PADDOCK_ALERT_ENVS") {
+        Some(list) if !list.trim().is_empty() => list.split(',').any(|e| paddock_core::ingest::normalize_env(e) == env),
+        _ => true,
+    }
+}
+
+/// `Title · site` becomes `Title · site [production]` for anything not local.
+pub(crate) fn tag_title(title: String, env: &str) -> String {
+    if env == paddock_core::ingest::LOCAL { title } else { format!("{title} [{env}]") }
+}
+
 impl Detector {
     pub fn new(th: Thresholds) -> Self {
         Detector { th, queries: QueryDetector::new(th), routes: HashMap::new(), last_alert: HashMap::new() }
@@ -65,6 +78,7 @@ impl Detector {
     pub fn observe(&mut self, p: &Value, now: Instant) -> Vec<Value> {
         let str_of = |k: &str| clip(p[k].as_str().unwrap_or(""));
         let site = str_of("site");
+        let env = paddock_core::ingest::normalize_env(p["environment"].as_str().unwrap_or(""));
         let mut out = Vec::new();
         let mut alert = |this: &mut Self, key: String, kind: &str, title: String, body: String| {
             let fresh = this.last_alert.get(&key).map_or(true, |t| now.duration_since(*t) >= COOLDOWN);
@@ -78,7 +92,9 @@ impl Detector {
                     }
                 }
                 this.last_alert.insert(key, now);
-                out.push(json!({"type": "alert", "kind": kind, "site": site, "title": title, "body": body}));
+                if env_alerts(&env) {
+                    out.push(json!({"type": "alert", "kind": kind, "site": site, "title": tag_title(title, &env), "body": body, "environment": env}));
+                }
             }
         };
         match p["type"].as_str().unwrap_or("") {
@@ -215,5 +231,14 @@ mod tests {
     fn alerts_never_trigger_alerts() {
         let mut d = Detector::default();
         assert!(d.observe(&json!({"type": "alert", "kind": "n1"}), Instant::now()).is_empty());
+    }
+
+    #[test]
+    fn alerts_name_a_non_local_environment() {
+        let mut d = Detector::default();
+        let a = d.observe(&json!({"type": "job", "site": "shop", "name": "J", "status": "failed", "environment": "Prod"}), Instant::now());
+        assert_eq!((a[0]["environment"].as_str(), a[0]["title"].as_str()), (Some("production"), Some("Job failed · shop [production]")));
+        let a = d.observe(&json!({"type": "job", "site": "shop", "name": "K", "status": "failed"}), Instant::now());
+        assert_eq!(a[0]["title"], "Job failed · shop");
     }
 }

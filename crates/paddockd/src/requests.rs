@@ -464,7 +464,7 @@ fn list_json(after: u64, site: Option<&str>) -> serde_json::Value {
             let size = reqlog::header(&c.resp_headers, "content-length").parse::<u64>().ok();
             rows.push((
                 c.id,
-                json!({"id": c.id, "site": s, "at_ms": c.at_ms, "method": c.method,
+                json!({"id": c.id, "site": s, "environment": "local", "at_ms": c.at_ms, "method": c.method,
                     "host": c.host, "target": reqlog::redact_target(&c.target), "status": c.status,
                     "duration_ms": c.duration_ms, "size": size, "replay": c.replay}),
             ));

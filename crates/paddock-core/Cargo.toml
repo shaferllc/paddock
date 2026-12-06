@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 getrandom = "0.2"
 ring = "0.17"
+subtle = "2"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

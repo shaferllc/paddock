@@ -83,6 +83,8 @@ pub struct Span {
     pub error: bool,
     pub status: String,
     pub attrs: Vec<(String, String)>,
+    /// Normalised environment (`local` unless the exporter or the ingest token says otherwise).
+    pub environment: String,
 }
 
 #[derive(Default)]
@@ -138,7 +140,7 @@ impl Store {
                 (
                     start,
                     json!({"trace_id": id, "name": root.name, "service": root.service, "services": services,
-                        "spans": spans.len(), "errors": spans.iter().filter(|s| s.error).count(),
+                        "environment": root.environment, "spans": spans.len(), "errors": spans.iter().filter(|s| s.error).count(),
                         "start_ms": start / 1_000_000, "duration_ms": end.saturating_sub(start) as f64 / 1e6}),
                 )
             })
@@ -153,7 +155,7 @@ impl Store {
         spans
             .into_iter()
             .map(|s| {
-                json!({"span_id": s.span_id, "parent": s.parent, "name": s.name, "service": s.service,
+                json!({"span_id": s.span_id, "parent": s.parent, "name": s.name, "service": s.service, "environment": s.environment,
                     "start_ns": s.start_ns, "end_ns": s.end_ns, "error": s.error, "status": s.status,
                     "attrs": s.attrs})
             })
@@ -235,6 +237,9 @@ fn parse_otlp_value(v: &Value) -> Result<Vec<Span>, String> {
     let mut out = Vec::new();
     for r in rs {
         let res = attr_list(&r["resource"]["attributes"]);
+        let environment = paddock_core::ingest::normalize_env(
+            res.iter().find(|(k, _)| k == "deployment.environment.name").or_else(|| res.iter().find(|(k, _)| k == "deployment.environment")).map_or("", |(_, v)| v.as_str()),
+        );
         let service = res.iter().find(|(k, _)| k == "service.name").map(|(_, v)| v.clone()).unwrap_or_else(|| "unknown".into());
         // Newer exporters say `scopeSpans`, older ones `instrumentationLibrarySpans`.
         for scope in r["scopeSpans"].as_array().into_iter().chain(r["instrumentationLibrarySpans"].as_array()).flatten() {
@@ -256,6 +261,7 @@ fn parse_otlp_value(v: &Value) -> Result<Vec<Span>, String> {
                     error,
                     status: clamp(s["status"]["message"].as_str().unwrap_or("")),
                     attrs,
+                    environment: environment.clone(),
                 });
             }
         }
@@ -535,7 +541,7 @@ pub fn parse_event(p: &[u8], transaction: bool) -> Option<Value> {
     Some(json!({
         "kind": if transaction { "transaction" } else { "error" },
         "event_id": text(&v["event_id"]), "level": level, "title": title, "message": message,
-        "platform": text(&v["platform"]), "environment": text(&v["environment"]), "release": text(&v["release"]),
+        "platform": text(&v["platform"]), "environment": paddock_core::ingest::normalize_env(v["environment"].as_str().unwrap_or("")), "release": text(&v["release"]),
         "server_name": server, "transaction": text(&v["transaction"]), "trace_id": text(&ctx["trace_id"]),
         "duration_ms": if transaction { json!(end.saturating_sub(start) as f64 / 1e6) } else { Value::Null },
         "timestamp_ms": end / 1_000_000,
@@ -564,6 +570,11 @@ pub fn site_of(body: &[u8], auth: Option<&str>) -> String {
 
 /// [`ingest_envelope`], calling `on_error` with each parsed error event (not transactions).
 pub fn ingest_envelope_with(body: &[u8], st: &mut Store, on_error: &mut dyn FnMut(&Value)) -> Result<String, String> {
+    ingest_envelope_tagged(body, st, &mut |_| {}, on_error)
+}
+
+/// [`ingest_envelope_with`], letting `tag` adjust each parsed event (its environment) before it is stored.
+pub fn ingest_envelope_tagged(body: &[u8], st: &mut Store, tag: &mut dyn FnMut(&mut Value), on_error: &mut dyn FnMut(&Value)) -> Result<String, String> {
     let items = parse_envelope(body)?;
     // The envelope header's event_id is what the SDK expects echoed back.
     let hdr = body.split(|&c| c == b'\n').next().unwrap_or(&[]);
@@ -575,6 +586,7 @@ pub fn ingest_envelope_with(body: &[u8], st: &mut Store, on_error: &mut dyn FnMu
             _ => continue,
         };
         let Some(mut ev) = parse_event(&payload, tx) else { continue };
+        tag(&mut ev);
         if first.is_empty() {
             first = ev["event_id"].as_str().unwrap_or("").to_string();
         }
@@ -599,6 +611,7 @@ pub fn ingest_envelope_with(body: &[u8], st: &mut Store, on_error: &mut dyn FnMu
                     error: s["error"].as_bool().unwrap_or(false),
                     status: s["status"].as_str().unwrap_or("").to_string(),
                     attrs: s["attrs"].as_array().into_iter().flatten().filter_map(|p| Some((p[0].as_str()?.to_string(), p[1].as_str()?.to_string()))).collect(),
+                    environment: ev["environment"].as_str().unwrap_or("local").to_string(),
                 })
                 .collect(),
         );
@@ -614,6 +627,40 @@ pub fn host_ok(host: Option<&str>) -> bool {
     let Some(h) = host else { return false };
     let name = if let Some(rest) = h.strip_prefix('[') { rest.split(']').next().unwrap_or("") } else { h.rsplit_once(':').map_or(h, |(n, _)| n) };
     matches!(name, "127.0.0.1" | "localhost" | "::1")
+}
+
+/// Where an event's environment comes from. `forced` (a remote ingest token's environment) beats
+/// anything the payload claims; `fallback` (the `X-Paddock-Env` header) only fills a gap.
+#[derive(Clone, Copy)]
+pub struct Origin<'a> {
+    pub forced: Option<&'a str>,
+    pub fallback: Option<&'a str>,
+}
+
+/// Store one OTLP or Sentry body. Shared by the loopback listener and the token-gated remote one.
+pub fn process(body: &[u8], otlp: bool, proto: bool, site: &str, origin: Origin) -> Result<Value, String> {
+    let local = paddock_core::ingest::LOCAL;
+    let fb = origin.fallback.map(paddock_core::ingest::normalize_env).filter(|e| e != local);
+    if otlp {
+        let mut spans = if proto { pb_to_json(body).and_then(|v| parse_otlp_value(&v)) } else { parse_otlp(body) }?;
+        for s in &mut spans {
+            if let Some(f) = origin.forced {
+                s.environment = f.to_string();
+            } else if s.environment == local {
+                s.environment = fb.clone().unwrap_or_else(|| local.to_string());
+            }
+        }
+        store().lock().unwrap().add_spans(spans);
+        return Ok(json!({}));
+    }
+    let sink = crate::dumps::global().map(|d| d.as_ref());
+    let mut st = store().lock().unwrap();
+    let mut tag = |ev: &mut Value| {
+        let claimed = ev["environment"].as_str().unwrap_or(local).to_string();
+        let env = origin.forced.map(str::to_string).or_else(|| (claimed == local).then(|| fb.clone()).flatten()).unwrap_or(claimed);
+        ev["environment"] = json!(env);
+    };
+    ingest_envelope_tagged(body, &mut st, &mut tag, &mut |ev| crate::exceptions::ingest_sentry(sink, site, ev)).map(|id| json!({"id": id}))
 }
 
 /// `/api/<digits>/envelope[/]`
@@ -676,17 +723,8 @@ async fn ingest(req: Request<Incoming>) -> Result<Response<DumpsBody>, std::conv
     let Ok(body) = Limited::new(body, MAX_BODY).collect().await.map(|c| c.to_bytes()) else {
         return Ok(reply(StatusCode::PAYLOAD_TOO_LARGE, json!({"error": "body over 1 MB"})));
     };
-    let res = if otlp {
-        let spans = if proto { pb_to_json(&body).and_then(|v| parse_otlp_value(&v)) } else { parse_otlp(&body) };
-        spans.map(|s| {
-            store().lock().unwrap().add_spans(s);
-            json!({})
-        })
-    } else {
-        let site = site_of(&body, hdr("x-sentry-auth"));
-        let sink = crate::dumps::global().map(|d| d.as_ref());
-        ingest_envelope_with(&body, &mut store().lock().unwrap(), &mut |ev| crate::exceptions::ingest_sentry(sink, &site, ev)).map(|id| json!({"id": id}))
-    };
+    let site = site_of(&body, hdr("x-sentry-auth"));
+    let res = process(&body, otlp, proto, &site, Origin { forced: None, fallback: hdr("x-paddock-env") });
     Ok(match res {
         Ok(_) if proto => crate::tinker::reply(StatusCode::OK, "application/x-protobuf", ""),
         Ok(v) => reply(StatusCode::OK, v),
@@ -840,7 +878,7 @@ mod tests {
     #[test]
     fn rings_are_bounded() {
         let mut st = Store::default();
-        let mk = |i: usize| Span { trace_id: format!("t{}", i % 7), span_id: i.to_string(), parent: String::new(), name: "n".into(), service: "s".into(), start_ns: i as u64, end_ns: i as u64 + 1, error: false, status: String::new(), attrs: vec![] };
+        let mk = |i: usize| Span { trace_id: format!("t{}", i % 7), span_id: i.to_string(), parent: String::new(), name: "n".into(), service: "s".into(), start_ns: i as u64, end_ns: i as u64 + 1, error: false, status: String::new(), attrs: vec![], environment: "local".into() };
         st.add_spans((0..RING + 123).map(mk).collect());
         assert_eq!(st.spans.len(), RING);
         assert_eq!(st.spans.front().unwrap().span_id, "123", "oldest go first");
@@ -994,5 +1032,33 @@ mod tests {
         let mut seen = Vec::new();
         ingest_envelope_with(&body, &mut st, &mut |ev| seen.push(ev["kind"].as_str().unwrap().to_string())).unwrap();
         assert_eq!(seen, ["error"]);
+    }
+
+    #[test]
+    fn environment_comes_from_the_resource_the_event_or_the_token() {
+        let otlp = OTLP.replace(r#"{"key":"host.name""#, r#"{"key":"deployment.environment.name","value":{"stringValue":"prod"}},{"key":"host.name""#);
+        let o = |forced, fallback| Origin { forced, fallback };
+        process(otlp.as_bytes(), true, false, "s", o(None, None)).unwrap();
+        process(OTLP.as_bytes(), true, false, "s", o(None, Some("STAGE"))).unwrap();
+        process(OTLP.as_bytes(), true, false, "s", o(Some("qa"), Some("production"))).unwrap();
+        let st = store().lock().unwrap();
+        let envs: Vec<(&str, &str)> = st.spans.iter().filter(|s| s.name == "GET /orders").map(|s| (s.service.as_str(), s.environment.as_str())).collect();
+        assert!(envs.contains(&("web", "production")), "{envs:?}");
+        assert!(envs.contains(&("web", "staging")) && envs.contains(&("web", "qa")), "{envs:?}");
+        assert!(st.spans.iter().filter(|s| s.service == "billing").any(|s| s.environment == "staging"));
+    }
+
+    #[test]
+    fn a_token_overrides_what_a_sentry_event_claims() {
+        let ev = br#"{"event_id":"abc","environment":"production","level":"error","exception":{"values":[{"type":"E","value":"v"}]}}"#;
+        let body = format!("{{\"event_id\":\"abc\"}}\n{{\"type\":\"event\"}}\n{}\n", String::from_utf8_lossy(ev));
+        let mut seen = Vec::new();
+        let mut st = Store::default();
+        let mut tag = |e: &mut Value| e["environment"] = json!("staging");
+        ingest_envelope_tagged(body.as_bytes(), &mut st, &mut tag, &mut |e| seen.push(e["environment"].as_str().unwrap().to_string())).unwrap();
+        assert_eq!(seen, ["staging"]);
+        let mut st = Store::default();
+        ingest_envelope_with(body.as_bytes(), &mut st, &mut |e| seen.push(e["environment"].as_str().unwrap().to_string())).unwrap();
+        assert_eq!(seen[1], "production");
     }
 }
