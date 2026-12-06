@@ -22,3 +22,17 @@
 - A Laravel site's Server tab has no WordPress block.
 - Import a file named `x.txt` (rename a dump): refused before anything starts.
 - A site named with a leading dash or spaces never reaches the CLI (`cd app/src-tauri && cargo test` covers the allow-list and argument building).
+
+## WordPress screen (sidebar)
+
+Mock mode (`cd app && npm run dev`): `wpd-site` and `bedrock-net` are listed; `?nowp=1` shows the empty state; `?wp=fail` fails wp-cli. Against a real daemon use the seeded demo sites, never your own.
+
+- **Sidebar > WordPress** (and palette "Go to WordPress") opens the list. Only WordPress sites appear. Each row shows a skeleton, then layout, multisite kind, `WP x.y`, `PHP x.y`, wired or not, "cron on scheduler" and `debug.log` when true. Search filters; no match shows a Clear search button.
+- **Empty state** (no WordPress sites): three-line how-it-works plus New WordPress site and Add existing folder.
+- **New WordPress site**: no stack picker; a name enables Create site; **Create** asks "Create <name>?" first, Cancel starts nothing; confirming shows progress, then "<name> is ready" with the URL. **Manage it here** returns to the list with the new site.
+- **Add existing folder**: pick a WordPress folder; after "Site added" a confirm "Wire <name>'s database and mail?" appears; Cancel writes nothing. A non-WordPress folder is added to Sites but gets no wiring offer.
+- **Row buttons**: **Open site** opens the URL; **Open wp-admin** opens `<url>/wp-admin/`.
+- **Site dialog**: Overview has Snapshot (asks first), debug.log in Live logs, Open in Exceptions, then the same block as the Server tab (Wire everything, Import a database dump, wp box).
+- **Plugins**: active/inactive and "update to x" badges. **Update all plugins** is disabled with nothing to update; otherwise it lists the plugins and asks first; after it runs the badges clear. **Themes** list only. **Users** are read-only.
+- Server tab block: **Open in WordPress screen**. Sites screen: a **WordPress** button on each WordPress row.
+- Negative: `wp_act` refuses any action but `plugin-update-all` and any site not in `paddock sites` (`cd app/src-tauri && cargo test`).

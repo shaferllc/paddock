@@ -5,7 +5,7 @@ import { DplError, type Row } from "./api";
 import { mailJson, mailRun } from "./mock-mail";
 import { deployJson, deployRun } from "./mock-deploy";
 import { smsJson, smsRun } from "./mock-sms";
-import { wpStatus, wpImportStream } from "./mock-wp";
+import { wpStatus, wpImportStream, ensureWp } from "./mock-wp";
 import { opsJson, opsRun, seedSites, decorateSites, serviceJson, serviceRun, shareJson, shareRun, OPS_NEED_DAEMON } from "./mock-ops";
 
 const params = new URLSearchParams(location.search);
@@ -147,7 +147,7 @@ function needDaemon(args: string[]) { if (!daemonUp && NEEDS_DAEMON.has(args[0])
 const site = (n: string) => sites.find((s) => s.name === n);
 
 export const mockHas = (name: string) => name !== "import";
-export { mockWpRead, mockWpAdmin, mockPickDump } from "./mock-wp";
+export { mockWpRead, mockWpAct, mockWpAdmin, mockPickDump } from "./mock-wp";
 export async function mockPick() { await sleep(350); return "/Users/tom/Projects"; }
 
 /* ---- `paddock new` ------------------------------------------------------------ *
@@ -220,6 +220,7 @@ export async function mockStream(args: string[], on: (e: Row) => void, opts: { s
     }
     completed.push(st.id);
     on({ event: "done", id: st.id });
+    if (st.id === "link" && plan.stack === "wordpress") ensureWp(plan.name);
     if (st.id === "link") sites.push(mk(plan.name, { path: plan.dir, docroot: plan.dir, source: "linked", secure: plan.url.startsWith("https"), framework: plan.stack_label, php: ["laravel", "wordpress", "php"].includes(plan.stack) ? flag(args, "--php") ?? "8.4" : null }));
   }
   on({ event: "finished", name: plan.name, url: plan.url, dir: plan.dir, docroot: plan.docroot });
@@ -233,7 +234,7 @@ const importPlan = (tool: string): Row => {
     ? { tool, installed: true, root: "/Users/tom/Library/Application Support/Herd", tld: "test", parked: ["/Users/tom/Herd"], links: [{ name: "invoices", path: "/Users/tom/Code/invoices", exists: true }, { name: "portfolio", path: "/Users/tom/Code/portfolio", exists: true }, { name: "old-blog", path: "/Users/tom/Code/old-blog", exists: false }], settings: [{ name: "invoices", php: "8.3", secure: true }, { name: "portfolio", php: "8.4", secure: false }], notes: [] }
     : { tool, installed: false, root: null, tld: null, parked: [], links: [], settings: [], notes: [] };
 };
-export async function mockOpenTool(): Promise<void> { throw new DplError("The debug tools open in the Paddock desktop app, not in a browser tab.", false); }
+export async function mockOpenTool(tool = ""): Promise<void> { (window as any).__toolOpened = tool; throw new DplError("The debug tools open in the Paddock desktop app, not in a browser tab.", false); }
 export async function mockToolCounts() { return daemonUp ? { exceptions: 3, webhooks: 0, mocks: 2, redis: 1 } : { exceptions: null, webhooks: null, mocks: null, redis: null }; }
 export async function mockDumps() { if (!daemonUp) throw DOWN(); return dumps; }
 
@@ -242,7 +243,7 @@ export async function mockJson(args: string[]): Promise<any> {
   needDaemon(args);
   const [a, b] = args;
   switch (a) {
-    case "sites": return decorateSites(sites);
+    case "sites": return decorateSites(params.get("nowp") === "1" ? sites.filter((s) => !/^WordPress/.test(s.framework ?? "")) : sites);
     case "php": if (b === "ext-available") return ["redis", "imagick", "swoole", "xdebug", "mongodb", "memcached"].map((name) => ({ name })); return b === "available" ? phpVersions : phpVersions.filter((p) => p.installed).map((p) => ({ binary: `/opt/homebrew/opt/php@${p.version}/bin/php`, default: p.active, source: "homebrew", version: p.version }));
     case "new": return newPlan(args);
     case "import": return importPlan(b);
@@ -296,7 +297,7 @@ export async function mockRun(args: string[]): Promise<string> {
     case "secure": case "unsecure": { const x = s(b); if (x) { x.secure = a === "secure"; x.url = `${x.secure ? "https" : "http"}://${x.host}`; } return "ok"; }
     case "use": { const x = s(c); if (x) x.php = b; else phpVersions.forEach((p) => (p.active = p.version === b)); return "ok"; }
     case "unlink": { const i = sites.findIndex((x) => x.name === b); if (i >= 0) sites.splice(i, 1); return "ok"; }
-    case "link": { const n = args.includes("--name") ? args[args.indexOf("--name") + 1] : (b ?? "").split("/").pop()!; sites.push(mk(n, { path: b, source: "linked" })); return `Linked ${n}.test`; }
+    case "link": { const n = args.includes("--name") ? args[args.indexOf("--name") + 1] : (b ?? "").split("/").pop()!; const wp = /wp|wordpress/i.test(b ?? ""); sites.push(mk(n, { path: b, source: "linked", ...(wp ? { framework: "WordPress 6.7", php: "8.3", secure: false } : {}) })); if (wp) ensureWp(n); return `Linked ${n}.test`; }
     case "runtime": { const x = s(b); if (x) x.runtime = c === "fpm" ? null : c; return "ok"; }
     case "adapter": {
       const x = s(c);

@@ -91,7 +91,7 @@ export async function dumpsSnapshot(): Promise<Row[]> {
 }
 /** Open one of the daemon's browser tools (queries, exceptions, ...) in its own window. */
 export async function openTool(tool: string): Promise<void> {
-  return call("open_tool", { tool }, (m) => m.mockOpenTool());
+  return call("open_tool", { tool }, (m) => m.mockOpenTool(tool));
 }
 export type ToolCounts = Record<"exceptions" | "webhooks" | "mocks" | "redis", number | null>;
 export async function toolCounts(): Promise<ToolCounts> {
@@ -164,6 +164,8 @@ export const wpImport = (site: string, file: string, from: string | undefined, o
   stream(["wp", "import", site, file, ...(from ? ["--from", from] : [])], onEvent, { native: { cmd: "wp_import", payload: { site, file, from: from || null } } }).finally(invalidate);
 /** One read-only wp-cli command (allow-listed in Rust). */
 export const wpRead = (site: string, line: string) => call<string>("wp_read", { site, line }, (m) => m.mockWpRead(site, line));
+/** A named, acting wp-cli command (allow-listed in Rust, and the caller has already asked the person). */
+export const wpAct = (site: string, action: "plugin-update-all") => call<string>("wp_act", { site, action }, (m) => m.mockWpAct(site, action)).finally(invalidate);
 export const openWpAdmin = (url: string) => call<void>("open_wp_admin", { url }, (m) => m.mockWpAdmin(url));
 /** Native picker for a .sql / .sql.gz dump. `null` when cancelled. */
 export const pickDump = () => call<string | null>("pick_dump", {}, (m) => m.mockPickDump());

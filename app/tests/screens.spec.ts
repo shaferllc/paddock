@@ -17,8 +17,8 @@ test.describe("every screen renders without console errors", () => {
   test("sidebar buttons navigate to each section", async ({ page }) => {
     await openApp(page, "sites");
     const items = page.locator(".nav-item");
-    await expect(items).toHaveCount(10);
-    for (const name of ["Runtimes", "Services", "Databases", "Tinker", "Sharing", "Debug", "AI", "Shortcuts", "Settings", "Sites"]) {
+    await expect(items).toHaveCount(11);
+    for (const name of ["Runtimes", "Services", "Databases", "WordPress", "Tinker", "Sharing", "Debug", "AI", "Shortcuts", "Settings", "Sites"]) {
       await page.locator(".nav-item", { hasText: name }).click();
       await expect(page.locator(".nav-item[aria-current=page]")).toContainText(name);
       await expect(page.locator("main .view")).toBeVisible();

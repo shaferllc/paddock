@@ -10,6 +10,7 @@ import { section } from "../lib/ui";
 import { deployTab } from "./deploytab";
 import { serverTab, debugTab, backupsTab, healthBlock, envBlock } from "./sitetabs";
 import { sharingScreen } from "./sharing";
+import { isWordPress } from "./wordpress";
 
 let cache: Row[] = [];
 export const sitesCache = () => cache;
@@ -74,6 +75,7 @@ async function sitesScreen(): Promise<Node> {
     title: s.name, desc: describe(s), label: s.name, go: () => openSite(s.name),
     badge: [s.dev_running ? pill(s.dev_port ? `running :${s.dev_port}` : "running", "ok", true) : null, unhealthy(s) ? pill(`${s.health.warnings + s.health.errors} to look at`, s.health.errors ? "bad" : "warn", true) : null],
     trailing: [
+      isWordPress(s) ? btn("WordPress", () => app.go("wordpress"), { small: true, kind: "soft", icon: "pen", title: "Manage this site in the WordPress screen" }) : null,
       unhealthy(s) ? btn("Fix", () => quickFix(s.name), { small: true, kind: "soft", icon: "wrench", title: "Apply the safe fixes. If there are none, opens the details." }) : null,
       isPhp(s) && versions.length ? select({ aria: `PHP version for ${s.name}`, value: s.php, options: versions.map((v) => ({ value: v, label: `PHP ${v}` })), onchange: (v) => act(() => run(["use", v, s.name]), `${s.name} now uses PHP ${v}`, { reload: false }) }) : null,
       h("label", { class: "mini" }, "HTTPS", toggle(!!s.secure, `Secure ${s.name} with HTTPS`, (on) => act(() => run([on ? "secure" : "unsecure", s.name]), on ? "HTTPS is on" : "HTTPS is off", { reload: false }).then((ok) => { if (!ok) throw new Error("x"); }))),

@@ -356,6 +356,43 @@ fn wp_read_args(site: &str, line: &str) -> Result<Vec<String>, String> {
     Ok(argv)
 }
 
+/// The only wp-cli commands that change something and may run from the WordPress screen. Each is its own
+/// named action (never free text), and the screen asks first.
+const WP_ACTIONS: &[(&str, &[&str])] = &[("plugin-update-all", &["plugin", "update", "--all"])];
+
+/// argv for `paddock wp <site> -- <fixed wp-cli words>` for a named action; unknown actions and bad site names are refused.
+fn wp_act_args(site: &str, action: &str) -> Result<Vec<String>, String> {
+    if !valid_site(site) {
+        return Err("Not a valid site name".into());
+    }
+    let (_, words) = WP_ACTIONS.iter().find(|(a, _)| *a == action).ok_or("That isn't an action the WordPress screen can run")?;
+    let mut argv: Vec<String> = vec!["wp".into(), site.into(), "--".into()];
+    argv.extend(words.iter().map(|w| w.to_string()));
+    Ok(argv)
+}
+
+/// Is `site` a name in `paddock sites --json`?
+fn site_registered(sites: &Value, site: &str) -> bool {
+    sites.as_array().is_some_and(|l| l.iter().any(|s| s["name"].as_str() == Some(site)))
+}
+
+/// Run one named, confirmed-in-the-UI wp-cli action (e.g. `plugin-update-all`) for a registered WordPress site.
+/// Output is capped at 256 KB and the run stops after 10 minutes.
+#[tauri::command]
+async fn wp_act(site: String, action: String) -> Result<String, String> {
+    let args = wp_act_args(&site, &action)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let list = run_raw(&["sites".into(), "--json".into()])?;
+        let list: Value = serde_json::from_slice(&list).map_err(|e| e.to_string())?;
+        if !site_registered(&list, &site) {
+            return Err(format!("No site named `{site}`"));
+        }
+        run_capped(&args, 256 * 1024, Duration::from_secs(600))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// `paddock wp import <site> <file> [--from <old URL>]`, validated. The file must be an existing
 /// absolute `.sql` / `.sql.gz` path; the URL is `http(s)://host...` with no quotes, spaces or leading dash.
 fn wp_import_args(site: &str, file: &str, from: Option<&str>) -> Result<Vec<String>, String> {
@@ -712,7 +749,7 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             paddock_json, paddock_run, paddock_stream, paddock_cancel, pick_folder, open_path, run_fix, paddock_has, paddock_path, dumps_snapshot, open_tool, tool_counts,
-            dpl_json, dpl_run, dpl_has, dpl_path, wp_read, wp_import, open_wp_admin, pick_dump,
+            dpl_json, dpl_run, dpl_has, dpl_path, wp_read, wp_act, wp_import, open_wp_admin, pick_dump,
             walkthrough::walkthrough_action, walkthrough::walkthrough_check, walkthrough::walkthrough_save, walkthrough::walkthrough_load
         ])
         .setup(|app| {
@@ -817,6 +854,21 @@ mod tests {
         assert!(wp_read_args("a b", "plugin list").is_err());
         assert!(wp_read_args("", "plugin list").is_err());
         assert!(wp_read_args("blog", &"plugin list ".repeat(30)).is_err());
+    }
+
+    #[test]
+    fn wp_acting_actions() {
+        assert_eq!(wp_act_args("blog", "plugin-update-all").unwrap(), ["wp", "blog", "--", "plugin", "update", "--all"]);
+        for bad in ["", "plugin update --all", "plugin-update-all; id", "core-update", "PLUGIN-UPDATE-ALL"] {
+            assert!(wp_act_args("blog", bad).is_err(), "{bad:?}");
+        }
+        for site in ["", "-x", "a b", "a;b", ".hidden"] {
+            assert!(wp_act_args(site, "plugin-update-all").is_err(), "{site:?}");
+        }
+        let sites = serde_json::json!([{ "name": "blog" }, { "name": "shop" }]);
+        assert!(site_registered(&sites, "blog"));
+        assert!(!site_registered(&sites, "nope"));
+        assert!(!site_registered(&serde_json::json!({ "name": "blog" }), "blog"));
     }
 
     #[test]

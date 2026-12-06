@@ -1,4 +1,4 @@
-import { h, btn, dialog, field, input, select, toggle, advanced, copy, toast, tabs, type Kid } from "./dom";
+import { h, btn, dialog, confirmDialog, field, input, select, toggle, advanced, copy, toast, tabs, type Kid } from "./dom";
 import { icon } from "./icons";
 import { json, run, stream, pickFolder, openPath, toArray, friendly, IN_TAURI, type Row } from "./api";
 import { act, app } from "./ctx";
@@ -25,13 +25,16 @@ export const suggestName = (s: string) => s.toLowerCase().trim().replace(/[\s_.]
 interface State { stack: string; name: string; dir: string; php: string; db: string; starter: string; secure: boolean }
 type Step = { id: string; label: string; state: "todo" | "work" | "ok" | "bad"; note?: string };
 
-export function openNewSite(mode: "new" | "existing" = "new") {
-  const S: State = { stack: "laravel", name: "", dir: "", php: "", db: "", starter: "none", secure: true };
+/** `stack`: skip the picker and start on that stack (Back becomes Cancel). `confirm`: ask before creating.
+ *  `after`: the screen to land on once a created site's dialog closes. `onLinked`: called with the site name after "Use an existing folder". */
+export interface NewSiteOpts { stack?: string; confirm?: boolean; after?: string; onLinked?: (name: string) => void }
+export function openNewSite(mode: "new" | "existing" = "new", opts: NewSiteOpts = {}) {
+  const S: State = { stack: opts.stack ?? "laravel", name: "", dir: "", php: "", db: "", starter: "none", secure: true };
   const body = h("div", { class: "grid" });
   const foot = h("footer", { class: "dlg-foot" });
   let cleanup: (() => void)[] = [];
   let created = false;
-  const d = dialog({ title: "New site", sub: "", body, wide: true, onclose: () => { cleanup.forEach((f) => f()); if (created) app.go("sites"); } });
+  const d = dialog({ title: "New site", sub: "", body, wide: true, onclose: () => { cleanup.forEach((f) => f()); if (created) app.go(opts.after ?? "sites"); } });
   d.el.append(foot);
   const head = d.el.querySelector(".dlg-head > div") as HTMLElement;
   const setHead = (title: string, sub: string) => head.replaceChildren(h("h2", {}, title), h("p", { class: "sub" }, sub));
@@ -104,9 +107,13 @@ export function openNewSite(mode: "new" | "existing" = "new") {
     body.replaceChildren(...fields, status);
     hint();
 
-    const create = btn("Create site", () => start(), { kind: "primary", icon: "plus", disabled: true });
-    setFoot(btn("Back", () => showPick(), { kind: "ghost", icon: "arrow" }), create);
-    foot.querySelector(".btn:first-child .ico")?.setAttribute("style", "transform:scaleX(-1)");
+    const create = btn("Create site", async () => {
+      if (opts.confirm && !(await confirmDialog({ title: `Create ${S.name}?`, confirm: `Create ${S.name}`,
+        message: `This downloads WordPress into ${S.dir}/${S.name}, creates a database${ENGINE[S.db] ? ` on ${ENGINE[S.db]}` : ""}, and serves it at ${S.secure ? "https" : "http"}://${S.name}.test. Nothing outside that folder changes. WordPress's own setup screen asks for the admin user and password the first time you open the site.` }))) return;
+      start();
+    }, { kind: "primary", icon: "plus", disabled: true });
+    setFoot(opts.stack ? btn("Cancel", () => d.close(), { kind: "ghost" }) : btn("Back", () => showPick(), { kind: "ghost", icon: "arrow" }), create);
+    if (!opts.stack) foot.querySelector(".btn:first-child .ico")?.setAttribute("style", "transform:scaleX(-1)");
 
     let tok = 0, timer = 0;
     const schedule = () => { create.disabled = true; clearTimeout(timer); timer = window.setTimeout(probe, 220); };
@@ -192,7 +199,8 @@ export function openNewSite(mode: "new" | "existing" = "new") {
       h("div", { class: "row-actions" },
         btn("Open site", () => act(() => run(["open", S.name]), undefined, { reload: false }), { kind: "primary", big: true, icon: "external" }),
         btn("Open in editor", () => openPath("editor", p.dir).catch((e) => toast(friendly(e).message, "bad")), { icon: "terminal" }),
-        btn("Open folder", () => openPath("folder", p.dir).catch((e) => toast(friendly(e).message, "bad")), { icon: "folder" }))));
+        btn("Open folder", () => openPath("folder", p.dir).catch((e) => toast(friendly(e).message, "bad")), { icon: "folder" }),
+        opts.after ? btn("Manage it here", () => d.close(), { icon: "pen" }) : null)));
     setFoot(btn("Create another", () => { S.name = ""; showPick(); }, { kind: "ghost", icon: "plus" }), btn("Done", () => d.close(), { kind: "primary" }));
   }
 
@@ -207,7 +215,7 @@ export function openNewSite(mode: "new" | "existing" = "new") {
       if (!pth) { toast("Choose a folder first.", "bad"); path.focus(); return; }
       const ok = park ? await act(() => run(["park", pth]), "Folder added. Each project inside is now a site.")
         : await act(() => run(["link", pth, ...(name.value.trim() ? ["--name", name.value.trim()] : [])]), "Site added");
-      if (ok) d.close();
+      if (ok) { d.close(); const n = suggestName(name.value.trim() || pth.split("/").filter(Boolean).pop() || ""); if (!park && n) opts.onLinked?.(n); }
     };
     path.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
     body.replaceChildren(modeTabs("existing"),
@@ -221,7 +229,7 @@ export function openNewSite(mode: "new" | "existing" = "new") {
     if (IN_TAURI) import("@tauri-apps/api/webview").then((m) => m.getCurrentWebview().onDragDropEvent((e) => { if (e.payload.type === "drop" && e.payload.paths[0]) path.value = e.payload.paths[0]; }).then((un) => cleanup.push(un))).catch(() => {});
   }
 
-  if (mode === "existing") showExisting(); else showPick();
+  if (mode === "existing") showExisting(); else if (opts.stack) showForm(); else showPick();
   return d;
 }
 

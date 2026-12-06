@@ -12,6 +12,28 @@ const state: Record<string, { layout: string; multisite: string; wired: Record<s
   "bedrock-net": { layout: "bedrock", multisite: "subdomains", wired: { config_block: true, database: true, mu_plugin: true, wp_cron_disabled: true, debug_log: true }, log: true },
 };
 
+/** A site Paddock just created or linked that is WordPress: classic and unwired, like a fresh download. */
+export const ensureWp = (name: string) => { state[name] ??= { layout: "classic", multisite: "none", wired: { ...off }, log: false }; };
+const updated = new Set<string>();
+const PLUGINS = (site: string) => [
+  { name: "akismet", status: "active", update: "none", version: "5.3" },
+  { name: "woocommerce", status: "active", update: updated.has(site) ? "none" : "available", version: updated.has(site) ? "9.5.0" : "9.4.1", update_version: updated.has(site) ? "" : "9.5.0" },
+  { name: "hello", status: "inactive", update: updated.has(site) ? "none" : "available", version: "1.7.2", update_version: "1.7.3" },
+];
+const THEMES = [{ name: "twentytwentyfive", status: "active", update: "none", version: "1.0" }, { name: "twentytwentyfour", status: "inactive", update: "available", version: "1.3", update_version: "1.4" }];
+const USERS = [{ ID: 1, user_login: "admin", display_name: "admin", user_email: "admin@example.test", roles: "administrator" }, { ID: 2, user_login: "editor", display_name: "Editor", user_email: "editor@example.test", roles: "editor" }];
+
+/** `wp_act`: the named acting commands. */
+export async function mockWpAct(site: string, action: string): Promise<string> {
+  await sleep(500);
+  if (!state[site]) throw new DplError("Not a WordPress site");
+  if (action !== "plugin-update-all") throw new DplError("That isn't an action the WordPress screen can run");
+  if (params.get("wp") === "fail") throw new DplError("Error: Could not create directory. Plugin update failed.");
+  updated.add(site);
+  (window as any).__wpActed = `${site}:${action}`;
+  return "Success: Updated 2 of 2 plugins.";
+}
+
 export function wpStatus(s: Row): Row {
   const w = state[s.name];
   if (!w) throw new DplError(`\`${s.name}\` is not a WordPress site (no wp-config.php or wp-content in ${s.path})`);
@@ -49,6 +71,10 @@ export async function mockWpRead(site: string, line: string): Promise<string> {
   if (bad) throw new DplError(`\`${bad}\` isn't allowed here`);
   const hit = OUT.find(([re]) => re.test(l));
   if (!hit) throw new DplError("Only read-only commands run here: plugin list, theme list, core version, cron event list, user list, option get");
+  if (/--format=json/.test(l)) {
+    const rows = /^plugin list/.test(l) ? PLUGINS(site) : /^theme list/.test(l) ? THEMES : /^user list/.test(l) ? USERS : null;
+    if (rows) return JSON.stringify(rows);
+  }
   const opt = /^option get (\S+)/.exec(l);
   return opt ? (opt[1] === "siteurl" || opt[1] === "home" ? `https://${site}.test` : opt[1] === "blogname" ? "Demo blog" : "") : hit[1];
 }

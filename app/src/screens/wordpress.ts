@@ -4,6 +4,7 @@
 import { h, btn, pill, toggle, input, card, dialog, confirmDialog, field, toast, copy, listRow, listCard, mono, type Tone } from "../lib/dom";
 import { invalidate, json, run, openTool, openWpAdmin, pickDump, wpImport, wpRead, friendly, type Row } from "../lib/api";
 import { pre, note, type DAct } from "../lib/ui";
+import { app } from "../lib/ctx";
 
 export const isWordPress = (s: Row) => /^WordPress/.test(s.framework ?? "");
 
@@ -24,7 +25,8 @@ const WIRE: Record<string, { label: string; title: string; message: string; done
     message: "Writes the settings block (URLs, debug log, database), installs the mail mu-plugin, makes the site https, and turns WP's own cron off in favour of the Paddock scheduler. The file as it is now is saved under ~/.paddock/state first." },
 };
 
-export async function wordpressBlock(s: Row, dact: DAct): Promise<Node | null> {
+/** `link`: add "Open in WordPress screen" (off inside that screen itself). */
+export async function wordpressBlock(s: Row, dact: DAct, link = true): Promise<Node | null> {
   if (!isWordPress(s)) return null;
   const st = await json(["wp", "status", s.name]);
   const w = (st.wired ?? {}) as Record<string, boolean>;
@@ -66,7 +68,8 @@ export async function wordpressBlock(s: Row, dact: DAct): Promise<Node | null> {
 
   const rows: Node[] = [
     listRow({ icon: "globe", title: "WordPress", badge: pill(LAYOUT[st.layout] ?? st.layout, "info"), desc: [MULTI[st.multisite] ?? st.multisite, st.url].join("  ·  "),
-      trailing: [btn("Open wp-admin", () => openWpAdmin(st.admin_url).catch((e) => toast(friendly(e).message, "bad")), { small: true, icon: "external" })] }),
+      trailing: [btn("Open wp-admin", () => openWpAdmin(st.admin_url).catch((e) => toast(friendly(e).message, "bad")), { small: true, icon: "external" }),
+      link ? btn("Open in WordPress screen", () => app.go("wordpress"), { small: true, kind: "ghost", icon: "pen" }) : null] }),
     listRow({ icon: "gauge", title: "PHP limits in effect", desc: limits, trailing: [pill("WordPress only", "dim")] }),
     listRow({ icon: "file", title: bedrock ? "Settings in .env" : "Settings in wp-config.php", desc: "URLs, WP_DEBUG and the debug log, and database name and login.", badge: state(!!w.config_block) }),
     listRow({ icon: "db", title: "Database login", desc: "DB_HOST, DB_NAME, DB_USER, DB_PASSWORD from your local MySQL or MariaDB.", badge: state(!!w.database) }),
@@ -92,7 +95,7 @@ export async function wordpressBlock(s: Row, dact: DAct): Promise<Node | null> {
 }
 
 /** Import: pick a dump, say where it came from, confirm that the database is replaced, watch it run. */
-async function importDialog(s: Row, st: Row, dact: DAct) {
+export async function importDialog(s: Row, st: Row, dact: DAct) {
   let file: string | null;
   try { file = await pickDump(); } catch (e) { toast(friendly(e).message, "bad"); return; }
   if (!file) return;

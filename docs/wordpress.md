@@ -56,3 +56,13 @@ scripts/seed-wordpress.sh multisite  # a subdomain network: demo-wordpress-ms.te
 ## In the app
 
 Server tab of a WordPress site, first block: layout (classic, Bedrock, core in `wordpress/`), multisite kind, the PHP limits above, and what `wire` has put in place (settings block, database login, mail mu-plugin, cron on the scheduler, debug.log). Buttons: Wire database, Wire mail, Wire everything (`paddock wire <site> database|mail|all --apply`, each asks first), the cron switch (`paddock schedule on|off`), Import a database dump (file picker, optional old URL, confirm, live progress and the replacement URL), Open wp-admin, Live logs, and a read-only wp-cli box. The box runs only `plugin list`, `theme list`, `option get <name>`, `core version`, `cron event list` and `user list`, with `--format`, `--fields`, `--status` and `--role` flags; the Tauri side enforces the list (no shell, 30 s, 256 KB). `paddock wp status <site>` prints the panel's data as JSON. Manual checks: `docs/manual-tests/wordpress-panel.md`.
+
+## Where to manage it in the app
+
+**Sidebar > WordPress** (also the command palette: "Go to WordPress"). It lists every WordPress site Paddock serves with its layout, multisite kind, WP and PHP version, whether it is wired, whether WP cron runs on the scheduler, and whether a `debug.log` exists. The details come from `paddock wp status` and fill in lazily; the search box filters by name.
+
+- **New WordPress site** opens the New site dialog on the WordPress stack (name, folder, PHP, MySQL or MariaDB), asks to confirm, then runs `paddock new --stack wordpress`. The admin user is chosen on WordPress's own setup screen the first time you open the site; `paddock new` has no admin flags.
+- **Add existing folder** links a folder (`paddock link`). If it is WordPress, the app offers **Wire database and mail**.
+- **Click a site** for Overview (Open site, Snapshot, debug.log in Live logs, Open in Exceptions, plus the same wiring, cron, import and read-only wp box as the Server tab), **Plugins** and **Themes** (`plugin|theme list --format=json`, with update badges), and **Users** (read-only).
+- **Update all plugins** is the one acting wp-cli command. It asks first, and runs `paddock wp <site> -- plugin update --all` through the `wp_act` Tauri command: a named action (no free text), a site name that must be in `paddock sites`, output capped at 256 KB, stopped after 10 minutes.
+- Elsewhere: a WordPress button on each WordPress row of the Sites screen, and "Open in WordPress screen" in the Server tab block.
