@@ -516,19 +516,34 @@ pub enum Command {
         #[command(subcommand)]
         command: RequestsCmd,
     },
-    /// Load-test a local site through the proxy (capped at 60 s and 64 connections).
+    /// Load-test a local site through the proxy (capped at 60 s and 64 connections), or a real
+    /// staging/production site with `--url` and `--i-own-this` (capped at 30 s, 16 connections, 100 req/s).
     Loadtest {
-        /// A site from `paddock sites`.
-        site: String,
+        /// A site from `paddock sites` (omit when using --url).
+        site: Option<String>,
         /// Path (and query) to request.
         #[arg(default_value = "/")]
         path: String,
+        /// Test a real http(s) site instead, e.g. https://staging.example.com/health. No credentials in the URL.
+        #[arg(long)]
+        url: Option<String>,
+        /// Required for a non-local --url: you own this site or have permission to load-test it.
+        #[arg(long)]
+        i_own_this: bool,
+        /// Requests per second ceiling for a --url run (default 20, max 100).
+        #[arg(long)]
+        rps: Option<u64>,
         /// Seconds to run, 1-60.
         #[arg(long, default_value_t = 10)]
         duration: u64,
         /// Parallel connections, 1-64.
         #[arg(long, default_value_t = 8)]
         concurrency: u64,
+    },
+    /// Let a staging or production app send events here, through a tunnel you run yourself.
+    Ingest {
+        #[command(subcommand)]
+        command: IngestCmd,
     },
     /// See what your local apps send to third parties (Stripe, Mailgun, ...).
     Outbound {
@@ -944,6 +959,43 @@ pub struct LoginArgs {
 }
 
 /// Laravel Valet import operations.
+#[derive(Subcommand)]
+pub enum IngestCmd {
+    /// Issue (or show) the token for an environment and print how to point an app at it.
+    Enable {
+        /// production, staging, or a name of your own (not local).
+        #[arg(long, default_value = "production")]
+        env: String,
+        /// Label events from this environment with a fixed site name.
+        #[arg(long)]
+        site: Option<String>,
+        /// Public base URL of your tunnel, used only to print the DSN (e.g. https://paddock.example.com).
+        #[arg(long)]
+        tunnel: Option<String>,
+    },
+    /// Show enabled environments; add --show-tokens to print the secrets.
+    Status {
+        #[arg(long)]
+        show_tokens: bool,
+        #[arg(long)]
+        tunnel: Option<String>,
+    },
+    /// Replace an environment's token; the old one stops working immediately.
+    Rotate {
+        #[arg(long, default_value = "production")]
+        env: String,
+        #[arg(long)]
+        tunnel: Option<String>,
+    },
+    /// Remove one environment's token (or every token with --all); remote ingest then refuses it.
+    Disable {
+        #[arg(long)]
+        env: Option<String>,
+        #[arg(long)]
+        all: bool,
+    },
+}
+
 #[derive(Subcommand)]
 pub enum ServicesCmd {
     /// Create a database on a PostgreSQL, MySQL or MariaDB instance.

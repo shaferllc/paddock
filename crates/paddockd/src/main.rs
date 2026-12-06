@@ -62,6 +62,7 @@ mod timeline;
 mod dbbrowse;
 mod storage;
 mod redis;
+mod remote;
 mod registry;
 mod frontend;
 mod requests;
@@ -327,6 +328,15 @@ fn main() -> anyhow::Result<()> {
         let exceptions_task = tokio::spawn(exceptions::watch(dumps_buf.clone()));
         tokio::spawn(pulse::run());
         tokio::spawn(procs::run());
+        // Opt-in remote ingest (loopback; binds only after `paddock ingest enable`).
+        {
+            let dumps_buf = dumps_buf.clone();
+            tokio::spawn(async move {
+                if let Err(e) = remote::watch(dumps_buf).await {
+                    tracing::warn!(error = %e, "remote ingest not started");
+                }
+            });
+        }
         let dumps_task = {
             let dumps_buf = dumps_buf.clone();
             tokio::spawn(async move {

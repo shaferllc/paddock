@@ -514,8 +514,9 @@ fn run() -> Result<()> {
             commands::queries::findings(home.as_deref(), site, args.json)
         }
         Command::Outbound { cmd } => commands::outbound::run(home.as_deref(), cmd, args.json),
-        Command::Loadtest { site, path, duration, concurrency } => {
-            commands::loadtest::run(home.as_deref(), site, path, duration, concurrency, args.json)
+        Command::Ingest { command } => commands::ingest::run(home.as_deref(), command, args.json),
+        Command::Loadtest { site, path, url, i_own_this, rps, duration, concurrency } => {
+            commands::loadtest::run(home.as_deref(), site, path, url, i_own_this, rps, duration, concurrency, args.json)
         }
         Command::Debugbar { command } => commands::debugbar::run(home.as_deref(), command, args.json),
         Command::Flags { command } => commands::flags::run(home.as_deref(), command, args.json),
