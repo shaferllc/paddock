@@ -1,5 +1,5 @@
-//! Managed language runtimes: several versions of Go, Rust, Ruby and Node side
-//! by side under `~/.paddock/runtimes/<lang>/<version>`.
+//! Managed language runtimes: several versions of Go, Rust, Ruby, Node, Python,
+//! Bun, Deno and Java side by side under `~/.paddock/runtimes/<lang>/<version>`.
 //!
 //! This module is the whole story except the network and the process table:
 //!
@@ -39,10 +39,23 @@ pub enum Lang {
     Rust,
     Ruby,
     Node,
+    Python,
+    Bun,
+    Deno,
+    Java,
 }
 
 impl Lang {
-    pub const ALL: [Lang; 4] = [Lang::Go, Lang::Rust, Lang::Ruby, Lang::Node];
+    pub const ALL: [Lang; 8] = [
+        Lang::Go,
+        Lang::Rust,
+        Lang::Ruby,
+        Lang::Node,
+        Lang::Python,
+        Lang::Bun,
+        Lang::Deno,
+        Lang::Java,
+    ];
 
     pub fn parse(s: &str) -> Option<Lang> {
         match s.trim().to_lowercase().as_str() {
@@ -50,6 +63,10 @@ impl Lang {
             "rust" | "rustc" | "cargo" => Some(Lang::Rust),
             "ruby" | "rails" => Some(Lang::Ruby),
             "node" | "nodejs" | "node.js" => Some(Lang::Node),
+            "python" | "python3" | "py" | "cpython" => Some(Lang::Python),
+            "bun" => Some(Lang::Bun),
+            "deno" => Some(Lang::Deno),
+            "java" | "jdk" | "temurin" => Some(Lang::Java),
             _ => None,
         }
     }
@@ -60,6 +77,10 @@ impl Lang {
             Lang::Rust => "rust",
             Lang::Ruby => "ruby",
             Lang::Node => "node",
+            Lang::Python => "python",
+            Lang::Bun => "bun",
+            Lang::Deno => "deno",
+            Lang::Java => "java",
         }
     }
 
@@ -69,6 +90,10 @@ impl Lang {
             Lang::Rust => "Rust",
             Lang::Ruby => "Ruby",
             Lang::Node => "Node.js",
+            Lang::Python => "Python",
+            Lang::Bun => "Bun",
+            Lang::Deno => "Deno",
+            Lang::Java => "Java",
         }
     }
 
@@ -79,6 +104,10 @@ impl Lang {
             Lang::Rust => "rustc",
             Lang::Ruby => "ruby",
             Lang::Node => "node",
+            Lang::Python => "python3",
+            Lang::Bun => "bun",
+            Lang::Deno => "deno",
+            Lang::Java => "java",
         }
     }
 }
@@ -125,15 +154,30 @@ impl Installed {
     pub fn tool(&self, tool: &str) -> PathBuf {
         self.bin_dir.join(exe_name(tool))
     }
+
+    /// The directory `GOROOT`/`JAVA_HOME` mean: the parent of `bin/`, or the
+    /// install itself when the tools sit at its top (Bun, Deno, Node on Windows).
+    pub fn home(&self) -> PathBuf {
+        if self.bin_dir == self.dir {
+            self.dir.clone()
+        } else {
+            self.bin_dir.parent().unwrap_or(&self.dir).to_path_buf()
+        }
+    }
 }
 
 /// Where the executables of an install directory live: `bin/`, except Node on
-/// Windows, which keeps `node.exe` at the top.
+/// Windows, which keeps `node.exe` at the top, and Temurin on macOS, which
+/// nests the JDK under `Contents/Home`.
 fn bin_dir_of(lang: Lang, dir: &Path) -> Option<PathBuf> {
     let probe = exe_name(lang.probe_tool());
-    [dir.join("bin"), dir.to_path_buf()]
-        .into_iter()
-        .find(|d| d.join(&probe).is_file())
+    [
+        dir.join("bin"),
+        dir.join("Contents/Home/bin"),
+        dir.to_path_buf(),
+    ]
+    .into_iter()
+    .find(|d| d.join(&probe).is_file())
 }
 
 /// Every working install of `lang`, newest first. Staging directories
@@ -195,9 +239,15 @@ pub fn version_key(v: &str) -> (Vec<u64>, bool) {
 /// `ruby-3.3.0`, `node-v20`.
 pub fn normalize(v: &str) -> String {
     let mut s = v.trim();
-    for p in ["ruby-", "node-", "go", "v"] {
+    // `jdk-21.0.5+11` -> the build number is not part of the version.
+    s = s.split('+').next().unwrap_or(s);
+    for p in [
+        "ruby-", "node-", "python-", "cpython-", "bun-", "deno-", "temurin-", "jdk-", "go", "v",
+    ] {
         if let Some(rest) = s.strip_prefix(p) {
-            if rest.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            let digit = |r: &str| r.chars().next().is_some_and(|c| c.is_ascii_digit());
+            // `bun-v1.1.30`, `node-v20`: a `v` after a word prefix goes next round.
+            if digit(rest) || (p.ends_with('-') && rest.strip_prefix('v').is_some_and(digit)) {
                 s = rest;
             }
         }
@@ -207,7 +257,7 @@ pub fn normalize(v: &str) -> String {
 
 /// Does installed `have` satisfy the pin text `want`? `1.22` matches `1.22.5`;
 /// `20` matches `20.11.1`; an exact string matches itself.
-fn matches_line(have: &str, want: &str) -> bool {
+pub(crate) fn matches_line(have: &str, want: &str) -> bool {
     have == want || have.strip_prefix(want).is_some_and(|r| r.starts_with('.'))
 }
 
@@ -216,8 +266,7 @@ fn matches_line(have: &str, want: &str) -> bool {
 pub fn pick<'a>(installed: &'a [Installed], want: &str, at_least: bool) -> Option<&'a Installed> {
     let mut want = normalize(want);
     // Rust: `stable`, or a channel with a host triple (`1.82.0-aarch64-apple-darwin`).
-    if want == "stable" || want == "lts" || want == "lts/*" || want == "latest" || want == "node"
-    {
+    if want == "stable" || want == "lts" || want == "lts/*" || want == "latest" || want == "node" {
         return installed.first();
     }
     if let Some((head, tail)) = want.split_once('-') {
@@ -305,6 +354,20 @@ pub struct Pin {
     pub file: String,
     /// A minimum (`go 1.21`), not an exact choice.
     pub at_least: bool,
+    /// `version` is a range expression (`>=3.11,<3.13`), matched against every
+    /// installed version instead of read as a version.
+    pub range: bool,
+}
+
+impl Pin {
+    fn new(version: impl Into<String>, file: &str, at_least: bool) -> Pin {
+        Pin {
+            version: version.into(),
+            file: file.into(),
+            at_least,
+            range: false,
+        }
+    }
 }
 
 fn first_line(path: &Path) -> Option<String> {
@@ -385,53 +448,169 @@ pub fn parse_gemfile_ruby(text: &str) -> Option<String> {
 /// then the language's own files.
 pub fn read_pin(lang: Lang, dir: &Path) -> Option<Pin> {
     if let Some(v) = spec_pin(lang, dir) {
-        return Some(Pin {
-            version: normalize(&v),
-            file: crate::spec::FILE_NAME.into(),
-            at_least: false,
-        });
+        return Some(Pin::new(normalize(&v), crate::spec::FILE_NAME, false));
     }
     match lang {
         Lang::Go => {
             let text = std::fs::read_to_string(dir.join("go.mod")).ok()?;
             let (version, at_least) = parse_go_mod(&text)?;
-            Some(Pin {
-                version,
-                file: "go.mod".into(),
-                at_least,
-            })
+            Some(Pin::new(version, "go.mod", at_least))
         }
         Lang::Rust => ["rust-toolchain.toml", "rust-toolchain"]
             .iter()
             .find_map(|f| {
                 let text = std::fs::read_to_string(dir.join(f)).ok()?;
-                Some(Pin {
-                    version: parse_rust_toolchain(&text)?,
-                    file: (*f).into(),
-                    at_least: false,
-                })
+                Some(Pin::new(parse_rust_toolchain(&text)?, f, false))
             }),
         Lang::Ruby => {
             if let Some(v) = first_line(&dir.join(".ruby-version")) {
-                return Some(Pin {
-                    version: normalize(&v),
-                    file: ".ruby-version".into(),
-                    at_least: false,
-                });
+                return Some(Pin::new(normalize(&v), ".ruby-version", false));
             }
             let text = std::fs::read_to_string(dir.join("Gemfile")).ok()?;
-            Some(Pin {
-                version: parse_gemfile_ruby(&text)?,
-                file: "Gemfile".into(),
-                at_least: false,
-            })
+            Some(Pin::new(parse_gemfile_ruby(&text)?, "Gemfile", false))
         }
-        Lang::Node => crate::node::read_pin(dir).map(|p| Pin {
-            version: p.version,
-            file: p.source.as_str().into(),
-            at_least: p.source == crate::node::PinSource::PackageJson,
+        Lang::Node => crate::node::read_pin(dir).map(|p| {
+            Pin::new(
+                p.version,
+                p.source.as_str(),
+                p.source == crate::node::PinSource::PackageJson,
+            )
         }),
+        Lang::Python => read_python_pin(dir),
+        Lang::Bun => {
+            if let Some(v) = first_line(&dir.join(".bun-version")) {
+                return Some(Pin::new(normalize(&v), ".bun-version", false));
+            }
+            let text = std::fs::read_to_string(dir.join("package.json")).ok()?;
+            let v = parse_package_manager(&text, "bun")?;
+            Some(Pin::new(v, "package.json", false))
+        }
+        Lang::Deno => {
+            let v = first_line(&dir.join(".dvmrc"))?;
+            Some(Pin::new(normalize(&v), ".dvmrc", false))
+        }
+        Lang::Java => read_java_pin(dir),
     }
+}
+
+/// `"packageManager": "bun@1.1.30"` out of a `package.json`.
+pub fn parse_package_manager(text: &str, manager: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let pm = v.get("packageManager")?.as_str()?;
+    let rest = pm.strip_prefix(manager)?.strip_prefix('@')?;
+    let ver = rest.split(['+', '-']).next()?;
+    ver.chars()
+        .next()?
+        .is_ascii_digit()
+        .then(|| ver.to_string())
+}
+
+/// A PEP 440 / Poetry specifier made evaluable by [`crate::constraint`]:
+/// `~=3.11` is `^3.11`, `==3.12.*` is `=3.12.*`. A string with no digit is None.
+fn python_range(spec: &str) -> Option<String> {
+    let s = spec.trim().replace("~=", "^").replace("==", "=");
+    s.chars().any(|c| c.is_ascii_digit()).then_some(s)
+}
+
+fn starts_with_digit(s: &str) -> bool {
+    s.chars().next().is_some_and(|c| c.is_ascii_digit())
+}
+
+/// `.python-version`, `runtime.txt`, then `pyproject.toml`
+/// (`requires-python`, or Poetry's `python`).
+pub fn read_python_pin(dir: &Path) -> Option<Pin> {
+    if let Some(v) = first_line(&dir.join(".python-version")) {
+        // pyenv allows `system` or a venv name; only a number is ours.
+        let v = normalize(&v);
+        if starts_with_digit(&v) {
+            return Some(Pin::new(v, ".python-version", false));
+        }
+    }
+    if let Some(v) = first_line(&dir.join("runtime.txt")) {
+        // Heroku style: `python-3.11.4`.
+        if v.starts_with("python-") {
+            let v = normalize(&v);
+            if starts_with_digit(&v) {
+                return Some(Pin::new(v, "runtime.txt", false));
+            }
+        }
+    }
+    let text = std::fs::read_to_string(dir.join("pyproject.toml")).ok()?;
+    let doc: toml::Value = toml::from_str(&text).ok()?;
+    let spec = doc
+        .get("project")
+        .and_then(|p| p.get("requires-python"))
+        .or_else(|| {
+            doc.get("tool")
+                .and_then(|t| t.get("poetry"))
+                .and_then(|p| p.get("dependencies"))
+                .and_then(|d| d.get("python"))
+        })?
+        .as_str()?;
+    Some(Pin {
+        version: python_range(spec)?,
+        file: "pyproject.toml".into(),
+        at_least: false,
+        range: true,
+    })
+}
+
+/// `.java-version`, `.sdkmanrc` (`java=21.0.5-tem`), a Gradle toolchain
+/// (`JavaLanguageVersion.of(21)`), then Maven's `release`/`java.version`.
+pub fn read_java_pin(dir: &Path) -> Option<Pin> {
+    if let Some(v) = first_line(&dir.join(".java-version")) {
+        let v = normalize(&v);
+        if starts_with_digit(&v) {
+            return Some(Pin::new(v, ".java-version", false));
+        }
+    }
+    if let Ok(text) = std::fs::read_to_string(dir.join(".sdkmanrc")) {
+        for line in text.lines() {
+            if let Some(v) = line.trim().strip_prefix("java=") {
+                // `21.0.5-tem`: the vendor suffix is not part of the version.
+                let v = v.split('-').next().unwrap_or("").trim();
+                if starts_with_digit(v) {
+                    return Some(Pin::new(v, ".sdkmanrc", false));
+                }
+            }
+        }
+    }
+    const GRADLE: &str = "JavaLanguageVersion.of(";
+    for f in ["build.gradle.kts", "build.gradle"] {
+        if let Ok(text) = std::fs::read_to_string(dir.join(f)) {
+            if let Some(i) = text.find(GRADLE) {
+                let n: String = text[i + GRADLE.len()..]
+                    .chars()
+                    .skip_while(|c| !c.is_ascii_digit())
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect();
+                if !n.is_empty() {
+                    return Some(Pin::new(n, f, false));
+                }
+            }
+        }
+    }
+    let pom = std::fs::read_to_string(dir.join("pom.xml")).ok()?;
+    for tag in [
+        "maven.compiler.release",
+        "maven.compiler.target",
+        "java.version",
+    ] {
+        let open = format!("<{tag}>");
+        if let Some(i) = pom.find(&open) {
+            let v: String = pom[i + open.len()..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '.')
+                .collect();
+            // `1.8` is Java 8.
+            let v = v.strip_prefix("1.").unwrap_or(&v).to_string();
+            if starts_with_digit(&v) {
+                // A compiler target is a minimum: a newer JDK builds it.
+                return Some(Pin::new(v, "pom.xml", true));
+            }
+        }
+    }
+    None
 }
 
 /// Write a project pin in the language's own file. Go goes in `paddock.toml`
@@ -449,6 +628,10 @@ pub fn write_pin(lang: Lang, dir: &Path, version: &str) -> Result<PathBuf> {
     match lang {
         Lang::Ruby => write(".ruby-version", format!("{v}\n")),
         Lang::Node => write(".nvmrc", format!("{v}\n")),
+        Lang::Python => write(".python-version", format!("{v}\n")),
+        Lang::Bun => write(".bun-version", format!("{v}\n")),
+        Lang::Deno => write(".dvmrc", format!("{v}\n")),
+        Lang::Java => write(".java-version", format!("{v}\n")),
         Lang::Rust => {
             // Keep any other keys (components, targets) in an existing file.
             let path = dir.join("rust-toolchain.toml");
@@ -493,6 +676,18 @@ pub struct Resolved {
     pub warnings: Vec<String>,
 }
 
+/// The installed version a [`Pin`] asks for: a range takes the newest install
+/// that satisfies it, anything else goes through [`pick`].
+pub fn pick_pin<'a>(installed: &'a [Installed], pin: &Pin) -> Option<&'a Installed> {
+    if pin.range {
+        return installed.iter().find(|i| {
+            crate::constraint::satisfies(&i.version, &pin.version, crate::constraint::Dialect::Npm)
+                == Some(true)
+        });
+    }
+    pick(installed, &pin.version, pin.at_least)
+}
+
 /// Choose the install for `cwd`: the nearest pin (walking up to `top`, the site
 /// root, or the filesystem root outside any site) that names an installed
 /// version, else the default. A pin that names something not installed warns
@@ -510,7 +705,7 @@ pub fn resolve(
     while let Some(d) = dir {
         if let Some(pin) = read_pin(lang, d) {
             project = Some(d.to_path_buf());
-            match pick(all, &pin.version, pin.at_least) {
+            match pick_pin(all, &pin) {
                 Some(i) => {
                     return Resolved {
                         install: Some(i.clone()),
@@ -525,7 +720,7 @@ pub fn resolve(
                     lang.label(),
                     pin.version,
                     lang.as_str(),
-                    pin.version
+                    if pin.range { "<version>" } else { pin.version.as_str() }
                 )),
             }
             break;
@@ -559,39 +754,378 @@ pub fn resolve(
     }
 }
 
-/// Environment that makes `install` the toolchain a process sees: its `bin`
-/// first on `PATH`, and for Go no silent toolchain download.
-pub fn env_for(install: &Installed, path_now: Option<&std::ffi::OsStr>) -> Vec<(String, String)> {
-    let mut parts = vec![install.bin_dir.clone()];
+/// The nearest pin for `lang` from `cwd` up to `top` (installed or not), and
+/// the directory it was read in.
+pub fn nearest_pin(lang: Lang, cwd: &Path, top: Option<&Path>) -> Option<(PathBuf, Pin)> {
+    let mut dir = Some(cwd);
+    while let Some(d) = dir {
+        if let Some(p) = read_pin(lang, d) {
+            return Some((d.to_path_buf(), p));
+        }
+        if Some(d) == top {
+            return None;
+        }
+        dir = d.parent();
+    }
+    None
+}
+
+/// The project's own virtualenv: the nearest `.venv` (with a `pyvenv.cfg` and
+/// an interpreter) from `cwd` up to `top`, or four levels up outside a site
+/// (so a stray `.venv` in a home directory does not capture everything below it).
+pub fn find_venv(cwd: &Path, top: Option<&Path>) -> Option<PathBuf> {
+    let mut dir = Some(cwd);
+    for _ in 0..if top.is_some() { 32 } else { 4 } {
+        let d = dir?;
+        let v = d.join(".venv");
+        if v.join("pyvenv.cfg").is_file() && v.join("bin").join("python").exists() {
+            return Some(v);
+        }
+        if Some(d) == top {
+            return None;
+        }
+        dir = d.parent();
+    }
+    None
+}
+
+/// The Python a virtualenv was made with, from its `pyvenv.cfg`.
+pub fn venv_version(venv: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(venv.join("pyvenv.cfg")).ok()?;
+    text.lines().find_map(|l| {
+        let (k, v) = l.split_once('=')?;
+        (k.trim() == "version" || k.trim() == "version_info")
+            .then(|| v.trim().to_string())
+            .filter(|v| starts_with_digit(v))
+    })
+}
+
+/// What a runtime changes in a process's environment: directories for the
+/// front of `PATH`, variables to set, variables to drop.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EnvDelta {
+    pub prepend: Vec<PathBuf>,
+    pub set: Vec<(String, String)>,
+    pub remove: Vec<String>,
+}
+
+impl EnvDelta {
+    fn merge(&mut self, other: EnvDelta) {
+        self.prepend.extend(other.prepend);
+        for (k, v) in other.set {
+            self.set.retain(|(sk, _)| *sk != k);
+            self.set.push((k, v));
+        }
+        for k in other.remove {
+            if !self.remove.contains(&k) {
+                self.remove.push(k);
+            }
+        }
+    }
+}
+
+/// The environment that makes `install` the toolchain a process sees.
+///
+/// * Go: `GOROOT` of that install and `GOTOOLCHAIN=local` (no silent download
+///   of another toolchain). `GOPATH` stays the user's: the module cache and
+///   `go install` binaries are not tied to a compiler version.
+/// * Rust: its `bin` ahead of `~/.cargo/bin`, and `RUSTUP_TOOLCHAIN` dropped so
+///   a leftover export cannot steer a rustup proxy to another toolchain.
+///   `CARGO_HOME` stays the user's (the registry cache is shared).
+/// * Ruby: a `GEM_HOME` inside the install, so `gem install` for one Ruby never
+///   lands in another's; `GEM_PATH` dropped so the default gem dir stays.
+/// * Python: `PYTHONHOME` dropped; the project's `.venv` is applied on top by
+///   [`site_env`].
+/// * Java: `JAVA_HOME`.
+pub fn delta_for(install: &Installed) -> EnvDelta {
+    let mut d = EnvDelta::default();
+    d.prepend.push(install.bin_dir.clone());
+    match install.lang {
+        Lang::Go => {
+            d.set.push((
+                "GOROOT".into(),
+                install.home().to_string_lossy().into_owned(),
+            ));
+            d.set.push(("GOTOOLCHAIN".into(), "local".into()));
+        }
+        Lang::Rust => d.remove.push("RUSTUP_TOOLCHAIN".into()),
+        Lang::Ruby => {
+            let gems = install.dir.join("gems-home");
+            d.prepend.insert(0, gems.join("bin"));
+            d.set
+                .push(("GEM_HOME".into(), gems.to_string_lossy().into_owned()));
+            d.remove.push("GEM_PATH".into());
+        }
+        Lang::Python => d.remove.push("PYTHONHOME".into()),
+        Lang::Java => d.set.push((
+            "JAVA_HOME".into(),
+            install.home().to_string_lossy().into_owned(),
+        )),
+        Lang::Node | Lang::Bun | Lang::Deno => {}
+    }
+    d
+}
+
+fn join_path(prepend: &[PathBuf], path_now: Option<&std::ffi::OsStr>) -> Option<String> {
+    let mut parts: Vec<PathBuf> = prepend.to_vec();
     if let Some(p) = path_now {
         parts.extend(std::env::split_paths(p));
     }
+    std::env::join_paths(parts)
+        .ok()
+        .map(|j| j.to_string_lossy().into_owned())
+}
+
+/// Variables for one install (what a shim exports): `PATH` first, then the rest.
+pub fn env_for(install: &Installed, path_now: Option<&std::ffi::OsStr>) -> Vec<(String, String)> {
+    let d = delta_for(install);
     let mut env = Vec::new();
-    if let Ok(joined) = std::env::join_paths(parts) {
-        env.push(("PATH".to_string(), joined.to_string_lossy().into_owned()));
+    if let Some(p) = join_path(&d.prepend, path_now) {
+        env.push(("PATH".to_string(), p));
     }
-    if install.lang == Lang::Go {
-        env.push(("GOTOOLCHAIN".into(), "local".into()));
-    }
+    env.extend(d.set);
     env
 }
 
-/// `bin` directories of the runtimes `project` resolves to, for supervised
-/// processes (the daemon prepends them to `PATH`). Reads the project's pin
-/// files and the defaults file only.
-pub fn project_bin_dirs(home: Option<&str>, project: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
+/// Variables [`env_for`]'s install wants gone from the process.
+pub fn env_remove_for(install: &Installed) -> Vec<String> {
+    delta_for(install).remove
+}
+
+/// One language's outcome for a project.
+#[derive(Debug, Clone)]
+pub struct LangChoice {
+    pub lang: Lang,
+    pub install: Installed,
+    pub why: Option<Why>,
+}
+
+/// Should a managed Node run instead of the user's fnm/nvm? The same rule the
+/// terminal shim uses: when it satisfies the pin (no warning) or there is no
+/// manager to defer to. A pin Paddock cannot satisfy goes to the manager, so
+/// the daemon and the terminal never disagree.
+pub fn managed_node_wins(warnings: &[String], manager_present: bool) -> bool {
+    warnings.is_empty() || !manager_present
+}
+
+/// Everything a supervised process of `project` should run with.
+#[derive(Debug, Clone, Default)]
+pub struct SiteEnv {
+    /// The full `PATH`: managed `bin` dirs first, then `base_path`.
+    pub path: Option<String>,
+    pub set: Vec<(String, String)>,
+    pub remove: Vec<String>,
+    pub chosen: Vec<LangChoice>,
+    pub venv: Option<PathBuf>,
+    pub warnings: Vec<String>,
+}
+
+impl SiteEnv {
+    /// Apply to a command: `PATH` and the variables, then the removals.
+    pub fn apply(&self, cmd: &mut std::process::Command) {
+        if let Some(p) = &self.path {
+            cmd.env("PATH", p);
+        }
+        cmd.envs(self.set.iter().map(|(k, v)| (k, v)));
+        for k in &self.remove {
+            cmd.env_remove(k);
+        }
+    }
+}
+
+/// The environment for a process that runs in `cwd` (a site root, or a folder
+/// under it): every language with an install resolves its own version, and all
+/// of their `bin` directories lead `PATH` together, ahead of `base_path`. Two
+/// sites pinned to different versions therefore get different toolchains, side
+/// by side. The terminal shims and the daemon's supervised processes both come
+/// through here (the shims one language at a time, via [`delta_for`]).
+pub fn site_env(
+    home: Option<&str>,
+    cwd: &Path,
+    top: Option<&Path>,
+    base_path: Option<&std::ffi::OsStr>,
+) -> SiteEnv {
+    site_env_with(
+        cwd,
+        top,
+        base_path,
+        crate::node::detect_manager().is_some(),
+        &|lang| installed(home, lang),
+        &|lang| default_of(home, lang),
+    )
+}
+
+/// [`site_env`] with the installed list and defaults supplied (tests, shims).
+pub fn site_env_with(
+    cwd: &Path,
+    top: Option<&Path>,
+    base_path: Option<&std::ffi::OsStr>,
+    node_manager: bool,
+    managed: &dyn Fn(Lang) -> Vec<Installed>,
+    defaults: &dyn Fn(Lang) -> Option<String>,
+) -> SiteEnv {
+    let mut out = SiteEnv::default();
+    let mut delta = EnvDelta::default();
+    // The project's own venv leads: `python`, `pip` and anything it installed.
+    if let Some(venv) = find_venv(cwd, top) {
+        delta.prepend.push(venv.join("bin"));
+        delta
+            .set
+            .push(("VIRTUAL_ENV".into(), venv.to_string_lossy().into_owned()));
+        delta.remove.push("PYTHONHOME".into());
+        out.venv = Some(venv);
+    }
     for lang in Lang::ALL {
-        let all = installed(home, lang);
+        let all = managed(lang);
         if all.is_empty() {
             continue;
         }
-        let r = resolve(lang, project, Some(project), &all, default_of(home, lang).as_deref());
+        let r = resolve(lang, cwd, top, &all, defaults(lang).as_deref());
+        // A Node pin Paddock cannot satisfy stays with the user's fnm/nvm.
+        let defer = lang == Lang::Node && !managed_node_wins(&r.warnings, node_manager);
+        out.warnings.extend(r.warnings);
+        if defer {
+            continue;
+        }
         if let Some(i) = r.install {
-            out.push(i.bin_dir);
+            delta.merge(delta_for(&i));
+            out.chosen.push(LangChoice {
+                lang,
+                install: i,
+                why: r.why,
+            });
         }
     }
+    if !delta.prepend.is_empty() {
+        out.path = join_path(&delta.prepend, base_path);
+    }
+    out.set = delta.set;
+    out.remove = delta.remove;
     out
+}
+
+/// One language's answer for a directory: what it resolves to and why, what
+/// is installed to choose from. The shape `paddock runtime which --json` prints
+/// and the app's per-site Runtimes section reads.
+#[derive(Debug, Clone, Serialize)]
+pub struct LangReport {
+    pub lang: &'static str,
+    pub label: &'static str,
+    /// Marker files or a pin say the project uses this language.
+    pub detected: bool,
+    /// The resolved install, if any.
+    pub version: Option<String>,
+    pub dir: Option<PathBuf>,
+    /// `pin`, `default`, or `none`.
+    pub why: &'static str,
+    /// The pin file (`.python-version`, `go.mod`...) and what it says.
+    pub file: Option<String>,
+    pub pin: Option<String>,
+    pub at_least: bool,
+    pub range: bool,
+    /// Installed versions, newest first, and Paddock's default.
+    pub installed: Vec<String>,
+    pub default: Option<String>,
+    /// The project's own virtualenv (Python), which `python` uses when present.
+    pub venv: Option<PathBuf>,
+    pub warnings: Vec<String>,
+}
+
+/// Resolve `lang` for `dir` (a site root or a folder in it).
+pub fn report_with(
+    lang: Lang,
+    dir: &Path,
+    top: Option<&Path>,
+    all: &[Installed],
+    default: Option<&str>,
+) -> LangReport {
+    let r = resolve(lang, dir, top, all, default);
+    let nearest = nearest_pin(lang, dir, top).map(|(_, p)| p);
+    let detected = nearest.is_some() || detect_langs(top.unwrap_or(dir)).contains(&lang);
+    let why = match (&r.why, r.install.is_some()) {
+        (Some(Why::Pin(_)), _) => "pin",
+        (_, true) => "default",
+        _ => "none",
+    };
+    let (file, pin, at_least, range) = match nearest {
+        Some(p) => (Some(p.file), Some(p.version), p.at_least, p.range),
+        None => (None, None, false, false),
+    };
+    LangReport {
+        lang: lang.as_str(),
+        label: lang.label(),
+        detected,
+        version: r.install.as_ref().map(|i| i.version.clone()),
+        dir: r.install.as_ref().map(|i| i.dir.clone()),
+        why,
+        file,
+        pin,
+        at_least,
+        range,
+        installed: all.iter().map(|i| i.version.clone()).collect(),
+        default: default.map(str::to_string),
+        venv: if lang == Lang::Python {
+            find_venv(dir, top)
+        } else {
+            None
+        },
+        warnings: r.warnings,
+    }
+}
+
+pub fn report(home: Option<&str>, lang: Lang, dir: &Path, top: Option<&Path>) -> LangReport {
+    report_with(
+        lang,
+        dir,
+        top,
+        &installed(home, lang),
+        default_of(home, lang).as_deref(),
+    )
+}
+
+/// `bin` directories of the runtimes `project` resolves to (see [`site_env`]).
+pub fn project_bin_dirs(home: Option<&str>, project: &Path) -> Vec<PathBuf> {
+    site_env(home, project, Some(project), None)
+        .chosen
+        .into_iter()
+        .map(|c| c.install.bin_dir)
+        .collect()
+}
+
+/// Languages a project directory looks like it uses, from marker files. A
+/// project can use several (a Rails app with a Node toolchain and a Python
+/// script). Pins found by [`read_pin`] count too.
+pub fn detect_langs(dir: &Path) -> Vec<Lang> {
+    let has = |f: &str| dir.join(f).exists();
+    Lang::ALL
+        .into_iter()
+        .filter(|lang| {
+            let markers: &[&str] = match lang {
+                Lang::Go => &["go.mod", "go.work"],
+                Lang::Rust => &["Cargo.toml", "rust-toolchain.toml", "rust-toolchain"],
+                Lang::Ruby => &["Gemfile", ".ruby-version"],
+                Lang::Node => &["package.json", ".nvmrc", ".node-version"],
+                Lang::Python => &[
+                    "pyproject.toml",
+                    "requirements.txt",
+                    "Pipfile",
+                    "manage.py",
+                    ".python-version",
+                    "runtime.txt",
+                ],
+                Lang::Bun => &["bun.lockb", "bun.lock", "bunfig.toml", ".bun-version"],
+                Lang::Deno => &["deno.json", "deno.jsonc", "deno.lock", ".dvmrc"],
+                Lang::Java => &[
+                    "pom.xml",
+                    "build.gradle",
+                    "build.gradle.kts",
+                    ".java-version",
+                    ".sdkmanrc",
+                ],
+            };
+            markers.iter().any(|m| has(m)) || read_pin(*lang, dir).is_some()
+        })
+        .collect()
 }
 
 // ---- remote listings -> install plans ---------------------------------------
@@ -663,6 +1197,9 @@ pub enum Kind {
     RustInstaller,
     /// Ruby source: configure, make, install into the final directory.
     RubySource,
+    /// A zip of one tool: unpack (dropping `strip` leading components) into
+    /// `<install>/bin` (Bun has a top directory, Deno has none).
+    SingleBinary { strip: u32 },
 }
 
 /// Everything needed to fetch, verify and unpack one version.
@@ -678,7 +1215,7 @@ pub struct Plan {
     pub triple: Option<String>,
 }
 
-fn hex64(s: &str) -> Option<String> {
+pub(crate) fn hex64(s: &str) -> Option<String> {
     let s = s.trim().to_lowercase();
     (s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit())).then_some(s)
 }
@@ -756,7 +1293,8 @@ pub fn rust_plan(manifest: &str, platform: Platform) -> Result<Plan> {
     let triple = platform
         .rust_triple()
         .ok_or_else(|| msg("managed Rust installs support macOS and Linux (x86_64, aarch64); use rustup on this platform"))?;
-    let v: toml::Value = toml::from_str(manifest).map_err(|e| msg(format!("bad Rust manifest: {e}")))?;
+    let v: toml::Value =
+        toml::from_str(manifest).map_err(|e| msg(format!("bad Rust manifest: {e}")))?;
     let pkg = v
         .get("pkg")
         .and_then(|p| p.get("rust"))
@@ -902,20 +1440,65 @@ pub fn ruby_plan(index: &str, version: &str) -> Result<Plan> {
     })
 }
 
-/// Hosts a download may come from, per language. A listing is not trusted to
-/// point somewhere else.
+/// Where a download may come from, per language: HTTPS, the vendor's own host
+/// and, for GitHub (where anyone can publish), the vendor's own repository. A
+/// listing is not trusted to point somewhere else.
 pub fn allowed_host(lang: Lang, url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else {
         return false;
     };
-    let host = rest.split(['/', ':', '?']).next().unwrap_or("");
-    let ok: &[&str] = match lang {
-        Lang::Go => &["go.dev", "dl.google.com"],
-        Lang::Rust => &["static.rust-lang.org"],
-        Lang::Node => &["nodejs.org"],
-        Lang::Ruby => &["cache.ruby-lang.org"],
+    // No userinfo, port, query, fragment, backslash, dot-dot or whitespace.
+    if rest.contains(['@', '\\', '?', '#', ' ', '\t', '\n']) || rest.contains("..") {
+        return false;
+    }
+    let Some((host, path)) = rest.split_once('/') else {
+        return false;
     };
-    ok.contains(&host)
+    if host.contains(':') {
+        return false;
+    }
+    let path = format!("/{path}");
+    let table: &[(&str, &str)] = match lang {
+        Lang::Go => &[("go.dev", "/dl/"), ("dl.google.com", "/go/")],
+        Lang::Rust => &[("static.rust-lang.org", "/dist/")],
+        Lang::Node => &[("nodejs.org", "/dist/")],
+        Lang::Ruby => &[("cache.ruby-lang.org", "/pub/ruby/")],
+        Lang::Python => &[(
+            "github.com",
+            "/astral-sh/python-build-standalone/releases/download/",
+        )],
+        Lang::Bun => &[("github.com", "/oven-sh/bun/releases/download/")],
+        Lang::Deno => &[("github.com", "/denoland/deno/releases/download/")],
+        Lang::Java => &[],
+    };
+    if lang == Lang::Java {
+        // `/adoptium/temurin21-binaries/releases/download/...`
+        return host == "github.com"
+            && path
+                .strip_prefix("/adoptium/temurin")
+                .and_then(|r| r.split_once("-binaries/releases/download/"))
+                .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+    }
+    table.iter().any(|(h, p)| host == *h && path.starts_with(p))
+}
+
+/// Hosts a download may be *redirected* to (GitHub serves release assets from
+/// its own CDN). Every hop is still HTTPS, and the archive is hash-checked.
+pub fn redirect_host_ok(host: &str) -> bool {
+    [
+        "go.dev",
+        "dl.google.com",
+        "static.rust-lang.org",
+        "nodejs.org",
+        "cache.ruby-lang.org",
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "raw.githubusercontent.com",
+        "api.github.com",
+        "api.adoptium.net",
+    ]
+    .contains(&host)
 }
 
 // ---- installing -----------------------------------------------------------
@@ -939,7 +1522,11 @@ pub fn plan_for(
         Lang::Go => go_plan(&fetcher.text(GO_LIST_URL)?, version, platform)?,
         Lang::Rust => {
             let v = normalize(version);
-            let channel = if v.is_empty() || v == "stable" { "stable".to_string() } else { v };
+            let channel = if v.is_empty() || v == "stable" {
+                "stable".to_string()
+            } else {
+                v
+            };
             rust_plan(&fetcher.text(&rust_manifest_url(&channel))?, platform)?
         }
         Lang::Node => {
@@ -947,6 +1534,39 @@ pub fn plan_for(
             node_plan(&fetcher.text(&node_shasums_url(&exact))?, &exact, platform)?
         }
         Lang::Ruby => ruby_plan(&fetcher.text(RUBY_INDEX_URL)?, version)?,
+        Lang::Python => {
+            use crate::runtimes_plans as p;
+            let tag = p::python_tag(&fetcher.text(p::PYTHON_LATEST_URL)?)?;
+            python_plan_for(
+                &fetcher.text(&p::python_sums_url(&tag))?,
+                &tag,
+                version,
+                platform,
+            )?
+        }
+        Lang::Bun => {
+            use crate::runtimes_plans as p;
+            let exact = p::bun_resolve(&fetcher.text(p::BUN_LIST_URL)?, version)?;
+            p::bun_plan(&fetcher.text(&p::bun_sums_url(&exact))?, &exact, platform)?
+        }
+        Lang::Deno => {
+            use crate::runtimes_plans as p;
+            let exact = p::deno_resolve(&fetcher.text(p::DENO_LIST_URL)?, version)?;
+            let file = p::deno_file(&exact, platform)?;
+            p::deno_plan(
+                &fetcher.text(&p::deno_sum_url(&exact, &file))?,
+                &exact,
+                platform,
+            )?
+        }
+        Lang::Java => {
+            use crate::runtimes_plans as p;
+            let major = p::java_major(version)?;
+            p::java_plan(
+                &fetcher.text(&p::java_assets_url(major, platform)?)?,
+                version,
+            )?
+        }
     };
     if !allowed_host(lang, &plan.url) {
         return Err(msg(format!(
@@ -960,12 +1580,36 @@ pub fn plan_for(
     Ok(plan)
 }
 
+fn python_plan_for(sums: &str, tag: &str, version: &str, platform: Platform) -> Result<Plan> {
+    crate::runtimes_plans::python_plan(sums, tag, version, platform)
+}
+
 /// Versions the vendor offers, newest first (at most `limit`).
 pub fn available(lang: Lang, fetcher: &dyn Fetcher, limit: usize) -> Result<Vec<String>> {
     let mut v = match lang {
         Lang::Go => go_versions(&fetcher.text(GO_LIST_URL)?)?,
         Lang::Node => node_versions(&fetcher.text(NODE_INDEX_URL)?)?,
         Lang::Ruby => ruby_versions(&fetcher.text(RUBY_INDEX_URL)?),
+        Lang::Python => {
+            use crate::runtimes_plans as p;
+            let tag = p::python_tag(&fetcher.text(p::PYTHON_LATEST_URL)?)?;
+            p::python_versions(
+                &fetcher.text(&p::python_sums_url(&tag))?,
+                &tag,
+                Platform::current(),
+            )
+        }
+        Lang::Bun => crate::runtimes_plans::gh_versions(
+            &fetcher.text(crate::runtimes_plans::BUN_LIST_URL)?,
+            "bun-v",
+        )?,
+        Lang::Deno => crate::runtimes_plans::gh_versions(
+            &fetcher.text(crate::runtimes_plans::DENO_LIST_URL)?,
+            "v",
+        )?,
+        Lang::Java => crate::runtimes_plans::java_versions(
+            &fetcher.text(crate::runtimes_plans::ADOPTIUM_RELEASES_URL)?,
+        )?,
         // Rust publishes no listing: `stable` or any exact version works.
         Lang::Rust => {
             let m = fetcher.text(&rust_manifest_url("stable"))?;
@@ -978,10 +1622,24 @@ pub fn available(lang: Lang, fetcher: &dyn Fetcher, limit: usize) -> Result<Vec<
     Ok(v)
 }
 
-/// Unpack `archive` into `dest`, dropping `strip` leading path components. Uses
-/// the system `tar` (bsdtar reads `.zip` too, which is what Windows ships).
+/// Unpack `archive` into `dest`, dropping `strip` leading path components.
+/// Tarballs go through the system `tar`; a `.zip` through `unzip` (bsdtar reads
+/// zips on macOS and Windows, GNU tar on Linux does not).
 fn extract(archive: &Path, dest: &Path, strip: u32) -> Result<()> {
     std::fs::create_dir_all(dest).map_err(|e| CoreError::io(dest, e))?;
+    let zip = archive.extension().is_some_and(|e| e == "zip");
+    if zip && !cfg!(windows) {
+        run(
+            std::process::Command::new("unzip")
+                .arg("-q")
+                .arg("-o")
+                .arg(archive)
+                .arg("-d")
+                .arg(dest),
+            "unzip",
+        )?;
+        return hoist(dest, strip);
+    }
     run(
         std::process::Command::new("tar")
             .arg("-xf")
@@ -991,6 +1649,35 @@ fn extract(archive: &Path, dest: &Path, strip: u32) -> Result<()> {
             .arg(format!("--strip-components={strip}")),
         "tar",
     )
+}
+
+/// Move the contents of the single top directory of `dest` up into it, `strip`
+/// times (what `tar --strip-components` does for a zip).
+fn hoist(dest: &Path, strip: u32) -> Result<()> {
+    for _ in 0..strip {
+        let entries: Vec<_> = std::fs::read_dir(dest)
+            .map_err(|e| CoreError::io(dest, e))?
+            .flatten()
+            .collect();
+        let [only] = entries.as_slice() else {
+            return Err(msg("the archive has no single top directory"));
+        };
+        let top = only.path();
+        if !top.is_dir() {
+            return Err(msg("the archive has no single top directory"));
+        }
+        let tmp = dest.join(".hoist");
+        std::fs::rename(&top, &tmp).map_err(|e| CoreError::io(&top, e))?;
+        for e in std::fs::read_dir(&tmp)
+            .map_err(|e| CoreError::io(&tmp, e))?
+            .flatten()
+        {
+            let to = dest.join(e.file_name());
+            std::fs::rename(e.path(), &to).map_err(|er| CoreError::io(&to, er))?;
+        }
+        std::fs::remove_dir_all(&tmp).map_err(|e| CoreError::io(&tmp, e))?;
+    }
+    Ok(())
 }
 
 fn run(cmd: &mut std::process::Command, what: &str) -> Result<()> {
@@ -1044,6 +1731,12 @@ pub fn install(home: Option<&str>, plan: &Plan, opts: &InstallOpts) -> Result<In
     let stage = root.join(format!(".staging-{}-{}", plan.version, std::process::id()));
     let _ = std::fs::remove_dir_all(&stage);
     std::fs::create_dir_all(&stage).map_err(|e| CoreError::io(&stage, e))?;
+    #[cfg(unix)]
+    {
+        // A private working directory: nobody else reads a half-unpacked tree.
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&stage, std::fs::Permissions::from_mode(0o700));
+    }
     let result = install_into(plan, &stage, &final_dir, opts);
     let _ = std::fs::remove_dir_all(&stage);
     if result.is_err() && plan.kind == Kind::RubySource {
@@ -1071,7 +1764,9 @@ fn install_into(plan: &Plan, stage: &Path, final_dir: &Path, opts: &InstallOpts)
         if let Some(rb) = &opts.ruby_build {
             say(&format!("Building Ruby {} with ruby-build", plan.version));
             return run(
-                std::process::Command::new(rb).arg(&plan.version).arg(final_dir),
+                std::process::Command::new(rb)
+                    .arg(&plan.version)
+                    .arg(final_dir),
                 "ruby-build",
             );
         }
@@ -1095,8 +1790,14 @@ fn install_into(plan: &Plan, stage: &Path, final_dir: &Path, opts: &InstallOpts)
     }
     let unpacked = stage.join("unpacked");
     say("Unpacking");
-    extract(&archive, &unpacked, 1)?;
     match plan.kind {
+        Kind::SingleBinary { strip } => extract(&archive, &unpacked.join("bin"), strip)?,
+        _ => extract(&archive, &unpacked, 1)?,
+    }
+    match plan.kind {
+        Kind::SingleBinary { .. } => {
+            std::fs::rename(&unpacked, final_dir).map_err(|e| CoreError::io(final_dir, e))
+        }
         Kind::Prebuilt => {
             std::fs::rename(&unpacked, final_dir).map_err(|e| CoreError::io(final_dir, e))
         }
@@ -1237,7 +1938,10 @@ mod tests {
         // paddock.toml beats go.mod.
         std::fs::write(d.join("paddock.toml"), "go = \"1.20.1\"\n").unwrap();
         let p = read_pin(Lang::Go, &d).unwrap();
-        assert_eq!((p.version.as_str(), p.file.as_str()), ("1.20.1", "paddock.toml"));
+        assert_eq!(
+            (p.version.as_str(), p.file.as_str()),
+            ("1.20.1", "paddock.toml")
+        );
 
         std::fs::write(
             d.join("rust-toolchain.toml"),
@@ -1294,12 +1998,20 @@ mod tests {
         let deep = site.join("cmd/api");
         std::fs::create_dir_all(&deep).unwrap();
         std::fs::write(h.join("go.mod"), "module above\ngo 1.21\n").unwrap();
-        std::fs::write(site.join("go.mod"), "module s\ngo 1.21\ntoolchain go1.21.9\n").unwrap();
+        std::fs::write(
+            site.join("go.mod"),
+            "module s\ngo 1.21\ntoolchain go1.21.9\n",
+        )
+        .unwrap();
         let r = resolve(Lang::Go, &deep, Some(&site), &all, Some("1.23.4"));
         assert_eq!(r.install.unwrap().version, "1.21.9");
         assert!(matches!(r.why, Some(Why::Pin(_))));
         // Pin not installed: warn, fall to the default.
-        std::fs::write(site.join("go.mod"), "module s\ngo 1.19\ntoolchain go1.19.2\n").unwrap();
+        std::fs::write(
+            site.join("go.mod"),
+            "module s\ngo 1.19\ntoolchain go1.19.2\n",
+        )
+        .unwrap();
         let r = resolve(Lang::Go, &deep, Some(&site), &all, Some("1.23.4"));
         assert_eq!(r.install.unwrap().version, "1.23.4");
         assert_eq!(r.why, Some(Why::Default));
@@ -1341,7 +2053,10 @@ mod tests {
         assert_eq!(p.url, "https://go.dev/dl/go1.23.4.darwin-arm64.tar.gz");
         assert_eq!(p.sha256, SHA_A);
         assert!(go_plan(&json, "1.24", DARWIN).is_err(), "rc is not stable");
-        assert!(go_plan(&json, "1.22", DARWIN).is_err(), "no archive for host");
+        assert!(
+            go_plan(&json, "1.22", DARWIN).is_err(),
+            "no archive for host"
+        );
     }
 
     #[test]
@@ -1386,13 +2101,23 @@ available = false
         assert_eq!(node_resolve(idx, "lts").unwrap(), "22.11.0");
         assert_eq!(node_resolve(idx, "latest").unwrap(), "23.1.0");
         assert!(node_resolve(idx, "18").is_err());
-        let sums = format!("{SHA_A}  node-v22.11.0-darwin-arm64.tar.gz\nbad  node-v22.11.0-linux-x64.tar.gz\n");
+        let sums = format!(
+            "{SHA_A}  node-v22.11.0-darwin-arm64.tar.gz\nbad  node-v22.11.0-linux-x64.tar.gz\n"
+        );
         let p = node_plan(&sums, "22.11.0", DARWIN).unwrap();
         assert_eq!(
             p.url,
             "https://nodejs.org/dist/v22.11.0/node-v22.11.0-darwin-arm64.tar.gz"
         );
-        assert!(node_plan(&sums, "22.11.0", Platform { os: "linux", arch: "x86_64" }).is_err());
+        assert!(node_plan(
+            &sums,
+            "22.11.0",
+            Platform {
+                os: "linux",
+                arch: "x86_64"
+            }
+        )
+        .is_err());
 
         let rb = format!(
             "name\turl\tsha1\tsha256\tsha512\nruby-3.3.0\thttps://cache.ruby-lang.org/pub/ruby/3.3/ruby-3.3.0.tar.gz\tx\t{SHA_A}\ty\nruby-3.3.0\thttps://cache.ruby-lang.org/pub/ruby/3.3/ruby-3.3.0.zip\tx\t{SHA_A}\ty\nruby-3.4.0-preview1\thttps://cache.ruby-lang.org/pub/ruby/3.4/ruby-3.4.0-preview1.tar.gz\tx\t{SHA_A}\ty\nruby-3.2.4\thttps://cache.ruby-lang.org/pub/ruby/3.2/ruby-3.2.4.tar.gz\tx\t{SHA_A}\ty\n"
@@ -1490,7 +2215,10 @@ available = false
         let inst = install(h(&home), &plan, &opts).unwrap();
         assert_eq!(inst.version, "1.23.4");
         assert!(inst.tool("go").is_file());
-        assert!(install(h(&home), &plan, &opts).is_err(), "already installed");
+        assert!(
+            install(h(&home), &plan, &opts).is_err(),
+            "already installed"
+        );
 
         // A wrong published hash: nothing is unpacked or left behind.
         let bad = Plan {
@@ -1625,5 +2353,781 @@ available = false
         let p = plan_for(Lang::Go, "1.23", DARWIN, &fake).unwrap();
         assert_eq!(p.version, "1.23.4");
         assert_eq!(available(Lang::Go, &fake, 5).unwrap(), ["1.23.4"]);
+    }
+
+    // ---- Python, Bun, Deno, Java -----------------------------------------------
+
+    const SHA_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const LINUX: Platform = Platform {
+        os: "linux",
+        arch: "x86_64",
+    };
+
+    #[test]
+    fn python_pins_from_every_file() {
+        let d = scratch("pypins");
+        std::fs::write(d.join(".python-version"), "3.12.4\n").unwrap();
+        let p = read_pin(Lang::Python, &d).unwrap();
+        assert_eq!(
+            (p.version.as_str(), p.file.as_str(), p.range),
+            ("3.12.4", ".python-version", false)
+        );
+        // pyenv's `system` and venv names are not a version.
+        std::fs::write(d.join(".python-version"), "system\n").unwrap();
+        assert!(read_pin(Lang::Python, &d).is_none());
+        std::fs::remove_file(d.join(".python-version")).unwrap();
+        std::fs::write(d.join("runtime.txt"), "python-3.11.9\n").unwrap();
+        assert_eq!(read_pin(Lang::Python, &d).unwrap().version, "3.11.9");
+        std::fs::remove_file(d.join("runtime.txt")).unwrap();
+        for (body, want) in [
+            (
+                "[project]\nname = \"x\"\nrequires-python = \">=3.11,<3.13\"\n",
+                ">=3.11,<3.13",
+            ),
+            ("[project]\nrequires-python = \"~=3.10\"\n", "^3.10"),
+            ("[tool.poetry.dependencies]\npython = \"^3.12\"\n", "^3.12"),
+        ] {
+            std::fs::write(d.join("pyproject.toml"), body).unwrap();
+            let p = read_pin(Lang::Python, &d).unwrap();
+            assert_eq!(
+                (p.version.as_str(), p.range, p.file.as_str()),
+                (want, true, "pyproject.toml"),
+                "{body}"
+            );
+        }
+        // `.python-version` beats pyproject.
+        std::fs::write(d.join(".python-version"), "3.13\n").unwrap();
+        assert_eq!(read_pin(Lang::Python, &d).unwrap().version, "3.13");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_python_range_picks_the_newest_install_that_satisfies_it() {
+        let h = scratch("pyrange");
+        for v in ["3.10.14", "3.12.7", "3.13.1"] {
+            fake_install(&h, Lang::Python, v);
+        }
+        // fake_install writes `python3` (the probe) already.
+        let all = installed(h.to_str(), Lang::Python);
+        let pin = |v: &str| Pin {
+            version: v.into(),
+            file: "pyproject.toml".into(),
+            at_least: false,
+            range: true,
+        };
+        assert_eq!(
+            pick_pin(&all, &pin(">=3.11,<3.13")).unwrap().version,
+            "3.12.7"
+        );
+        assert_eq!(pick_pin(&all, &pin("^3.10")).unwrap().version, "3.13.1");
+        assert!(pick_pin(&all, &pin(">=3.14")).is_none());
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn java_bun_deno_pins() {
+        let d = scratch("javapins");
+        std::fs::write(d.join(".sdkmanrc"), "# c\njava=21.0.5-tem\n").unwrap();
+        let p = read_pin(Lang::Java, &d).unwrap();
+        assert_eq!(
+            (p.version.as_str(), p.file.as_str(), p.at_least),
+            ("21.0.5", ".sdkmanrc", false)
+        );
+        std::fs::write(d.join(".java-version"), "17\n").unwrap();
+        assert_eq!(read_pin(Lang::Java, &d).unwrap().file, ".java-version");
+        std::fs::remove_file(d.join(".java-version")).unwrap();
+        std::fs::remove_file(d.join(".sdkmanrc")).unwrap();
+        std::fs::write(
+            d.join("build.gradle.kts"),
+            "java { toolchain { languageVersion.set(JavaLanguageVersion.of(21)) } }\n",
+        )
+        .unwrap();
+        assert_eq!(read_pin(Lang::Java, &d).unwrap().version, "21");
+        std::fs::remove_file(d.join("build.gradle.kts")).unwrap();
+        std::fs::write(
+            d.join("pom.xml"),
+            "<properties><maven.compiler.release>17</maven.compiler.release></properties>",
+        )
+        .unwrap();
+        let p = read_pin(Lang::Java, &d).unwrap();
+        assert_eq!(
+            (p.version.as_str(), p.at_least, p.file.as_str()),
+            ("17", true, "pom.xml")
+        );
+        std::fs::write(d.join("pom.xml"), "<java.version>1.8</java.version>").unwrap();
+        assert_eq!(read_pin(Lang::Java, &d).unwrap().version, "8");
+
+        std::fs::write(d.join(".bun-version"), "bun-v1.1.30\n").unwrap();
+        assert_eq!(read_pin(Lang::Bun, &d).unwrap().version, "1.1.30");
+        std::fs::remove_file(d.join(".bun-version")).unwrap();
+        std::fs::write(d.join("package.json"), r#"{"packageManager":"bun@1.2.0"}"#).unwrap();
+        assert_eq!(read_pin(Lang::Bun, &d).unwrap().version, "1.2.0");
+        std::fs::write(d.join("package.json"), r#"{"packageManager":"pnpm@9.1.0"}"#).unwrap();
+        assert!(read_pin(Lang::Bun, &d).is_none());
+        std::fs::write(d.join(".dvmrc"), "v2.1.4\n").unwrap();
+        assert_eq!(read_pin(Lang::Deno, &d).unwrap().version, "2.1.4");
+        // Writers round-trip through the readers.
+        for (lang, v, file) in [
+            (Lang::Python, "3.12.7", ".python-version"),
+            (Lang::Bun, "1.2.0", ".bun-version"),
+            (Lang::Deno, "2.1.4", ".dvmrc"),
+            (Lang::Java, "21.0.5", ".java-version"),
+        ] {
+            let w = scratch(&format!("wp-{}", lang.as_str()));
+            assert_eq!(write_pin(lang, &w, v).unwrap(), w.join(file));
+            assert_eq!(read_pin(lang, &w).unwrap().version, v);
+            let _ = std::fs::remove_dir_all(&w);
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn lang_parse_and_marker_detection() {
+        for (s, l) in [
+            ("python3", Lang::Python),
+            ("Java", Lang::Java),
+            ("bun", Lang::Bun),
+            ("deno", Lang::Deno),
+            ("golang", Lang::Go),
+        ] {
+            assert_eq!(Lang::parse(s), Some(l));
+        }
+        assert_eq!(Lang::parse("elixir"), None);
+        assert_eq!(Lang::ALL.len(), 8);
+        let d = scratch("detect");
+        std::fs::write(d.join("pyproject.toml"), "[project]\nname='x'\n").unwrap();
+        std::fs::write(d.join("package.json"), "{}").unwrap();
+        std::fs::write(d.join("pom.xml"), "<project/>").unwrap();
+        assert_eq!(detect_langs(&d), [Lang::Node, Lang::Python, Lang::Java]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    const PY_SUMS: &str = "\
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  cpython-3.12.16+20261201-aarch64-apple-darwin-install_only.tar.gz
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  cpython-3.12.16+20261201-aarch64-apple-darwin-install_only_stripped.tar.gz
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  cpython-3.13.18+20261201-aarch64-apple-darwin-freethreaded-install_only.tar.gz
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd  cpython-3.13.18+20261201-aarch64-apple-darwin-install_only.tar.gz
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee  cpython-3.11.18+20261201-aarch64-apple-darwin-debug-full.tar.zst
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff  cpython-3.11.18+20261201-aarch64-apple-darwin-install_only.tar.gz
+1111111111111111111111111111111111111111111111111111111111111111  cpython-3.12.16+20261201-x86_64-unknown-linux-gnu-install_only.tar.gz
+not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
+";
+
+    #[test]
+    fn python_listing_to_plan() {
+        use crate::runtimes_plans as p;
+        assert_eq!(
+            p::python_tag(r#"{"version":1,"tag":"20261201"}"#).unwrap(),
+            "20261201"
+        );
+        assert!(p::python_tag(r#"{"tag":"../../x"}"#).is_err());
+        assert_eq!(
+            p::python_versions(PY_SUMS, "20261201", DARWIN),
+            ["3.13.18", "3.12.16", "3.11.18"]
+        );
+        let plan = p::python_plan(PY_SUMS, "20261201", "3.12", DARWIN).unwrap();
+        assert_eq!(plan.version, "3.12.16");
+        assert_eq!(
+            plan.sha256, SHA_A,
+            "the plain install_only build, not stripped"
+        );
+        assert_eq!(
+            plan.url,
+            "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-aarch64-apple-darwin-install_only.tar.gz"
+        );
+        assert!(allowed_host(Lang::Python, &plan.url));
+        assert_eq!(
+            p::python_plan(PY_SUMS, "20261201", "latest", DARWIN)
+                .unwrap()
+                .version,
+            "3.13.18"
+        );
+        assert_eq!(
+            p::python_plan(PY_SUMS, "20261201", "3.12", LINUX)
+                .unwrap()
+                .sha256,
+            "1".repeat(64)
+        );
+        assert!(p::python_plan(PY_SUMS, "20261201", "3.9", DARWIN).is_err());
+        assert!(
+            p::python_plan(PY_SUMS, "20261201", "3.10", DARWIN).is_err(),
+            "bad hash line"
+        );
+        assert!(p::python_plan(
+            PY_SUMS,
+            "20261201",
+            "3.12",
+            Platform {
+                os: "windows",
+                arch: "x86_64"
+            }
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn bun_and_deno_listings_to_plans() {
+        use crate::runtimes_plans as p;
+        let gh = r#"[{"tag_name":"canary","prerelease":true},{"tag_name":"bun-v1.4.5","prerelease":false},{"tag_name":"bun-v1.4.4","prerelease":false},{"tag_name":"bun-v1.5.0-rc1","prerelease":true},{"tag_name":"bun-v1.3.0","draft":true}]"#;
+        assert_eq!(p::gh_versions(gh, "bun-v").unwrap(), ["1.4.5", "1.4.4"]);
+        assert_eq!(p::bun_resolve(gh, "1.4").unwrap(), "1.4.5");
+        assert_eq!(p::bun_resolve(gh, "latest").unwrap(), "1.4.5");
+        assert!(p::bun_resolve(gh, "1.3").is_err(), "a draft is not offered");
+        let sums =
+            format!("{SHA_A}  bun-darwin-aarch64.zip\n{SHA_B}  bun-darwin-aarch64-profile.zip\n");
+        let plan = p::bun_plan(&sums, "1.4.5", DARWIN).unwrap();
+        assert_eq!(
+            plan.url,
+            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-darwin-aarch64.zip"
+        );
+        assert_eq!(
+            (plan.sha256.as_str(), plan.kind),
+            (SHA_A, Kind::SingleBinary { strip: 1 })
+        );
+        assert!(allowed_host(Lang::Bun, &plan.url));
+        assert!(p::bun_plan(&sums, "1.4.5", LINUX).is_err(), "no linux line");
+
+        let deno = r#"[{"tag_name":"v2.9.8"},{"tag_name":"v2.9.7"},{"tag_name":"v3.0.0-rc.1","prerelease":true}]"#;
+        assert_eq!(p::deno_resolve(deno, "2.9").unwrap(), "2.9.8");
+        let file = p::deno_file("2.9.8", DARWIN).unwrap();
+        assert_eq!(file, "deno-aarch64-apple-darwin.zip");
+        let plan = p::deno_plan(&format!("{SHA_B}  {file}\n"), "2.9.8", DARWIN).unwrap();
+        assert_eq!(plan.kind, Kind::SingleBinary { strip: 0 });
+        assert_eq!(plan.sha256, SHA_B);
+        assert!(allowed_host(Lang::Deno, &plan.url));
+        assert!(p::deno_plan("garbage", "2.9.8", DARWIN).is_err());
+    }
+
+    const JDK_JSON: &str = r#"[
+ {"release_name":"jdk-21.0.13.1+2","version_data":{"semver":"21.0.13+100000002.0.LTS"},
+  "binaries":[{"image_type":"jdk","package":{"name":"OpenJDK21U-jdk_aarch64_mac_hotspot_21.0.13.1_2.tar.gz","link":"https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_aarch64_mac_hotspot_21.0.13.1_2.tar.gz","checksum":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]},
+ {"release_name":"jdk-21.0.12+7","version_data":{"semver":"21.0.12+7.0.LTS"},
+  "binaries":[{"image_type":"jdk","package":{"name":"OpenJDK21U-jdk_aarch64_mac_hotspot_21.0.12_7.tar.gz","link":"https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.12%2B7/OpenJDK21U-jdk_aarch64_mac_hotspot_21.0.12_7.tar.gz","checksum":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]}]"#;
+
+    #[test]
+    fn java_listing_to_plan() {
+        use crate::runtimes_plans as p;
+        assert_eq!(
+            p::java_versions(r#"{"available_releases":[8,17,21,11]}"#).unwrap(),
+            ["21", "17", "11", "8"]
+        );
+        for (v, major) in [
+            ("21", 21),
+            ("21.0.5", 21),
+            ("jdk-17.0.1+12", 17),
+            ("1.8", 8),
+            ("temurin-11", 11),
+        ] {
+            assert_eq!(p::java_major(v).unwrap(), major, "{v}");
+        }
+        for bad in ["", "abc", "7", "0", "../21"] {
+            assert!(p::java_major(bad).is_err(), "{bad}");
+        }
+        let url = p::java_assets_url(21, DARWIN).unwrap();
+        assert!(
+            url.contains("/feature_releases/21/ga?")
+                && url.contains("os=mac")
+                && url.contains("architecture=aarch64"),
+            "{url}"
+        );
+        let plan = p::java_plan(JDK_JSON, "21").unwrap();
+        assert_eq!(plan.version, "21.0.13.1");
+        assert_eq!(plan.sha256, SHA_A);
+        assert!(allowed_host(Lang::Java, &plan.url), "{}", plan.url);
+        assert_eq!(
+            p::java_plan(JDK_JSON, "21.0.12").unwrap().version,
+            "21.0.12"
+        );
+        assert!(p::java_plan(JDK_JSON, "21.0.99").is_err());
+        // A malicious checksum or a non-archive is refused.
+        let bad = JDK_JSON.replace(SHA_A, "zz");
+        assert!(p::java_plan(&bad, "21.0.13").is_err());
+        let msi = JDK_JSON.replace("_2.tar.gz\"", "_2.msi\"");
+        assert!(p::java_plan(&msi, "21.0.13").is_err());
+    }
+
+    #[test]
+    fn downloads_are_pinned_to_the_vendors_own_repositories() {
+        let ok = |l, u: &str| allowed_host(l, u);
+        let py = "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/x.tar.gz";
+        assert!(ok(Lang::Python, py));
+        for bad in [
+            "https://github.com/evil/python-build-standalone/releases/download/1/x.tar.gz",
+            "https://github.com/astral-sh/python-build-standalone-evil/releases/download/1/x",
+            "http://github.com/astral-sh/python-build-standalone/releases/download/1/x",
+            "https://github.com@evil.example/astral-sh/python-build-standalone/releases/download/1/x",
+            "https://github.com:444/astral-sh/python-build-standalone/releases/download/1/x",
+            "https://github.com/astral-sh/python-build-standalone/releases/download/../../evil/x",
+            "https://github.com/astral-sh/python-build-standalone/releases/download/1/x?x=1",
+            "https://objects.githubusercontent.com/astral-sh/python-build-standalone/releases/download/1/x",
+        ] {
+            assert!(!ok(Lang::Python, bad), "{bad}");
+        }
+        assert!(!ok(Lang::Bun, py), "another language's repository");
+        assert!(ok(
+            Lang::Bun,
+            "https://github.com/oven-sh/bun/releases/download/bun-v1/bun-linux-x64.zip"
+        ));
+        assert!(!ok(
+            Lang::Bun,
+            "https://github.com/oven-sh/bun-evil/releases/download/bun-v1/bun.zip"
+        ));
+        assert!(ok(Lang::Deno, "https://github.com/denoland/deno/releases/download/v2/deno-x86_64-unknown-linux-gnu.zip"));
+        assert!(ok(Lang::Java, "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.1%2B12/x.tar.gz"));
+        for bad in [
+            "https://github.com/adoptium/temurin-binaries/releases/download/x",
+            "https://github.com/adoptium/temurinx17-binaries/releases/download/x",
+            "https://github.com/evil/temurin17-binaries/releases/download/x",
+            "https://github.com/adoptium/other/releases/download/x",
+        ] {
+            assert!(!ok(Lang::Java, bad), "{bad}");
+        }
+        // Go and Node keep their own hosts only.
+        assert!(!ok(Lang::Node, "https://nodejs.org.evil.example/dist/x"));
+        assert!(!ok(Lang::Go, "https://go.dev:8443/dl/x"));
+        assert!(redirect_host_ok("objects.githubusercontent.com"));
+        assert!(!redirect_host_ok("evil.example"));
+    }
+
+    /// A `.zip` made with the system `zip`; `None` when this machine has none.
+    fn make_zip(work: &Path, name: &str, files: &[(&str, &str)]) -> Option<PathBuf> {
+        let root = work.join("zsrc");
+        let _ = std::fs::remove_dir_all(&root);
+        for (rel, body) in files {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, body).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        let out = work.join(name);
+        let st = std::process::Command::new("zip")
+            .arg("-q")
+            .arg("-r")
+            .arg(&out)
+            .arg(".")
+            .current_dir(&root)
+            .status()
+            .ok()?;
+        st.success().then_some(out)
+    }
+
+    fn fake_for(archive: PathBuf) -> Fake {
+        Fake {
+            archive,
+            texts: BTreeMap::new(),
+            files: RefCell::new(vec![]),
+        }
+    }
+
+    fn plan_of(lang: Lang, version: &str, url: &str, archive: &Path, kind: Kind) -> Plan {
+        Plan {
+            lang,
+            version: version.into(),
+            url: url.into(),
+            sha256: crate::snapshot::sha256_file(archive).unwrap(),
+            kind,
+            triple: None,
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn installs_python_and_java_from_a_verified_tarball() {
+        let w = scratch("pyjava");
+        let home = w.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        // python-build-standalone: a single `python/` directory.
+        let tar = make_tarball(
+            &w,
+            "python",
+            &[
+                ("bin/python3", "#!/bin/sh\necho py\n", true),
+                ("bin/pip3", "#!/bin/sh\n", true),
+            ],
+        );
+        let fake = fake_for(tar.clone());
+        let opts = InstallOpts {
+            fetcher: &fake,
+            ruby_build: None,
+            progress: &no_progress,
+        };
+        let plan = plan_of(
+            Lang::Python,
+            "3.12.16",
+            "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-aarch64-apple-darwin-install_only.tar.gz",
+            &tar,
+            Kind::Prebuilt,
+        );
+        let py = install(h(&home), &plan, &opts).unwrap();
+        assert!(py.tool("python3").is_file() && py.tool("pip3").is_file());
+        assert_eq!(py.version, "3.12.16");
+        let d = delta_for(&py);
+        assert_eq!(d.prepend, std::slice::from_ref(&py.bin_dir));
+        assert!(d.remove.contains(&"PYTHONHOME".to_string()));
+
+        // Temurin on macOS: the JDK lives under Contents/Home.
+        let tar = make_tarball(
+            &w,
+            "jdk-21.0.13.1+2",
+            &[
+                ("Contents/Home/bin/java", "#!/bin/sh\n", true),
+                ("Contents/Info.plist", "x", false),
+            ],
+        );
+        let fake = fake_for(tar.clone());
+        let opts = InstallOpts {
+            fetcher: &fake,
+            ruby_build: None,
+            progress: &no_progress,
+        };
+        let plan = plan_of(
+            Lang::Java,
+            "21.0.13.1",
+            "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_aarch64_mac_hotspot_21.0.13.1_2.tar.gz",
+            &tar,
+            Kind::Prebuilt,
+        );
+        let jdk = install(h(&home), &plan, &opts).unwrap();
+        assert!(jdk.bin_dir.ends_with("Contents/Home/bin"));
+        assert!(jdk.home().ends_with("Contents/Home"));
+        assert!(env_for(&jdk, None).contains(&(
+            "JAVA_HOME".to_string(),
+            jdk.home().to_string_lossy().into_owned()
+        )));
+        // The pin `21` finds `21.0.13.1`.
+        assert_eq!(
+            pick(&installed(h(&home), Lang::Java), "21", false)
+                .unwrap()
+                .version,
+            "21.0.13.1"
+        );
+        let _ = std::fs::remove_dir_all(&w);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn installs_bun_and_deno_zips_with_and_without_a_top_directory() {
+        let w = scratch("bundeno");
+        let home = w.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let Some(bun_zip) = make_zip(
+            &w,
+            "bun.zip",
+            &[("bun-darwin-aarch64/bun", "#!/bin/sh\necho bun\n")],
+        ) else {
+            eprintln!("skipping: no `zip` on this machine");
+            return;
+        };
+        let fake = fake_for(bun_zip.clone());
+        let opts = InstallOpts {
+            fetcher: &fake,
+            ruby_build: None,
+            progress: &no_progress,
+        };
+        let plan = plan_of(
+            Lang::Bun,
+            "1.4.5",
+            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-darwin-aarch64.zip",
+            &bun_zip,
+            Kind::SingleBinary { strip: 1 },
+        );
+        let bun = install(h(&home), &plan, &opts).unwrap();
+        assert!(bun.tool("bun").is_file(), "{:?}", bun.bin_dir);
+
+        // Deno's zip has the binary at the top: strip 0.
+        let deno_zip = make_zip(&w, "deno.zip", &[("deno", "#!/bin/sh\necho deno\n")]).unwrap();
+        let fake = fake_for(deno_zip.clone());
+        let opts = InstallOpts {
+            fetcher: &fake,
+            ruby_build: None,
+            progress: &no_progress,
+        };
+        let plan = plan_of(
+            Lang::Deno,
+            "2.9.8",
+            "https://github.com/denoland/deno/releases/download/v2.9.8/deno-aarch64-apple-darwin.zip",
+            &deno_zip,
+            Kind::SingleBinary { strip: 0 },
+        );
+        let deno = install(h(&home), &plan, &opts).unwrap();
+        assert!(deno.tool("deno").is_file());
+        // A tampered archive installs nothing.
+        let bad = Plan {
+            version: "2.9.9".into(),
+            sha256: SHA_B.into(),
+            ..plan
+        };
+        assert!(install(h(&home), &bad, &opts)
+            .unwrap_err()
+            .to_string()
+            .contains("checksum mismatch"));
+        assert_eq!(installed(h(&home), Lang::Deno).len(), 1);
+        let _ = std::fs::remove_dir_all(&w);
+    }
+
+    #[test]
+    fn plan_for_covers_every_new_language_through_the_fetcher() {
+        let mut texts = BTreeMap::new();
+        use crate::runtimes_plans as p;
+        texts.insert(
+            p::PYTHON_LATEST_URL.to_string(),
+            r#"{"tag":"20261201"}"#.to_string(),
+        );
+        texts.insert(p::python_sums_url("20261201"), PY_SUMS.to_string());
+        texts.insert(
+            p::BUN_LIST_URL.to_string(),
+            r#"[{"tag_name":"bun-v1.4.5"}]"#.to_string(),
+        );
+        texts.insert(
+            p::bun_sums_url("1.4.5"),
+            format!("{SHA_A}  bun-darwin-aarch64.zip\n"),
+        );
+        texts.insert(
+            p::DENO_LIST_URL.to_string(),
+            r#"[{"tag_name":"v2.9.8"}]"#.to_string(),
+        );
+        texts.insert(
+            p::deno_sum_url("2.9.8", "deno-aarch64-apple-darwin.zip"),
+            format!("{SHA_B}  deno-aarch64-apple-darwin.zip\n"),
+        );
+        texts.insert(
+            p::java_assets_url(21, DARWIN).unwrap(),
+            JDK_JSON.to_string(),
+        );
+        let fake = Fake {
+            archive: PathBuf::new(),
+            texts,
+            files: RefCell::new(vec![]),
+        };
+        for (lang, want, got) in [
+            (Lang::Python, "3.13", "3.13.18"),
+            (Lang::Bun, "latest", "1.4.5"),
+            (Lang::Deno, "2", "2.9.8"),
+            (Lang::Java, "21", "21.0.13.1"),
+        ] {
+            let plan = plan_for(lang, want, DARWIN, &fake).unwrap();
+            assert_eq!((plan.version.as_str(), plan.lang), (got, lang));
+        }
+        // A listing that points a download elsewhere is refused.
+        let mut texts = BTreeMap::new();
+        texts.insert(
+            p::java_assets_url(21, DARWIN).unwrap(),
+            JDK_JSON.replace("github.com/adoptium", "evil.example/adoptium"),
+        );
+        let fake = Fake {
+            archive: PathBuf::new(),
+            texts,
+            files: RefCell::new(vec![]),
+        };
+        assert!(plan_for(Lang::Java, "21", DARWIN, &fake)
+            .unwrap_err()
+            .to_string()
+            .contains("refusing"));
+    }
+
+    // ---- per-site resolution and environment --------------------------------------
+
+    fn path_dirs(env: &SiteEnv) -> Vec<PathBuf> {
+        std::env::split_paths(env.path.as_deref().unwrap()).collect()
+    }
+
+    #[test]
+    fn two_sites_resolve_different_versions_of_the_same_language_at_once() {
+        let h = scratch("twosites");
+        for (l, vs) in [
+            (Lang::Go, ["1.21.9", "1.23.4"]),
+            (Lang::Node, ["18.20.4", "22.11.0"]),
+            (Lang::Ruby, ["3.2.4", "3.3.0"]),
+            (Lang::Python, ["3.11.9", "3.12.7"]),
+            (Lang::Java, ["17.0.9", "21.0.5"]),
+            (Lang::Rust, ["1.80.0", "1.82.0"]),
+        ] {
+            for v in vs {
+                fake_install(&h, l, v);
+            }
+        }
+        // Defaults are the newest; site A pins the older one in each language.
+        for (l, v) in [
+            (Lang::Go, "1.23.4"),
+            (Lang::Node, "22.11.0"),
+            (Lang::Ruby, "3.3.0"),
+            (Lang::Python, "3.12.7"),
+            (Lang::Java, "21.0.5"),
+            (Lang::Rust, "1.82.0"),
+        ] {
+            set_default(h.to_str(), l, Some(v)).unwrap();
+        }
+        let a = h.join("site-a");
+        let b = h.join("site-b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("go.mod"), "module a\ngo 1.21\ntoolchain go1.21.9\n").unwrap();
+        std::fs::write(a.join(".nvmrc"), "18\n").unwrap();
+        std::fs::write(a.join(".ruby-version"), "3.2.4\n").unwrap();
+        std::fs::write(
+            a.join("pyproject.toml"),
+            "[project]\nrequires-python = \">=3.10,<3.12\"\n",
+        )
+        .unwrap();
+        std::fs::write(a.join(".java-version"), "17\n").unwrap();
+        std::fs::write(
+            a.join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"1.80.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(b.join("go.mod"), "module b\ngo 1.23\ntoolchain go1.23.4\n").unwrap();
+        std::fs::write(b.join(".nvmrc"), "22\n").unwrap();
+
+        let base = std::ffi::OsString::from("/usr/bin:/bin");
+        let ea = site_env(h.to_str(), &a, Some(&a), Some(&base));
+        let eb = site_env(h.to_str(), &b, Some(&b), Some(&base));
+        let version = |e: &SiteEnv, l: Lang| {
+            e.chosen
+                .iter()
+                .find(|c| c.lang == l)
+                .map(|c| c.install.version.clone())
+        };
+        for (l, va, vb) in [
+            (Lang::Go, "1.21.9", "1.23.4"),
+            (Lang::Node, "18.20.4", "22.11.0"),
+            (Lang::Ruby, "3.2.4", "3.3.0"),
+            (Lang::Python, "3.11.9", "3.12.7"),
+            (Lang::Java, "17.0.9", "21.0.5"),
+            (Lang::Rust, "1.80.0", "1.82.0"),
+        ] {
+            assert_eq!(version(&ea, l).as_deref(), Some(va), "{l:?} for site a");
+            assert_eq!(version(&eb, l).as_deref(), Some(vb), "{l:?} for site b");
+        }
+        // Each PATH leads with its own toolchains, and keeps the base PATH last.
+        let (pa, pb) = (path_dirs(&ea), path_dirs(&eb));
+        assert!(
+            pa.iter().any(|d| d.ends_with("go/1.21.9/bin"))
+                && !pa.iter().any(|d| d.ends_with("go/1.23.4/bin"))
+        );
+        assert!(
+            pb.iter().any(|d| d.ends_with("go/1.23.4/bin"))
+                && !pb.iter().any(|d| d.ends_with("go/1.21.9/bin"))
+        );
+        assert_eq!(pa.last().unwrap(), Path::new("/bin"));
+        assert!(
+            pa.iter()
+                .position(|d| d.ends_with("python/3.11.9/bin"))
+                .unwrap()
+                < pa.iter().position(|d| d == Path::new("/usr/bin")).unwrap()
+        );
+        // Per-language variables follow the version, not a global.
+        let get = |e: &SiteEnv, k: &str| e.set.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        assert!(get(&ea, "GOROOT").unwrap().ends_with("go/1.21.9"));
+        assert!(get(&eb, "GOROOT").unwrap().ends_with("go/1.23.4"));
+        assert_eq!(get(&ea, "GOTOOLCHAIN").as_deref(), Some("local"));
+        assert!(get(&ea, "GEM_HOME").unwrap().contains("ruby/3.2.4"));
+        assert!(get(&eb, "GEM_HOME").unwrap().contains("ruby/3.3.0"));
+        assert!(get(&ea, "JAVA_HOME").unwrap().contains("java/17.0.9"));
+        assert!(get(&eb, "JAVA_HOME").unwrap().contains("java/21.0.5"));
+        for k in ["RUSTUP_TOOLCHAIN", "GEM_PATH", "PYTHONHOME"] {
+            assert!(ea.remove.contains(&k.to_string()), "{k}");
+        }
+        assert!(ea.warnings.is_empty(), "{:?}", ea.warnings);
+        // Both resolve while the other is alive: they share nothing mutable.
+        let again = site_env(h.to_str(), &a, Some(&a), Some(&base));
+        assert_eq!(path_dirs(&again), pa);
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn a_project_venv_leads_the_path_and_a_missing_pin_warns() {
+        let h = scratch("venv");
+        fake_install(&h, Lang::Python, "3.12.7");
+        set_default(h.to_str(), Lang::Python, Some("3.12.7")).unwrap();
+        let site = h.join("site");
+        let sub = site.join("src/app");
+        std::fs::create_dir_all(site.join(".venv/bin")).unwrap();
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(
+            site.join(".venv/pyvenv.cfg"),
+            "home = /x\nversion = 3.11.4\n",
+        )
+        .unwrap();
+        std::fs::write(site.join(".venv/bin/python"), "").unwrap();
+        std::fs::write(site.join(".python-version"), "3.9\n").unwrap();
+        let e = site_env(h.to_str(), &sub, Some(&site), None);
+        let dirs = path_dirs(&e);
+        assert_eq!(dirs[0], site.join(".venv/bin"), "the venv is first");
+        assert_eq!(
+            e.set.iter().find(|(k, _)| k == "VIRTUAL_ENV").unwrap().1,
+            site.join(".venv").to_string_lossy()
+        );
+        assert_eq!(venv_version(&site.join(".venv")).as_deref(), Some("3.11.4"));
+        // 3.9 is not installed: warned, falls back to the default.
+        assert_eq!(e.warnings.len(), 1);
+        assert_eq!(e.chosen[0].install.version, "3.12.7");
+        let r = report(h.to_str(), Lang::Python, &sub, Some(&site));
+        assert_eq!(
+            (r.why, r.pin.as_deref(), r.venv.is_some(), r.detected),
+            ("default", Some("3.9"), true, true)
+        );
+        // A venv without an interpreter, or above the site root, does not count.
+        std::fs::remove_file(site.join(".venv/bin/python")).unwrap();
+        assert!(find_venv(&sub, Some(&site)).is_none());
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn report_says_what_was_picked_and_why() {
+        let h = scratch("report");
+        fake_install(&h, Lang::Go, "1.21.9");
+        fake_install(&h, Lang::Go, "1.23.4");
+        set_default(h.to_str(), Lang::Go, Some("1.23.4")).unwrap();
+        let d = h.join("p");
+        std::fs::create_dir_all(&d).unwrap();
+        let r = report(h.to_str(), Lang::Go, &d, Some(&d));
+        assert_eq!(
+            (r.why, r.version.as_deref(), r.detected),
+            ("default", Some("1.23.4"), false)
+        );
+        std::fs::write(d.join("go.mod"), "module x\ngo 1.21\n").unwrap();
+        let r = report(h.to_str(), Lang::Go, &d, Some(&d));
+        assert_eq!(
+            (r.why, r.version.as_deref(), r.file.as_deref(), r.at_least),
+            ("pin", Some("1.21.9"), Some("go.mod"), true)
+        );
+        assert_eq!(r.installed, ["1.23.4", "1.21.9"]);
+        assert!(r.detected);
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn a_node_pin_paddock_cannot_satisfy_stays_with_the_users_manager() {
+        let h = scratch("nodedefer");
+        fake_install(&h, Lang::Node, "22.11.0");
+        set_default(h.to_str(), Lang::Node, Some("22")).unwrap();
+        let site = h.join("s");
+        std::fs::create_dir_all(&site).unwrap();
+        std::fs::write(site.join(".nvmrc"), "18\n").unwrap();
+        let managed = |l| installed(h.to_str(), l);
+        let defaults = |l| default_of(h.to_str(), l);
+        let with = |mgr| site_env_with(&site, Some(&site), None, mgr, &managed, &defaults);
+        // fnm/nvm present: the daemon leaves Node to it, as the shim does.
+        assert!(with(true).chosen.is_empty());
+        assert!(!with(true)
+            .path
+            .as_deref()
+            .unwrap_or("")
+            .contains("node/22.11.0"));
+        // No manager: the managed default is better than nothing.
+        assert_eq!(with(false).chosen[0].install.version, "22.11.0");
+        // A satisfied pin wins either way.
+        std::fs::write(site.join(".nvmrc"), "22\n").unwrap();
+        assert_eq!(with(true).chosen[0].install.version, "22.11.0");
+        assert!(
+            managed_node_wins(&[], true)
+                && !managed_node_wins(&["w".into()], true)
+                && managed_node_wins(&["w".into()], false)
+        );
+        let _ = std::fs::remove_dir_all(&h);
     }
 }

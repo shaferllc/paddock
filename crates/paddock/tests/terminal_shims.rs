@@ -223,7 +223,7 @@ fn which_explains_the_choice() {
         "which must never answer with a shim: {text}"
     );
 
-    let o = sb.paddock(&sb.root, &["which", "python3"]);
+    let o = sb.paddock(&sb.root, &["which", "pytest"]);
     assert!(!o.status.success());
 }
 

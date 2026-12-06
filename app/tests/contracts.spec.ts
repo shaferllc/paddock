@@ -112,6 +112,8 @@ const CASES: Record<string, Case> = {
   "php-ext-available": { args: ["php", "ext-available", "8.4"] },
   node: { args: ["node"] },
   adapters: { args: ["adapters"] },
+  "runtime-list": { args: ["runtime", "list"] },
+  "runtime-which": { args: ["runtime", "which", "--site", "fathom"] },
   fpm: { args: ["fpm"] },
   octane: { args: ["octane"] },
   dev: { args: ["dev"] },

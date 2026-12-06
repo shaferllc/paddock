@@ -6,14 +6,21 @@ import { goSummary, rustSummary, laravelSummary, NAMES, type ToolSummary, type T
 import { APP_NAME } from "../lib/brand";
 import type { Screen } from "../lib/types";
 import { extensionsDialog } from "./phpext";
+import { managedList, installDialog, LANGS } from "./site-runtimes";
 
 const settled = <T,>(r: PromiseSettledResult<T>) => (r.status === "fulfilled" ? r.value : null);
 const toneOf = (l: ToolLine): "ok" | "warn" | "bad" => (l.state === "ok" ? "ok" : l.state === "old" ? "warn" : "bad");
 
 /* ========================== Runtimes hub ========================== */
 async function runtimesHub(): Promise<Node> {
-  const [phpR, nodeR, goR, rustR, larR] = await Promise.allSettled([json(["php", "available"]), json("node"), goSummary(), rustSummary(), laravelSummary()]);
+  const [phpR, nodeR, goR, rustR, larR, rtR] = await Promise.allSettled([json(["php", "available"]), json("node"), goSummary(), rustSummary(), laravelSummary(), json(["runtime", "list"])]);
   const php = settled(phpR) ? toArray(settled(phpR)) : null, node = settled(nodeR) as Row | null, go = settled(goR), rust = settled(rustR), lar = settled(larR);
+  const rt = settled(rtR) ? toArray(settled(rtR)) : null;
+  const managedRow = (lang: string) => {
+    const m = LANGS[lang], r = rt?.find((x) => x.lang === lang), n = toArray(r?.installed).length;
+    return listRow({ icon: m.icon, tone: n ? "on" : undefined, title: m.label, go: () => app.go(`rt-${lang}`),
+      desc: rt ? (n ? `${n} installed${r?.default ? ` · default is ${r.default}` : ""}` : "Not installed yet") : "Couldn't check" });
+  };
   const inst = php?.filter((p) => p.installed) ?? [];
   const def = inst.find((p) => p.active);
   const broken = inst.filter((p) => p.broken);
@@ -27,9 +34,10 @@ async function runtimesHub(): Promise<Node> {
       desc: node ? `Managed with ${node.manager ?? "nvm"} · ${pinned} of ${sites.length} projects pinned` : "Couldn't check" }),
     listRow({ icon: "box", tone: rust ? (rust.tone === "ok" ? "on" : rust.tone) : undefined, title: "Rust", go: () => app.go("rt-rust"), desc: sum(rust) }),
     listRow({ icon: "terminal", tone: go ? (go.tone === "ok" ? "on" : go.tone) : undefined, title: "Go", go: () => app.go("rt-go"), desc: sum(go) }),
+    ...["python", "ruby", "java", "bun", "deno"].map(managedRow),
   ];
   return h("div", {},
-    heroHead("cpu", "Runtimes", "The languages your sites run on. Pick one to install it or choose which version to use."),
+    heroHead("cpu", "Runtimes", "The languages your sites run on. Pick one to install it or choose which version to use. Each site can pin its own."),
     listCard(...rows),
     sectionTitle("Tools"),
     listCard(listRow({ icon: "sparkle", tone: lar ? (lar.installed ? "on" : "bad") : undefined, title: "Laravel Installer", go: () => app.go("rt-laravel"),
@@ -87,6 +95,8 @@ async function nodeDetail(): Promise<Node> {
       listRow({ icon: "check", tone: "ok", title: "Version manager", desc: `${r.manager ?? "nvm"} switches Node for each project automatically.` }),
       listRow({ icon: "folder", title: "Projects", desc: `${pinned.length} of ${sites.length} projects have a pinned Node version.` })),
     footerCard(icon("info", 16), h("span", { class: "grow" }, "Each project can pin its own Node version. Open it under Sites for a quick pin.")),
+    sectionTitle("Versions Paddock manages", btn("Install a version", () => installDialog("node", { onDone: () => app.reload() }), { small: true, icon: "download" })),
+    await managedList("node"),
     advanced("Advanced",
       h("div", { class: "form-row" }, btn("Install packages in every project", () => act(() => run(["node", "deps"]), "Packages installed", { reload: false }), { icon: "download" }),
         field("Run a script in every project", script), btn("Run", () => script.value.trim() && act(() => run(["node", "run", script.value.trim()]), "Script finished", { reload: false }), { icon: "play" })),
@@ -108,7 +118,9 @@ async function rustDetail(): Promise<Node> {
     toolRows(s.lines, (l) => l.key === "cargo-kit" && l.state === "missing" ? btn("Install", () => confirmRun("Install Ruskit?", "Installs the Ruskit command-line tool with cargo.", "Install", ["rust", "install", "--with", "ruskit"], "Ruskit installed"), { small: true })
       : l.key === "rnx" && l.state === "missing" ? btn("Install", () => confirmRun("Install Renox?", "Installs the Renox command-line tool with cargo.", "Install", ["rust", "install", "--with", "renox"], "Renox installed"), { small: true })
       : l.key === "laravel" && l.state === "missing" ? btn("Install", () => app.go("rt-laravel"), { small: true }) : null),
-    footerCard(icon(ok ? "check" : "info", 16), h("span", { class: "grow" }, s.text + ".")));
+    footerCard(icon(ok ? "check" : "info", 16), h("span", { class: "grow" }, s.text + ".")),
+    sectionTitle("Versions Paddock manages", btn("Install a version", () => installDialog("rust", { onDone: () => app.reload() }), { small: true, icon: "download" })),
+    await managedList("rust"));
 }
 async function goDetail(): Promise<Node> {
   const s = await goSummary();
@@ -118,6 +130,8 @@ async function goDetail(): Promise<Node> {
     heroHead("terminal", "Go", "Build and serve Go sites like Laravel Go and Goravel.", btn(ok ? "Check Go tools" : "Set up Go tools", setup, { kind: ok ? undefined : "primary", icon: "download", big: true })),
     toolRows(s.lines, (l) => l.key === "laravel" && l.state === "missing" ? btn("Install", () => app.go("rt-laravel"), { small: true }) : null),
     footerCard(icon(ok ? "check" : "info", 16), h("span", { class: "grow" }, s.text + ".")),
+    sectionTitle("Versions Paddock manages", btn("Install a version", () => installDialog("go", { onDone: () => app.reload() }), { small: true, icon: "download" })),
+    await managedList("go"),
     !ok ? advanced("Advanced", h("p", { class: "dim" }, "The Go compiler itself comes from go.dev or Homebrew. Install or update it, then run Set up again."), h("div", { class: "cmd-block" }, h("code", {}, "brew install go"), btn("Copy", () => copy("brew install go", "Command copied"), { small: true, icon: "copy" }))) : null);
 }
 async function laravelDetail(): Promise<Node> {
@@ -128,6 +142,23 @@ async function laravelDetail(): Promise<Node> {
     listCard(...s.lines.map((l) => listRow({ icon: l.state === "ok" ? "check" : "x", tone: toneOf(l), title: "Laravel Installer", desc: l.state === "missing" ? "Not installed" : l.value }))),
     footerCard(icon(s.installed ? "check" : "info", 16), h("span", { class: "grow" }, s.installed ? `The Laravel Installer is installed. ${s.text}.` : "Not installed yet. One click sets it up.")));
 }
+
+/* ========================== Ruby / Python / Java / Bun / Deno ========================== */
+const BLURB: Record<string, string> = {
+  python: "Install Python versions and pin one per project with .python-version. A project's own .venv always wins when it has one.",
+  ruby: "Ruby is built from source (or with ruby-build when you have it), so the first install takes a few minutes. Each version gets its own gems.",
+  java: "Temurin JDKs from Adoptium. Pin one per project with .java-version, .sdkmanrc or a Gradle toolchain; JAVA_HOME follows it.",
+  bun: "Bun from its official releases. Pin one per project with .bun-version or packageManager in package.json.",
+  deno: "Deno from its official releases. Pin one per project with .dvmrc.",
+};
+const managedDetail = (lang: string) => async (): Promise<Node> => {
+  const m = LANGS[lang];
+  return h("div", {},
+    heroHead(m.icon, m.label, BLURB[lang] ?? "", btn("Install a version", () => installDialog(lang, { onDone: () => app.reload() }), { kind: "primary", icon: "download", big: true })),
+    sectionTitle("Installed"),
+    await managedList(lang),
+    footerCard(icon("info", 16), h("span", { class: "grow" }, `Downloads come from ${m.from} over HTTPS and are checked against the vendor's published checksum. Pins live in ${m.pins}.`)));
+};
 
 /* ========================== Tuning ========================== */
 async function tuningScreen(): Promise<Node> {
@@ -188,6 +219,7 @@ export const runtimeScreens: Screen[] = [
   { id: "rt-node", title: "Node.js", home: "runtimes", parent: "runtimes", icon: "node", keywords: "fnm nvm npm pnpm versions", render: nodeDetail },
   { id: "rt-rust", title: "Rust", home: "runtimes", parent: "runtimes", icon: "box", keywords: "cargo rustup ruskit renox", render: rustDetail },
   { id: "rt-go", title: "Go", home: "runtimes", parent: "runtimes", icon: "terminal", keywords: "golang air goravel", render: goDetail },
+  ...(["python", "ruby", "java", "bun", "deno"] as const).map((lang): Screen => ({ id: `rt-${lang}`, title: LANGS[lang].label, home: "runtimes", parent: "runtimes", icon: LANGS[lang].icon, keywords: `${lang} versions install pin`, render: managedDetail(lang) })),
   { id: "rt-laravel", title: "Laravel Installer", home: "runtimes", parent: "runtimes", icon: "sparkle", keywords: "laravel new installer cli update", render: laravelDetail },
   { id: "tuning", title: "Performance", home: "settings", parent: "advanced", icon: "gauge", keywords: "fpm octane xdebug profiler preload dev servers workers", render: tuningScreen },
 ];

@@ -58,6 +58,7 @@ pub mod reqlog;
 pub mod reverb;
 pub mod s3;
 pub mod runtimes;
+pub mod runtimes_plans;
 pub mod seams;
 pub mod setup;
 pub mod share;

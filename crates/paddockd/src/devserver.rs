@@ -534,19 +534,28 @@ impl Dev {
         // The same invocation `paddock node run` builds, so a dev server starts on
         // the site's pinned Node version rather than whatever the daemon
         // inherited from launchd.
-        let inv = paddock_core::node::pinned_invocation(
+        let rt = site_runtimes(&self.project);
+        let mut inv = paddock_core::node::pinned_invocation(
             paddock_core::node::detect_manager(),
             paddock_core::node::nvm_script().as_deref(),
             pin.as_ref(),
             agent.as_str(),
             &args,
         );
+        // A Node that Paddock installed itself and that satisfies the pin wins
+        // over the user's fnm/nvm: its `bin` leads PATH, so run the agent as is.
+        if rt.chosen.iter().any(|c| c.lang == paddock_core::runtimes::Lang::Node) {
+            inv.program = agent.as_str().to_string();
+            inv.args = args.clone();
+        }
 
         let mut cmd = Command::new(&inv.program);
         // launchd's PATH has no Homebrew, so `npm`/`node`/`php` (and the shebangs
         // of anything they run) vanish — the "No such file or directory" loop.
+        // The site's managed runtimes (Go, Ruby, Python, Java...) lead it.
         cmd.args(&inv.args)
-            .env("PATH", path_with_toolchains())
+            .envs(rt.set.iter().map(|(k, v)| (k, v)))
+            .env("PATH", rt.path.clone().unwrap_or_else(path_with_toolchains))
             .current_dir(&self.project)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::from(open_log(&self.log)))
@@ -555,6 +564,9 @@ impl Dev {
         // Its own process group, so stopping it can signal the whole tree —
         // `npm run dev` forks the actual server and exits-by-proxy, so
         // killing just the child we hold would strand the real process.
+        for k in &rt.remove {
+            cmd.env_remove(k);
+        }
         crate::proc::own_group(&mut cmd);
 
         match cmd.spawn() {
@@ -591,26 +603,27 @@ impl Dev {
     /// terminal. `~/.cargo/bin` is prepended because launchd's PATH never has it.
     fn start_command(&mut self, site: &str) {
         let Some(spec) = self.cmd.clone() else { return };
-        // The project's managed runtimes (`paddock runtime`: pins, defaults) go
-        // first on PATH. A login shell's own profile (macOS path_helper, rvm)
-        // reorders PATH, so the prefix is applied inside the shell, after it.
-        let managed = std::env::join_paths(paddock_core::runtimes::project_bin_dirs(None, &self.project))
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let line = if managed.is_empty() || !cfg!(unix) {
-            spec.command.clone()
+        let rt = site_runtimes(&self.project);
+        // A login shell's own profile (macOS path_helper, rvm) reorders PATH, so
+        // the managed PATH is re-applied inside the shell, after the profile ran.
+        let line = if rt.path.is_some() && cfg!(unix) {
+            format!("PATH=\"$PADDOCK_SITE_PATH\"; export PATH; {}", spec.command)
         } else {
-            format!("PATH=\"$PADDOCK_PATH_PREFIX:$PATH\"; export PATH; {}", spec.command)
+            spec.command.clone()
         };
         let mut cmd = crate::proc::shell(&line);
-        cmd.env("PADDOCK_PATH_PREFIX", &managed);
+        cmd.env("PADDOCK_SITE_PATH", rt.path.clone().unwrap_or_else(path_with_toolchains));
         cmd.current_dir(&self.project)
+            .envs(rt.set.iter().map(|(k, v)| (k, v)))
             .envs(&spec.env)
-            .env("PATH", path_with_toolchains())
+            .env("PATH", rt.path.clone().unwrap_or_else(path_with_toolchains))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::from(open_log(&self.log)))
             .stderr(std::process::Stdio::from(open_log(&self.log)))
             .kill_on_drop(true);
+        for k in &rt.remove {
+            cmd.env_remove(k);
+        }
         crate::proc::own_group(&mut cmd);
         self.log_from = std::fs::metadata(&self.log).map(|m| m.len()).unwrap_or(0);
 
@@ -687,6 +700,23 @@ fn scrape_port(log: &Path) -> Option<u16> {
 
 /// PATH for command-based servers: the daemon's own, plus the places language
 /// toolchains install to that launchd's minimal PATH leaves out.
+/// The runtimes `project` resolves to (its pins, else Paddock's defaults),
+/// as the environment its processes get. Two sites pinned to different Go,
+/// Node, Ruby, Python or Java versions each get their own, side by side.
+pub(crate) fn site_runtimes(project: &std::path::Path) -> paddock_core::runtimes::SiteEnv {
+    let base = path_with_toolchains();
+    let rt = paddock_core::runtimes::site_env(
+        None,
+        project,
+        Some(project),
+        Some(std::ffi::OsStr::new(&base)),
+    );
+    for w in &rt.warnings {
+        tracing::warn!(project = %project.display(), "{w}");
+    }
+    rt
+}
+
 pub(crate) fn path_with_toolchains() -> String {
     let mut parts: Vec<PathBuf> = Vec::new();
     if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {

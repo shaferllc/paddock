@@ -1,0 +1,23 @@
+[
+  {
+    "available": null,
+    "default": null,
+    "installed": [],
+    "label": "Go",
+    "lang": "go"
+  },
+  {
+    "available": null,
+    "default": null,
+    "installed": [],
+    "label": "Rust",
+    "lang": "rust"
+  },
+  {
+    "available": null,
+    "default": null,
+    "installed": [],
+    "label": "Ruby",
+    "lang": "ruby"
+  }
+]

@@ -277,3 +277,11 @@ when you ask for it).
 | WordPress | `--apply` writes a marked block of `define()`s into `wp-config.php` (Bedrock: `.env` keys) and a mail mu-plugin; `--remove` undoes it. See `docs/wordpress.md`. |
 
 Only **running** services are used; stopped or missing ones become notes.
+
+## Language versions per site
+
+A command-based site runs with the toolchains its folder resolves to: its
+`go.mod`, `.python-version`, `.nvmrc`, `.ruby-version`, `.java-version` and so on
+pick among the versions Paddock manages, with `GOROOT`, `GEM_HOME`, `JAVA_HOME`
+and a project `.venv` set to match. The adapter's `env` table is applied after
+and can override. See [runtimes.md](runtimes.md).

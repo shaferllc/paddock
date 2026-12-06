@@ -301,10 +301,18 @@ fn run() -> Result<()> {
         Command::Setup { no_ports, as_user } => {
             commands::local::setup(home.as_deref(), !no_ports, as_user.as_deref())
         }
-        Command::Runtime { site, runtime } => {
-            commands::local::set_runtime(home.as_deref(), site, runtime)
+        Command::Runtime { cmd: Some(cmd), .. } => {
+            commands::runtime::run(home.as_deref(), cmd, args.json)
         }
         Command::Debug { cmd } => commands::debug::run(home.as_deref(), cmd, args.json),
+        Command::Runtime {
+            site: Some(site),
+            runtime: Some(runtime),
+            ..
+        } => commands::local::set_runtime(home.as_deref(), site, runtime),
+        Command::Runtime { .. } => anyhow::bail!(
+            "usage: paddock runtime <site> <runtime>, or paddock runtime list|install|use|default|remove|which"
+        ),
         Command::Traces { cmd } => commands::traces::run(home.as_deref(), cmd, args.json),
         Command::Webhooks { cmd } => commands::webhooks::run(home.as_deref(), cmd, args.json),
         Command::Share { command } => {

@@ -40,7 +40,7 @@ use crate::runtimes::{self, Installed, Lang};
 /// Tools whose binary is chosen by PHP version.
 pub const PHP_TOOLS: &[&str] = &["php", "php-config", "phpize", "composer", "laravel"];
 /// Tools whose binary is chosen by Node version.
-pub const NODE_TOOLS: &[&str] = &["node", "npm", "npx", "pnpm", "yarn"];
+pub const NODE_TOOLS: &[&str] = &["node", "npm", "npx", "pnpm", "yarn", "corepack"];
 
 /// Tools whose binary is chosen by Go version.
 pub const GO_TOOLS: &[&str] = &["go", "gofmt"];
@@ -50,6 +50,15 @@ pub const RUST_TOOLS: &[&str] = &["cargo", "rustc", "rustup"];
 /// Tools whose binary is chosen by Ruby version.
 pub const RUBY_TOOLS: &[&str] = &["ruby", "gem", "bundle", "rails"];
 
+/// Tools whose binary is chosen by Python version. Inside a project with a
+/// `.venv`, the venv's own copies win.
+pub const PYTHON_TOOLS: &[&str] = &["python", "python3", "pip", "pip3"];
+/// Bun (`bunx` is `bun x`).
+pub const BUN_TOOLS: &[&str] = &["bun", "bunx"];
+pub const DENO_TOOLS: &[&str] = &["deno"];
+/// Tools whose binary is chosen by Java version.
+pub const JAVA_TOOLS: &[&str] = &["java", "javac", "jar", "jshell"];
+
 /// Which version axis a tool follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Family {
@@ -58,6 +67,10 @@ pub enum Family {
     Go,
     Rust,
     Ruby,
+    Python,
+    Bun,
+    Deno,
+    Java,
 }
 
 impl Family {
@@ -69,6 +82,10 @@ impl Family {
             Family::Go => Some(Lang::Go),
             Family::Rust => Some(Lang::Rust),
             Family::Ruby => Some(Lang::Ruby),
+            Family::Python => Some(Lang::Python),
+            Family::Bun => Some(Lang::Bun),
+            Family::Deno => Some(Lang::Deno),
+            Family::Java => Some(Lang::Java),
         }
     }
 }
@@ -85,6 +102,14 @@ pub fn family(tool: &str) -> Option<Family> {
         Some(Family::Rust)
     } else if RUBY_TOOLS.contains(&tool) {
         Some(Family::Ruby)
+    } else if PYTHON_TOOLS.contains(&tool) {
+        Some(Family::Python)
+    } else if BUN_TOOLS.contains(&tool) {
+        Some(Family::Bun)
+    } else if DENO_TOOLS.contains(&tool) {
+        Some(Family::Deno)
+    } else if JAVA_TOOLS.contains(&tool) {
+        Some(Family::Java)
     } else {
         None
     }
@@ -98,6 +123,10 @@ pub fn all_tools() -> impl Iterator<Item = &'static str> {
         .chain(GO_TOOLS.iter())
         .chain(RUST_TOOLS.iter())
         .chain(RUBY_TOOLS.iter())
+        .chain(PYTHON_TOOLS.iter())
+        .chain(BUN_TOOLS.iter())
+        .chain(DENO_TOOLS.iter())
+        .chain(JAVA_TOOLS.iter())
         .copied()
 }
 
@@ -125,6 +154,8 @@ pub enum Source {
     /// A Go/Rust/Ruby/Node pin that names a Paddock-managed install
     /// (`paddock.toml`, `go.mod`, `rust-toolchain.toml`, `.ruby-version`...).
     RuntimePin,
+    /// The project's own `.venv`.
+    Venv,
 }
 
 /// What a shim will run for a directory, and why.
@@ -148,6 +179,10 @@ pub struct Plan {
     /// `bin`, `GOTOOLCHAIN=local` for Go).
     #[serde(skip)]
     pub env: Vec<(String, String)>,
+    /// Variables to drop from the command's environment (a stale
+    /// `RUSTUP_TOOLCHAIN`, another Ruby's `GEM_PATH`).
+    #[serde(skip)]
+    pub env_remove: Vec<String>,
     /// Registered site containing the directory, if any.
     pub site: Option<String>,
     /// The project directory the answer came from.
@@ -428,6 +463,10 @@ pub fn plan(tool: &str, cwd: &Path, env: &Env) -> Result<Plan> {
         Some(Family::Go) => plan_managed(Lang::Go, tool, cwd, env),
         Some(Family::Rust) => plan_managed(Lang::Rust, tool, cwd, env),
         Some(Family::Ruby) => plan_managed(Lang::Ruby, tool, cwd, env),
+        Some(Family::Python) => plan_managed(Lang::Python, tool, cwd, env),
+        Some(Family::Bun) => plan_managed(Lang::Bun, tool, cwd, env),
+        Some(Family::Deno) => plan_managed(Lang::Deno, tool, cwd, env),
+        Some(Family::Java) => plan_managed(Lang::Java, tool, cwd, env),
         None => Err(CoreError::Message(format!(
             "`{tool}` is not a tool Paddock shims (try: {})",
             all_tools().collect::<Vec<_>>().join(", ")
@@ -484,6 +523,7 @@ fn plan_php(tool: &str, cwd: &Path, env: &Env) -> Result<Plan> {
         prefix,
         args_embedded: false,
         env: vec![],
+        env_remove: vec![],
         site: choice.site.map(|s| s.name),
         project: choice.project,
         reason: choice.reason,
@@ -574,6 +614,7 @@ fn plan_node(tool: &str, cwd: &Path, env: &Env) -> Result<Plan> {
         prefix,
         args_embedded: wrapped && embed,
         env: vec![],
+        env_remove: vec![],
         site: site.map(|s| s.name),
         project,
         reason,
@@ -588,6 +629,38 @@ fn plan_managed(lang: Lang, tool: &str, cwd: &Path, env: &Env) -> Result<Plan> {
     let top = site
         .as_ref()
         .map(|s| s.path.canonicalize().unwrap_or_else(|_| s.path.clone()));
+    // A project's own virtualenv beats any interpreter we could pick.
+    if lang == Lang::Python {
+        if let Some(venv) = runtimes::find_venv(&canon, top.as_deref()) {
+            let bin = venv.join("bin").join(tool);
+            if bin.is_file() {
+                let path_now = std::env::var_os("PATH");
+                let mut path_env = Vec::new();
+                if let Ok(p) = std::env::join_paths(
+                    std::iter::once(venv.join("bin"))
+                        .chain(path_now.iter().flat_map(std::env::split_paths)),
+                ) {
+                    path_env.push(("PATH".to_string(), p.to_string_lossy().into_owned()));
+                }
+                path_env.push(("VIRTUAL_ENV".into(), venv.to_string_lossy().into_owned()));
+                return Ok(Plan {
+                    tool: tool.into(),
+                    source: Source::Venv,
+                    version: runtimes::venv_version(&venv),
+                    binary: Some(bin.clone()),
+                    program: bin,
+                    prefix: vec![],
+                    args_embedded: false,
+                    env: path_env,
+                    env_remove: vec!["PYTHONHOME".into()],
+                    site: site.map(|s| s.name),
+                    project: venv.parent().map(Path::to_path_buf),
+                    reason: format!("{} is the project's virtualenv", venv.display()),
+                    warnings: vec![],
+                });
+            }
+        }
+    }
     // rustup manages toolchains itself; Paddock never stands in for it.
     let all = if tool == "rustup" {
         vec![]
@@ -630,6 +703,7 @@ fn managed_plan(
             prefix: vec![],
             args_embedded: false,
             env: vec![],
+            env_remove: vec![],
             site: site_name,
             project: r.project,
             reason: format!(
@@ -653,9 +727,36 @@ fn managed_plan(
             inst.version
         ),
     };
-    let own = inst.tool(tool);
+    let mut prefix: Vec<String> = vec![];
+    let mut own = if tool == "bunx" {
+        prefix.push("x".into());
+        inst.tool("bun")
+    } else {
+        inst.tool(tool)
+    };
+    // `gem install rails` puts its executable in the per-Ruby GEM_HOME.
+    if lang == Lang::Ruby && !own.is_file() {
+        let gem_bin = inst.dir.join("gems-home/bin").join(tool);
+        if gem_bin.is_file() {
+            own = gem_bin;
+        }
+    }
+    let corepack = inst.tool("corepack");
+    // A project that names its package manager (`"packageManager": "pnpm@9"`)
+    // gets exactly that, through the Node's own corepack.
+    let via_corepack = lang == Lang::Node
+        && matches!(tool, "pnpm" | "yarn")
+        && corepack.is_file()
+        && r.project
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p.join("package.json")).ok())
+            .and_then(|t| runtimes::parse_package_manager(&t, tool))
+            .is_some();
     let program = if own.is_file() {
         own
+    } else if via_corepack {
+        prefix.push(tool.into());
+        corepack
     } else if tool == "rails" {
         // A Rails project's own binstub, run with the chosen Ruby first on PATH.
         let stub = r.project.as_ref().map(|p| p.join("bin").join("rails"));
@@ -668,8 +769,14 @@ fn managed_plan(
                 )))
             }
         }
+    } else if let Some(p) = (env.find)(tool) {
+        p
+    } else if lang == Lang::Node && matches!(tool, "pnpm" | "yarn") && corepack.is_file() {
+        // No pnpm/yarn anywhere: corepack ships with Node and fetches it.
+        prefix.push(tool.into());
+        corepack
     } else {
-        (env.find)(tool).ok_or_else(|| missing(tool))?
+        return Err(missing(tool));
     };
     Ok(Plan {
         tool: tool.into(),
@@ -677,9 +784,10 @@ fn managed_plan(
         version: Some(inst.version.clone()),
         binary: Some(program.clone()),
         program,
-        prefix: vec![],
+        prefix,
         args_embedded: false,
         env: runtimes::env_for(&inst, path_now.as_deref()),
+        env_remove: runtimes::env_remove_for(&inst),
         site: site_name,
         project: r.project,
         reason,
@@ -1173,30 +1281,47 @@ mod tests {
         let c = linked(&site, "api", None);
 
         // go.mod `toolchain` pin -> that exact install, with its bin first on PATH.
-        std::fs::write(site.join("go.mod"), "module a\ngo 1.21\ntoolchain go1.21.9\n").unwrap();
+        std::fs::write(
+            site.join("go.mod"),
+            "module a\ngo 1.21\ntoolchain go1.21.9\n",
+        )
+        .unwrap();
         let p = run_managed(&c, &site, "gofmt", go.clone(), Some("1.23.4")).unwrap();
         assert_eq!(p.source, Source::RuntimePin);
         assert_eq!(p.version.as_deref(), Some("1.21.9"));
         assert_eq!(p.program, root.join("go/1.21.9/bin/gofmt"));
-        assert!(p.env.iter().any(|(k, v)| k == "PATH" && v.starts_with(&root.join("go/1.21.9/bin").to_string_lossy().to_string())));
+        assert!(p.env.iter().any(|(k, v)| k == "PATH"
+            && v.starts_with(&root.join("go/1.21.9/bin").to_string_lossy().to_string())));
         assert!(p.env.contains(&("GOTOOLCHAIN".into(), "local".into())));
 
         // No pin: the default. No default: PATH.
         std::fs::remove_file(site.join("go.mod")).unwrap();
         let p = run_managed(&c, &site, "go", go.clone(), Some("1.23.4")).unwrap();
-        assert_eq!((p.source, p.version.as_deref()), (Source::Default, Some("1.23.4")));
+        assert_eq!(
+            (p.source, p.version.as_deref()),
+            (Source::Default, Some("1.23.4"))
+        );
         let p = run_managed(&c, &site, "go", go.clone(), None).unwrap();
         assert_eq!(p.source, Source::Path);
         assert_eq!(p.program, PathBuf::from("/usr/bin/go"));
 
         // Pin that is not installed warns and uses the default.
-        std::fs::write(site.join("go.mod"), "module a\ngo 1.19\ntoolchain go1.19.2\n").unwrap();
+        std::fs::write(
+            site.join("go.mod"),
+            "module a\ngo 1.19\ntoolchain go1.19.2\n",
+        )
+        .unwrap();
         let p = run_managed(&c, &site, "go", go, Some("1.23.4")).unwrap();
         assert_eq!(p.version.as_deref(), Some("1.23.4"));
         assert_eq!(p.warnings.len(), 1);
 
         // Rust: rust-toolchain.toml; `rustup` is never ours.
-        let rust = vec![managed_install(&root, Lang::Rust, "1.82.0", &["cargo", "rustc"])];
+        let rust = vec![managed_install(
+            &root,
+            Lang::Rust,
+            "1.82.0",
+            &["cargo", "rustc"],
+        )];
         std::fs::write(
             site.join("rust-toolchain.toml"),
             "[toolchain]\nchannel = \"1.82.0\"\n",
@@ -1209,7 +1334,12 @@ mod tests {
         assert_eq!(p.program, PathBuf::from("/usr/bin/rustup"));
 
         // Ruby: .ruby-version; `rails` needs the gem or the project's binstub.
-        let ruby = vec![managed_install(&root, Lang::Ruby, "3.3.0", &["ruby", "bundle"])];
+        let ruby = vec![managed_install(
+            &root,
+            Lang::Ruby,
+            "3.3.0",
+            &["ruby", "bundle"],
+        )];
         std::fs::write(site.join(".ruby-version"), "3.3\n").unwrap();
         let p = run_managed(&c, &site, "bundle", ruby.clone(), None).unwrap();
         assert_eq!(p.version.as_deref(), Some("3.3.0"));
@@ -1228,7 +1358,12 @@ mod tests {
     fn managed_node_beats_the_manager_only_when_it_satisfies_the_pin() {
         let d = scratch("mnode");
         let root = d.join("rt");
-        let node = vec![managed_install(&root, Lang::Node, "22.11.0", &["node", "npm"])];
+        let node = vec![managed_install(
+            &root,
+            Lang::Node,
+            "22.11.0",
+            &["node", "npm"],
+        )];
         std::fs::write(d.join(".nvmrc"), "22\n").unwrap();
         let c = LocalConfig::default();
         let p = run_managed(&c, &d, "npm", node.clone(), None).unwrap();
@@ -1247,10 +1382,137 @@ mod tests {
 
     #[test]
     fn every_new_tool_has_a_family() {
-        for t in ["go", "gofmt", "cargo", "rustc", "rustup", "ruby", "gem", "bundle", "rails"] {
+        for t in [
+            "go", "gofmt", "cargo", "rustc", "rustup", "ruby", "gem", "bundle", "rails",
+        ] {
             assert!(family(t).is_some(), "{t}");
         }
         assert_eq!(family("cargo").and_then(Family::lang), Some(Lang::Rust));
+    }
+
+    #[test]
+    fn python_bun_deno_java_shims_follow_pins_venvs_and_env() {
+        let d = scratch("newlangs");
+        let root = d.join("rt");
+        let site = d.join("app");
+        std::fs::create_dir_all(&site).unwrap();
+        let c = linked(&site, "app", None);
+        for t in [
+            "python", "python3", "pip", "pip3", "bun", "bunx", "deno", "java", "javac", "jar",
+            "jshell", "corepack",
+        ] {
+            assert!(family(t).is_some(), "{t}");
+            assert!(all_tools().any(|a| a == t), "{t}");
+        }
+        let py = vec![
+            managed_install(&root, Lang::Python, "3.11.9", &["python3", "pip3"]),
+            managed_install(&root, Lang::Python, "3.12.7", &["python3", "pip3"]),
+        ];
+        std::fs::write(site.join(".python-version"), "3.11\n").unwrap();
+        let p = run_managed(&c, &site, "python3", py.clone(), Some("3.12.7")).unwrap();
+        assert_eq!(
+            (p.source, p.version.as_deref()),
+            (Source::RuntimePin, Some("3.11.9"))
+        );
+        assert!(p.env_remove.contains(&"PYTHONHOME".to_string()));
+        // A project .venv beats the pin: its python, VIRTUAL_ENV, no PYTHONHOME.
+        std::fs::create_dir_all(site.join(".venv/bin")).unwrap();
+        std::fs::write(site.join(".venv/pyvenv.cfg"), "version = 3.10.1\n").unwrap();
+        std::fs::write(site.join(".venv/bin/python"), "").unwrap();
+        std::fs::write(site.join(".venv/bin/pip"), "").unwrap();
+        let p = run_managed(&c, &site, "pip", py.clone(), None).unwrap();
+        assert_eq!(
+            (p.source, p.version.as_deref()),
+            (Source::Venv, Some("3.10.1"))
+        );
+        assert_eq!(p.program, site.join(".venv/bin/pip"));
+        assert!(p
+            .env
+            .iter()
+            .any(|(k, v)| k == "VIRTUAL_ENV" && *v == site.join(".venv").to_string_lossy()));
+        // `python3` is not in the venv here, so the pinned interpreter runs.
+        let p = run_managed(&c, &site, "python3", py, None).unwrap();
+        assert_eq!(p.source, Source::RuntimePin);
+
+        // Bun: `bunx` is `bun x`.
+        let bun = vec![managed_install(&root, Lang::Bun, "1.4.5", &["bun"])];
+        std::fs::write(site.join(".bun-version"), "1.4\n").unwrap();
+        let p = run_managed(&c, &site, "bunx", bun, None).unwrap();
+        assert_eq!(p.program, root.join("bun/1.4.5/bin/bun"));
+        assert_eq!(p.prefix, ["x"]);
+
+        // Java: JAVA_HOME follows the version.
+        let java = vec![managed_install(&root, Lang::Java, "21.0.5", &["java"])];
+        std::fs::write(site.join(".java-version"), "21\n").unwrap();
+        let p = run_managed(&c, &site, "java", java, None).unwrap();
+        assert!(p
+            .env
+            .iter()
+            .any(|(k, v)| k == "JAVA_HOME" && v.ends_with("java/21.0.5")));
+
+        // Rust and Ruby drop the variables that would point another toolchain at it.
+        let rust = vec![managed_install(&root, Lang::Rust, "1.82.0", &["cargo"])];
+        std::fs::write(
+            site.join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"1.82.0\"\n",
+        )
+        .unwrap();
+        let p = run_managed(&c, &site, "cargo", rust, None).unwrap();
+        assert!(p.env_remove.contains(&"RUSTUP_TOOLCHAIN".to_string()));
+        let ruby = vec![managed_install(&root, Lang::Ruby, "3.3.0", &["ruby"])];
+        std::fs::write(site.join(".ruby-version"), "3.3\n").unwrap();
+        let p = run_managed(&c, &site, "ruby", ruby, None).unwrap();
+        assert!(p
+            .env
+            .iter()
+            .any(|(k, v)| k == "GEM_HOME" && v.contains("ruby/3.3.0")));
+        assert!(p.env_remove.contains(&"GEM_PATH".to_string()));
+
+        // pnpm: a project that names it goes through the Node's corepack.
+        let node = vec![managed_install(
+            &root,
+            Lang::Node,
+            "22.11.0",
+            &["node", "npm", "corepack"],
+        )];
+        std::fs::write(site.join(".nvmrc"), "22\n").unwrap();
+        let p = run_managed(&c, &site, "pnpm", node.clone(), None).unwrap();
+        assert_eq!(
+            p.program,
+            PathBuf::from("/usr/bin/pnpm"),
+            "no packageManager: PATH's pnpm"
+        );
+        std::fs::write(
+            site.join("package.json"),
+            r#"{"packageManager":"pnpm@9.1.0"}"#,
+        )
+        .unwrap();
+        let p = run_managed(&c, &site, "pnpm", node, None).unwrap();
+        assert_eq!(p.program, root.join("node/22.11.0/bin/corepack"));
+        assert_eq!(p.prefix, ["pnpm"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_gem_installed_into_the_per_ruby_gem_home_is_found() {
+        let d = scratch("gemhome");
+        let root = d.join("rt");
+        let ruby = vec![managed_install(&root, Lang::Ruby, "3.3.0", &["ruby"])];
+        let site = d.join("app");
+        std::fs::create_dir_all(&site).unwrap();
+        std::fs::write(site.join(".ruby-version"), "3.3\n").unwrap();
+        let c = linked(&site, "app", None);
+        assert!(run_managed(&c, &site, "rails", ruby.clone(), None).is_err());
+        // `gem install rails` with GEM_HOME set puts the executable here.
+        std::fs::create_dir_all(root.join("ruby/3.3.0/gems-home/bin")).unwrap();
+        std::fs::write(root.join("ruby/3.3.0/gems-home/bin/rails"), "#!/bin/sh\n").unwrap();
+        let p = run_managed(&c, &site, "rails", ruby, None).unwrap();
+        assert_eq!(p.program, root.join("ruby/3.3.0/gems-home/bin/rails"));
+        assert!(p
+            .env
+            .iter()
+            .any(|(k, v)| k == "GEM_HOME" && v.ends_with("ruby/3.3.0/gems-home")));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

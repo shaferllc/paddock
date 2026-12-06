@@ -1111,6 +1111,50 @@ exit(0);
             "sites[].version:string?",
         ],
     );
+    // Managed language runtimes: two fake Pythons, and `shop` pins the older one.
+    for v in ["3.12.7", "3.11.9"] {
+        let bin = sb.paddock_dir().join("runtimes/python").join(v).join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("python3"), "#!/bin/sh\n").unwrap();
+    }
+    std::fs::write(shop.join(".python-version"), "3.11\n").unwrap();
+    let rl = rec.capture("runtime-list", &["runtime", "list"]);
+    need(
+        &rl,
+        "runtime-list",
+        &[
+            "[].lang:string",
+            "[].label:string",
+            "[].default:string?",
+            "[].installed[].version:string",
+            "[].installed[].dir:string",
+            "[].installed[].default:boolean",
+            "[].available:array?",
+        ],
+    );
+    let rw = rec.capture("runtime-which", &["runtime", "which", "--site", "shop"]);
+    need(
+        &rw,
+        "runtime-which",
+        &[
+            "path:string",
+            "site:string?",
+            "langs[].lang:string",
+            "langs[].label:string",
+            "langs[].detected:boolean",
+            "langs[].version:string?",
+            "langs[].dir:string?",
+            "langs[].why:string",
+            "langs[].file:string?",
+            "langs[].pin:string?",
+            "langs[].at_least:boolean",
+            "langs[].range:boolean",
+            "langs[].installed:array",
+            "langs[].default:string?",
+            "langs[].venv:string?",
+            "langs[].warnings:array",
+        ],
+    );
     let ad = rec.capture("adapters", &["adapters"]);
     need(
         &ad,

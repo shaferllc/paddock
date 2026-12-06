@@ -1,0 +1,25 @@
+{
+  "langs": [
+    {
+      "at_least": false,
+      "default": null,
+      "detected": true,
+      "dir": "<SANDBOX>/h/.paddock/runtimes/python/3.11.9",
+      "file": ".python-version",
+      "installed": [
+        "3.12.7",
+        "3.11.9"
+      ],
+      "label": "Python",
+      "lang": "python",
+      "pin": "3.11",
+      "range": false,
+      "venv": null,
+      "version": "3.11.9",
+      "warnings": [],
+      "why": "pin"
+    }
+  ],
+  "path": "<SANDBOX>/sites/shop",
+  "site": "shop"
+}
