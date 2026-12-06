@@ -1,5 +1,10 @@
 require_relative "paddock"
 
+if ENV["PADDOCK_EXERCISE"] == "log"
+  Paddock::Logger.new.add(::Logger::WARN, "remote slow 12 password=hunter2", "t")
+  exit 0
+end
+
 Paddock.dump({ a: 1 }, label: "lbl", color: "green", request: "/x")
 Paddock.dump(Object.new, label: "odd")
 Paddock.measure("work") {}

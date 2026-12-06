@@ -33,7 +33,7 @@ function paddock_send(array $payload, int $timeout = 1): void
 {
     try {
         $payload += ['environment' => paddock_env(), 'release' => getenv('PADDOCK_RELEASE') ?: null,
-            'site' => $_SERVER['HTTP_HOST'] ?? basename($_SERVER['argv'][0] ?? php_sapi_name()),
+            'site' => getenv('PADDOCK_SITE') ?: ($_SERVER['HTTP_HOST'] ?? basename($_SERVER['argv'][0] ?? php_sapi_name())),
             'request' => $_SERVER['REQUEST_URI'] ?? null];
         $body = json_encode($payload, JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
         paddock_post(paddock_remote() ? paddock_remote() . '/dumps'
@@ -49,6 +49,27 @@ function paddock_post(string $url, string $body, string $type, int $timeout): vo
         . (paddock_remote() ? 'Authorization: Bearer ' . getenv('PADDOCK_INGEST_TOKEN') . "\r\n" : ''), 'content' => $body,
         'timeout' => $timeout, 'ignore_errors' => true]]);
     @file_get_contents($url, false, $ctx);
+}
+
+/** Remote: POST one line to <ingest>/logs (the daemon redacts secrets). Local: a dump labelled `log:LEVEL`. */
+function paddock_log(string $level, string $message, ?string $logger = null): void
+{
+    try {
+        $level = strtolower($level);
+        if (!paddock_remote()) {
+            paddock_dump(['message' => $message, 'logger' => $logger], 'log:' . strtoupper($level),
+                in_array($level, ['error', 'critical', 'fatal', 'alert', 'emergency'], true) ? 'red' : (strpos($level, 'warn') === 0 ? 'orange' : 'gray'));
+            return;
+        }
+        $body = ['level' => $level, 'message' => mb_substr($message, 0, 4000, 'UTF-8'), 'logger' => $logger,
+            'site' => getenv('PADDOCK_SITE') ?: ($_SERVER['HTTP_HOST'] ?? basename($_SERVER['argv'][0] ?? php_sapi_name())), 'environment' => paddock_env(),
+            'time' => (int) round(microtime(true) * 1000)];
+        if (getenv('PADDOCK_RELEASE')) {
+            $body['release'] = getenv('PADDOCK_RELEASE');
+        }
+        paddock_post(paddock_remote() . '/logs', json_encode($body, JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), 'application/json', 1);
+    } catch (\Throwable $e) {
+    }
 }
 
 function paddock_dump($value, ?string $label = null, ?string $color = null, bool $pause = false, array $extra = []): void
@@ -172,6 +193,21 @@ if (class_exists('PDO')) {
             } finally {
                 paddock_query($statement, [], (microtime(true) - $t) * 1000);
             }
+        }
+    }
+}
+
+// Monolog: $logger->pushHandler(new PaddockMonologHandler());  (Laravel: a `custom` log channel with `via`)
+if (class_exists('Monolog\\Handler\\AbstractProcessingHandler')) {
+    class PaddockMonologHandler extends \Monolog\Handler\AbstractProcessingHandler
+    {
+        protected function write($record): void
+        {
+            // Monolog 3 passes a LogRecord object, Monolog 1/2 an array.
+            $r = is_array($record) ? $record : $record->toArray();
+            $l = strtolower((string) ($r['level_name'] ?? 'info'));
+            $l = ['notice' => 'info', 'alert' => 'critical', 'emergency' => 'critical'][$l] ?? $l; // daemon levels: error|warning|info|debug|critical
+            paddock_log($l, (string) $r['message'], $r['channel'] ?? null);
         }
     }
 }

@@ -241,6 +241,45 @@ impl Dump {
     }
 }
 
+/// Send one log line. Remote (`PADDOCK_INGEST_URL` + token): POST `<url>/logs` (the daemon masks
+/// secrets). Local: a dump labelled `log:LEVEL`. `level`: error | warning | info | debug | critical.
+pub fn log(level: &str, message: &str) {
+    log_as(level, message, None, false)
+}
+
+fn log_as(level: &str, message: &str, logger: Option<&str>, bg: bool) {
+    let lg = logger.map_or("null".to_string(), jstr);
+    if remote().is_none() {
+        let color = match level {
+            "error" | "critical" => "red",
+            "warning" | "warn" => "orange",
+            _ => "gray",
+        };
+        let v = obj(&[("message", jstr(message)), ("logger", lg)]);
+        return Dump::raw(v).label(&format!("log:{}", level.to_uppercase())).color(color).dispatch(bg);
+    }
+    let mut p = vec![
+        ("level", jstr(level)),
+        ("message", jstr(&message.chars().take(4000).collect::<String>())),
+        ("logger", lg),
+        ("site", jstr(&site())),
+        ("environment", jstr(&environment())),
+    ];
+    if let Ok(r) = std::env::var("PADDOCK_RELEASE") {
+        p.push(("release", jstr(&r)));
+    }
+    p.push(("time", (now_ms() as u64).to_string()));
+    let body = obj(&p);
+    run(
+        Box::new(move || {
+            if let Some((h, port, prefix)) = remote() {
+                post_raw(&h, &port, &format!("{prefix}/logs"), "application/json", &body, Duration::from_secs(1));
+            }
+        }),
+        bg,
+    );
+}
+
 /// `dump!(value)`, `dump!(value, "label")`, `dump!(value, "label", "green")`.
 #[macro_export]
 macro_rules! dump {
@@ -393,7 +432,8 @@ pub fn install_panic_hook() {
 // ---- tracing -----------------------------------------------------------------------
 
 /// `tracing_subscriber::registry().with(paddock_client::TracingLayer)` shows every
-/// event as a dump labelled `log:LEVEL` (posted from the background thread).
+/// event as a dump labelled `log:LEVEL` (posted from the background thread), or, with remote
+/// ingest configured, POSTs it to `<url>/logs`.
 #[cfg(feature = "tracing")]
 pub struct TracingLayer;
 
@@ -421,6 +461,14 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for TracingLayer {
         let mut v = Visit::default();
         ev.record(&mut v);
         let lvl = *ev.metadata().level();
+        if remote().is_some() {
+            let l = if lvl == tracing::Level::ERROR { "error" } else if lvl == tracing::Level::WARN { "warning" } else if lvl == tracing::Level::INFO { "info" } else { "debug" };
+            let mut m = v.message.clone();
+            for (k, x) in &v.fields {
+                m.push_str(&format!(" {k}={}", x.trim_matches('"')));
+            }
+            return log_as(l, &m, Some(ev.metadata().target()), true);
+        }
         let mut ctx: Vec<(&str, String)> = v.fields.iter().map(|(k, x)| (k.as_str(), x.clone())).collect();
         ctx.push(("target", jstr(ev.metadata().target())));
         let value = obj(&[("message", jstr(&v.message)), ("context", obj(&ctx))]);

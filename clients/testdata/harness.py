@@ -2,6 +2,7 @@
 """Capture server and payload checker for clients/test.sh.
 
   harness.py serve PORTFILE OUTFILE   accept POSTs on a random port, append {"path","body"} lines to OUTFILE
+  harness.py checklog LANG OUTFILE        assert the single remote log post (PADDOCK_EXERCISE=log run)
   harness.py check LANG OUTFILE [nolog]  assert the payloads every client's exercise script should produce
 """
 import json
@@ -32,12 +33,14 @@ def check(lang, outfile, nolog=False):
     posts = [json.loads(l) for l in open(outfile) if l.strip()]
     dumps, envs = [], []
     for p in posts:
-        if p["path"] == "/":
+        if p["path"].endswith("/logs"):
+            continue
+        if p["path"] == "/" or p["path"].endswith("/dumps"):
             try:
                 dumps.append(json.loads(p["body"]))
             except ValueError:
                 dumps.append({"_bad_json": p["body"]})
-        else:
+        elif p["path"].endswith("/envelope/"):
             envs.append(p)
     results = []
 
@@ -117,8 +120,40 @@ def check(lang, outfile, nolog=False):
     sys.exit(1 if bad else 0)
 
 
+def checklog(lang, outfile):
+    posts = [json.loads(l) for l in open(outfile) if l.strip()]
+    logs = [p for p in posts if p["path"] == "/ingest/logs"]
+    results = []
+
+    def ok(name, cond):
+        results.append((name, bool(cond)))
+
+    ok("remote log: exactly one POST to /ingest/logs", len(logs) == 1)
+    ok("remote log: no post to /ingest/dumps", not any(p["path"].endswith("/dumps") for p in posts))
+    ok("remote log: no other posts", len(posts) == len(logs))
+    p = logs[0] if logs else {"auth": None, "env": None, "body": ""}
+    try:
+        b = json.loads(p["body"])
+    except ValueError:
+        b = {}
+    ok("remote log: Authorization Bearer pdk_test", p["auth"] == "Bearer pdk_test")
+    ok("remote log: X-Paddock-Env staging", p["env"] == "staging")
+    ok("remote log: level warning", b.get("level") in ("warning", "warn"))
+    ok("remote log: message", "remote slow 12" in str(b.get("message")))
+    ok("remote log: environment/site", b.get("environment") == "staging" and b.get("site") == "clients-test")
+    t = b.get("time")
+    ok("remote log: time is integer epoch ms", isinstance(t, int) and not isinstance(t, bool) and t > 1e12)
+    bad = [n for n, c in results if not c]
+    for n in bad:
+        print("    FAIL", lang, n)
+    print("%d/%d" % (len(results) - len(bad), len(results)))
+    sys.exit(1 if bad else 0)
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "serve":
         serve(sys.argv[2], sys.argv[3])
+    elif sys.argv[1] == "checklog":
+        checklog(sys.argv[2], sys.argv[3])
     else:
         check(sys.argv[2], sys.argv[3], "nolog" in sys.argv[4:])

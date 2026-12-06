@@ -132,6 +132,10 @@ func marshal(m map[string]any) []byte {
 }
 
 func send(m map[string]any, timeout time.Duration) {
+	sendTo(dumpsURL, m, timeout)
+}
+
+func sendTo(url func() string, m map[string]any, timeout time.Duration) {
 	if _, ok := m["site"]; !ok {
 		m["site"] = site()
 	}
@@ -142,7 +146,7 @@ func send(m map[string]any, timeout time.Duration) {
 		m["release"] = r
 	}
 	b := marshal(m)
-	do := func() { post(dumpsURL(), "application/json", b, timeout) }
+	do := func() { post(url(), "application/json", b, timeout) }
 	if Async && timeout <= time.Second {
 		select {
 		case queue <- do:
@@ -151,6 +155,29 @@ func send(m map[string]any, timeout time.Duration) {
 		return
 	}
 	do()
+}
+
+// Log sends one log line. Remote (PADDOCK_INGEST_URL + token): POST <url>/logs, secrets are
+// masked by the daemon. Local: a dump labelled "log:LEVEL". level: error|warning|info|debug|critical.
+func Log(level, message string) {
+	defer func() { _ = recover() }()
+	level = strings.ToLower(level)
+	if remote() == "" {
+		color := "gray"
+		switch level {
+		case "error", "critical":
+			color = "red"
+		case "warning", "warn":
+			color = "orange"
+		}
+		Dump(map[string]any{"message": message, "context": map[string]any{}}, Label("log:"+strings.ToUpper(level)), Color(color))
+		return
+	}
+	if r := []rune(message); len(r) > 4000 {
+		message = string(r[:4000])
+	}
+	m := map[string]any{"level": level, "message": message, "logger": nil, "time": time.Now().UnixMilli()}
+	sendTo(func() string { return remote() + "/logs" }, m, time.Second)
 }
 
 // Flush waits (up to 2s) for queued events to be posted. Call before exit.
@@ -404,7 +431,7 @@ type handler struct {
 	group string
 }
 
-// SlogHandler forwards records to the Dumps page (label "log:LEVEL").
+// SlogHandler forwards records to the Dumps page (label "log:LEVEL"), or to POST /logs when remote.
 //
 //	slog.SetDefault(slog.New(paddock.SlogHandler()))
 func SlogHandler() slog.Handler { return &handler{} }
@@ -413,7 +440,9 @@ func (h *handler) Enabled(context.Context, slog.Level) bool { return true }
 func (h *handler) WithAttrs(a []slog.Attr) slog.Handler {
 	return &handler{attrs: append(append([]slog.Attr{}, h.attrs...), a...), group: h.group}
 }
-func (h *handler) WithGroup(n string) slog.Handler { return &handler{attrs: h.attrs, group: h.group + n + "."} }
+func (h *handler) WithGroup(n string) slog.Handler {
+	return &handler{attrs: h.attrs, group: h.group + n + "."}
+}
 func (h *handler) Handle(_ context.Context, r slog.Record) error {
 	ctx := map[string]any{}
 	for _, a := range h.attrs {
@@ -426,6 +455,23 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 		color = "red"
 	case r.Level >= slog.LevelWarn:
 		color = "orange"
+	}
+	if remote() != "" {
+		msg := r.Message
+		for k, v := range ctx {
+			msg += fmt.Sprintf(" %s=%v", k, v)
+		}
+		lv := "debug"
+		switch {
+		case r.Level >= slog.LevelError:
+			lv = "error"
+		case r.Level >= slog.LevelWarn:
+			lv = "warning"
+		case r.Level >= slog.LevelInfo:
+			lv = "info"
+		}
+		Log(lv, msg)
+		return nil
 	}
 	Dump(map[string]any{"message": r.Message, "context": ctx}, Label("log:"+r.Level.String()), Color(color))
 	return nil

@@ -2,6 +2,10 @@ import asyncio, logging, os, sys
 sys.path.insert(0, os.path.dirname(__file__))
 import paddock as p
 
+if os.environ.get("PADDOCK_EXERCISE") == "log":
+    log = logging.getLogger("t"); log.addHandler(p.Handler()); log.warning("remote slow %s password=hunter2", 12)
+    sys.exit(0)
+
 p.dump({"a": 1}, label="lbl", color="green", request="/x")
 p.dump(object(), label="odd")
 with p.measure("work"):

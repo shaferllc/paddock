@@ -13,6 +13,7 @@
 # (environment tag), PADDOCK_RELEASE, PADDOCK_INGEST_URL + PADDOCK_INGEST_TOKEN (remote).
 require "net/http"
 require "json"
+require "logger"
 require "securerandom"
 require "time"
 
@@ -66,6 +67,55 @@ module Paddock
 
   def dump(value, label: nil, color: nil, pause: false, screen: nil, **extra)
     send_event({ type: "dump", value: value, label: label, color: color, pause: pause, screen: screen }.merge(extra), pause ? 65 : 1)
+  end
+
+  # Remote: POST one line to <ingest>/logs (the daemon redacts secrets). Local: a dump labelled `log:LEVEL`.
+  def log(level, message, logger = nil)
+    level = level.to_s.downcase
+    message = message.to_s
+    unless remote
+      color = %w[error critical fatal].include?(level) ? "red" : level.start_with?("warn") ? "orange" : "gray"
+      return dump({ message: message, logger: logger }, label: "log:#{level.upcase}", color: color)
+    end
+    body = { level: level, message: message[0, 4000], logger: logger, site: site, environment: environment, time: (Time.now.to_f * 1000).to_i }
+    body[:release] = ENV["PADDOCK_RELEASE"] if ENV["PADDOCK_RELEASE"]
+    post(nil, "/logs", body.to_json, "application/json")
+  rescue StandardError
+    nil
+  end
+
+  # `Logger.new(Paddock::LogDevice.new)`. Gets formatted lines, so the level is read back
+  # from the default format ("W, [time #pid]  WARN -- prog: msg"); anything else is info.
+  class LogDevice
+    def write(msg)
+      m = /\A[A-Z], \[[^\]]*\]\s+(DEBUG|INFO|WARN|ERROR|FATAL|ANY) -- (.*?): (.*)\z/m.match(msg.to_s)
+      return Paddock.log("info", msg.to_s.chomp) unless m
+
+      Paddock.log({ "FATAL" => "critical", "ANY" => "info" }.fetch(m[1], m[1]), m[3].chomp, m[2].empty? ? nil : m[2])
+    end
+
+    def close; end
+  end
+
+  # `Paddock::Logger.new` (or `config.logger = Paddock::Logger.new`): a ::Logger that keeps the real severity.
+  class Logger < ::Logger
+    LEVELS = %w[debug info warning error critical info].freeze
+
+    def initialize(*)
+      super(Paddock::LogDevice.new)
+    end
+
+    def add(severity, message = nil, progname = nil)
+      severity ||= ::Logger::UNKNOWN
+      return true if severity < level
+
+      if message.nil?
+        message = block_given? ? yield : progname
+        progname = @progname
+      end
+      Paddock.log(LEVELS[severity] || "info", message.is_a?(String) ? message : message.inspect, progname&.to_s)
+      true
+    end
   end
 
   # With a block, times it. Without, starts a timer and returns a lambda that stops it.

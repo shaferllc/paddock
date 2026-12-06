@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 )
@@ -13,6 +14,11 @@ import (
 // server via DUMPS_PORT. Without a listener the posts fail silently, which is
 // itself the "never breaks the host" check.
 func TestExercise(t *testing.T) {
+	if os.Getenv("PADDOCK_EXERCISE") == "log" {
+		slog.New(SlogHandler()).Warn("remote slow 12 password=hunter2")
+		Flush()
+		return
+	}
 	Dump(map[string]any{"a": 1}, Label("lbl"), Color("green"), Request("/x"))
 	Dump(make(chan int), Label("unencodable"))
 	stop := Measure("work")

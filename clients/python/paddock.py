@@ -6,7 +6,7 @@
     with paddock.measure("checkout"): ...
     app = paddock.WSGIMiddleware(app)      # or paddock.ASGIMiddleware(app)
     paddock.install_excepthook()
-    logging.getLogger().addHandler(paddock.Handler())
+    logging.getLogger().addHandler(paddock.Handler())   # or paddock.log("warning", "msg", "name")
 
 Env: DUMPS_HOST / DUMPS_PORT (default 127.0.0.1:9912), PADDOCK_TRACES_PORT
 (4318, errors), PADDOCK_SITE (default: script name), PADDOCK_ENV / APP_ENV
@@ -183,13 +183,31 @@ def install_excepthook():
     sys.excepthook = hook
 
 
+def log(level, message, logger=None):
+    """Remote: POST one line to <ingest>/logs (the daemon redacts secrets). Local: a dump labelled `log:LEVEL`."""
+    try:
+        level, message = str(level).lower(), str(message)
+        if _remote():
+            body = {"level": level, "message": message[:4000], "logger": logger, "site": _site(), "environment": _env(),
+                    "time": int(time.time() * 1000)}
+            if os.environ.get("PADDOCK_RELEASE"):
+                body["release"] = os.environ["PADDOCK_RELEASE"]
+            _post(_remote()[0] + "/logs", json.dumps(body).encode(), "application/json", 1)
+        else:
+            color = "red" if level in ("error", "critical", "fatal") else "orange" if level in ("warning", "warn") else "gray"
+            dump({"message": message, "logger": logger}, label="log:" + level.upper(), color=color)
+    except Exception:
+        pass
+
+
 class Handler(logging.Handler):
-    """logging.Handler that shows records as dumps labelled `log:LEVEL`."""
+    """logging.Handler: remote -> POST /logs; local -> dumps labelled `log:LEVEL`. Exceptions go to Errors too."""
 
     def emit(self, record):
         try:
-            color = "red" if record.levelno >= 40 else "orange" if record.levelno >= 30 else "gray"
-            dump({"message": record.getMessage(), "logger": record.name}, label="log:" + record.levelname, color=color)
+            n = record.levelno
+            log("critical" if n >= 50 else "error" if n >= 40 else "warning" if n >= 30 else "info" if n >= 20 else "debug",
+                record.getMessage(), record.name)
             if record.exc_info and record.exc_info[1]:
                 capture_exception(record.exc_info[1])
         except Exception:
