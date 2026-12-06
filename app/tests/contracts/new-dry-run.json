@@ -21,6 +21,7 @@
     "node": true,
     "npm": true,
     "php": true,
+    "rails": true,
     "wp_cli": true
   },
   "missing": [],
