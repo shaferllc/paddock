@@ -418,6 +418,8 @@ mod tests {
                 xdebug: None,
                 profile: false,
                 preload: None,
+                php_ext_on: Vec::new(),
+                php_ext_off: Vec::new(),
                 dev: None,
                 share: None,
                 share_opts: Default::default(),

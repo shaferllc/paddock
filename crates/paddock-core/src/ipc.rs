@@ -105,6 +105,14 @@ pub enum Request {
         site: String,
         script: Option<String>,
     },
+    /// Set one site's override for a PHP extension: `on` loads it for this site
+    /// only, `off` masks it for this site only, `inherit` clears the override.
+    /// The site gets (or loses) its own php-fpm master.
+    SetSitePhpExt {
+        site: String,
+        name: String,
+        state: String,
+    },
     /// Record which environment profile a site last applied (`None` clears it).
     /// Only the bookkeeping: the profile's settings go through their own verbs.
     SetEnvProfile {
@@ -223,6 +231,10 @@ pub enum Request {
     Reload,
     /// Re-read `~/.paddock/mocks` and (re)start the mock servers.
     ReloadMocks,
+    /// Reconcile backends against the current config and Paddock's PHP
+    /// extension state, without stopping pools that are still wanted: a pool
+    /// whose extension set changed is replaced by a new one, the rest are kept.
+    ReconcileBackends,
     /// Hard-reset all backends: stop + reap all php-fpm/Octane servers, rebuild.
     RepairBackends,
     /// Manage database/cache services and instances.
@@ -594,6 +606,9 @@ pub struct FpmPoolInfo {
     /// The `opcache.preload` script this pool boots with, if any.
     #[serde(default)]
     pub preload: Option<String>,
+    /// Extension overrides this pool boots with (`+name` / `-name`).
+    #[serde(default)]
+    pub exts: Vec<String>,
     /// Loopback port the pool listens on for FastCGI.
     pub port: u16,
     /// Master pid, when it is running.
@@ -755,6 +770,11 @@ pub struct SiteInfo {
     /// This site's opcache preload script (relative to the project root), if set.
     #[serde(default)]
     pub preload: Option<String>,
+    /// PHP extensions switched on / off for this site alone.
+    #[serde(default)]
+    pub php_ext_on: Vec<String>,
+    #[serde(default)]
+    pub php_ext_off: Vec<String>,
     /// Pinned Node version for this site (from `.nvmrc`/`.node-version`/
     /// `package.json`), if any.
     #[serde(default)]
