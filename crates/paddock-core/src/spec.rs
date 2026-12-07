@@ -101,6 +101,26 @@ pub struct SiteSpec {
     /// `[deploy]` — where this project deploys. Never holds a credential.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deploy: Option<crate::deploy::DeploySpec>,
+    /// `[run]` — commands `paddock repo` runs for this project. Repository
+    /// code: only ever run after the user confirms it, never by the daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<RunSpec>,
+    /// `[actions]` — named one-click commands, e.g. `test = "php artisan test"`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub actions: std::collections::BTreeMap<String, String>,
+}
+
+/// Shell commands from `[run]`. Each list replaces Paddock's default for that
+/// phase (setup/update: migrate and build; reset: `migrate:fresh --seed`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunSpec {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub setup: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub update: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reset: Vec<String>,
 }
 
 impl SiteSpec {
@@ -157,6 +177,11 @@ mod tests {
                     host: None,
                 }],
             }),
+            run: Some(RunSpec {
+                setup: vec!["php artisan migrate".into()],
+                ..RunSpec::default()
+            }),
+            actions: [("test".to_string(), "php artisan test".to_string())].into(),
         };
         let text = spec.to_toml();
         assert_eq!(SiteSpec::from_toml(&text).unwrap(), spec);

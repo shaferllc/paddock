@@ -1,4 +1,5 @@
 import { h, btn, pill, select, input, card, listCard, dialog, promptDialog, toast, sectionTitle } from "../lib/dom";
+import { projectButtons } from "../lib/repo";
 import { icon } from "../lib/icons";
 import { run, type Row } from "../lib/api";
 import { act } from "../lib/ctx";
@@ -95,6 +96,7 @@ export function projectOverview(name: string, list: Row[]) {
   const sites = list.filter((s) => s.project === name);
   const groups = [...new Set(sites.map((s) => s.group).filter(Boolean))];
   const body = h("div", { class: "grid" },
+    projectButtons(name),
     h("p", { class: "dim" }, `${sites.length} ${sites.length === 1 ? "site" : "sites"}${groups.length ? ` in ${groups.length} ${groups.length === 1 ? "group" : "groups"}: ${groups.join(", ")}` : ""}.`),
     card(h("table", { class: "mail-table org-table" },
       h("thead", {}, h("tr", {}, ...["Site", "Group", "Live", "Staging", "Owner"].map((c) => h("th", { scope: "col" }, c)))),

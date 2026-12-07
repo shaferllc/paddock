@@ -373,6 +373,8 @@ pub fn build(config: &LocalConfig, services: &ServicesConfig, env: &ExportEnv) -
             rust: None,
             ruby: None,
             node: None,
+            run: None,
+            actions: Default::default(),
         };
         if let Some(pin) = crate::node::read_pin(&link.path) {
             node.push(NodePin {

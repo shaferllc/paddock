@@ -4,6 +4,7 @@ import { json, run, toArray, lines, has, IN_TAURI, type Row, friendly } from "..
 import { act, app } from "../lib/ctx";
 import { setupState, welcome, allSet, welcomeState, setWelcome, toolsState, detectImports } from "../lib/onboarding";
 import { openNewSite } from "../lib/newsite";
+import { openClone, repoRun, repoSection } from "../lib/repo";
 import { APP_NAME } from "../lib/brand";
 import type { Screen } from "../lib/types";
 import { section } from "../lib/ui";
@@ -81,6 +82,7 @@ async function sitesScreen(): Promise<Node> {
     trailing: [
       isWordPress(s) ? btn("WordPress", () => app.go("wordpress"), { small: true, kind: "soft", icon: "pen", title: "Manage this site in the WordPress screen" }) : null,
       ...envBadges(s),
+      btn(null, () => repoRun(["repo", "start", s.name], `Start ${s.name}`), { small: true, kind: "ghost", icon: "play", aria: `Start ${s.name}'s services and workers` }),
       openInButton(s.name, true),
       unhealthy(s) ? btn("Fix", () => quickFix(s.name), { small: true, kind: "soft", icon: "wrench", title: "Apply the safe fixes. If there are none, opens the details." }) : null,
       isPhp(s) && versions.length ? select({ aria: `PHP version for ${s.name}`, value: s.php, options: versions.map((v) => ({ value: v, label: `PHP ${v}` })), onchange: (v) => act(() => run(["use", v, s.name]), `${s.name} now uses PHP ${v}`, { reload: false }) }) : null,
@@ -106,7 +108,7 @@ async function sitesScreen(): Promise<Node> {
   return h("div", {},
     showWelcome ? welcome({ setup, sites: list.length, tools, imports }) : celebrate ? allSet(list.length, list[0]?.name) : null,
     heroHead("globe", "Sites", "Every project you add gets its own address ending in .test. Turn on HTTPS and pick a PHP version right here.",
-      btn("Add existing", () => openNewSite("existing"), { icon: "folder" }), btn("New site", add, { kind: "primary", icon: "plus", big: true })),
+      btn("Clone repo", openClone, { icon: "download" }), btn("Add existing", () => openNewSite("existing"), { icon: "folder" }), btn("New site", add, { kind: "primary", icon: "plus", big: true })),
     list.some(unhealthy) ? healthBanner(list.filter(unhealthy).length) : null,
     list.length > 6 || organized ? h("div", { class: "toolbar" }, h("div", { class: "search-wrap grow" }, icon("search", 14), search), organized ? viewSeg : null) : null,
     organized ? chipsEl : null,
@@ -167,6 +169,7 @@ async function overview(s: Row, dact: DAct): Promise<Node[]> {
       ...(isPhp(s) ? [listRow({ icon: "php", title: "PHP version", desc: s.requires_php ? `This project asks for ${s.requires_php}.` : "The version this site runs on.",
         trailing: [select({ aria: "PHP version", value: s.php, options: phps.map((p) => ({ value: p.version, label: `PHP ${p.version}` })), onchange: (v) => dact(() => run(["use", v, s.name]), `PHP ${v} selected`) })] })] : []),
       ...(suggested && typeVal !== suggested.name ? [listRow({ icon: "sparkle", title: `Looks like a ${suggested.label} project`, desc: "Turn it on so it starts when you open the site.", trailing: [btn(`Turn on ${suggested.label}`, () => enable(suggested), { kind: "soft", small: true })] })] : [])),
+    section("Project", () => repoSection(s)),
     ...linksSection(s, sitesCache(), dact),
     section("Health", () => healthBlock(s, dact)),
     section(null, () => envBlock(s, dact)),

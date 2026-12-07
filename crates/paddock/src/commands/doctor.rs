@@ -42,6 +42,82 @@ pub fn run(home: Option<&str>, json: bool) -> Result<()> {
     Ok(())
 }
 
+/// `paddock doctor <site>`: why that site won't start, with offered fixes.
+pub fn site(home: Option<&str>, name: &str, json: bool) -> Result<()> {
+    let name = name.to_lowercase();
+    let health = crate::commands::health::collect(home, Some(&name))?;
+    let dir = health
+        .first()
+        .map(|h| std::path::PathBuf::from(&h.path))
+        .unwrap_or_default();
+    let cat = "Sites";
+    let mut c = Checks::default();
+    let running = matches!(daemon::call(Request::Ping, home), Ok(Response::Pong));
+    if !running {
+        c.add("site.daemon", cat, "Paddock", Status::Fail, "not running");
+        // `start` is the system service: only offered for the default home.
+        if home.is_none() {
+            c.fix("Start", "paddock start");
+        }
+    }
+    if !dir.is_dir() {
+        let detail = format!("{} does not exist", dir.display());
+        c.add("site.folder", cat, "Project folder", Status::Fail, detail);
+        c.fix("Remove", &format!("paddock unlink {name}"));
+    }
+    match paddock_core::repo::load_spec(&dir) {
+        Err(e) => c.add("site.config", cat, "paddock.toml", Status::Fail, e),
+        Ok(spec) => {
+            let req = Request::Service {
+                action: "list".into(),
+                name: None,
+                engine: None,
+                version: None,
+                port: None,
+            };
+            if let Ok(Response::ServiceList { services }) = daemon::call(req, home) {
+                for engine in &spec.services {
+                    let found = services.iter().find(|s| &s.engine == engine);
+                    if found.is_some_and(|s| s.running || s.external) {
+                        continue;
+                    }
+                    let id = format!("site.service.{engine}");
+                    c.add(&id, cat, engine, Status::Fail, "needed and not running");
+                    match found {
+                        Some(s) => c.fix("Start", &format!("paddock service start {}", s.name)),
+                        None => c.fix(
+                            "Create",
+                            &format!("paddock service create {engine} --engine {engine}"),
+                        ),
+                    };
+                }
+            }
+        }
+    }
+    for f in health.iter().flat_map(|h| &h.findings) {
+        let status = match f.severity {
+            paddock_core::health::Severity::Error => Status::Fail,
+            paddock_core::health::Severity::Warning => Status::Warn,
+            paddock_core::health::Severity::Info => Status::Info,
+        };
+        c.add(&f.id, cat, &name, status, f.message.clone());
+        if let Some(fx) = &f.fix {
+            c.fix("Fix", &fx.display());
+        }
+    }
+    if c.0.is_empty() {
+        let ok = "nothing found that would stop it starting";
+        c.add("site.ok", cat, &name, Status::Pass, ok);
+    }
+    let report = Report::new(&format!("paddock doctor {name}"), None, &["Sites"], c.0);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        report.render();
+    }
+    Ok(())
+}
+
 /// Collect the full report.
 pub fn build(home: Option<&str>) -> Report {
     let mut c = Checks::default();

@@ -805,6 +805,12 @@ pub fn eval_names(v: &Value, key: &str, want: &[&str], expected: &'static str) -
     chk(missing.is_empty(), expected, if missing.is_empty() { format!("{} listed", have.len()) } else { format!("missing: {}", missing.join(", ")) })
 }
 
+pub fn eval_repo(plan: &Value, hostile_refused: bool) -> Chk {
+    let dry = plan["dry_run"] == true;
+    let steps = plan["steps"].as_array().map_or(0, Vec::len);
+    chk(dry && steps > 0 && hostile_refused, "a dry-run plan for demo-flags, and a hostile URL refused", format!("dry run: {dry}, {steps} steps, hostile URL refused: {hostile_refused}"))
+}
+
 pub fn eval_flags_page(code: u16, body: &str) -> Chk {
     let line = body.lines().find(|l| l.contains(FLAG)).unwrap_or("(no NEW_CHECKOUT line)");
     chk(code == 200 && line.contains("NEW_CHECKOUT = 'true'"), "the demo-flags page shows NEW_CHECKOUT = 'true'", format!("HTTP {code}: {}", line.trim()))
@@ -817,7 +823,7 @@ pub const CHECKS: &[&str] = &[
     "database", "redis", "snapshots", "flags", "lighthouse", "loadtest", "frontend", "tinker", "audit",
     "logs", "cron", "processes", "outbound", "api", "golang", "rustlang", "wordpress", "debugger", "environments",
     "errorpage", "replay", "ingest_off", "remote_logs", "queues", "storage", "projects", "export", "sqlite",
-    "wpscreen", "lighthouse_remote", "tinker_languages", "runtimes", "phpext", "frameworks",
+    "wpscreen", "lighthouse_remote", "tinker_languages", "runtimes", "phpext", "frameworks", "repo",
 ];
 
 fn run_check(id: &str) -> Result<Chk, String> {
@@ -923,6 +929,15 @@ fn run_check(id: &str) -> Result<Chk, String> {
                 return Err(skip("sqlite3 isn't installed."));
             }
             eval_sqlite(&daemon_get("/database/instances.json")?)
+        }
+        "repo" => {
+            // Dry runs only: nothing is cloned, installed, started or trusted.
+            if !registry_sites()?.iter().any(|s| s == "demo-flags") {
+                return Err(skip("demo-flags isn't linked. Run \"Link demo sites\" first."));
+            }
+            let plan = paddock_value(&["repo", "setup", "demo-flags", "--dry-run", "--json"])?;
+            let hostile = paddock(&["repo", "clone", "--dry-run", "--", "ext::sh"]);
+            eval_repo(&plan, hostile.is_err())
         }
         "lighthouse_remote" => {
             // A loopback address passed off as staging: refused before any request is made.

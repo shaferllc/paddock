@@ -47,7 +47,8 @@ Commands:
   restart       Reload the config from disk and restart backends
   repair        Hard-reset all backends (stop + reap php-fpm/Octane, rebuild) — the fix when the machine gets into a churned/wedged state
   paths         Show config, socket, and data paths
-  doctor        Check the local environment and report problems (`--json` for a report)
+  doctor        Check the local environment and report problems (`--json` for a report). With a site: why that site won't start, with fixes
+  repo          One-click project commands: clone, set up, start, stop, update, reset
   mock          Serve canned third-party APIs locally at `<name>.mock.test` (Stripe, etc.)
   audit         Security check of one project: committed .env, debug mode in production, blank APP_KEY, secrets in the web root (`--json` for a report)
   redis         Cache browser for the local Redis/Valkey instances: keys, TTLs, hit rate
@@ -1813,9 +1814,197 @@ Options:
 ### `paddock doctor`
 
 ```text
-Check the local environment and report problems (`--json` for a report)
+Check the local environment and report problems (`--json` for a report). With a site: why that site won't start, with fixes
 
-Usage: paddock doctor [OPTIONS]
+Usage: paddock doctor [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock repo`
+
+```text
+One-click project commands: clone, set up, start, stop, update, reset
+
+Usage: paddock repo [OPTIONS] <COMMAND>
+
+Commands:
+  clone    Clone a git URL (https or ssh) and set it up as NAME.test
+  setup    Set up an existing checkout: runtimes, services, .env, dependencies, migrations, HTTPS
+  start    Start the site's services, dev server and queue worker
+  stop     Stop the site's dev server and queue worker
+  update   git pull (fast-forward only, clean tree), install, migrate, restart
+  reset    Snapshot the local database, then wipe and reseed it
+  action   Run a command from `[actions]` in paddock.toml
+  actions  List a project's `[actions]`
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock repo clone`
+
+```text
+Clone a git URL (https or ssh) and set it up as NAME.test
+
+Usage: paddock repo clone [OPTIONS] <URL>
+
+Arguments:
+  <URL>
+
+Options:
+      --dir <DIR>                Folder to clone into (default: the current one)
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --name <NAME>
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --no-secure
+      --no-open
+      --dry-run
+      --approve <APPROVE>
+  -h, --help                     Print help
+```
+
+#### `paddock repo setup`
+
+```text
+Set up an existing checkout: runtimes, services, .env, dependencies, migrations, HTTPS
+
+Usage: paddock repo setup [OPTIONS] [TARGET]
+
+Arguments:
+  [TARGET]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --no-secure
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --no-open
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --dry-run
+      --approve <APPROVE>
+  -h, --help                     Print help
+```
+
+#### `paddock repo start`
+
+```text
+Start the site's services, dev server and queue worker
+
+Usage: paddock repo start [OPTIONS] [TARGET]
+
+Arguments:
+  [TARGET]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --project <PROJECT>        Every site in this project
+      --dry-run
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --approve <APPROVE>
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock repo stop`
+
+```text
+Stop the site's dev server and queue worker
+
+Usage: paddock repo stop [OPTIONS] [TARGET]
+
+Arguments:
+  [TARGET]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --project <PROJECT>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --services                 Also stop the database and Redis (other sites may use them)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --dry-run
+  -h, --help                     Print help
+```
+
+#### `paddock repo update`
+
+```text
+git pull (fast-forward only, clean tree), install, migrate, restart
+
+Usage: paddock repo update [OPTIONS] [TARGET]
+
+Arguments:
+  [TARGET]
+
+Options:
+      --dry-run
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --approve <APPROVE>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock repo reset`
+
+```text
+Snapshot the local database, then wipe and reseed it
+
+Usage: paddock repo reset [OPTIONS] [TARGET]
+
+Arguments:
+  [TARGET]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --yes                      Don't ask before wiping
+      --dry-run
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --approve <APPROVE>
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock repo action`
+
+```text
+Run a command from `[actions]` in paddock.toml
+
+Usage: paddock repo action [OPTIONS] <NAME> [TARGET]
+
+Arguments:
+  <NAME>
+  [TARGET]
+
+Options:
+      --dry-run
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --approve <APPROVE>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock repo actions`
+
+```text
+List a project's `[actions]`
+
+Usage: paddock repo actions [OPTIONS] [TARGET]
+
+Arguments:
+  [TARGET]
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)

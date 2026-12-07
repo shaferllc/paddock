@@ -294,7 +294,11 @@ fn run() -> Result<()> {
         Command::Audit { site } => commands::audit::run(home.as_deref(), site, args.json),
         Command::Minio { cmd } => commands::minio::run(home.as_deref(), cmd, args.json),
         Command::Redis { cmd } => commands::redis::run(home.as_deref(), cmd, args.json),
-        Command::Doctor => commands::doctor::run(home.as_deref(), args.json),
+        Command::Doctor { site: None } => commands::doctor::run(home.as_deref(), args.json),
+        Command::Doctor { site: Some(site) } => {
+            commands::doctor::site(home.as_deref(), &site, args.json)
+        }
+        Command::Repo { cmd } => commands::repo::run(home.as_deref(), args.json, cmd),
         Command::Env { cmd } => match cmd {
             None | Some(cli::EnvCmd::List) => commands::env::list(home.as_deref(), args.json),
             Some(cli::EnvCmd::Use {

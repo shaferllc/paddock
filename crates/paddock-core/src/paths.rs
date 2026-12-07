@@ -76,8 +76,11 @@ pub fn dply_config(override_home: Option<&str>) -> Result<PathBuf> {
 /// Directory for the CLI↔daemon unix socket. Prefers the per-user runtime
 /// dir on Linux; everywhere else uses `~/.paddock/run`.
 pub fn runtime_dir(override_home: Option<&str>) -> Result<PathBuf> {
+    // XDG belongs to the login user: another home must not share its socket.
+    let own = override_home
+        .is_none_or(|h| h.is_empty() || std::env::var_os("HOME").is_some_and(|e| e == h));
     if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR") {
-        if !xdg.is_empty() {
+        if own && !xdg.is_empty() {
             return Ok(PathBuf::from(xdg).join("paddock"));
         }
     }
