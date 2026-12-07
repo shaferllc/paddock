@@ -86,8 +86,8 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "description": "OK"
+          "202": {
+            "description": "Job accepted"
           },
           "400": {
             "description": "Invalid input or missing confirm"

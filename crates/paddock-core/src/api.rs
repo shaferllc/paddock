@@ -667,13 +667,13 @@ pub const OPS: &[Op] = &[
         &[],
     ),
     confirm(
-        op(
+        job(op(
             "backends_repair",
             "POST",
             "/backends/repair",
             "Stop and rebuild every php-fpm/Octane backend.",
             &[],
-        ),
+        )),
         "backends",
     ),
     // jobs
@@ -1493,6 +1493,16 @@ mod tests {
         assert!(a != b && token_matches(&b, &read_token(h).unwrap()));
         assert!(!token_matches(&a, &b) && !token_matches("", "") && !token_matches("a", &b));
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn the_docs_list_every_operation() {
+        let docs = include_str!("../../../docs/api.md");
+        for o in OPS {
+            let path = if o.path == "/" { "" } else { o.path };
+            let row = format!("`{} {PREFIX}{path}`", o.method);
+            assert!(docs.contains(&row), "docs/api.md is missing {row}");
+        }
     }
 
     #[test]

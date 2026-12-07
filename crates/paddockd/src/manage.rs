@@ -276,6 +276,8 @@ async fn cli(argv: Vec<String>, want_json: bool, wait: Duration) -> Result<Value
     let child = tokio::process::Command::new(&exe)
         .args(&argv)
         .stdin(std::process::Stdio::null())
+        // launchd's PATH has no Homebrew.
+        .env("PATH", crate::devserver::path_with_toolchains())
         .kill_on_drop(true)
         .output();
     let out = tokio::time::timeout(wait, child)

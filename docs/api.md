@@ -8,6 +8,7 @@ A versioned REST API over what the CLI and app do: sites, projects and groups, s
 
 - **Every route needs a token, reads included:** `Authorization: Bearer <token>`. Missing or wrong: `401`. The token lives in `~/.paddock/api-token` (mode 0600), persists across restarts, is printed by `paddock api token` and replaced by `paddock api rotate` (effective immediately). It is not the Tinker token.
 - `Host` must be exactly `127.0.0.1:<port>` or `localhost:<port>`; an `Origin` must match it; cross-site and same-site browser requests and `OPTIONS` get `403`. No CORS headers are ever sent. The listener binds loopback only.
+- **The token is the barrier, not the network.** Local processes, and Docker containers (through `host.docker.internal`), can reach port 9912 and send any `Host` they like; the Host and Origin checks only stop browsers. Anything running as you can read the token file. A token holder can link folders and start their dev servers, queues and schedulers, which runs those projects' code.
 - Bodies are `application/json`, at most 32 KB (`413`). Per minute: 600 requests, 60 changes, 20 failed logins (`429`). At most 4 jobs at once.
 - `GET` never changes anything. Unknown parameters are rejected.
 - **Destructive operations need `"confirm"` naming the target:** the site, database, service, version, `<lang>/<version>`, path or mail id; `"mail"` to clear mail, `"backends"` to rebuild them. The error says which string it wants.
@@ -27,7 +28,7 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" -H 'content-type: applicatio
 |---|---|---|
 | `GET /api/v1` |  | List the operations. |
 | `POST /api/v1/backends/reload` |  | Re-read config and reconcile backends. |
-| `POST /api/v1/backends/repair` | `confirm` | Stop and rebuild every php-fpm/Octane backend. |
+| `POST /api/v1/backends/repair` | `confirm` | Stop and rebuild every php-fpm/Octane backend. (job) |
 | `GET /api/v1/databases` | `engine`, `port?` | Databases of one engine. |
 | `POST /api/v1/databases` | `engine`, `name`, `port?` | Create a database. |
 | `DELETE /api/v1/databases/{name}` | `confirm`, `engine`, `port?` | Drop a database. |
