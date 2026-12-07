@@ -452,7 +452,10 @@ fn run() -> Result<()> {
         Command::ImportSetup { file, apply, .. } => {
             commands::backup::import_setup(home.as_deref(), &file, apply, args.json)
         }
-        Command::Box { command } => commands::boxes::run(home.as_deref(), command, args.json),
+        Command::Box {
+            restricted,
+            command,
+        } => commands::boxes::run(home.as_deref(), command, args.json, restricted),
         Command::Worktree { command } => {
             use cli::WorktreeCmd;
             let home = home.as_deref();

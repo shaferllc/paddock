@@ -18,13 +18,18 @@ use serde_json::{json, Value};
 use crate::cli::{BoxCmd, BoxCreate};
 use crate::daemon;
 
-pub fn run(home: Option<&str>, cmd: BoxCmd, as_json: bool) -> Result<()> {
+pub fn run(home: Option<&str>, cmd: BoxCmd, as_json: bool, restricted: bool) -> Result<()> {
+    if restricted {
+        allowed_over_api(home, &cmd)?;
+    }
     match cmd {
         BoxCmd::Create(a) => create(home, a, as_json),
         BoxCmd::List => list(home, as_json),
         BoxCmd::Exec { name, pass, cmd } => {
             let (m, be) = open(home, &name)?;
             check_pass(&pass)?;
+            let mut m = m;
+            record_pass(home, &mut m, &pass)?;
             exit_with(be.exec_argv(&m, &cmd, &pass, false))
         }
         BoxCmd::Agent {
@@ -66,6 +71,40 @@ pub fn run(home: Option<&str>, cmd: BoxCmd, as_json: bool) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// What the daemon (API and MCP) may do. Judged here from the box's own record,
+/// so a new route to the CLI can't forget it.
+fn allowed_over_api(home: Option<&str>, cmd: &BoxCmd) -> Result<()> {
+    match cmd {
+        // Reveals no box contents and only ever takes power away.
+        BoxCmd::List | BoxCmd::Stop { .. } | BoxCmd::Discard { .. } => Ok(()),
+        BoxCmd::Create(a)
+            if a.site_only
+                && matches!(a.net.as_str(), "allow" | "off")
+                && matches!(a.db.as_str(), "copy" | "none")
+                && a.allow_host.is_empty()
+                && a.model_port.is_none()
+                && a.pass_env_key.is_empty()
+                && a.serve.is_none() =>
+        {
+            Ok(())
+        }
+        BoxCmd::Exec { name, pass, .. } if pass.is_empty() => {
+            boxes::check_api_caller(&boxes::load(home, name)?)
+        }
+        BoxCmd::Diff { name, .. } | BoxCmd::Keep { name, .. } => {
+            boxes::check_api_caller(&boxes::load(home, name)?)
+        }
+        _ => bail!("that is not available over the API or MCP; use `paddock box` in a terminal"),
+    }
+}
+
+fn record_pass(home: Option<&str>, m: &mut Meta, pass: &[String]) -> Result<()> {
+    for name in pass {
+        boxes::grant(home, m, format!("your ${name}"))?;
+    }
+    Ok(())
 }
 
 fn open(home: Option<&str>, name: &str) -> Result<(Meta, Box<dyn Backend>)> {
@@ -378,6 +417,7 @@ fn create(home: Option<&str>, a: BoxCreate, as_json: bool) -> Result<()> {
         memory: a.memory.clone(),
         created: snapshot::now_unix().max(0) as u64,
         port: None,
+        grants: a.pass_env_key.iter().map(|k| format!(".env {k}")).collect(),
     };
     let url = format!("http://{name}.{}", config.primary_tld());
     let token = match &capture {
@@ -532,8 +572,9 @@ fn agent(
     pass: &[String],
     cmd: &[String],
 ) -> Result<()> {
-    let (m, be) = open(home, name)?;
+    let (mut m, be) = open(home, name)?;
     check_pass(pass)?;
+    record_pass(home, &mut m, pass)?;
     let running = sessions(be.as_ref(), &m);
     let session = match session {
         Some(s) => s,
@@ -585,7 +626,13 @@ fn agent(
 }
 
 fn attach(home: Option<&str>, name: &str, session: Option<String>) -> Result<()> {
-    let (m, be) = open(home, name)?;
+    let (mut m, be) = open(home, name)?;
+    // You may sign an agent in from here, which Paddock can't see: assume so.
+    boxes::grant(
+        home,
+        &mut m,
+        "an interactive terminal (possible sign-in)".into(),
+    )?;
     let session = match session {
         Some(s) => Some(s),
         None => sessions(be.as_ref(), &m).into_iter().next(),
@@ -782,6 +829,59 @@ mod tests {
             assert!(check_pass(&[n.into()]).is_err(), "{n}");
         }
         assert!(check_pass(&["PATH".into()]).is_ok());
+    }
+
+    #[test]
+    fn the_api_cannot_use_a_box_its_owner_gave_more_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_str().unwrap();
+        let mut m: Meta = serde_json::from_value(json!({
+            "name": "shop--fix", "scope": "t", "root": "/x", "backend": "docker", "net": "allow",
+            "allow": [], "model_port": null, "runtime": "php", "version": "8.4", "serve": null,
+            "db": null, "capture": null, "agents": [], "cpus": "1", "memory": "1g",
+            "created": 0, "port": null
+        }))
+        .unwrap();
+        boxes::save(Some(home), &m).unwrap();
+        let name = || "shop--fix".to_string();
+        let ops = || {
+            [
+                BoxCmd::Exec {
+                    name: name(),
+                    pass: vec![],
+                    cmd: vec!["env".into()],
+                },
+                BoxCmd::Diff {
+                    name: name(),
+                    stat: false,
+                },
+                BoxCmd::Keep {
+                    name: name(),
+                    branch: None,
+                },
+            ]
+        };
+        for op in ops() {
+            assert!(allowed_over_api(Some(home), &op).is_ok());
+        }
+        record_pass(Some(home), &mut m, &["ANTHROPIC_API_KEY".into()]).unwrap();
+        for op in ops() {
+            let e = allowed_over_api(Some(home), &op).unwrap_err().to_string();
+            assert!(e.contains("ANTHROPIC_API_KEY"), "{e}");
+        }
+        assert!(allowed_over_api(
+            Some(home),
+            &BoxCmd::Stop {
+                name: Some(name()),
+                all: false
+            }
+        )
+        .is_ok());
+        let attach = BoxCmd::Attach {
+            name: name(),
+            session: None,
+        };
+        assert!(allowed_over_api(Some(home), &attach).is_err());
     }
 
     #[test]

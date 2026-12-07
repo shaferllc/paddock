@@ -241,9 +241,35 @@ pub struct Meta {
     pub created: u64,
     /// Where the app answers on this machine (127.0.0.1).
     pub port: Option<u16>,
+    /// What the user gave this box beyond what the API could have (see [`Meta::beyond_api`]).
+    #[serde(default)]
+    pub grants: Vec<String>,
 }
 
 impl Meta {
+    /// Why this box holds more than an API or MCP caller could give one itself.
+    /// Such a box is the user's alone: those callers may not run in it or read it.
+    pub fn beyond_api(&self) -> Vec<String> {
+        let mut v = self.grants.clone();
+        if self.net == Net::Open {
+            v.push("open network".into());
+        }
+        if self.db.as_ref().is_some_and(|d| !d.redacted) {
+            v.push("unredacted database".into());
+        }
+        if self.model_port.is_some() {
+            v.push("a port on this machine".into());
+        }
+        if self
+            .allow
+            .iter()
+            .any(|h| !DEFAULT_ALLOW.contains(&h.as_str()))
+        {
+            v.push("extra allowed hosts".into());
+        }
+        v
+    }
+
     pub fn id(&self) -> String {
         format!("pbx-{}-{}", self.scope, self.name)
     }
@@ -359,6 +385,28 @@ pub fn env_overrides(m: &Meta, url: &str) -> Vec<(String, String)> {
         None => {}
     }
     v.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+}
+
+/// Record a grant before it takes effect.
+pub fn grant(home: Option<&str>, m: &mut Meta, what: String) -> Result<()> {
+    if !m.grants.contains(&what) {
+        m.grants.push(what);
+        save(home, m)?;
+    }
+    Ok(())
+}
+
+/// The check every API/MCP operation on an existing box goes through.
+pub fn check_api_caller(m: &Meta) -> Result<()> {
+    let why = m.beyond_api();
+    if !why.is_empty() {
+        bail!(
+            "box `{}` was given {} by its owner, so it can't be used over the API or MCP; use `paddock box` in a terminal",
+            m.name,
+            why.join(", ")
+        );
+    }
+    Ok(())
 }
 
 /// Everything [`create`] needs that the caller had to ask the daemon or user for.

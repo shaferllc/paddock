@@ -1389,11 +1389,12 @@ pub fn plan(c: &Call) -> Result<Action, ApiError> {
         "health" => cli(&["health"], true, s("site").into_iter().collect()),
         "backends_reload" => ipc(Request::Reload),
         "backends_repair" => ipc(Request::RepairBackends),
-        "box_list" => cli(&["box", "list"], true, vec![]),
-        "box_diff" => cli(&["box", "diff"], true, vec![n("box")]),
+        "box_list" => cli(&["box", "--restricted", "list"], true, vec![]),
+        "box_diff" => cli(&["box", "--restricted", "diff"], true, vec![n("box")]),
         "box_create" => cli(
             &[
                 "box",
+                "--restricted",
                 "create",
                 "--site-only",
                 &format!("--net={}", s("net").unwrap_or_else(|| "allow".into())),
@@ -1404,14 +1405,27 @@ pub fn plan(c: &Call) -> Result<Action, ApiError> {
         ),
         // `box` is a `Name` (never starts with `-`); the command runs in the box.
         "box_exec" => Ok(Action::Cli {
-            argv: ["box", "exec", &n("box"), "--", "sh", "-c", &n("command")]
-                .map(String::from)
-                .to_vec(),
+            argv: [
+                "box",
+                "--restricted",
+                "exec",
+                &n("box"),
+                "--",
+                "sh",
+                "-c",
+                &n("command"),
+            ]
+            .map(String::from)
+            .to_vec(),
             json: false,
         }),
-        "box_stop" => cli(&["box", "stop"], false, vec![n("box")]),
-        "box_keep" => cli(&["box", "keep"], false, vec![n("box")]),
-        "box_discard" => cli(&["box", "discard", "--yes"], false, vec![n("box")]),
+        "box_stop" => cli(&["box", "--restricted", "stop"], false, vec![n("box")]),
+        "box_keep" => cli(&["box", "--restricted", "keep"], false, vec![n("box")]),
+        "box_discard" => cli(
+            &["box", "--restricted", "discard", "--yes"],
+            false,
+            vec![n("box")],
+        ),
         "jobs_list" => Ok(Action::Jobs),
         "job_get" => Ok(Action::Job(n("id"))),
         _ => Err(ApiError::new(404, "not found")),
@@ -1632,6 +1646,16 @@ mod tests {
                 // a path parameter in the template is always required
                 assert!(p.required || !o.path.contains(&format!("{{{}}}", p.name)));
             }
+        }
+    }
+
+    #[test]
+    fn every_box_operation_is_marked_as_an_api_caller() {
+        for o in OPS.iter().filter(|o| o.id.starts_with("box_")) {
+            let Action::Cli { argv, .. } = plan(&sample(o)).unwrap() else {
+                panic!("{}", o.id)
+            };
+            assert_eq!(argv[..2], ["box", "--restricted"], "{}", o.id);
         }
     }
 

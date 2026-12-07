@@ -40,6 +40,9 @@ pub struct Cli {
 pub enum Command {
     /// Disposable, isolated copies of a site for a coding agent.
     Box {
+        /// Set by the daemon for API and MCP calls.
+        #[arg(long, hide = true)]
+        restricted: bool,
         #[command(subcommand)]
         command: BoxCmd,
     },

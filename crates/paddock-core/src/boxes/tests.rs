@@ -111,6 +111,7 @@ fn meta(root: &Path, scope: &str) -> Meta {
         memory: "2g".into(),
         created: 0,
         port: None,
+        grants: vec![],
     }
 }
 
@@ -345,6 +346,27 @@ fn dependencies_are_copied_without_secrets_repositories_or_links() {
         .map(|e| e.unwrap().file_name())
         .collect();
     assert_eq!(left, ["code.php"]);
+}
+
+#[test]
+fn api_callers_are_refused_boxes_with_more_than_they_could_ask_for() {
+    let plain = meta(Path::new("/x"), "t");
+    assert!(check_api_caller(&plain).is_ok());
+    let with = |change: fn(&mut Meta)| {
+        let mut m = meta(Path::new("/x"), "t");
+        change(&mut m);
+        check_api_caller(&m).is_err()
+    };
+    assert!(with(|m| m.net = Net::Open));
+    assert!(with(|m| m.model_port = Some(11434)));
+    assert!(with(|m| m.allow.push("internal.example.com".into())));
+    assert!(with(|m| m.grants.push(".env STRIPE_SECRET".into())));
+    assert!(with(|m| m.db = Some(Db {
+        engine: "sqlite".into(),
+        file: None,
+        redacted: false,
+    })));
+    assert!(!with(|m| m.net = Net::Off));
 }
 
 #[test]
