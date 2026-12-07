@@ -14,10 +14,12 @@
 //! A failure before anything ran (missing tools, bad request) is a `fail` event
 //! with `"stage":"preflight"` and, for tools, `"missing":[{tool,why,install}]`.
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use paddock_core::ipc::{Request, Response};
@@ -149,6 +151,9 @@ pub fn execute(
             Action::Run => run_command(step, path, sink),
             Action::MergeEnv { path: p, vars } => merge_env_file(p, vars, step.id, sink),
             Action::WriteFiles { files } => write_files(files, step.id, sink),
+            Action::Replace { files } => replace_files(files, step.id, sink),
+            Action::Append { path: p, text } => append_file(p, text, step.id, sink),
+            Action::Start { host, port } => wait_for_site(host, *port, START_WAIT, step.id, sink),
         };
         match result {
             Ok(()) => {
@@ -209,7 +214,7 @@ fn write_files(
             .create_new(true) // never overwrite
             .open(p)
             .map_err(|e| format!("couldn't create {}: {e}", p.display()))?;
-        std::io::Write::write_all(&mut f, text.as_bytes())
+        f.write_all(text.as_bytes())
             .map_err(|e| format!("couldn't write {}: {e}", p.display()))?;
         sink(Event::Output {
             id,
@@ -217,6 +222,89 @@ fn write_files(
         });
     }
     Ok(())
+}
+
+fn replace_files(
+    files: &[(PathBuf, String)],
+    id: &'static str,
+    sink: &mut dyn FnMut(Event),
+) -> std::result::Result<(), String> {
+    for (p, text) in files {
+        std::fs::write(p, text).map_err(|e| format!("couldn't write {}: {e}", p.display()))?;
+        sink(Event::Output {
+            id,
+            line: format!("wrote {}", p.display()),
+        });
+    }
+    Ok(())
+}
+
+fn append_file(
+    path: &Path,
+    text: &str,
+    id: &'static str,
+    sink: &mut dyn FnMut(Event),
+) -> std::result::Result<(), String> {
+    // No `create`: a missing file means the scaffolder did not do its part.
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(path)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .map_err(|e| format!("couldn't update {}: {e}", path.display()))?;
+    sink(Event::Output {
+        id,
+        line: format!("updated {}", path.display()),
+    });
+    Ok(())
+}
+
+/// First requests compile (Next, Nest, Go), so be patient.
+const START_WAIT: Duration = Duration::from_secs(240);
+
+fn http_status(host: &str, port: u16) -> Option<u16> {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).ok()?;
+    s.set_read_timeout(Some(Duration::from_secs(60))).ok()?;
+    write!(
+        s,
+        "GET / HTTP/1.1\r\nHost: {host}\r\nAccept: text/html\r\nConnection: close\r\n\r\n"
+    )
+    .ok()?;
+    let mut line = String::new();
+    BufReader::new(s).read_line(&mut line).ok()?;
+    line.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// The daemon starts a site's process on the first request. It answers 503
+/// while that is booting and 502 once it has failed (and is retrying); anything
+/// else is the app itself talking, a 404 from an API with no `/` included.
+fn wait_for_site(
+    host: &str,
+    port: u16,
+    wait: Duration,
+    id: &'static str,
+    sink: &mut dyn FnMut(Event),
+) -> std::result::Result<(), String> {
+    let began = Instant::now();
+    loop {
+        let status = http_status(host, port);
+        match status {
+            Some(s) if s != 502 && s != 503 => {
+                sink(Event::Output {
+                    id,
+                    line: format!("{host} answered HTTP {s}"),
+                });
+                return Ok(());
+            }
+            _ if began.elapsed() >= wait => {
+                let said = status.map_or("nothing".into(), |s| format!("HTTP {s}"));
+                return Err(format!(
+                    "{host} didn't come up in {} seconds (last answer: {said})",
+                    wait.as_secs()
+                ));
+            }
+            _ => std::thread::sleep(Duration::from_secs(1)),
+        }
+    }
 }
 
 fn run_command(
@@ -313,15 +401,25 @@ fn run_command(
     Err(msg)
 }
 
-/// Remove the folder we may have created, only if nothing was written into it.
-/// `remove_dir` refuses a non-empty directory, which is the whole point.
-pub fn cleanup_empty(target: &Path, existed_before: bool) -> bool {
-    !existed_before && target.is_dir() && std::fs::remove_dir(target).is_ok()
+/// Remove a folder this run made. An empty one always goes; one with files only
+/// when creating the project failed (`half_made`), since nothing in it is worth
+/// resuming. A folder that was there before, or a symlink, is never touched.
+pub fn cleanup(target: &Path, existed_before: bool, half_made: bool) -> bool {
+    let real_dir = std::fs::symlink_metadata(target).is_ok_and(|m| m.is_dir());
+    if existed_before || !real_dir {
+        return false;
+    }
+    if half_made {
+        std::fs::remove_dir_all(target).is_ok()
+    } else {
+        std::fs::remove_dir(target).is_ok()
+    }
 }
 
 fn hint_for(id: &str) -> &'static str {
     match id {
         "database" => "Check that the database service is running: paddock services",
+        "start" => "The project is created and linked. See what it printed: paddock logs",
         "link" | "secure" | "php" | "adapter" | "open" => {
             "Check that Paddock is running: paddock status"
         }
@@ -358,7 +456,8 @@ fn tool_path(home: &Path) -> String {
     .collect();
     parts.extend(["/opt/homebrew/bin".into(), "/usr/local/bin".into()]);
     if let Some(p) = std::env::var_os("PATH") {
-        parts.extend(std::env::split_paths(&p));
+        // A shell usually has `~/.laravel/bin` on `PATH`; drop it here too.
+        parts.extend(std::env::split_paths(&p).filter(|d| !d.ends_with(".laravel/bin")));
     }
     std::env::join_paths(parts)
         .unwrap_or_default()
@@ -450,6 +549,10 @@ impl Out {
                 for n in v["notes"].as_array().into_iter().flatten() {
                     println!("  note: {}", n.as_str().unwrap_or(""));
                 }
+                for (i, s) in v["steps"].as_array().into_iter().flatten().enumerate() {
+                    println!("  {}. {}", i + 1, s["label"].as_str().unwrap_or(""));
+                    println!("       $ {}", s["cmd"].as_str().unwrap_or(""));
+                }
             }
             Event::Start {
                 label,
@@ -479,7 +582,7 @@ fn plan_value(plan: &Plan, steps_from: &[Step]) -> Value {
     v["docroot"] = json!(plan.docroot);
     v["steps"] = json!(steps_from
         .iter()
-        .map(|s| json!({"id": s.id, "label": s.label}))
+        .map(|s| json!({"id": s.id, "label": s.label, "cmd": s.command_line()}))
         .collect::<Vec<_>>());
     v
 }
@@ -532,8 +635,17 @@ pub fn run(a: Args) -> Result<()> {
     };
 
     let f = facts(a.config_dir.as_deref());
-    let path = tool_path(&home);
-    let machine = Machine::detect(&path, Some(&home), !paddock_core::php::detect().is_empty());
+    // Paddock's managed runtimes (and any pin above the folder) lead `PATH`.
+    let base = tool_path(&home);
+    let rt = paddock_core::runtimes::site_env(
+        a.config_dir.as_deref(),
+        &parent,
+        None,
+        Some(std::ffi::OsStr::new(&base)),
+    );
+    let path = rt.path.clone().unwrap_or(base);
+    let mut machine = Machine::detect(&path, Some(&home), !paddock_core::php::detect().is_empty());
+    machine.phx_new = has_phx_new(&rt.set, &home);
     let env = Env {
         paddock: std::env::current_exe().context("finding the paddock binary")?,
         config_dir: a.config_dir.clone(),
@@ -542,6 +654,7 @@ pub fn run(a: Args) -> Result<()> {
         services: f.services.clone(),
         tld: f.tld.clone(),
         dir_exists,
+        http_port: f.http_port,
     };
     let opts = Options {
         name: a.name.clone(),
@@ -554,6 +667,12 @@ pub fn run(a: Args) -> Result<()> {
         open: a.open,
     };
     let mut plan = np::build(&opts, &env).map_err(|e| fail_early(e, json!({})))?;
+    for step in &mut plan.steps {
+        // The runtime's own variables (DOTNET_ROOT, MIX_HOME...), then the step's.
+        let mut vars = rt.set.clone();
+        vars.append(&mut step.env);
+        step.env = vars;
+    }
     if !a.secure && f.http_port != 80 {
         plan.url = format!("{}:{}", plan.url, f.http_port);
     }
@@ -569,6 +688,7 @@ pub fn run(a: Args) -> Result<()> {
             println!("{} -> {}", plan.name, plan.target.display());
             for (i, s) in plan.steps.iter().enumerate() {
                 println!("  {}. {}", i + 1, s.label);
+                println!("       $ {}", s.command_line());
             }
             print_missing(&plan);
         });
@@ -609,10 +729,13 @@ pub fn run(a: Args) -> Result<()> {
             Ok(())
         }
         Err(fail) => {
-            let removed = cleanup_empty(&plan.target, existed_before);
+            let half_made = np::CREATE_STEPS.contains(&fail.id);
+            let removed = cleanup(&plan.target, existed_before, half_made);
             let hint = hint_for(fail.id);
             let kept = if removed {
-                "The empty folder it created was removed."
+                "The unfinished folder it created was removed."
+            } else if !plan.target.exists() {
+                "Nothing was left behind."
             } else {
                 "Your files were left where they are."
             };
@@ -641,13 +764,41 @@ pub fn run(a: Args) -> Result<()> {
             if !fail.remaining.is_empty() {
                 eprintln!("Not run: {}", names(&fail.remaining));
             }
-            eprintln!(
-                "{kept} Pick up where it stopped with: paddock new {} --from {}  (same options)",
-                a.name, fail.id
-            );
+            if !plan.target.exists() {
+                eprintln!("{kept} Run the same command again once that is fixed.");
+            } else {
+                eprintln!(
+                    "{kept} Pick up where it stopped with: paddock new {} --from {}  (same options)",
+                    a.name, fail.id
+                );
+            }
             std::process::exit(1);
         }
     }
+}
+
+/// Is the `phx_new` archive in the Mix home the steps will use?
+fn has_phx_new(vars: &[(String, String)], home: &Path) -> bool {
+    let mix = vars
+        .iter()
+        .find(|(k, _)| k == "MIX_HOME")
+        .map(|(_, v)| PathBuf::from(v))
+        .or_else(|| std::env::var_os("MIX_HOME").map(PathBuf::from))
+        .unwrap_or_else(|| home.join(".mix"));
+    let holds = |d: PathBuf| {
+        std::fs::read_dir(d.join("archives"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with("phx_new"))
+    };
+    // Newer Mix keeps archives under a per-version folder.
+    holds(mix.clone())
+        || std::fs::read_dir(mix.join("elixir"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| holds(e.path()))
 }
 
 fn print_missing(plan: &Plan) {
@@ -809,17 +960,46 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_only_removes_an_empty_folder_we_made() {
+    fn start_waits_past_booting_and_gives_up_on_a_dead_site() {
+        use std::io::Read;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for (i, c) in l.incoming().enumerate() {
+                let mut c = c.unwrap();
+                let _ = c.read(&mut [0; 512]);
+                let status = if i == 0 { "503 x" } else { "404 x" };
+                let _ = write!(c, "HTTP/1.1 {status}\r\ncontent-length: 0\r\n\r\n");
+            }
+        });
+        let mut lines = Vec::new();
+        let mut sink = |e: Event| lines.push(e.to_json().to_string());
+        wait_for_site("a.test", port, Duration::from_secs(10), "start", &mut sink).unwrap();
+        assert!(lines[0].contains("answered HTTP 404"), "{lines:?}");
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let err = wait_for_site("a.test", closed, Duration::ZERO, "start", &mut |_| {});
+        assert!(err.unwrap_err().contains("didn't come up"));
+    }
+
+    #[test]
+    fn cleanup_only_removes_a_folder_we_made() {
         let root = scratch("clean");
         let mine = root.join("mine");
         std::fs::create_dir(&mine).unwrap();
-        assert!(!cleanup_empty(&mine, true), "pre-existing folders are kept");
+        assert!(!cleanup(&mine, true, true), "pre-existing folders are kept");
         assert!(mine.exists());
         std::fs::write(mine.join("f"), "x").unwrap();
-        assert!(!cleanup_empty(&mine, false), "a folder with files is kept");
+        assert!(!cleanup(&mine, false, false), "later failures keep files");
         assert!(mine.join("f").exists());
-        std::fs::remove_file(mine.join("f")).unwrap();
-        assert!(cleanup_empty(&mine, false));
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&mine, &link).unwrap();
+        assert!(!cleanup(&link, false, true), "symlinks are never followed");
+        assert!(mine.join("f").exists());
+        assert!(cleanup(&mine, false, true), "a half-created project goes");
         assert!(!mine.exists());
         std::fs::remove_dir_all(root).unwrap();
     }

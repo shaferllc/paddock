@@ -7,29 +7,47 @@ import { APP_NAME } from "./brand";
 /* The "New site" wizard: pick a stack, name it, watch it get built. Everything it does is
  * `paddock new` (streamed), so the CLI and the app can never disagree about the recipe. */
 
-interface StackDef { id: string; title: string; ico: string; desc: string; php?: boolean; db?: "any" | "mysql" | "server" }
+interface StackDef { id: string; title: string; group: string; ico: string; desc: string; php?: boolean; db?: "any" | "mysql" | "server"; kit?: boolean }
+const t = (group: string, id: string, title: string, ico: string, desc: string, more: Partial<StackDef> = {}): StackDef => ({ id, title, group, ico, desc, ...more });
 export const STACKS: StackDef[] = [
-  { id: "laravel", title: "Laravel", ico: "layers", php: true, db: "any", desc: "The full-featured PHP framework. Add a React, Vue or Livewire starter if you like." },
-  { id: "laravel-go", title: "Laravel Go", ico: "bolt", db: "server", desc: "Laravel's patterns, written in Go. Builds to one fast program." },
-  { id: "laravel-rust", title: "Laravel Rust", ico: "cog", db: "server", desc: "Laravel's patterns, written in Rust. Built for speed and safety." },
-  { id: "wordpress", title: "WordPress", ico: "pen", php: true, db: "mysql", desc: "A fresh WordPress with its own database, ready for the setup screen." },
-  { id: "php", title: "PHP", ico: "php", php: true, db: "any", desc: "A plain PHP site. One index.php and you are running." },
-  { id: "static", title: "Static site", ico: "file", desc: "Plain HTML, CSS and JavaScript. Nothing to build." },
-  { id: "node", title: "Node / Vite", ico: "node", desc: "A small Node project, or a Vite app with React or Vue." },
+  t("PHP", "laravel", "Laravel", "layers", "The full-featured PHP framework.", { php: true, db: "any" }),
+  t("PHP", "laravel", "Laravel with starter kit", "sparkle", "Sign-in and a dashboard in React, Vue or Livewire.", { php: true, db: "any", kit: true }),
+  t("PHP", "symfony", "Symfony", "php", "The official Symfony skeleton.", { php: true }),
+  t("PHP", "wordpress", "WordPress", "pen", "A fresh WordPress with its own database, ready for the setup screen.", { php: true, db: "mysql" }),
+  t("PHP", "bedrock", "Bedrock", "box", "WordPress managed with Composer, by Roots.", { php: true, db: "mysql" }),
+  t("PHP", "php", "PHP", "php", "A plain PHP site. One index.php and you are running.", { php: true, db: "any" }),
+  t("JavaScript", "nextjs", "Next.js", "node", "React with server rendering, via create-next-app."),
+  t("JavaScript", "nuxt", "Nuxt", "node", "The Vue framework, via create-nuxt."),
+  t("JavaScript", "sveltekit", "SvelteKit", "node", "Svelte's app framework, via sv create."),
+  t("JavaScript", "astro", "Astro", "rocket", "Content-first sites, via create-astro."),
+  t("JavaScript", "vite-react", "Vite + React", "bolt", "A React app with TypeScript, via create-vite."),
+  t("JavaScript", "nestjs", "NestJS", "cpu", "Structured Node APIs, via the Nest CLI."),
+  t("JavaScript", "node", "Node / Vite", "node", "A small Node project, or a Vite app with React or Vue."),
+  t("Python, Ruby and Elixir", "django", "Django", "layers", "Django in its own virtualenv."),
+  t("Python, Ruby and Elixir", "fastapi", "FastAPI", "bolt", "A typed Python API, via fastapi-new."),
+  t("Python, Ruby and Elixir", "flask", "Flask", "file", "A minimal Python web app in its own virtualenv."),
+  t("Python, Ruby and Elixir", "rails", "Ruby on Rails", "route", "The official rails new.", { db: "any" }),
+  t("Python, Ruby and Elixir", "phoenix", "Phoenix", "sparkle", "The Elixir framework, via mix phx.new."),
+  t("Go, Rust and .NET", "go", "Go API", "cpu", "A tiny JSON API with the standard library."),
+  t("Go, Rust and .NET", "axum", "Rust (Axum)", "cog", "A small Axum web server."),
+  t("Go, Rust and .NET", "dotnet", ".NET", "box", "ASP.NET Core, via dotnet new web."),
+  t("Go, Rust and .NET", "laravel-go", "Laravel Go", "bolt", "Laravel's patterns, written in Go. Builds to one fast program.", { db: "server" }),
+  t("Go, Rust and .NET", "laravel-rust", "Laravel Rust", "cog", "Laravel's patterns, written in Rust. Built for speed and safety.", { db: "server" }),
+  t("Static", "static", "Static site", "file", "Plain HTML, CSS and JavaScript. Nothing to build."),
 ];
 const ENGINE: Record<string, string> = { postgres: "PostgreSQL", mysql: "MySQL", mariadb: "MariaDB" };
 const NAME_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 /** `My Cool App!` -> `my-cool-app` */
 export const suggestName = (s: string) => s.toLowerCase().trim().replace(/[\s_.]+/g, "-").replace(/[^a-z0-9-]/g, "").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 63);
 
-interface State { stack: string; name: string; dir: string; php: string; db: string; starter: string; secure: boolean }
+interface State { kit: boolean; stack: string; name: string; dir: string; php: string; db: string; starter: string; secure: boolean }
 type Step = { id: string; label: string; state: "todo" | "work" | "ok" | "bad"; note?: string };
 
 /** `stack`: skip the picker and start on that stack (Back becomes Cancel). `confirm`: ask before creating.
  *  `after`: the screen to land on once a created site's dialog closes. `onLinked`: called with the site name after "Use an existing folder". */
 export interface NewSiteOpts { stack?: string; confirm?: boolean; after?: string; onLinked?: (name: string) => void }
 export function openNewSite(mode: "new" | "existing" = "new", opts: NewSiteOpts = {}) {
-  const S: State = { stack: opts.stack ?? "laravel", name: "", dir: "", php: "", db: "", starter: "none", secure: true };
+  const S: State = { kit: false, stack: opts.stack ?? "laravel", name: "", dir: "", php: "", db: "", starter: "none", secure: true };
   const body = h("div", { class: "grid" });
   const foot = h("footer", { class: "dlg-foot" });
   let cleanup: (() => void)[] = [];
@@ -47,16 +65,22 @@ export function openNewSite(mode: "new" | "existing" = "new", opts: NewSiteOpts 
     json("services").then(toArray).then((l) => { svcs = l.filter((s) => (s.running || s.external) && ["postgres", "mysql", "mariadb"].includes(s.engine)); }).catch(() => {}),
     json("php").then(toArray).then((l) => { phps = l; }).catch(() => {}),
   ]);
-  const def = () => STACKS.find((s) => s.id === S.stack)!;
+  const def = () => STACKS.find((s) => s.id === S.stack && !!s.kit === S.kit)!;
   const flags = () => ["--stack", S.stack, ...(S.starter !== "none" ? ["--starter", S.starter] : []), ...(S.php && def().php ? ["--php", S.php] : []), ...(S.db && def().db ? ["--db", S.db] : []), ...(S.dir ? ["--dir", S.dir] : []), ...(S.secure ? [] : ["--no-secure"])];
 
   /* ---------------- step 1: choose ---------------- */
   function showPick() {
     setHead("New site", "What are you building? You can change your mind later.");
-    body.replaceChildren(modeTabs("new"),
-      h("div", { class: "stack-grid", role: "group", "aria-label": "Site type" }, STACKS.map((s) =>
-        h("button", { type: "button", class: "stack-card", "aria-pressed": String(S.stack === s.id), onclick: () => { S.stack = s.id; S.starter = "none"; S.db = ""; S.php = ""; showForm(); } },
-          h("span", { class: "stack-ico" }, icon(s.ico, 22)), h("span", { class: "stack-txt" }, h("b", {}, s.title), h("small", {}, s.desc)), h("span", { class: "stack-go" }, icon("chevron", 15))))));
+    const gallery = h("div", { class: "grid", role: "group", "aria-label": "Site type" });
+    const card = (s: StackDef) => h("button", { type: "button", class: "stack-card", "aria-pressed": String(def() === s), onclick: () => { S.stack = s.id; S.kit = !!s.kit; S.starter = s.kit ? "react" : "none"; S.db = ""; S.php = ""; showForm(); } },
+      h("span", { class: "stack-ico" }, icon(s.ico, 22)), h("span", { class: "stack-txt" }, h("b", {}, s.title), h("small", {}, s.desc)), h("span", { class: "stack-go" }, icon("chevron", 15)));
+    const paint = (q: string) => {
+      const found = STACKS.filter((s) => `${s.title} ${s.group} ${s.id} ${s.desc}`.toLowerCase().includes(q.trim().toLowerCase()));
+      const groups = [...new Set(found.map((s) => s.group))].map((g) => h("section", { class: "grid", style: "gap:8px", "aria-label": g }, h("h3", { class: "stack-group" }, g), h("div", { class: "stack-grid" }, found.filter((s) => s.group === g).map(card))));
+      gallery.replaceChildren(...(groups.length ? groups : [h("p", { class: "dim", role: "status" }, "No template matches that.")]));
+    };
+    paint("");
+    body.replaceChildren(modeTabs("new"), input({ aria: "Search templates", placeholder: "Search templates", oninput: paint }), gallery);
     setFoot(btn("Cancel", () => d.close(), { kind: "ghost" }));
   }
 
@@ -84,7 +108,7 @@ export function openNewSite(mode: "new" | "existing" = "new", opts: NewSiteOpts 
     const fields: Node[] = [nameField, dirField];
     if (S.stack === "laravel" || S.stack === "node") {
       const opts = S.stack === "laravel"
-        ? [{ value: "none", label: "Plain Laravel (no starter kit)" }, { value: "react", label: "React starter kit" }, { value: "vue", label: "Vue starter kit" }, { value: "livewire", label: "Livewire starter kit" }]
+        ? [...(S.kit ? [] : [{ value: "none", label: "Plain Laravel (no starter kit)" }]), { value: "react", label: "React starter kit" }, { value: "vue", label: "Vue starter kit" }, { value: "livewire", label: "Livewire starter kit" }]
         : [{ value: "none", label: "A small Node server" }, { value: "react", label: "React app (Vite)" }, { value: "vue", label: "Vue app (Vite)" }];
       fields.push(field("Starting point", select({ aria: "Starting point", options: opts, value: S.starter, onchange: (v) => { S.starter = v; schedule(); } })));
     }
@@ -128,7 +152,7 @@ export function openNewSite(mode: "new" | "existing" = "new", opts: NewSiteOpts 
       const kids: Kid[] = [];
       if (plan.missing?.length) kids.push(missingNote(plan.missing, probe));
       for (const n of plan.notes ?? []) kids.push(note("info", "info", n));
-      if (!plan.missing?.length) kids.push(h("div", { class: "preview" }, h("b", {}, "What happens"), h("ol", {}, (plan.steps as Row[]).map((s) => h("li", {}, s.label)))));
+      if (!plan.missing?.length) kids.push(h("div", { class: "preview" }, h("b", {}, "What happens"), h("ol", {}, (plan.steps as Row[]).map((s) => h("li", {}, s.label, s.cmd ? h("code", { class: "step-cmd" }, s.cmd) : null)))));
       status.replaceChildren(...(kids.flat() as Node[]));
       create.disabled = !S.name || !!plan.missing?.length;
     };
@@ -153,7 +177,7 @@ export function openNewSite(mode: "new" | "existing" = "new", opts: NewSiteOpts 
     const onEvent = (e: Row) => {
       switch (e.event) {
         case "plan": finalPlan = e; steps = (e.steps as Row[]).map((s) => ({ id: s.id, label: s.label, state: "todo" as const })); paint(); break;
-        case "start": mark(e.id, "work"); break;
+        case "start": { const cmd = (finalPlan?.steps as Row[] | undefined)?.find((s) => s.id === e.id)?.cmd; if (cmd) push(`$ ${cmd}`); mark(e.id, "work"); } break;
         case "output": push(e.line); { const s = steps.find((x) => x.id === e.id); if (s && s.state === "work") { s.note = String(e.line).slice(0, 90); paint(); } } break;
         case "done": mark(e.id, "ok", ""); break;
         case "fail": failure = e; if (e.id) mark(e.id, "bad", ""); break;
@@ -179,11 +203,11 @@ export function openNewSite(mode: "new" | "existing" = "new", opts: NewSiteOpts 
       f.missing?.length ? missingNote(f.missing, () => start()) : note("bad", "alert", h("span", { style: "white-space:pre-line" }, String(f.message ?? first).trim() || "Something went wrong.")),
       f.hint ? note("info", "info", f.hint) : null,
       done.length ? h("p", { class: "dim", style: "font-size:12.5px" }, `Already done: ${done.join(", ")}.`) : null,
-      f.dir && !preflight ? h("p", { class: "dim", style: "font-size:12.5px" }, f.removed_empty_dir ? "The empty folder it created was removed." : `Your files are still in ${f.dir}. Nothing was deleted.`) : null].filter(Boolean) as Node[]);
+      f.dir && !preflight ? h("p", { class: "dim", style: "font-size:12.5px" }, f.removed_empty_dir ? "The unfinished folder it created was removed." : `Your files are still in ${f.dir}. Nothing was deleted.`) : null].filter(Boolean) as Node[]);
     errBox.closest("dialog")?.querySelector<HTMLDetailsElement>(".log-det")?.setAttribute("open", "");
     const detail = () => [`${APP_NAME}: new site failed`, `site: ${S.name} (${S.stack})`, `step: ${f.id ?? "-"} ${f.label ?? ""}`, `message: ${f.message}`, f.hint ? `hint: ${f.hint}` : "", `completed: ${(f.completed ?? []).join(", ") || "-"}`, `not run: ${(f.remaining ?? []).join(", ") || "-"}`, "", "Output:", ...log].filter((l) => l !== "").join("\n");
     setFoot(btn("Back to details", () => showForm(), { kind: "ghost" }), btn("Copy details", () => copy(detail(), "Details copied"), { icon: "copy" }),
-      btn("Try again", () => start(preflight ? undefined : f.id), { kind: "primary", icon: "refresh" }));
+      btn("Try again", () => start(preflight || f.removed_empty_dir ? undefined : f.id), { kind: "primary", icon: "refresh" }));
   }
 
   /* ---------------- success ---------------- */

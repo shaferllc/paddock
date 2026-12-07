@@ -176,7 +176,9 @@ export async function mockPick() { await sleep(350); return "/Users/tom/Projects
  * the stream at the database step; "taken" is a folder that already has files. */
 const toolsMissing = params.get("tools") === "missing";
 const flag = (a: string[], f: string) => (a.includes(f) ? a[a.indexOf(f) + 1] : undefined);
-const STACK_LABEL: Record<string, string> = { laravel: "Laravel", "laravel-go": "Laravel Go", "laravel-rust": "Laravel Rust", wordpress: "WordPress", php: "PHP", static: "Static site", node: "Node / Vite" };
+const STACK_LABEL: Record<string, string> = { laravel: "Laravel", "laravel-go": "Laravel Go", "laravel-rust": "Laravel Rust", wordpress: "WordPress", php: "PHP", static: "Static site", node: "Node / Vite", symfony: "Symfony", bedrock: "Bedrock", nextjs: "Next.js", nuxt: "Nuxt", sveltekit: "SvelteKit", astro: "Astro", "vite-react": "Vite + React", nestjs: "NestJS", django: "Django", fastapi: "FastAPI", flask: "Flask", rails: "Ruby on Rails", phoenix: "Phoenix", go: "Go API", axum: "Rust (Axum)", dotnet: ".NET" };
+/** Templates served by their own process, and the scaffolder each one runs. */
+const SCAFFOLD: Record<string, string> = { nextjs: "npm create next-app@latest", nuxt: "npm create nuxt@latest", sveltekit: "npx --yes sv@latest create", astro: "npm create astro@latest", "vite-react": "npm create vite@latest", nestjs: "npx --yes @nestjs/cli@latest new", django: "django-admin startproject config .", fastapi: "uvx fastapi-new", flask: "pip install flask", rails: "rails new", phoenix: "mix phx.new", go: "go mod init", axum: "cargo new", dotnet: "dotnet new web --output" };
 const machine = () => ({ composer: !toolsMissing, laravel_installer: !toolsMissing, laravel_cli: "/Users/tom/.laravel/bin/laravel", wp_cli: false, rails: true, php: true, node: !toolsMissing, npm: !toolsMissing, git: true, go: true, cargo: true });
 function newPlan(args: string[]): Row {
   const name = args[1];
@@ -188,23 +190,28 @@ function newPlan(args: string[]): Row {
   if (name === "taken") throw new DplError(`${parent}/taken already has files in it. Pick a different name or folder; paddock won't write over an existing project`);
   const sql = services.filter((s) => s.running && ["postgres", "mysql", "mariadb"].includes(s.engine));
   let db: string = flag(args, "--db") ?? "";
-  if (!db) db = stack === "wordpress" ? (sql.find((s) => s.engine !== "postgres")?.engine ?? "") : sql.length === 1 ? sql[0].engine : "sqlite";
-  if (stack === "wordpress" && !db) throw new DplError("WordPress needs a running MySQL or MariaDB service (or pass --db). Create one: `paddock service create mysql1 --engine mysql`");
+  if (!db) db = ["wordpress", "bedrock"].includes(stack) ? (sql.find((s) => s.engine !== "postgres")?.engine ?? "") : sql.length === 1 ? sql[0].engine : "sqlite";
+  if (["wordpress", "bedrock"].includes(stack) && !db) throw new DplError("WordPress needs a running MySQL or MariaDB service (or pass --db). Create one: `paddock service create mysql1 --engine mysql`");
   if (stack === "wordpress" && ["postgres", "sqlite"].includes(db)) throw new DplError(`WordPress needs MySQL or MariaDB, not ${db === "postgres" ? "PostgreSQL" : "SQLite"}`);
-  if (["static", "node"].includes(stack) || (["laravel-go", "laravel-rust"].includes(stack) && db === "sqlite")) db = "none";
+  if (["django", "phoenix"].includes(stack)) db = "sqlite";
+  else if (["static", "node", "symfony"].includes(stack) || (stack in SCAFFOLD && stack !== "rails") || (["laravel-go", "laravel-rust"].includes(stack) && db === "sqlite")) db = "none";
   const svc = sql.find((s) => s.engine === db);
   const dbn = svc ? name.replace(/-/g, "_") : null;
   const label = STACK_LABEL[stack] ?? stack;
   const steps: { id: string; label: string }[] = [{ id: "create", label: stack === "wordpress" ? "Download WordPress" : ["php", "static", "node"].includes(stack) && starter === "none" ? "Create the starter files" : `Create the ${label} project` }];
   if (svc) { steps.push({ id: "database", label: `Create the ${dbn} database` }); if (stack !== "wordpress") steps.push({ id: "env", label: "Point .env at the database" }); }
   steps.push({ id: "link", label: `Add ${name}.test to Paddock` });
-  if (stack.startsWith("laravel-")) steps.push({ id: "adapter", label: `Run it as a ${label} app` });
+  if (stack.startsWith("laravel-") || stack in SCAFFOLD) steps.push({ id: "adapter", label: `Run it as a ${label} app` });
   if (flag(args, "--php") && ["laravel", "wordpress", "php"].includes(stack)) steps.push({ id: "php", label: `Use PHP ${flag(args, "--php")}` });
+  if (stack in SCAFFOLD) steps.push({ id: "start", label: "Start it and wait for an answer" });
   if (secure) { steps.push({ id: "secure", label: "Turn on HTTPS" }); if (stack === "laravel") steps.push({ id: "appurl", label: "Set APP_URL" }); }
   if ((stack === "laravel" && db !== "none") || (stack.startsWith("laravel-") && db !== "none")) steps.push({ id: "migrate", label: "Set up the database tables" });
   if (stack.startsWith("laravel-")) steps.push({ id: "build", label: "Build the app for the first time" });
   if (stack === "node") steps.push({ id: "build", label: "Install packages" });
+  const cmds: Record<string, string> = { create: `${SCAFFOLD[stack] ?? (stack === "wordpress" ? "wp core download" : "composer create-project")} ${name}`, link: `paddock link ${parent}/${name} --name ${name}`, adapter: `paddock adapter set ${name} ${stack}`, start: `GET http://${name}.test/`, secure: `paddock secure ${name}` };
+  for (const s of steps as Row[]) s.cmd = cmds[s.id];
   const missing: Row[] = [];
+  if (toolsMissing && stack === "phoenix") missing.push({ tool: "phx_new", why: "is the official Phoenix generator", install: "mix local.hex --force && mix archive.install hex phx_new --force" });
   if (toolsMissing && ["laravel", "wordpress"].includes(stack)) missing.push({ tool: "composer", why: "creates the Laravel project", install: "brew install composer   (or see https://getcomposer.org/download/)" });
   if (toolsMissing && stack === "node") missing.push({ tool: "npm", why: "installs your packages", install: "brew install node   (or `paddock node install`)" });
   return { event: "plan", name, stack, stack_label: label, dir: `${parent}/${name}`, docroot: `${parent}/${name}`, url: `${secure ? "https" : "http"}://${name}.test`, db, db_name: dbn, missing, notes: db === "none" && stack.startsWith("laravel-") ? ["Laravel Go/Rust apps use a database server, so no database was set up. Pick PostgreSQL or MySQL to wire one in."] : [], steps,

@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- New project templates: `paddock new --stack` and the New site gallery (grouped, searchable) add Symfony, Bedrock, Next.js, Nuxt, SvelteKit, Astro, Vite + React, NestJS, Django, FastAPI, Flask, Phoenix, a Go API, Rust (Axum) and .NET. Each uses the official scaffolder where there is one and Paddock's managed runtimes, then links and starts the site. Plans and `--dry-run` now show every command. See `docs/new-project.md`.
+- `paddock new`: Laravel starter kits work without the global Laravel installer; a project folder Paddock created is removed when creating the project fails; the official `~/.laravel/bin/laravel` on your `PATH` is no longer mistaken for the Composer installer.
 - Walkthrough: steps with automatic checks for the error page, exception replay, remote ingest and logs, projects and links, export and import, SQLite, the WordPress screen, remote page speed, Tinker languages, runtimes, PHP extensions, framework site types, queues and storage. A missing optional dependency now shows as skipped, and "Set up + run all" links the demo sites first and probes the step debugger.
 - Tinker: Python, JavaScript/TypeScript, Ruby, Lua, Perl, Bash and SQL now run over SSH, Docker, Sail and Kubernetes connections, with SQL read-only by default. Compiled languages stay local.
 

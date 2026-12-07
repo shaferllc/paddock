@@ -342,7 +342,7 @@ Options:
 ### `paddock new`
 
 ```text
-Creates the project (Laravel, Laravel Go/Rust, WordPress, PHP, static or Node), makes its database on a running service and writes .env, links the site, pins PHP, turns on HTTPS, runs migrations and the first build, then opens it. Stops at the first step that fails, tells you what already happened, and leaves the folder in place. Never overwrites a folder that has files in it.
+Creates a project from a template (PHP, JavaScript, Python, Ruby, Elixir, Go, Rust, .NET or static) with the official scaffolder where there is one, using Paddock's managed runtimes; makes the database where the template wants one, links the site, starts it, turns on HTTPS and opens it. --dry-run shows every command first. Missing tools are reported with their install command; nothing is installed globally for you. Stops at the first step that fails: a folder Paddock created is removed if creating the project failed, otherwise your files stay and --from resumes. Never overwrites a folder that has files in it.
 
 Usage: paddock new [OPTIONS] <NAME>
 
@@ -355,7 +355,7 @@ Options:
           Target a specific dply host for this invocation (else the stored default)
 
       --stack <STACK>
-          laravel | laravel-go | laravel-rust | wordpress | php | static | node | rails
+          laravel | laravel-go | laravel-rust | symfony | wordpress | bedrock | php | static | node | nextjs | nuxt | sveltekit | astro | vite-react | nestjs | django | fastapi | flask | rails | phoenix | go | axum | dotnet
 
           [default: laravel]
 
@@ -1500,7 +1500,8 @@ Options:
       --code <CODE>              The code (default: stdin, so it never shows up in the process list)
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
-      --cursor <CURSOR>          Byte offset of the cursor (default: end of code)
+      --cursor <CURSOR>          Cursor offset (default: end of code). Bytes for PHP, UTF-16 units otherwise
+      --lang <LANG>              A language id, or `auto` to detect it from the project [default: auto]
   -h, --help                     Print help
 ```
 
@@ -1612,6 +1613,7 @@ Options:
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
       --tag <TAGS>
       --site <SITE>
+      --lang <LANG>              The snippet's language id (default: PHP)
   -h, --help                     Print help
 ```
 

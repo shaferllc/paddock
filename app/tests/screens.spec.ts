@@ -75,6 +75,23 @@ test.describe("new site wizard", () => {
     await expect(dlg.getByRole("button", { name: /^Create/ })).toBeEnabled();
   });
 
+  test("searches templates and creates one with a progress log", async ({ page }) => {
+    await openApp(page, "sites");
+    await page.getByRole("button", { name: "New site" }).first().click();
+    const dlg = page.locator("dialog.dlg[open]");
+    await expect(dlg.getByRole("region", { name: "JavaScript" })).toBeVisible();
+    await dlg.getByLabel("Search templates").fill("django");
+    await expect(dlg.locator(".stack-card")).toHaveCount(1);
+    await dlg.getByLabel("Search templates").fill("zzz");
+    await expect(dlg.getByText("No template matches that.")).toBeVisible();
+    await dlg.getByLabel("Search templates").fill("next");
+    await dlg.locator(".stack-card", { hasText: "Next.js" }).click();
+    await dlg.getByLabel("Site name").fill("shop");
+    await expect(dlg.locator(".step-cmd").first()).toContainText("create next-app@latest shop");
+    await dlg.getByRole("button", { name: /^Create/ }).click();
+    await expect(dlg.getByText("shop is ready")).toBeVisible({ timeout: 20_000 });
+  });
+
   test("opens from the keyboard shortcut", async ({ page }) => {
     await openApp(page, "sites");
     await page.keyboard.press("ControlOrMeta+n");

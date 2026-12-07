@@ -12,8 +12,10 @@
 //! `--database`, `--npm`, `--no-boost`, `--force`, `-n`), `composer
 //! create-project`, `wp core download --path`, `wp config create ... --skip-check`.
 //! Not verified (tool absent): `laravel new --go|--rust` (taken from the existing
-//! `paddock laravel new` helper) and `npm create vite@latest <dir> -- --template`
-//! (from Vite's documentation).
+//! `paddock laravel new` helper). The JavaScript scaffolders' flags are each
+//! tool's own `--help` (create-next-app, create-vite, create-nuxt, `sv create`,
+//! create-astro, `nest new`), and `uvx fastapi-new` is the FastAPI team's.
+//! Flask, Go and Axum ship no scaffolder: their few files are written here.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -35,10 +37,25 @@ pub enum Stack {
     Static,
     Node,
     Rails,
+    Symfony,
+    Bedrock,
+    Nextjs,
+    Nuxt,
+    Sveltekit,
+    Astro,
+    Vite,
+    Nestjs,
+    Django,
+    Fastapi,
+    Flask,
+    Phoenix,
+    Go,
+    Axum,
+    Dotnet,
 }
 
 impl Stack {
-    pub const ALL: [&'static str; 8] = [
+    pub const ALL: [&'static str; 23] = [
         "laravel",
         "laravel-go",
         "laravel-rust",
@@ -47,6 +64,21 @@ impl Stack {
         "static",
         "node",
         "rails",
+        "symfony",
+        "bedrock",
+        "nextjs",
+        "nuxt",
+        "sveltekit",
+        "astro",
+        "vite-react",
+        "nestjs",
+        "django",
+        "fastapi",
+        "flask",
+        "phoenix",
+        "go",
+        "axum",
+        "dotnet",
     ];
 
     pub fn parse(s: &str) -> Result<Stack, String> {
@@ -59,6 +91,21 @@ impl Stack {
             "static" => Stack::Static,
             "node" => Stack::Node,
             "rails" | "ruby-on-rails" => Stack::Rails,
+            "symfony" => Stack::Symfony,
+            "bedrock" => Stack::Bedrock,
+            "nextjs" | "next" => Stack::Nextjs,
+            "nuxt" => Stack::Nuxt,
+            "sveltekit" | "svelte" => Stack::Sveltekit,
+            "astro" => Stack::Astro,
+            "vite-react" | "vite" => Stack::Vite,
+            "nestjs" | "nest" => Stack::Nestjs,
+            "django" => Stack::Django,
+            "fastapi" => Stack::Fastapi,
+            "flask" => Stack::Flask,
+            "phoenix" => Stack::Phoenix,
+            "go" | "go-api" => Stack::Go,
+            "axum" | "rust" => Stack::Axum,
+            "dotnet" | "aspnet" => Stack::Dotnet,
             other => {
                 return Err(format!(
                     "unknown stack `{other}` (choose one of: {})",
@@ -82,12 +129,30 @@ impl Stack {
             Stack::Static => "Static site",
             Stack::Node => "Node / Vite",
             Stack::Rails => "Ruby on Rails",
+            Stack::Symfony => "Symfony",
+            Stack::Bedrock => "Bedrock",
+            Stack::Nextjs => "Next.js",
+            Stack::Nuxt => "Nuxt",
+            Stack::Sveltekit => "SvelteKit",
+            Stack::Astro => "Astro",
+            Stack::Vite => "Vite + React",
+            Stack::Nestjs => "NestJS",
+            Stack::Django => "Django",
+            Stack::Fastapi => "FastAPI",
+            Stack::Flask => "Flask",
+            Stack::Phoenix => "Phoenix",
+            Stack::Go => "Go API",
+            Stack::Axum => "Rust (Axum)",
+            Stack::Dotnet => ".NET",
         }
     }
 
     /// Whether the site is served by PHP (so a PHP pin and `.test` PHP apply).
     pub fn is_php(self) -> bool {
-        matches!(self, Stack::Laravel | Stack::Wordpress | Stack::Php)
+        matches!(
+            self,
+            Stack::Laravel | Stack::Wordpress | Stack::Php | Stack::Symfony | Stack::Bedrock
+        )
     }
 
     fn adapter(self) -> Option<&'static str> {
@@ -95,6 +160,19 @@ impl Stack {
             Stack::LaravelGo => Some("laravel-go"),
             Stack::LaravelRust => Some("laravel-rust"),
             Stack::Rails => Some("rails"),
+            Stack::Nextjs => Some("nextjs"),
+            Stack::Nuxt => Some("nuxt"),
+            Stack::Sveltekit => Some("sveltekit"),
+            Stack::Astro => Some("astro"),
+            Stack::Vite => Some("vite"),
+            Stack::Nestjs => Some("nestjs"),
+            Stack::Django => Some("django"),
+            Stack::Fastapi => Some("fastapi"),
+            Stack::Flask => Some("flask"),
+            Stack::Phoenix => Some("phoenix"),
+            Stack::Go => Some("go"),
+            Stack::Axum => Some("axum"),
+            Stack::Dotnet => Some("aspnet"),
             _ => None,
         }
     }
@@ -198,6 +276,12 @@ pub struct Machine {
     pub cargo: bool,
     /// The `rails` generator (a Ruby with the rails gem).
     pub rails: bool,
+    pub python: bool,
+    pub uvx: bool,
+    pub mix: bool,
+    /// The `phx_new` Mix archive (set by the caller: it lives in `MIX_HOME`).
+    pub phx_new: bool,
+    pub dotnet: bool,
 }
 
 /// Find `name` in the directories of `path` (no fallback directories: tests and
@@ -237,6 +321,11 @@ impl Machine {
             go: has("go"),
             cargo: has("cargo"),
             rails: has("rails"),
+            python: has("python3"),
+            uvx: has("uvx"),
+            mix: has("mix"),
+            phx_new: false,
+            dotnet: has("dotnet"),
         }
     }
 }
@@ -269,6 +358,8 @@ pub struct Env {
     pub tld: String,
     /// Whether the project directory already exists (and is empty).
     pub dir_exists: bool,
+    /// The daemon proxy's plain-http port (the "start it" step knocks there).
+    pub http_port: u16,
 }
 
 // -------------------------------------------------------------- name and dir
@@ -330,6 +421,12 @@ pub enum Action {
     },
     /// Create these files (parent folders included); never overwrite.
     WriteFiles { files: Vec<(PathBuf, String)> },
+    /// Write these files, replacing what the scaffolder just generated.
+    Replace { files: Vec<(PathBuf, String)> },
+    /// Add `text` to the end of a generated file.
+    Append { path: PathBuf, text: String },
+    /// Ask the proxy for `host` until the app behind it answers.
+    Start { host: String, port: u16 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -343,7 +440,50 @@ pub struct Step {
     pub action: Action,
 }
 
+/// The step ids that make the project folder. A failure in one of these leaves
+/// nothing worth resuming, so a folder Paddock created is removed again.
+pub const CREATE_STEPS: [&str; 6] = ["create", "venv", "deps", "scaffold", "configure", "files"];
+
 impl Step {
+    /// What the step does, as a line a person can read (and mostly re-run).
+    pub fn command_line(&self) -> String {
+        let names = |files: &[(PathBuf, String)]| {
+            files
+                .iter()
+                .map(|(p, _)| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        match &self.action {
+            Action::Run => std::iter::once(&self.command)
+                .chain(&self.args)
+                .map(|w| {
+                    let plain = !w.is_empty()
+                        && w.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "-_./=:@,+".contains(c));
+                    if plain {
+                        w.clone()
+                    } else {
+                        crate::shims::sh_quote(w)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" "),
+            Action::MergeEnv { path, vars } => format!(
+                "set {} in {}",
+                vars.iter()
+                    .map(|(k, _)| k.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                path.display()
+            ),
+            Action::WriteFiles { files } => format!("write {}", names(files)),
+            Action::Replace { files } => format!("rewrite {}", names(files)),
+            Action::Append { path, .. } => format!("append to {}", path.display()),
+            Action::Start { host, port } => format!("GET http://{host}/ via 127.0.0.1:{port}"),
+        }
+    }
+
     fn run(id: &'static str, label: impl Into<String>, command: impl Into<String>) -> Step {
         Step {
             id,
@@ -416,8 +556,9 @@ pub fn resolve_db(
     requested: Option<Db>,
     services: &[DbService],
 ) -> Result<(Db, Option<DbService>), String> {
+    let wp = matches!(stack, Stack::Wordpress | Stack::Bedrock);
     let eligible = |s: &&DbService| match stack {
-        Stack::Wordpress => matches!(s.engine.as_str(), "mysql" | "mariadb"),
+        Stack::Wordpress | Stack::Bedrock => matches!(s.engine.as_str(), "mysql" | "mariadb"),
         _ => matches!(s.engine.as_str(), "postgres" | "mysql" | "mariadb"),
     };
     let to_db = |engine: &str| match engine {
@@ -427,7 +568,7 @@ pub fn resolve_db(
     };
     match requested {
         Some(d @ (Db::Postgres | Db::Mysql | Db::Mariadb)) => {
-            if stack == Stack::Wordpress && d == Db::Postgres {
+            if wp && d == Db::Postgres {
                 return Err("WordPress needs MySQL or MariaDB, not PostgreSQL".into());
             }
             let engine = d.engine().unwrap_or_default();
@@ -438,15 +579,13 @@ pub fn resolve_db(
                 )),
             }
         }
-        Some(Db::Sqlite) if stack == Stack::Wordpress => {
-            Err("WordPress needs MySQL or MariaDB, not SQLite".into())
-        }
+        Some(Db::Sqlite) if wp => Err("WordPress needs MySQL or MariaDB, not SQLite".into()),
         Some(d) => Ok((d, None)),
         None => {
             let ok: Vec<&DbService> = services.iter().filter(eligible).collect();
             if ok.len() == 1 {
                 Ok((to_db(&ok[0].engine), Some(ok[0].clone())))
-            } else if stack == Stack::Wordpress {
+            } else if wp {
                 Err("WordPress needs a running MySQL or MariaDB service (or pass --db). Create one: `paddock service create mysql1 --engine mysql`".into())
             } else {
                 Ok((Db::Sqlite, None))
@@ -562,8 +701,44 @@ pub fn build(opts: &Options, env: &Env) -> Result<Plan, String> {
     let mut notes = Vec::new();
     let mut missing = Vec::new();
 
-    // Database.
-    let (mut db, mut service) = resolve_db(stack, opts.db, &env.services)?;
+    let letter_first = name.starts_with(|c: char| c.is_ascii_lowercase());
+    if !letter_first && matches!(stack, Stack::Rails | Stack::Phoenix | Stack::Axum) {
+        return Err(format!(
+            "{} needs a name that starts with a letter",
+            stack.label()
+        ));
+    }
+
+    // Database. Templates that keep their own database (or none) never get a
+    // server wired in behind their back.
+    let own_db = match stack {
+        Stack::Django | Stack::Phoenix => Some(Db::Sqlite),
+        Stack::Symfony
+        | Stack::Nextjs
+        | Stack::Nuxt
+        | Stack::Sveltekit
+        | Stack::Astro
+        | Stack::Vite
+        | Stack::Nestjs
+        | Stack::Fastapi
+        | Stack::Flask
+        | Stack::Go
+        | Stack::Axum
+        | Stack::Dotnet => Some(Db::None),
+        _ => None,
+    };
+    let requested = match (own_db, opts.db) {
+        (Some(own), Some(d)) if d != own && d != Db::None => {
+            return Err(format!(
+                "--db {} isn't wired up for {}; leave it off and set the database up in the project",
+                d.id(),
+                stack.label()
+            ));
+        }
+        (Some(own), d) => Some(d.unwrap_or(own)),
+        (None, d) => d,
+    };
+    let (mut db, mut service) = resolve_db(stack, requested, &env.services)?;
     if matches!(stack, Stack::Static) && db != Db::None {
         db = Db::None;
         service = None;
@@ -577,19 +752,24 @@ pub fn build(opts: &Options, env: &Env) -> Result<Plan, String> {
     }
     let db_name = service.as_ref().map(|_| db_name_for(name));
 
+    if matches!(stack, Stack::Flask | Stack::Go | Stack::Axum) {
+        notes.push(format!(
+            "{} has no official scaffolder, so Paddock writes a minimal starter itself.",
+            stack.label()
+        ));
+    }
+
     // Preflight.
     let composer_hint = "brew install composer   (or see https://getcomposer.org/download/)";
     let php_hint = "paddock php install 8.4";
+    let node_hint = "brew install node   (or `paddock runtime install node lts`)";
+    let python_hint = "brew install python   (or `paddock runtime install python 3.13`)";
     match stack {
         Stack::Laravel => {
-            let needs_installer = opts.starter != Starter::None;
-            if needs_installer && !m.laravel_installer {
-                missing.push(miss(
-                    "laravel",
-                    "starter kits come from the Laravel installer",
-                    "composer global require laravel/installer",
-                ));
-            } else if !m.laravel_installer && !m.composer {
+            if opts.starter != Starter::None && !m.npm {
+                missing.push(miss("npm", "builds the starter kit's assets", node_hint));
+            }
+            if !m.laravel_installer && !m.composer {
                 missing.push(miss(
                     "composer",
                     "creates the Laravel project",
@@ -651,6 +831,77 @@ pub fn build(opts: &Options, env: &Env) -> Result<Plan, String> {
                 ));
             }
         }
+        Stack::Symfony | Stack::Bedrock => {
+            if !m.composer {
+                missing.push(miss("composer", "creates the project", composer_hint));
+            }
+            if !m.php {
+                missing.push(miss("php", "runs the site", php_hint));
+            }
+        }
+        Stack::Nextjs
+        | Stack::Nuxt
+        | Stack::Sveltekit
+        | Stack::Astro
+        | Stack::Vite
+        | Stack::Nestjs => {
+            if !m.npm {
+                missing.push(miss("npm", "runs the official scaffolder", node_hint));
+            }
+        }
+        Stack::Django | Stack::Flask => {
+            if !m.python {
+                missing.push(miss(
+                    "python3",
+                    "creates the project's virtualenv",
+                    python_hint,
+                ));
+            }
+        }
+        Stack::Fastapi => {
+            if !m.uvx {
+                missing.push(miss(
+                    "uvx",
+                    "runs FastAPI's `fastapi-new` scaffolder",
+                    "brew install uv",
+                ));
+            }
+        }
+        Stack::Phoenix => {
+            if !m.mix {
+                missing.push(miss(
+                    "mix",
+                    "creates and runs Phoenix apps",
+                    "brew install elixir   (or `paddock runtime install elixir latest`)",
+                ));
+            }
+            if !m.phx_new {
+                missing.push(miss(
+                    "phx_new",
+                    "is the official Phoenix generator",
+                    "mix local.hex --force && mix archive.install hex phx_new --force",
+                ));
+            }
+        }
+        Stack::Go => {
+            if !m.go {
+                missing.push(miss("go", "builds your API", "paddock go install"));
+            }
+        }
+        Stack::Axum => {
+            if !m.cargo {
+                missing.push(miss("cargo", "builds your API", "paddock rust install"));
+            }
+        }
+        Stack::Dotnet => {
+            if !m.dotnet {
+                missing.push(miss(
+                    "dotnet",
+                    "creates and runs the app",
+                    "brew install dotnet   (or `paddock runtime install dotnet lts`)",
+                ));
+            }
+        }
     }
 
     // Steps.
@@ -660,6 +911,21 @@ pub fn build(opts: &Options, env: &Env) -> Result<Plan, String> {
 
     // 1. Create the project.
     match stack {
+        // The official starter kits are Composer projects themselves, so a
+        // machine without the global installer needs nothing new.
+        Stack::Laravel if !m.laravel_installer && opts.starter != Starter::None => {
+            let kit = match opts.starter {
+                Starter::React => "laravel/react-starter-kit",
+                Starter::Vue => "laravel/vue-starter-kit",
+                _ => "laravel/livewire-starter-kit",
+            };
+            steps.push(composer_create(
+                kit,
+                name,
+                &opts.dir,
+                "Create the Laravel project",
+            ));
+        }
         Stack::Laravel => {
             if m.laravel_installer {
                 let mut a = vec!["new".to_string(), name.to_string()];
@@ -764,6 +1030,43 @@ pub fn build(opts: &Options, env: &Env) -> Result<Plan, String> {
                     .cwd(&opts.dir),
             );
         }
+        Stack::Symfony => steps.push(composer_create(
+            "symfony/skeleton",
+            name,
+            &opts.dir,
+            "Create the Symfony project",
+        )),
+        Stack::Bedrock => {
+            steps.push(composer_create(
+                "roots/bedrock",
+                name,
+                &opts.dir,
+                "Create the Bedrock project",
+            ));
+            // Bedrock leaves `.env` to you; everything it requires is in the example.
+            steps.push(
+                Step::run("configure", "Start .env from the example", "php")
+                    .args(["-r", "exit(copy('.env.example', '.env') ? 0 : 1);"])
+                    .cwd(&target),
+            );
+            notes.push(
+                "Set the security keys in .env before going further: https://roots.io/salts.html"
+                    .to_string(),
+            );
+        }
+        Stack::Nextjs
+        | Stack::Nuxt
+        | Stack::Sveltekit
+        | Stack::Astro
+        | Stack::Vite
+        | Stack::Nestjs
+        | Stack::Django
+        | Stack::Fastapi
+        | Stack::Flask
+        | Stack::Phoenix
+        | Stack::Go
+        | Stack::Axum
+        | Stack::Dotnet => steps.extend(scaffold(stack, name, db, &opts.dir, &target)),
         Stack::Php => steps.push(Step::action(
             "create",
             "Create the starter files",
@@ -829,6 +1132,21 @@ pub fn build(opts: &Options, env: &Env) -> Result<Plan, String> {
             None => "dotenv".into(),
         };
         match stack {
+            Stack::Bedrock => steps.push(Step::action(
+                "env",
+                "Point .env at the database",
+                Action::MergeEnv {
+                    path: target.join(".env"),
+                    vars: [
+                        ("DB_NAME", dbn.clone()),
+                        ("DB_USER", "root".into()),
+                        ("DB_PASSWORD", String::new()),
+                        ("DB_HOST", format!("127.0.0.1:{}", svc.port)),
+                    ]
+                    .map(|(k, v)| (k.to_string(), v))
+                    .to_vec(),
+                },
+            )),
             Stack::Wordpress => {
                 if m.wp_cli {
                     steps.push(
@@ -892,18 +1210,30 @@ pub fn build(opts: &Options, env: &Env) -> Result<Plan, String> {
     if let (Some(v), true) = (&opts.php, stack.is_php()) {
         steps.push(pdk(env, "php", format!("Use PHP {v}"), &["use", v, name]));
     }
+    // HTTPS, and the address the app should call itself. A site with its own
+    // process gets these after it has been started, so that check stays a plain
+    // request to the proxy.
+    let mut https = Vec::new();
     if opts.secure {
-        steps.push(pdk(env, "secure", "Turn on HTTPS", &["secure", name]));
-        if matches!(stack, Stack::Laravel) {
-            steps.push(Step::action(
-                "appurl",
-                "Set APP_URL",
-                Action::MergeEnv {
-                    path: target.join(".env"),
-                    vars: vec![("APP_URL".into(), secure_url.clone())],
-                },
-            ));
-        }
+        https.push(pdk(env, "secure", "Turn on HTTPS", &["secure", name]));
+    }
+    let url_key = match stack {
+        Stack::Laravel if opts.secure => Some("APP_URL"),
+        Stack::Bedrock => Some("WP_HOME"),
+        _ => None,
+    };
+    if let Some(key) = url_key {
+        https.push(Step::action(
+            "appurl",
+            format!("Set {key}"),
+            Action::MergeEnv {
+                path: target.join(".env"),
+                vars: vec![(key.into(), secure_url.clone())],
+            },
+        ));
+    }
+    if stack.adapter().is_none() {
+        steps.append(&mut https);
     }
 
     // 4. Migrations and the first build.
@@ -939,7 +1269,48 @@ pub fn build(opts: &Options, env: &Env) -> Result<Plan, String> {
         }
         steps.push(s);
     }
+    if stack == Stack::Django && db != Db::None {
+        steps.push(
+            Step::run(
+                "migrate",
+                "Set up the database tables",
+                target.join(".venv/bin/python").to_string_lossy(),
+            )
+            .args(["manage.py", "migrate"])
+            .cwd(&target),
+        );
+    }
+    if stack == Stack::Phoenix && db != Db::None {
+        steps.push(
+            Step::run("migrate", "Set up the database", "mix")
+                .args(["ecto.create"])
+                .cwd(&target),
+        );
+    }
+    let first_build = |command: &str| {
+        Step::run("build", "Build the app for the first time", command).cwd(&target)
+    };
     match stack {
+        Stack::Laravel if !m.laravel_installer && opts.starter != Starter::None => {
+            steps.push(
+                Step::run("build", "Install packages", "npm")
+                    .args(["install"])
+                    .cwd(&target),
+            );
+            steps.push(
+                Step::run("assets", "Build the assets", "npm")
+                    .args(["run", "build"])
+                    .cwd(&target),
+            );
+        }
+        Stack::Vite => steps.push(
+            Step::run("build", "Install packages", "npm")
+                .args(["install"])
+                .cwd(&target),
+        ),
+        Stack::Go => steps.push(first_build("go").args(["build", "./..."])),
+        Stack::Axum => steps.push(first_build("cargo").args(["build"])),
+        Stack::Dotnet => steps.push(first_build("dotnet").args(["build"])),
         Stack::LaravelGo => steps.push(
             Step::run("build", "Build the app for the first time", "go")
                 .args(["build", "./..."])
@@ -958,7 +1329,20 @@ pub fn build(opts: &Options, env: &Env) -> Result<Plan, String> {
         _ => {}
     }
 
-    // 5. Open.
+    // 5. Start it, then HTTPS.
+    if stack.adapter().is_some() {
+        steps.push(Step::action(
+            "start",
+            "Start it and wait for an answer",
+            Action::Start {
+                host: format!("{name}.{}", env.tld),
+                port: env.http_port,
+            },
+        ));
+        steps.append(&mut https);
+    }
+
+    // 6. Open.
     if opts.open {
         steps.push(pdk(env, "open", "Open it in your browser", &["open", name]));
     }
@@ -976,6 +1360,289 @@ pub fn build(opts: &Options, env: &Env) -> Result<Plan, String> {
         notes,
     })
 }
+
+fn composer_create(package: &str, name: &str, dir: &Path, label: &str) -> Step {
+    Step::run("create", label, "composer")
+        .args([
+            "create-project",
+            package,
+            name,
+            "--no-interaction",
+            "--prefer-dist",
+        ])
+        .cwd(dir)
+}
+
+/// The steps that make a non-PHP template's folder.
+fn scaffold(stack: Stack, name: &str, db: Db, parent: &Path, target: &Path) -> Vec<Step> {
+    let label = format!("Create the {} project", stack.label());
+    let run = |command: &str, args: &[&str]| {
+        Step::run("create", label.clone(), command)
+            .args(args.iter().copied())
+            .cwd(parent)
+    };
+    let files = |id, label: &str, list: &[(&str, &str)]| {
+        Step::action(
+            id,
+            label,
+            Action::WriteFiles {
+                files: list
+                    .iter()
+                    .map(|(p, t)| (target.join(p), t.replace("{name}", name)))
+                    .collect(),
+            },
+        )
+    };
+    let replace = |path: &str, text: &str| {
+        Step::action(
+            "configure",
+            "Adjust the generated files",
+            Action::Replace {
+                files: vec![(target.join(path), text.replace("{name}", name))],
+            },
+        )
+    };
+    let venv = || {
+        Step::run("venv", "Create the project's virtualenv", "python3")
+            .args(["-m", "venv", &target.join(".venv").to_string_lossy()])
+            .cwd(parent)
+    };
+    let pip = |package: &str| {
+        Step::run(
+            "deps",
+            format!("Install {package} into the virtualenv"),
+            target.join(".venv/bin/pip").to_string_lossy(),
+        )
+        .args(["install", package])
+        .cwd(target)
+    };
+    match stack {
+        Stack::Nextjs => vec![
+            run(
+                "npm",
+                &[
+                    "create",
+                    "next-app@latest",
+                    name,
+                    "--",
+                    "--ts",
+                    "--tailwind",
+                    "--eslint",
+                    "--app",
+                    "--no-src-dir",
+                    "--no-react-compiler",
+                    "--import-alias",
+                    "@/*",
+                    "--use-npm",
+                    "--disable-git",
+                    "--yes",
+                ],
+            ),
+            replace("next.config.ts", NEXT_CONFIG),
+        ],
+        Stack::Nuxt => vec![
+            run(
+                "npm",
+                &[
+                    "create",
+                    "nuxt@latest",
+                    name,
+                    "--",
+                    "--template",
+                    "minimal",
+                    "--packageManager",
+                    "npm",
+                    "--no-gitInit",
+                    "--no-modules",
+                ],
+            ),
+            replace("nuxt.config.ts", NUXT_CONFIG),
+        ],
+        Stack::Sveltekit => vec![run(
+            "npx",
+            &[
+                "--yes",
+                "sv@latest",
+                "create",
+                name,
+                "--template",
+                "minimal",
+                "--types",
+                "ts",
+                "--no-add-ons",
+                "--install",
+                "npm",
+            ],
+        )],
+        Stack::Astro => vec![run(
+            "npm",
+            &[
+                "create",
+                "astro@latest",
+                name,
+                "--",
+                "--template",
+                "minimal",
+                "--install",
+                "--no-git",
+                "--no-ai",
+                "--skip-houston",
+                "--yes",
+            ],
+        )],
+        Stack::Vite => vec![run(
+            "npm",
+            &[
+                "create",
+                "vite@latest",
+                name,
+                "--",
+                "--template",
+                "react-ts",
+                "--no-interactive",
+                "--no-immediate",
+            ],
+        )],
+        Stack::Nestjs => vec![run(
+            "npx",
+            &[
+                "--yes",
+                "@nestjs/cli@latest",
+                "new",
+                name,
+                "--package-manager",
+                "npm",
+                "--skip-git",
+                "--no-interactive",
+                "--no-observe",
+                "--skip-skills",
+            ],
+        )],
+        Stack::Django => vec![
+            venv(),
+            pip("django"),
+            Step::run(
+                "scaffold",
+                label.clone(),
+                target.join(".venv/bin/django-admin").to_string_lossy(),
+            )
+            .args(["startproject", "config", "."])
+            .cwd(target),
+            // startproject writes `ALLOWED_HOSTS = []`, which refuses name.test.
+            Step::action(
+                "configure",
+                "Allow the .test host",
+                Action::Append {
+                    path: target.join("config/settings.py"),
+                    text: "\nALLOWED_HOSTS = [\".test\", \"localhost\", \"127.0.0.1\"]\n".into(),
+                },
+            ),
+            files(
+                "files",
+                "Write requirements.txt",
+                &[("requirements.txt", "django\n")],
+            ),
+        ],
+        Stack::Flask => vec![
+            venv(),
+            pip("flask"),
+            files(
+                "scaffold",
+                "Write the starter app",
+                &[("app.py", FLASK_APP), ("requirements.txt", "flask\n")],
+            ),
+        ],
+        Stack::Fastapi => vec![run("uvx", &["fastapi-new", name])],
+        Stack::Phoenix => {
+            let app = db_name_for(name);
+            let mut a = vec!["phx.new", name, "--app", &app, "--install"];
+            match db {
+                Db::Sqlite => a.extend(["--database", "sqlite3"]),
+                _ => a.push("--no-ecto"),
+            }
+            vec![run("mix", &a)]
+        }
+        Stack::Go => vec![
+            files("create", "Write the starter API", &[("main.go", GO_MAIN)]),
+            Step::run("scaffold", "Create the Go module", "go")
+                .args(["mod", "init", name])
+                .cwd(target),
+        ],
+        Stack::Axum => vec![
+            run("cargo", &["new", name, "--vcs", "none"]),
+            Step::run("deps", "Add axum and tokio", "cargo")
+                .args(["add", "axum", "tokio", "--features", "tokio/full"])
+                .cwd(target),
+            replace("src/main.rs", AXUM_MAIN),
+        ],
+        Stack::Dotnet => vec![run("dotnet", &["new", "web", "--output", name])],
+        _ => vec![],
+    }
+}
+
+const NEXT_CONFIG: &str = r#"import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  // Next's dev server only trusts localhost unless told otherwise.
+  allowedDevOrigins: ["{name}.test"],
+};
+
+export default nextConfig;
+"#;
+
+const NUXT_CONFIG: &str = r#"// https://nuxt.com/docs/api/configuration/nuxt-config
+export default defineNuxtConfig({
+  compatibilityDate: '2025-07-15',
+  devtools: { enabled: true },
+  // `nuxt dev` refuses hosts it doesn't know, {name}.test included.
+  vite: { server: { allowedHosts: ['.test'] } },
+})
+"#;
+
+const FLASK_APP: &str = r#"from flask import Flask
+
+app = Flask(__name__)
+
+
+@app.route("/")
+def index():
+    return "<h1>{name} is running</h1>"
+"#;
+
+const GO_MAIN: &str = r#"package main
+
+import (
+	"encoding/json"
+	"log"
+	"net/http"
+	"os"
+)
+
+func main() {
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+	http.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"app": "{name}", "status": "ok"})
+	})
+	log.Fatal(http.ListenAndServe("127.0.0.1:"+port, nil))
+}
+"#;
+
+const AXUM_MAIN: &str = r#"use axum::{routing::get, Router};
+
+#[tokio::main]
+async fn main() {
+    let port = std::env::var("PORT").unwrap_or_else(|_| "3000".into());
+    let app = Router::new().route("/", get(|| async { "{name} is running" }));
+    let listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{port}"))
+        .await
+        .expect("bind");
+    axum::serve(listener, app).await.expect("serve");
+}
+"#;
 
 const PHP_INDEX: &str = r#"<?php ?>
 <!doctype html>
@@ -1035,7 +1702,7 @@ pub fn summary(plan: &Plan) -> BTreeMap<&'static str, serde_json::Value> {
         json!(plan
             .steps
             .iter()
-            .map(|s| json!({"id": s.id, "label": s.label}))
+            .map(|s| json!({"id": s.id, "label": s.label, "cmd": s.command_line()}))
             .collect::<Vec<_>>()),
     );
     m
@@ -1058,6 +1725,11 @@ mod tests {
             go: true,
             cargo: true,
             rails: true,
+            python: true,
+            uvx: true,
+            mix: true,
+            phx_new: true,
+            dotnet: true,
         }
     }
 
@@ -1070,6 +1742,7 @@ mod tests {
             services: vec![],
             tld: "test".into(),
             dir_exists: false,
+            http_port: 80,
         }
     }
 
@@ -1199,8 +1872,9 @@ mod tests {
         let mut o = opts(Stack::Laravel);
         o.starter = Starter::Vue;
         let p = build(&o, &e).unwrap();
-        assert_eq!(p.missing[0].tool, "laravel");
-        assert!(p.missing[0].install.contains("laravel/installer"));
+        assert!(p.missing.is_empty());
+        assert_eq!(p.steps[0].args[1], "laravel/vue-starter-kit");
+        assert!(ids(&p).contains(&"assets"));
         e.machine.composer = false;
         let p = build(&opts(Stack::Laravel), &e).unwrap();
         assert_eq!(p.missing[0].tool, "composer");
@@ -1244,7 +1918,7 @@ mod tests {
         let p = build(&opts(Stack::Rails), &env()).unwrap();
         assert_eq!(
             ids(&p),
-            ["create", "link", "adapter", "secure", "migrate", "open"]
+            ["create", "link", "adapter", "migrate", "start", "secure", "open"]
         );
         assert_eq!(
             (p.steps[0].command.as_str(), p.steps[0].cwd.as_deref()),
@@ -1293,8 +1967,8 @@ mod tests {
         assert_eq!(
             ids(&p),
             [
-                "create", "database", "env", "link", "adapter", "secure", "migrate", "build",
-                "open"
+                "create", "database", "env", "link", "adapter", "migrate", "build", "start",
+                "secure", "open"
             ]
         );
         assert_eq!(p.steps[0].command, "/h/.laravel/bin/laravel");
@@ -1411,6 +2085,60 @@ mod tests {
         let mut o = opts(Stack::Php);
         o.name = "Bad Name".into();
         assert!(build(&o, &env()).is_err());
+    }
+
+    #[test]
+    fn every_template_builds_a_runnable_plan() {
+        let mut e = env();
+        e.services = vec![DbService {
+            name: "my".into(),
+            engine: "mysql".into(),
+            port: 3307,
+        }];
+        for id in Stack::ALL {
+            let stack = Stack::parse(id).unwrap();
+            assert_eq!(stack.id(), id);
+            let p = build(&opts(stack), &e).unwrap_or_else(|x| panic!("{id}: {x}"));
+            assert!(p.missing.is_empty(), "{id}: {:?}", p.missing);
+            let ids = ids(&p);
+            assert!(CREATE_STEPS.contains(&ids[0]), "{id}: {ids:?}");
+            assert!(ids.contains(&"link"), "{id}");
+            // Resuming finds a step by id, so ids must be unique.
+            let mut u = ids.clone();
+            u.sort_unstable();
+            u.dedup();
+            assert_eq!(u.len(), ids.len(), "{id}: {ids:?}");
+            // A site with its own process is started, with an adapter that exists.
+            if let Some(a) = stack.adapter() {
+                assert!(adapter::builtin().contains_key(a), "{id}: {a}");
+                assert!(ids.contains(&"start"), "{id}");
+            }
+        }
+        // Nothing installed: every template with a toolchain says how to get it.
+        e.machine = Machine::default();
+        for id in Stack::ALL.iter().filter(|i| **i != "static") {
+            let p = build(&opts(Stack::parse(id).unwrap()), &e).unwrap();
+            assert!(!p.missing.is_empty(), "{id}");
+            assert!(p.missing.iter().all(|m| !m.install.is_empty()), "{id}");
+        }
+    }
+
+    #[test]
+    fn templates_keep_their_own_database_and_name_rules() {
+        let mut e = env();
+        e.services = vec![pg()];
+        assert_eq!(build(&opts(Stack::Nextjs), &e).unwrap().db, Db::None);
+        assert_eq!(build(&opts(Stack::Django), &e).unwrap().db, Db::Sqlite);
+        let mut o = opts(Stack::Django);
+        o.db = Some(Db::Postgres);
+        assert!(build(&o, &e).unwrap_err().contains("isn't wired up"));
+        let mut o = opts(Stack::Axum);
+        o.name = "1api".into();
+        assert!(build(&o, &e).unwrap_err().contains("starts with a letter"));
+        let mut o = opts(Stack::Phoenix);
+        o.name = "my-app".into();
+        let p = build(&o, &e).unwrap();
+        assert!(p.steps[0].command_line().contains("--app my_app"));
     }
 
     #[test]

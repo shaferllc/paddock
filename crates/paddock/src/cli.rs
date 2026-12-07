@@ -102,15 +102,19 @@ pub enum Command {
     },
     /// Create a new project and serve it: one command from nothing to a working https://name.test.
     #[command(
-        long_about = "Creates the project (Laravel, Laravel Go/Rust, WordPress, PHP, static or Node), \
-        makes its database on a running service and writes .env, links the site, pins PHP, turns on HTTPS, \
-        runs migrations and the first build, then opens it. Stops at the first step that fails, tells you what \
-        already happened, and leaves the folder in place. Never overwrites a folder that has files in it."
+        long_about = "Creates a project from a template (PHP, JavaScript, Python, Ruby, Elixir, Go, Rust, .NET \
+        or static) with the official scaffolder where there is one, using Paddock's managed runtimes; makes the \
+        database where the template wants one, links the site, starts it, turns on HTTPS and opens it. --dry-run \
+        shows every command first. Missing tools are reported with their install command; nothing is installed \
+        globally for you. Stops at the first step that fails: a folder Paddock created is removed if creating the \
+        project failed, otherwise your files stay and --from resumes. Never overwrites a folder that has files in it."
     )]
     New {
         /// Project name: lowercase letters, numbers and hyphens (it becomes <name>.test).
         name: String,
-        /// laravel | laravel-go | laravel-rust | wordpress | php | static | node | rails.
+        /// laravel | laravel-go | laravel-rust | symfony | wordpress | bedrock | php | static |
+        /// node | nextjs | nuxt | sveltekit | astro | vite-react | nestjs | django | fastapi |
+        /// flask | rails | phoenix | go | axum | dotnet.
         #[arg(long, default_value = "laravel")]
         stack: String,
         /// Starter kit: react | vue | livewire | none (Laravel; react and vue also for node).
