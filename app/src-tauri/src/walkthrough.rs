@@ -85,7 +85,7 @@ fn http(addr: &str, host: &str, method: &str, path: &str, token: bool, body: Opt
 }
 
 fn daemon_get(path: &str) -> Result<Value, String> {
-    let r = http(DUMPS_ADDR, DUMPS_ADDR, "GET", path, true, None, Duration::from_secs(4))?;
+    let r = http(DUMPS_ADDR, DUMPS_ADDR, "GET", path, true, None, Duration::from_secs(20))?;
     if r.status != 200 {
         return Err(format!("{path} answered {}", r.status));
     }

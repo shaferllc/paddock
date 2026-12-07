@@ -139,8 +139,31 @@ pub fn run(home: Option<&str>, mut args: Vec<String>) -> Result<()> {
         bail!("usage: paddock wp <site> [--] <wp-cli arguments>   e.g. paddock wp {site} -- plugin list");
     }
     let ctx = load(home, &site)?;
-    let st = ctx.command(&args).status().context("running wp-cli")?;
+    let mut cmd = ctx.command(&args);
+    // A new PHP prints the phar's deprecations on stdout, ahead of the JSON a
+    // caller (the app's WordPress screen) is about to parse.
+    if args.iter().any(|a| a == "--format=json") {
+        let out = cmd
+            .stderr(Stdio::inherit())
+            .output()
+            .context("running wp-cli")?;
+        print!("{}", from_json(&String::from_utf8_lossy(&out.stdout)));
+        std::process::exit(out.status.code().unwrap_or(1));
+    }
+    let st = cmd.status().context("running wp-cli")?;
     std::process::exit(st.code().unwrap_or(1));
+}
+
+/// Stdout from the first line that starts a JSON value; all of it if none does.
+fn from_json(stdout: &str) -> &str {
+    let mut at = 0;
+    for line in stdout.split_inclusive('\n') {
+        if line.starts_with(['[', '{']) {
+            return &stdout[at..];
+        }
+        at += line.len();
+    }
+    stdout
 }
 
 /// `paddock wp status`: layout, multisite kind, PHP limits and which pieces `wire` has put in place.
@@ -546,5 +569,15 @@ mod tests {
         assert!(replacements("https://a.test", "https://a.test", false)
             .iter()
             .all(|(a, _)| a != "https://a.test"));
+    }
+}
+
+#[cfg(test)]
+mod json_noise {
+    #[test]
+    fn notices_before_the_json_are_dropped() {
+        let noisy = "\nDeprecated: x in phar://wp on line 1\n[{\"name\":\"a\"}]\n";
+        assert_eq!(super::from_json(noisy), "[{\"name\":\"a\"}]\n");
+        assert_eq!(super::from_json("plain text"), "plain text");
     }
 }
