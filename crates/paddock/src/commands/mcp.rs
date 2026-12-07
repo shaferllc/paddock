@@ -29,9 +29,12 @@ fn is_ours_json(e: &Value) -> bool {
     let a = e.get("args").and_then(Value::as_array);
     a.is_some_and(|a| {
         a.first().and_then(Value::as_str) == Some("mcp")
-            && a[1..]
-                .iter()
-                .all(|f| matches!(f.as_str(), Some("--allow-tinker" | "--allow-actions")))
+            && a[1..].iter().all(|f| {
+                matches!(
+                    f.as_str(),
+                    Some("--allow-tinker" | "--allow-actions" | "--allow-manage")
+                )
+            })
     })
 }
 const LATEST_PROTOCOL: &str = "2025-06-18";
@@ -117,7 +120,7 @@ fn handle(
                     "protocolVersion": version,
                     "capabilities": { "tools": { "listChanged": false } },
                     "serverInfo": { "name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
-                    "instructions": "Inspect and debug the user's local paddock dev environment: .test sites, logs, dumps, mail, PHP versions, database/cache services, and the debug tools (queries and N+1, exceptions, requests, request timeline, performance, traces, webhooks, mocks, cron, flags, snapshots, load tests, page speed). Start with get_exceptions or get_queries when asked why something is slow or broken. Tools that change state exist only when the user started the server with --allow-actions.",
+                    "instructions": "Inspect and debug the user's local paddock dev environment: .test sites, logs, dumps, mail, PHP versions, database/cache services, and the debug tools (queries and N+1, exceptions, requests, request timeline, performance, traces, webhooks, mocks, cron, flags, snapshots, load tests, page speed). Start with get_exceptions or get_queries when asked why something is slow or broken. The api_* tools read the management API (sites, projects, services, databases, PHP, runtimes, health). Tools that change state exist only when the user started the server with --allow-actions (debug tools) or --allow-manage (the machine: sites, services, databases, PHP). Destructive tools need a `confirm` argument naming the target; ask the user before using one.",
                 }),
             )
         }
@@ -168,7 +171,13 @@ fn clip(mut text: String) -> String {
     text
 }
 
-fn tool(name: &str, description: &str, props: Value, required: &[&str], read_only: bool) -> Value {
+pub(super) fn tool(
+    name: &str,
+    description: &str,
+    props: Value,
+    required: &[&str],
+    read_only: bool,
+) -> Value {
     json!({
         "name": name,
         "description": description,
@@ -177,9 +186,13 @@ fn tool(name: &str, description: &str, props: Value, required: &[&str], read_onl
     })
 }
 
-fn tool_definitions(opts: &McpOpts) -> Vec<Value> {
+pub(super) fn tool_definitions(opts: &McpOpts) -> Vec<Value> {
     let mut v = base_tool_definitions();
     v.extend(super::mcp_debug::read_tools());
+    v.extend(super::mcp_manage::tools(opts.allow_manage));
+    if opts.allow_actions || opts.allow_manage {
+        v.extend(service_tool_definitions());
+    }
     if opts.allow_actions {
         v.extend(super::mcp_debug::action_tools());
     }
@@ -251,9 +264,35 @@ fn base_tool_definitions() -> Vec<Value> {
             &["service", "database", "sql"],
             true,
         ),
-        tool("start_service", "Start a database/cache service.", json!({ "name": svc }), &["name"], false),
-        tool("stop_service", "Stop a database/cache service.", json!({ "name": svc }), &["name"], false),
-        tool("restart_service", "Restart a database/cache service.", json!({ "name": svc }), &["name"], false),
+    ]
+}
+
+/// Write tools, so never in the read-only default.
+fn service_tool_definitions() -> Vec<Value> {
+    let svc =
+        json!({ "type": "string", "description": "Service instance name (see list_services)" });
+    vec![
+        tool(
+            "start_service",
+            "Start a database/cache service.",
+            json!({ "name": svc }),
+            &["name"],
+            false,
+        ),
+        tool(
+            "stop_service",
+            "Stop a database/cache service.",
+            json!({ "name": svc }),
+            &["name"],
+            false,
+        ),
+        tool(
+            "restart_service",
+            "Restart a database/cache service.",
+            json!({ "name": svc }),
+            &["name"],
+            false,
+        ),
     ]
 }
 
@@ -281,6 +320,8 @@ pub struct McpOpts {
     pub allow_tinker: bool,
     /// `paddock mcp --allow-actions`: tools that change local state (webhooks, mocks, flags, load tests, ...).
     pub allow_actions: bool,
+    /// `paddock mcp --allow-manage`: management-API writes (sites, services, databases, PHP, runtimes).
+    pub allow_manage: bool,
     /// `--tinker-conn <id>` (repeatable): the only remote connections a model may name.
     pub tinker_conns: Vec<String>,
 }
@@ -527,7 +568,13 @@ impl Tools {
                 let (argv, stdin) = tinker_argv(name, args, &self.opts)?;
                 run_self(self.home(), &argv, stdin.as_deref())
             }
+            n if super::mcp_manage::op_for(n).is_some() => {
+                super::mcp_manage::call(&self.api, self.home(), n, args, self.opts.allow_manage)
+            }
             "start_service" | "stop_service" | "restart_service" => {
+                if !(self.opts.allow_actions || self.opts.allow_manage) {
+                    bail!("unknown tool `{name}`");
+                }
                 let action = name.trim_end_matches("_service");
                 let svc = str_arg(args, "name").context("`name` is required")?;
                 self.service_action(action, svc)
@@ -870,16 +917,19 @@ impl Client {
 
     #[cfg(test)]
     fn entry_with(self, command: &str, tinker: bool) -> Value {
-        self.entry_flags(command, tinker, false)
+        self.entry_flags(command, tinker, false, false)
     }
 
-    fn entry_flags(self, command: &str, tinker: bool, actions: bool) -> Value {
+    fn entry_flags(self, command: &str, tinker: bool, actions: bool, manage: bool) -> Value {
         let mut args = vec!["mcp"];
         if tinker {
             args.push("--allow-tinker");
         }
         if actions {
             args.push("--allow-actions");
+        }
+        if manage {
+            args.push("--allow-manage");
         }
         let args = json!(args);
         match self {
@@ -970,9 +1020,12 @@ fn parse_json_object(existing: Option<&str>) -> Result<Value> {
 fn is_ours_toml(e: &toml_edit::Item) -> bool {
     e.get("args").and_then(|a| a.as_array()).is_some_and(|a| {
         a.get(0).and_then(|v| v.as_str()) == Some("mcp")
-            && a.iter()
-                .skip(1)
-                .all(|v| matches!(v.as_str(), Some("--allow-tinker" | "--allow-actions")))
+            && a.iter().skip(1).all(|v| {
+                matches!(
+                    v.as_str(),
+                    Some("--allow-tinker" | "--allow-actions" | "--allow-manage")
+                )
+            })
     })
 }
 
@@ -983,7 +1036,7 @@ fn toml_install(existing: Option<&str>, command: &str) -> Result<String> {
 
 #[cfg(test)]
 fn toml_install_with(existing: Option<&str>, command: &str, tinker: bool) -> Result<String> {
-    toml_install_flags(existing, command, tinker, false)
+    toml_install_flags(existing, command, tinker, false, false)
 }
 
 fn toml_install_flags(
@@ -991,6 +1044,7 @@ fn toml_install_flags(
     command: &str,
     tinker: bool,
     actions: bool,
+    manage: bool,
 ) -> Result<String> {
     use toml_edit::{value, Array, DocumentMut, Item, Table};
     let mut doc: DocumentMut = existing
@@ -1014,6 +1068,9 @@ fn toml_install_flags(
     }
     if actions {
         args.push("--allow-actions");
+    }
+    if manage {
+        args.push("--allow-manage");
     }
     entry.insert("args", value(args));
     servers.insert(SERVER_NAME, Item::Table(entry));
@@ -1111,6 +1168,22 @@ fn confirm_tinker() -> Result<bool> {
     Ok(line.trim() == "yes")
 }
 
+/// The interactive confirmation for `--with-manage`.
+fn confirm_manage() -> Result<bool> {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {
+        bail!("--with-manage needs an interactive terminal to confirm");
+    }
+    eprintln!(
+        "This lets AI assistants manage Paddock on this machine: link and unlink sites, change PHP and\n\
+         runtimes, create, delete and DROP databases and services, install and remove software.\n\
+         Destructive tools need the target's name, which an assistant can supply itself. Type `yes` to allow it:"
+    );
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(line.trim() == "yes")
+}
+
 /// The interactive confirmation for `--with-actions`. Refuses when there is no terminal.
 fn confirm_actions() -> Result<bool> {
     use std::io::IsTerminal;
@@ -1132,8 +1205,12 @@ pub fn install(
     command: Option<String>,
     with_tinker: bool,
     with_actions: bool,
+    with_manage: bool,
 ) -> Result<()> {
     let h = user_home(home)?;
+    if with_manage && !confirm_manage()? {
+        bail!("not enabling management for MCP; run again without --with-manage");
+    }
     if with_actions && !confirm_actions()? {
         bail!("not enabling actions for MCP; run again without --with-actions");
     }
@@ -1158,11 +1235,15 @@ pub fn install(
                 Format::Json { key } => json_install(
                     existing.as_deref(),
                     key,
-                    c.entry_flags(&command, with_tinker, with_actions),
+                    c.entry_flags(&command, with_tinker, with_actions, with_manage),
                 )?,
-                Format::Toml => {
-                    toml_install_flags(existing.as_deref(), &command, with_tinker, with_actions)?
-                }
+                Format::Toml => toml_install_flags(
+                    existing.as_deref(),
+                    &command,
+                    with_tinker,
+                    with_actions,
+                    with_manage,
+                )?,
             };
             write_atomic(&path, &out)
         })();
@@ -1315,8 +1396,6 @@ mod tests {
             "list_mail",
             "read_mail",
             "list_php",
-            "start_service",
-            "stop_service",
         ] {
             assert!(names.contains(&want), "missing {want}");
         }
@@ -1508,20 +1587,20 @@ mod tests {
 
     #[test]
     fn install_entry_carries_the_actions_flag_only_when_asked() {
-        let e = Client::Cursor.entry_flags("p", true, true);
+        let e = Client::Cursor.entry_flags("p", true, true, false);
         assert_eq!(
             e["args"],
             json!(["mcp", "--allow-tinker", "--allow-actions"])
         );
         assert!(is_ours_json(&e));
         assert_eq!(
-            Client::Cursor.entry_flags("p", false, false)["args"],
+            Client::Cursor.entry_flags("p", false, false, false)["args"],
             json!(["mcp"])
         );
-        assert!(toml_install_flags(None, "p", false, true)
+        assert!(toml_install_flags(None, "p", false, true, false)
             .unwrap()
             .contains("--allow-actions"));
-        assert!(!toml_install_flags(None, "p", false, false)
+        assert!(!toml_install_flags(None, "p", false, false, false)
             .unwrap()
             .contains("--allow-actions"));
     }
@@ -1698,6 +1777,7 @@ mod tests {
             Some(&h),
             ClientArg::All,
             Some("/x/paddock".into()),
+            false,
             false,
             false,
         )

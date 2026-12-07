@@ -62,6 +62,7 @@ Commands:
   traces        Receive OpenTelemetry traces and Sentry SDK events locally (viewer at http://127.0.0.1:9912/traces)
   share         Give a site a permanent public URL through a Jetty tunnel
   mcp           Run an MCP server for AI assistants, or wire it into their configs
+  api           The management API (`/api/v1`) and its dashboard: print or rotate the token
   snapshot      Per-site backups: database + .env snapshots you can list, restore and prune
   template      Starter templates saved from a site (for `paddock new --template`)
   export        Write a portable, secret-free `paddock-setup.toml` of this machine's setup
@@ -2913,6 +2914,7 @@ Options:
       --config-dir <CONFIG_DIR>    Override $HOME for config/socket resolution (testing / sandboxes)
       --allow-tinker               Also expose the Tinker tools (they execute PHP in your sites; off unless you ask)
       --allow-actions              Also expose the tools that change local state (send test webhooks, add mocks, set flags, run load tests/audits, create snapshots, triage exceptions). Off unless you ask
+      --allow-manage               Also expose the management tools that change this machine (link/unlink sites, PHP and runtimes, services and databases). Off unless you ask
       --tinker-conn <TINKER_CONN>  A saved Tinker connection id the assistant may name (repeatable; needs --allow-tinker)
   -h, --help                       Print help
 ```
@@ -2955,6 +2957,9 @@ Options:
 
       --with-actions
           Also register the acting tools (asks for confirmation; they change local state)
+
+      --with-manage
+          Also register the management tools (asks for confirmation; they change and delete things)
 
   -h, --help
           Print help (see a summary with '-h')
@@ -3022,6 +3027,53 @@ Options:
 
   -h, --help
           Print help (see a summary with '-h')
+```
+
+### `paddock api`
+
+```text
+The management API (`/api/v1`) and its dashboard: print or rotate the token
+
+Usage: paddock api [OPTIONS] <COMMAND>
+
+Commands:
+  token   Print the API token (creating it first). Treat it like a password
+  rotate  Replace the token; the old one stops working immediately
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock api token`
+
+```text
+Print the API token (creating it first). Treat it like a password
+
+Usage: paddock api token [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock api rotate`
+
+```text
+Replace the token; the old one stops working immediately
+
+Usage: paddock api rotate [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
 ```
 
 ### `paddock snapshot`

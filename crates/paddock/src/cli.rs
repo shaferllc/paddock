@@ -372,9 +372,17 @@ pub enum Command {
         /// Also expose the tools that change local state (send test webhooks, add mocks, set flags, run load tests/audits, create snapshots, triage exceptions). Off unless you ask.
         #[arg(long)]
         allow_actions: bool,
+        /// Also expose the management tools that change this machine (link/unlink sites, PHP and runtimes, services and databases). Off unless you ask.
+        #[arg(long)]
+        allow_manage: bool,
         /// A saved Tinker connection id the assistant may name (repeatable; needs --allow-tinker).
         #[arg(long = "tinker-conn")]
         tinker_conn: Vec<String>,
+    },
+    /// The management API (`/api/v1`) and its dashboard: print or rotate the token.
+    Api {
+        #[command(subcommand)]
+        command: ApiCmd,
     },
     /// Per-site backups: database + .env snapshots you can list, restore and prune.
     Snapshot {
@@ -2681,6 +2689,9 @@ pub enum McpCmd {
         /// Also register the acting tools (asks for confirmation; they change local state).
         #[arg(long)]
         with_actions: bool,
+        /// Also register the management tools (asks for confirmation; they change and delete things).
+        #[arg(long)]
+        with_manage: bool,
     },
     /// Remove the `paddock` entry from an AI client's config.
     Uninstall {
@@ -2692,6 +2703,14 @@ pub enum McpCmd {
         #[arg(long, value_enum, default_value = "all")]
         client: crate::commands::mcp::ClientArg,
     },
+}
+
+#[derive(Subcommand)]
+pub enum ApiCmd {
+    /// Print the API token (creating it first). Treat it like a password.
+    Token,
+    /// Replace the token; the old one stops working immediately.
+    Rotate,
 }
 
 /// Git worktrees of a linked site, each served as `<branch>.<site>.test`.

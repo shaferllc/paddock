@@ -1,5 +1,99 @@
 # Daemon local HTTP API
 
+## Management API (`/api/v1`)
+
+A versioned REST API over what the CLI and app do: sites, projects and groups, services, databases, PHP, extensions, runtimes, mail, health. The dashboard at `http://127.0.0.1:9912/dashboard` and the `api_*` [MCP tools](mcp.md) are clients of it. The OpenAPI 3.1 document is [openapi.json](openapi.json), also served at `/api/v1/openapi.json`.
+
+**Its rules differ from the debug feeds** described further down:
+
+- **Every route needs a token, reads included:** `Authorization: Bearer <token>`. Missing or wrong: `401`. The token lives in `~/.paddock/api-token` (mode 0600), persists across restarts, is printed by `paddock api token` and replaced by `paddock api rotate` (effective immediately). It is not the Tinker token.
+- `Host` must be exactly `127.0.0.1:<port>` or `localhost:<port>`; an `Origin` must match it; cross-site and same-site browser requests and `OPTIONS` get `403`. No CORS headers are ever sent. The listener binds loopback only.
+- **The token is the barrier, not the network.** Local processes, and Docker containers (through `host.docker.internal`), can reach port 9912 and send any `Host` they like; the Host and Origin checks only stop browsers. Anything running as you can read the token file. A token holder can link folders and start their dev servers, queues and schedulers, which runs those projects' code.
+- Bodies are `application/json`, at most 32 KB (`413`). Per minute: 600 requests, 60 changes, 20 failed logins (`429`). At most 4 jobs at once.
+- `GET` never changes anything. Unknown parameters are rejected.
+- **Destructive operations need `"confirm"` naming the target:** the site, database, service, version, `<lang>/<version>`, path or mail id; `"mail"` to clear mail, `"backends"` to rebuild them. The error says which string it wants.
+- Secret-looking values and URL credentials read `***`. `?reveal=true` returns them unmasked on `site_logs`, `mail_list` and `mail_get` only, and is audited.
+- Changes, reveals and refusals are appended to `~/.paddock/logs/api-audit.log` (time, method, path, operation, status; no bodies, queries or headers).
+- Operations marked (job) answer `202 {job, status_url}`; poll `GET /api/v1/jobs/{id}` until `state` is `succeeded` or `failed`. Jobs are in memory (last 50).
+- Only the operations below exist. Nothing runs a command you supply: public sharing, device (LAN) access, reverse-proxy commands, site-type adapters, SQL writes, file-path dump/restore, `setup` and daemon stop are not exposed.
+
+```sh
+TOKEN=$(paddock api token)
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:9912/api/v1/sites
+curl -s -X DELETE -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"confirm":"shop"}' http://127.0.0.1:9912/api/v1/sites/shop
+```
+
+| Operation | Fields (`?` optional) | Does |
+|---|---|---|
+| `GET /api/v1` |  | List the operations. |
+| `POST /api/v1/backends/reload` |  | Re-read config and reconcile backends. |
+| `POST /api/v1/backends/repair` | `confirm` | Stop and rebuild every php-fpm/Octane backend. (job) |
+| `GET /api/v1/databases` | `engine`, `port?` | Databases of one engine. |
+| `POST /api/v1/databases` | `engine`, `name`, `port?` | Create a database. |
+| `DELETE /api/v1/databases/{name}` | `confirm`, `engine`, `port?` | Drop a database. |
+| `GET /api/v1/doctor` |  | `paddock doctor`: what is wrong with this install. |
+| `DELETE /api/v1/groups/{name}` | `confirm` | Dissolve a group (sites stay). |
+| `POST /api/v1/groups/{name}/rename` | `to` | Rename a group. |
+| `GET /api/v1/health` | `site?` | Per-site health findings. |
+| `GET /api/v1/jobs` |  | Recent jobs. |
+| `GET /api/v1/jobs/{id}` |  | One job's state and output. |
+| `DELETE /api/v1/mail` | `confirm`, `mailbox?` | Delete all captured mail (or one mailbox). |
+| `GET /api/v1/mail` | `q?`, `mailbox?`, `reveal?` | Captured mail, newest first. |
+| `DELETE /api/v1/mail/{id}` | `confirm` | Delete one captured message. |
+| `GET /api/v1/mail/{id}` | `reveal?` | One captured message. |
+| `GET /api/v1/openapi.json` |  | This API as OpenAPI 3.1. |
+| `GET /api/v1/organization` |  | Projects, groups and tags with their sites. |
+| `DELETE /api/v1/parked` | `confirm`, `path` | Unpark a directory. |
+| `POST /api/v1/parked` | `path` | Park a directory: each subdirectory becomes a site. |
+| `GET /api/v1/php` |  | Installed PHP versions. |
+| `GET /api/v1/php/available` |  | PHP versions that can be installed. |
+| `POST /api/v1/php/default` | `version` | Set the default PHP version. |
+| `GET /api/v1/php/extensions` | `php?`, `site?` | PHP extensions: loaded, installed, installable. |
+| `POST /api/v1/php/extensions/{name}/disable` | `php?`, `site?` | Stop loading an extension, globally or for one site. (job) |
+| `POST /api/v1/php/extensions/{name}/enable` | `php?`, `site?` | Load an extension, globally or for one site. (job) |
+| `POST /api/v1/php/extensions/{name}/install` | `php?` | Install an allow-listed extension (Homebrew). (job) |
+| `DELETE /api/v1/php/{version}` | `confirm` | Uninstall a PHP version. (job) |
+| `POST /api/v1/php/{version}/install` |  | Install a PHP version (Homebrew). (job) |
+| `POST /api/v1/php/{version}/upgrade` |  | Upgrade a PHP version (Homebrew). (job) |
+| `DELETE /api/v1/projects/{name}` | `confirm` | Dissolve a project (sites stay). |
+| `POST /api/v1/projects/{name}/rename` | `to` | Rename a project. |
+| `GET /api/v1/runtimes` |  | Installed language runtimes. |
+| `POST /api/v1/runtimes/{lang}/default` | `version` | Set a language's default version. |
+| `POST /api/v1/runtimes/{lang}/install` | `version?` | Download and install a runtime version. (job) |
+| `DELETE /api/v1/runtimes/{lang}/{version}` | `confirm` | Delete an installed runtime version. (job) |
+| `GET /api/v1/services` |  | Database and cache services. |
+| `POST /api/v1/services` | `engine`, `name`, `port?`, `version?` | Create a service instance. (job) |
+| `GET /api/v1/services/versions` | `engine?` | Engine versions a new instance can use. |
+| `DELETE /api/v1/services/{name}` | `confirm` | Delete an instance (its data is kept). |
+| `POST /api/v1/services/{name}/backups` | `label?` | Back an instance up. (job) |
+| `DELETE /api/v1/services/{name}/data` | `confirm` | Delete an instance AND its data. |
+| `POST /api/v1/services/{name}/restart` |  | Restart a service. |
+| `POST /api/v1/services/{name}/restore` | `backup?`, `confirm` | Restore an instance from a backup, overwriting it. (job) |
+| `POST /api/v1/services/{name}/start` |  | Start a service. |
+| `POST /api/v1/services/{name}/stop` |  | Stop a service. |
+| `GET /api/v1/sites` |  | Every site with PHP, runtime, HTTPS, project, group and links. |
+| `POST /api/v1/sites` | `name?`, `path` | Link a project directory as a site. |
+| `DELETE /api/v1/sites/{site}` | `confirm` | Unlink a site (files stay). |
+| `GET /api/v1/sites/{site}` |  | One site. |
+| `POST /api/v1/sites/{site}/dev/restart` |  | Restart the site's dev server. |
+| `POST /api/v1/sites/{site}/dev/start` | `script` | Supervise a package.json script as the site's dev server. |
+| `POST /api/v1/sites/{site}/dev/stop` |  | Stop the site's dev server. |
+| `POST /api/v1/sites/{site}/group` | `name?` | File a site under a group (omit name to remove it). |
+| `POST /api/v1/sites/{site}/https` | `secure` | Turn HTTPS on or off. |
+| `PUT /api/v1/sites/{site}/links` | `links` | Replace a site's links and notes. |
+| `GET /api/v1/sites/{site}/logs` | `lines?`, `reveal?` | Tail of a site's log. |
+| `POST /api/v1/sites/{site}/php` | `version` | Pin a site's PHP version. |
+| `POST /api/v1/sites/{site}/project` | `name?` | Put a site in a project (omit name to remove it). |
+| `POST /api/v1/sites/{site}/queue` | `action` | Start, stop or restart the queue worker. |
+| `POST /api/v1/sites/{site}/reverb` | `on` | Turn Laravel Reverb on or off. |
+| `POST /api/v1/sites/{site}/runtime` | `runtime` | Serve a linked site with php-fpm or an Octane server. |
+| `POST /api/v1/sites/{site}/schedule` | `action` | Turn the scheduler on or off, or run it now. |
+| `POST /api/v1/sites/{site}/tags` | `tags` | Replace a site's tags. |
+| `GET /api/v1/status` |  | Daemon version, uptime and site count. |
+
+## Debug tool feeds
+
 `paddockd` serves every debug tool (Queries, Exceptions, Requests, Timeline, Mail, ...) as a page plus a JSON feed on one loopback listener. The pages are thin clients of those feeds, so scripts, the CLI and the [MCP server](mcp.md) can use the same data. This document is derived from the route handlers in `crates/paddockd/src/`; when code and this file disagree, the code wins.
 
 Everything is in memory or in `~/.paddock`, bounded, and loopback only.
@@ -142,7 +236,11 @@ All are `POST`, JSON body, header `x-paddock-tinker: <token>`. Without the token
 
 Read-only (always on): `list_sites`, `read_logs`, `read_dumps`, `list_mail`, `read_mail`, `list_php`, `list_services`, `db_tables`, `db_query`, `get_queries`, `get_exceptions`, `get_requests`, `get_timeline`, `get_performance`, `get_pulse`, `get_traces`, `get_webhooks`, `get_mocks`, `get_outbound`, `get_cron`, `get_processes`, `get_flags`, `list_snapshots`, `get_loadtest`, `get_lighthouse`, `get_frontend`, `list_log_sources`, `read_log_source`, `get_storage`.
 
-Service control (always on): `start_service`, `stop_service`, `restart_service`.
+Also read-only and always on: the `api_*` read tools of the management API.
+
+With `--allow-actions` or `--allow-manage`: `start_service`, `stop_service`, `restart_service`.
+
+With `--allow-manage`: the `api_*` write tools.
 
 With `--allow-actions`: `trigger_webhook`, `replay_webhook`, `mock_add`, `flags_set`, `flags_unset`, `run_loadtest`, `run_audit`, `snapshot_create`, `resolve_exception`.
 

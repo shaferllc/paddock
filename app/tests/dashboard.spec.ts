@@ -1,0 +1,62 @@
+/**
+ * The daemon's /dashboard page, with its shared design system inlined as the daemon does it and
+ * `/api/v1` mocked. (The real API is covered by crates/paddockd/tests/e2e_manage.rs.)
+ */
+import { readFileSync } from "node:fs";
+import { test, expect, type Page } from "@playwright/test";
+
+const src = (f: string) => readFileSync(new URL(`../../crates/paddockd/src/${f}`, import.meta.url), "utf8");
+const html = src("dashboard.html").replace("<!--paddock-ui-->", () => `<style>${src("ui.css")}</style><script>${src("ui.js")}</script>`);
+const ORIGIN = "http://dashboard.invalid";
+const TOKEN = "a".repeat(64);
+
+async function open(page: Page) {
+  const calls: { method: string; path: string; body: unknown }[] = [];
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.route(`${ORIGIN}/**`, async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (path === "/dashboard") return route.fulfill({ contentType: "text/html", body: html });
+    if (req.headers().authorization !== `Bearer ${TOKEN}`) return route.fulfill({ status: 401, json: { error: "missing or wrong token" } });
+    calls.push({ method: req.method(), path, body: req.postDataJSON() });
+    if (path === "/api/v1/sites") return route.fulfill({ json: { sites: [{ name: "shop", url: "http://shop.test", php: "8.4", secure: false }] } });
+    if (path === "/api/v1/php") return route.fulfill({ json: [{ version: "8.4", default: true }] });
+    return route.fulfill({ json: { text: "Done" } });
+  });
+  await page.goto(`${ORIGIN}/dashboard`);
+  return { calls, errors };
+}
+
+const unlock = async (page: Page, token = TOKEN) => {
+  await page.getByLabel("API token").fill(token);
+  await page.getByRole("button", { name: "Unlock" }).click();
+};
+
+test.describe("daemon dashboard", () => {
+  test("asks for the token and rejects a wrong one", async ({ page }) => {
+    const { errors } = await open(page);
+    await expect(page.getByText("paddock api token")).toBeVisible();
+    await unlock(page, "wrong");
+    await expect(page.getByRole("alert")).toContainText("not accepted");
+    await unlock(page);
+    await expect(page.getByRole("link", { name: "shop" })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("loading only reads; unlinking needs the site's name typed", async ({ page }) => {
+    const { calls, errors } = await open(page);
+    await unlock(page);
+    await expect(page.getByRole("link", { name: "shop" })).toBeVisible();
+    expect(calls.every((c) => c.method === "GET")).toBe(true);
+
+    await page.getByRole("button", { name: "Unlink" }).click();
+    const ok = page.getByRole("button", { name: "Confirm" });
+    await page.getByLabel("Type the name to confirm").fill("sho");
+    await expect(ok).toBeDisabled();
+    await page.getByLabel("Type the name to confirm").fill("shop");
+    await ok.click();
+    await expect.poll(() => calls.find((c) => c.method === "DELETE")).toEqual({ method: "DELETE", path: "/api/v1/sites/shop", body: { confirm: "shop" } });
+    expect(errors).toEqual([]);
+  });
+});

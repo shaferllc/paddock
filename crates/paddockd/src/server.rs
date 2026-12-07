@@ -208,7 +208,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
 }
 
 /// Turn a request into a response, mutating the registry for site verbs.
-async fn dispatch(
+pub(crate) async fn dispatch(
     request: Request,
     state: &DaemonState,
     shutdown_tx: &mpsc::Sender<()>,
