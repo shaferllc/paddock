@@ -60,6 +60,10 @@ For each step: **Do** it, check **Expect**, then write a note in the table at th
 | **SQLite and engines** | Walkthrough > Make a demo SQLite site, open Database | demo-sqlite's users table |
 | **WordPress screen** | After `scripts/seed-wordpress.sh`, open WordPress in the sidebar | Plugins, themes, users |
 
+### Project commands
+
+Open Sites, open demo-flags, find **Project** and press "Why won't it start?". Run `paddock repo setup demo-flags --dry-run` (changes nothing). Expect the Start, Stop, Update, Set up and Reset database buttons, and every command listed but not run. See [repo-commands.md](repo-commands.md).
+
 ## D. Speed and load
 | Tool | Do | Expect |
 |---|---|---|

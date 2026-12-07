@@ -932,7 +932,6 @@ fn run_check(id: &str) -> Result<Chk, String> {
         }
         "repo" => {
             // Dry runs only: nothing is cloned, installed, started or trusted.
-            const WANT: &str = "a dry-run plan for demo-flags, and a hostile URL refused";
             if !registry_sites()?.iter().any(|s| s == "demo-flags") {
                 return Err(skip("demo-flags isn't linked. Run \"Link demo sites\" first."));
             }

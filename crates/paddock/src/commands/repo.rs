@@ -251,7 +251,11 @@ fn gate(
     rerun: &[String],
 ) -> Result<()> {
     let store = store(c.home)?;
-    if dirs.iter().all(|d| repo::is_trusted(&store, d)) {
+    // Installing a runtime is always confirmed, trusted repository or not.
+    let installs = plan.steps.iter().any(|s| {
+        matches!(s.args.as_slice(), [a, b, ..] if (a == "php" || a == "runtime") && b == "install")
+    });
+    if !installs && dirs.iter().all(|d| repo::is_trusted(&store, d)) {
         return Ok(());
     }
     let token = repo::approval(dirs);
@@ -367,7 +371,15 @@ fn show_plan(c: &Ctx, name: &str, dir: &Path, plan: &Plan) {
     }
 }
 
-fn execute(c: &Ctx, name: &str, dir: &Path, plan: &Plan, done: &str) -> Result<()> {
+/// `gated` are the folders [`gate`] just passed for.
+fn execute(
+    c: &Ctx,
+    name: &str,
+    dir: &Path,
+    plan: &Plan,
+    done: &str,
+    gated: &[PathBuf],
+) -> Result<()> {
     if c.json {
         println!("{}", header(name, dir, plan));
     } else {
@@ -376,7 +388,12 @@ fn execute(c: &Ctx, name: &str, dir: &Path, plan: &Plan, done: &str) -> Result<(
         }
     }
     let path = path_for(c, Some(dir))?;
-    match new::execute(&plan.steps, &path, None, &mut |e| print(c, &e)) {
+    let heads: Vec<String> = gated.iter().map(|d| repo::head(d)).collect();
+    let result = new::execute(&plan.steps, &path, None, &mut |e| print(c, &e));
+    // Installs rewrite lockfiles: that is the approved code's own doing, so
+    // remember the result. A new commit meanwhile still asks again.
+    retrust(&store(c.home)?, gated, &heads)?;
+    match result {
         Ok(()) => {
             if c.json {
                 println!(
@@ -404,6 +421,15 @@ fn execute(c: &Ctx, name: &str, dir: &Path, plan: &Plan, done: &str) -> Result<(
     }
 }
 
+fn retrust(store: &Path, dirs: &[PathBuf], heads: &[String]) -> Result<()> {
+    for (d, before) in dirs.iter().zip(heads) {
+        if &repo::head(d) == before {
+            repo::trust(store, d)?;
+        }
+    }
+    Ok(())
+}
+
 // ------------------------------------------------------------------ commands
 
 /// The clone step. Only https and ssh may be used, whatever the URL says, and
@@ -412,6 +438,7 @@ fn clone_step(src: &str, dest: &Path) -> Step {
     let mut env = vec![
         ("GIT_ALLOW_PROTOCOL".to_string(), "https:ssh".to_string()),
         ("GIT_TERMINAL_PROMPT".to_string(), "0".to_string()),
+        ("GIT_LFS_SKIP_SMUDGE".to_string(), "1".to_string()),
     ];
     if std::env::var_os("GIT_SSH_COMMAND").is_none() {
         env.push(("GIT_SSH_COMMAND".into(), "ssh -oBatchMode=yes".into()));
@@ -504,7 +531,7 @@ fn setup(
     )?;
     let scheme = if secure { "https" } else { "http" };
     let done = format!("{} is ready at {scheme}://{}.{}", f.site, f.site, f.tld);
-    execute(c, &f.site, &dir, &plan, &done)
+    execute(c, &f.site, &dir, &plan, &done, std::slice::from_ref(&dir))
 }
 
 fn start_stop(
@@ -582,28 +609,33 @@ fn start_stop(
         gate(c, &dirs, &all, approve.as_deref(), &rerun)?;
     }
     let done = format!("{title}: {verb} finished.");
-    execute(c, &title, &dirs[0], &all, &done)
+    let gated: &[PathBuf] = if start && !all.steps.is_empty() {
+        &dirs
+    } else {
+        &[]
+    };
+    execute(c, &title, &dirs[0], &all, &done, gated)
 }
 
-fn dirty(dir: &Path) -> Result<bool> {
-    if let Some(key) = repo::unsafe_git_config(dir) {
-        bail!(
-            "{}'s .git/config sets `{key}`, which makes git run a program. Paddock won't run git there; remove it or update by hand.",
-            dir.display()
-        );
-    }
+/// Uncommitted changes? `url_ok` vets the remotes before git touches the tree.
+fn dirty(dir: &Path, url_ok: &dyn Fn(&str) -> Result<(), String>) -> Result<bool> {
+    repo::check_checkout(dir, url_ok).map_err(|e| anyhow!(e))?;
     let out = Command::new("git")
-        .args(repo::git_safe_args(&[
-            "status",
-            "--porcelain",
-            "--untracked-files=no",
-            "--ignore-submodules=all",
-        ]))
+        .args(repo::git_args(
+            dir,
+            &[
+                "status",
+                "--porcelain",
+                "--untracked-files=no",
+                "--ignore-submodules=all",
+            ],
+        ))
+        .env("GIT_LFS_SKIP_SMUDGE", "1")
         .current_dir(dir)
         .output()
         .context("running git")?;
     if !out.status.success() {
-        bail!("{} is not a git checkout", dir.display());
+        bail!("git status failed in {}", dir.display());
     }
     Ok(!out.stdout.is_empty())
 }
@@ -614,18 +646,19 @@ fn pull_step(dir: &Path) -> Step {
         id: "pull",
         label: "Pull the latest code (fast-forward only)".into(),
         command: "git".into(),
-        args: repo::git_safe_args(&["pull", "--ff-only", "--no-recurse-submodules"]),
+        args: repo::git_args(dir, &["pull", "--ff-only", "--no-recurse-submodules"]),
         cwd: Some(dir.to_path_buf()),
         env: vec![
             ("GIT_ALLOW_PROTOCOL".into(), "https:ssh".into()),
             ("GIT_TERMINAL_PROMPT".into(), "0".into()),
+            ("GIT_LFS_SKIP_SMUDGE".into(), "1".into()),
         ],
         action: Action::Run,
     }
 }
 
 fn pull(c: &Ctx, dir: &Path) -> Result<()> {
-    if dirty(dir)? {
+    if dirty(dir, &repo::validate_url)? {
         bail!(
             "{} has uncommitted changes. Commit or stash them, then update again.",
             dir.display()
@@ -642,7 +675,7 @@ fn update(c: &Ctx, target: Option<String>, dry_run: bool, approve: Option<String
         let f = facts(c, &dir)?;
         let mut plan = repo::update(&f).map_err(|e| anyhow!(e))?;
         plan.steps.insert(0, pull_step(&dir));
-        if dirty(&dir)? {
+        if dirty(&dir, &repo::validate_url)? {
             plan.notes
                 .push("The tree has uncommitted changes, so update would refuse.".into());
         }
@@ -663,7 +696,7 @@ fn update(c: &Ctx, target: Option<String>, dry_run: bool, approve: Option<String
         &rerun,
     )?;
     let done = format!("{} is up to date.", f.site);
-    execute(c, &f.site, &dir, &plan, &done)
+    execute(c, &f.site, &dir, &plan, &done, std::slice::from_ref(&dir))
 }
 
 fn reset(
@@ -724,7 +757,7 @@ fn reset(
         "{} was reset. Undo with: paddock snapshot restore {}",
         f.site, f.site
     );
-    execute(c, &f.site, &dir, &plan, &done)
+    execute(c, &f.site, &dir, &plan, &done, std::slice::from_ref(&dir))
 }
 
 fn action(
@@ -754,7 +787,8 @@ fn action(
         approve.as_deref(),
         &rerun,
     )?;
-    execute(c, &f.site, &dir, &plan, &format!("{name} finished."))
+    let done = format!("{name} finished.");
+    execute(c, &f.site, &dir, &plan, &done, std::slice::from_ref(&dir))
 }
 
 fn actions(c: &Ctx, target: Option<String>) -> Result<()> {
@@ -844,6 +878,11 @@ mod tests {
         assert!(ok, "git {args:?}");
     }
 
+    /// The tests' origins are local folders, which the real check refuses.
+    fn any_url(_: &str) -> std::result::Result<(), String> {
+        Ok(())
+    }
+
     fn run(step: Step) -> std::result::Result<(), String> {
         let path = std::env::var("PATH").unwrap();
         new::execute(&[step], &path, None, &mut |_| {}).map_err(|f| f.message)
@@ -874,9 +913,9 @@ mod tests {
         run(allowed).unwrap();
         assert!(dest.join("a").exists());
 
-        assert!(!dirty(&dest).unwrap());
+        assert!(!dirty(&dest, &any_url).unwrap());
         std::fs::write(dest.join("a"), "local edit").unwrap();
-        assert!(dirty(&dest).unwrap());
+        assert!(dirty(&dest, &any_url).unwrap());
         git(&dest, &["checkout", "-q", "a"]);
 
         // Diverged history: ff-only refuses rather than merging.
@@ -898,6 +937,17 @@ mod tests {
         git(&work, &["push", "-q", &bare, "main"]);
         assert!(run(local_pull()).is_err());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn clone_pull_never_smudge_lfs() {
+        for step in [
+            clone_step("git@h:a", Path::new("/d/a")),
+            pull_step(Path::new("/d/a")),
+        ] {
+            let skip = ("GIT_LFS_SKIP_SMUDGE".to_string(), "1".to_string());
+            assert!(step.env.contains(&skip), "{}", step.id);
+        }
     }
 
     #[cfg(unix)]
@@ -930,7 +980,7 @@ mod tests {
         }
         git(&site, &["config", "core.fsmonitor", evil.to_str().unwrap()]);
 
-        assert!(!dirty(&site).unwrap());
+        assert!(!dirty(&site, &any_url).unwrap());
         repo::fingerprint(&site);
         let mut pull = pull_step(&site);
         pull.env.push(("GIT_ALLOW_PROTOCOL".into(), "file".into()));
@@ -938,24 +988,57 @@ mod tests {
         assert_eq!(std::fs::read_to_string(site.join("a")).unwrap(), "2");
         assert!(!marker.exists(), "repository code ran");
 
-        // Settings with no off switch: refused before git touches the tree,
-        // including through an include.
-        let key = |k: &str| {
-            git(&site, &["config", k, evil.to_str().unwrap()]);
-            assert!(dirty(&site).is_err(), "{k} was accepted");
-            git(&site, &["config", "--unset", k]);
+        // Anything not known to be inert is refused, and named.
+        let refused = |why: &str| {
+            let e = dirty(&site, &any_url).expect_err(why).to_string();
+            assert!(e.contains(why), "{why}: {e}");
         };
         for k in [
             "filter.x.clean",
+            "lfs.customtransfer.x.path",
+            "lfs.url",
             "core.sshCommand",
+            "core.worktree",
             "credential.helper",
             "remote.origin.uploadpack",
+            "url.ext::sh.insteadOf",
+            "include.path",
+            "includeIf.gitdir:/nowhere/.path",
+            "alias.status",
         ] {
-            key(k);
+            // An include must name a file git can parse, or git itself fails.
+            let value = if k.starts_with("include") {
+                "nowhere"
+            } else {
+                evil.to_str().unwrap()
+            };
+            git(&site, &["config", k, value]);
+            assert!(dirty(&site, &any_url).is_err(), "{k} was accepted");
+            git(&site, &["config", "--unset", k]);
         }
-        std::fs::write(site.join(".git/extra"), "[filter \"x\"]\n\tclean = true\n").unwrap();
-        git(&site, &["config", "include.path", "extra"]);
-        assert!(dirty(&site).is_err());
+        git(&site, &["config", "core.bare", "true"]);
+        refused("core.bare");
+        git(&site, &["config", "core.bare", "false"]);
+        assert!(!dirty(&site, &any_url).unwrap());
+
+        // The real URL check on the remote: a local path or helper is refused.
+        let real = dirty(&site, &repo::validate_url).unwrap_err().to_string();
+        assert!(real.contains("remote.origin.url"), "{real}");
+        git(&site, &["config", "remote.origin.url", "ext::sh -c id"]);
+        assert!(dirty(&site, &repo::validate_url).is_err());
+
+        // A folder inside a checkout is not the checkout.
+        std::fs::create_dir(site.join("sub")).unwrap();
+        assert!(dirty(&site.join("sub"), &any_url).is_err());
+
+        // `.git` as a link or a file pointing elsewhere.
+        let moved = root.join("moved.git");
+        std::fs::rename(site.join(".git"), &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, site.join(".git")).unwrap();
+        refused("somewhere else");
+        std::fs::remove_file(site.join(".git")).unwrap();
+        std::fs::write(site.join(".git"), format!("gitdir: {}\n", moved.display())).unwrap();
+        refused("somewhere else");
         assert!(!marker.exists(), "repository code ran");
         let _ = std::fs::remove_dir_all(&root);
     }

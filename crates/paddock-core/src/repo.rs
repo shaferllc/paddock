@@ -213,11 +213,15 @@ const DECIDES: &[&str] = &[
     "go.sum",
 ];
 
+/// The checked-out commit; empty outside git.
+pub fn head(dir: &Path) -> String {
+    git(dir, &["rev-parse", "--verify", "-q", "HEAD"]).unwrap_or_default()
+}
+
 /// Hash of the checked-out commit (so any pulled change asks again) and of the
 /// working copies of [`DECIDES`] (so an uncommitted edit does too).
 pub fn fingerprint(dir: &Path) -> String {
-    let head = git(dir, &["rev-parse", "--verify", "-q", "HEAD"]).unwrap_or_default();
-    let mut all = format!("HEAD\0{}\0", head.trim()).into_bytes();
+    let mut all = format!("HEAD\0{}\0", head(dir).trim()).into_bytes();
     for f in DECIDES {
         if let Ok(bytes) = std::fs::read(dir.join(f)) {
             all.extend_from_slice(format!("{f}\0{}\0", bytes.len()).as_bytes());
@@ -229,28 +233,32 @@ pub fn fingerprint(dir: &Path) -> String {
 
 // ------------------------------------------------- git in an untrusted folder
 
-/// `.git/config` can name programs for git to run. These switch off the ones
-/// that have an off switch; [`unsafe_git_config`] refuses the rest.
-pub fn git_safe_args(args: &[&str]) -> Vec<String> {
+/// Argv for git in `dir`: the repository and work tree are named outright, and
+/// the programs `.git/config` can have switched off are switched off.
+pub fn git_args(dir: &Path, args: &[&str]) -> Vec<String> {
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
-    let hooks = format!("core.hooksPath={null}");
-    [
-        "core.fsmonitor=false",
-        hooks.as_str(),
-        "protocol.ext.allow=never",
-        "gc.auto=0",
-        "maintenance.auto=false",
-    ]
-    .iter()
-    .flat_map(|kv| ["-c", kv])
-    .chain(args.iter().copied())
-    .map(String::from)
-    .collect()
+    let mut out = Vec::new();
+    let dot = dir.join(".git");
+    if dot.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        out.push(format!("--git-dir={}", dot.display()));
+        out.push(format!("--work-tree={}", dir.display()));
+    }
+    for kv in [
+        "core.fsmonitor=false".to_string(),
+        format!("core.hooksPath={null}"),
+        "protocol.ext.allow=never".to_string(),
+        "gc.auto=0".to_string(),
+        "maintenance.auto=false".to_string(),
+    ] {
+        out.extend(["-c".to_string(), kv]);
+    }
+    out.extend(args.iter().map(|a| a.to_string()));
+    out
 }
 
-fn git(dir: &Path, args: &[&str]) -> Option<String> {
+fn run_git(dir: &Path, args: Vec<String>) -> Option<String> {
     let out = std::process::Command::new("git")
-        .args(git_safe_args(args))
+        .args(args)
         .current_dir(dir)
         .output()
         .ok()?;
@@ -259,42 +267,94 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// The first setting in the repository's own config (includes followed) that
-/// would run a program during `status` or `pull`. `git config` runs nothing.
-pub fn unsafe_git_config(dir: &Path) -> Option<String> {
-    let list = git(
-        dir,
-        &["config", "--list", "--show-scope", "--includes", "-z"],
-    )?;
+fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    run_git(dir, git_args(dir, args))
+}
+
+/// Repository config that cannot make git run anything or look elsewhere.
+/// `core.fsmonitor` and `core.hooksPath` are here only because [`git_args`]
+/// overrides them (husky and friends set them).
+fn inert(key: &str, value: &str) -> bool {
+    let (section, rest) = key.split_once('.').unwrap_or((key, ""));
+    let last = rest.rsplit('.').next().unwrap_or("");
+    let sub = rest.contains('.');
+    match section {
+        "core" if rest == "bare" => value == "false",
+        "core" => matches!(
+            rest,
+            "repositoryformatversion"
+                | "filemode"
+                | "logallrefupdates"
+                | "ignorecase"
+                | "precomposeunicode"
+                | "symlinks"
+                | "autocrlf"
+                | "eol"
+                | "safecrlf"
+                | "quotepath"
+                | "fsmonitor"
+                | "hookspath"
+        ),
+        "remote" => sub && matches!(last, "url" | "pushurl" | "fetch" | "tagopt" | "prune"),
+        "branch" => sub && matches!(last, "remote" | "merge" | "rebase"),
+        "submodule" => sub && matches!(last, "url" | "active"),
+        "user" => matches!(rest, "name" | "email" | "signingkey"),
+        "pull" => matches!(rest, "rebase" | "ff"),
+        "extensions" => matches!(rest, "objectformat" | "refstorage" | "worktreeconfig"),
+        _ => false,
+    }
+}
+
+/// May `status` and `pull` run in `dir`? Fails closed: an ordinary `.git`
+/// folder, whose work tree is `dir`, with only [`inert`] settings and remotes
+/// that `url_ok` accepts. `git config` and `rev-parse` run nothing.
+pub fn check_checkout(
+    dir: &Path,
+    url_ok: &dyn Fn(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    let refuse = |why: String| {
+        Err(printable(&format!(
+            "Paddock won't run git in {}: {why}. Update it by hand.",
+            dir.display()
+        )))
+    };
+    let dot = dir.join(".git");
+    match dot.symlink_metadata() {
+        Ok(m) if m.is_dir() => {}
+        Ok(_) => return refuse(".git is a file or a link pointing somewhere else".into()),
+        Err(_) => return refuse("it is not the top of a git checkout".into()),
+    }
+    if dot.join("commondir").exists() {
+        return refuse(".git/commondir points somewhere else".into());
+    }
+    let list = ["config", "--list", "--show-scope", "--includes", "-z"];
+    let Some(list) = git(dir, &list) else {
+        return refuse("its git config can't be read".into());
+    };
     // `-z`: scope NUL key LF value NUL.
     let mut parts = list.split('\0');
     while let (Some(scope), Some(entry)) = (parts.next(), parts.next()) {
         if scope != "local" && scope != "worktree" {
             continue;
         }
-        let key = entry.split('\n').next().unwrap_or("").to_lowercase();
-        let section = key.split('.').next().unwrap_or("");
-        let last = key.rsplit('.').next().unwrap_or("");
-        let runs = matches!(
-            section,
-            "filter" | "credential" | "url" | "protocol" | "gpg"
-        ) || matches!(
-            key.as_str(),
-            "core.sshcommand"
-                | "core.gitproxy"
-                | "core.askpass"
-                | "core.alternaterefscommand"
-                | "diff.external"
-        ) || (section == "remote"
-            && matches!(last, "uploadpack" | "receivepack" | "vcs"))
-            || (section == "merge" && last == "driver")
-            || (section == "diff" && matches!(last, "command" | "textconv"));
-        // `-c` above is "command" scope, so it is never reported here.
-        if runs {
-            return Some(printable(&key));
+        let (key, value) = entry.split_once('\n').unwrap_or((entry, "true"));
+        // git lowercases section and variable names itself.
+        if !inert(key, value) {
+            return refuse(format!(".git/config sets `{key}`"));
+        }
+        if key.starts_with("remote.") && key.ends_with("url") {
+            if let Err(e) = url_ok(value) {
+                return refuse(format!("`{key}` is {e}"));
+            }
         }
     }
-    None
+    // Without `--work-tree`, so git says what it would pick by itself.
+    let top = run_git(dir, vec!["rev-parse".into(), "--show-toplevel".into()]);
+    let top = top.map(|t| PathBuf::from(t.trim_end_matches('\n')));
+    match (top.and_then(|t| t.canonicalize().ok()), dir.canonicalize()) {
+        (Some(t), Ok(d)) if t == d => Ok(()),
+        _ => refuse("git's work tree is not this folder".into()),
+    }
 }
 
 // --------------------------------------------------------------------- trust

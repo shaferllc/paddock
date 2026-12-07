@@ -53,7 +53,8 @@ checked-out commit plus the working copies of the files that decide what runs
 config and so on). A new commit, including one pulled by `repo update` (which
 asks before installing or migrating), or an edit to those files asks again. Scripts non-interactively
 approve with `--approve <token>` from a `--json` run, which fails if the files
-changed in between. If an install rewrites a lockfile, the next run asks again.
+changed in between. Lockfiles rewritten by an approved run are
+remembered. Installing a runtime always asks.
 
 What approval does **not** cover: installed packages' own scripts and Composer
 plugins, and files your commands call (an uncommitted edit to
@@ -68,9 +69,12 @@ stop them. A clone inside a parked folder is served as soon as it exists.
 - Git URLs: `https://`, `ssh://`, `user@host:path` only. `ext::`, local paths and
   leading `-` are refused; git runs with `GIT_ALLOW_PROTOCOL=https:ssh`, no
   submodules, no hooks on pull.
-- Git runs with hooks, fsmonitor and auto-gc off. A repository whose own
-  `.git/config` sets a filter, `core.sshCommand`, a credential helper, URL
-  rewriting or similar is not updated.
+- Git runs with hooks, fsmonitor, auto-gc and LFS smudge off. `repo update`
+  only runs when the folder is the top of an ordinary checkout (`.git` a real
+  folder, so not a linked worktree or submodule), its `.git/config` holds only
+  known harmless keys (anything else is refused and named, includes among them)
+  and its remotes are https or ssh. LFS files are left as pointers: run
+  `git lfs pull` yourself if you trust the repository.
 - `.env` is created from `.env.example` only when there is none. An existing one
   is never changed.
 - Migrate, and reset, only run against a database on this machine that Paddock
