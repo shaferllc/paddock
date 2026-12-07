@@ -122,7 +122,10 @@ fn refuse(code: &str, write: bool) -> Option<&'static str> {
             .next()
             .unwrap_or("")
             .to_ascii_lowercase();
-        matches!(w.as_str(), "system" | "source" | "pager" | "tee" | "edit")
+        matches!(
+            w.as_str(),
+            "system" | "source" | "pager" | "tee" | "edit" | "delimiter"
+        )
     });
     if code.contains('\\') || meta {
         return Some(
@@ -137,19 +140,25 @@ fn refuse(code: &str, write: bool) -> Option<&'static str> {
     if write {
         return None;
     }
-    let body = code
-        .lines()
-        .filter(|l| !l.trim_start().starts_with("--"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let body = body.trim().trim_end_matches(';');
+    // Checked on the raw text: a line that looks like a comment can be the inside
+    // of a string, so nothing is removed before looking for a second statement.
+    // (A `;` inside a literal is refused too; allow writes for that.)
+    let raw = code.trim().trim_end_matches(';');
+    // Only leading comment lines are skipped, to find the first keyword.
+    let mut body = raw;
+    while body.starts_with("--") {
+        body = body
+            .split_once('\n')
+            .map_or("", |(_, rest)| rest)
+            .trim_start();
+    }
     let first = body
         .trim_start_matches('(')
         .split(|c: char| !c.is_ascii_alphabetic())
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
-    if body.contains(';')
+    if raw.contains(';')
         || !matches!(
             first.as_str(),
             "select" | "with" | "show" | "explain" | "describe" | "desc" | "values" | "table"
@@ -478,6 +487,9 @@ mod tests {
             "select 1; delete from t",
             "commit; drop table t",
             "set x = 1",
+            "select '\n--'; drop table t",
+            "select 1 /*\n--*/; set session transaction read write; delete from t",
+            "delimiter $$\nselect 1",
         ] {
             assert!(refuse(bad, false).is_some(), "{bad}");
         }
