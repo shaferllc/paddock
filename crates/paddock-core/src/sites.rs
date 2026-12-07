@@ -921,10 +921,21 @@ mod tests {
         let b = tmp("bedrock");
         std::fs::create_dir_all(b.join("web/wp")).unwrap();
         std::fs::write(b.join("web/wp/wp-load.php"), "<?php").unwrap();
-        std::fs::write(b.join("composer.json"), r#"{"require":{"roots/bedrock":"*","php":">=8.1"}}"#).unwrap();
+        std::fs::write(
+            b.join("composer.json"),
+            r#"{"require":{"roots/bedrock":"*","php":">=8.1"}}"#,
+        )
+        .unwrap();
         assert_eq!(docroot_for(&b), b.join("web"));
         let m = detect_project(&b);
-        assert_eq!((m.framework.as_deref(), m.stack.as_deref(), m.requires_php.is_some()), (Some("WordPress"), Some("Bedrock"), true));
+        assert_eq!(
+            (
+                m.framework.as_deref(),
+                m.stack.as_deref(),
+                m.requires_php.is_some()
+            ),
+            (Some("WordPress"), Some("Bedrock"), true)
+        );
         // core in wordpress/ (johnpbloch): served from there
         let s = tmp("sub");
         std::fs::create_dir_all(s.join("wordpress")).unwrap();
@@ -933,13 +944,21 @@ mod tests {
         // a classic install with a dev composer.json is WordPress, not "PHP (Composer)"
         let c = tmp("classic");
         std::fs::write(c.join("wp-config.php"), "<?php").unwrap();
-        std::fs::write(c.join("composer.json"), r#"{"require-dev":{"phpunit/phpunit":"*"}}"#).unwrap();
+        std::fs::write(
+            c.join("composer.json"),
+            r#"{"require-dev":{"phpunit/phpunit":"*"}}"#,
+        )
+        .unwrap();
         assert_eq!(detect_project(&c).framework.as_deref(), Some("WordPress"));
         assert_eq!(docroot_for(&c), c);
         // a Laravel app is untouched
         let l = tmp("laravel");
         std::fs::create_dir_all(l.join("public")).unwrap();
-        std::fs::write(l.join("composer.json"), r#"{"require":{"laravel/framework":"^12"}}"#).unwrap();
+        std::fs::write(
+            l.join("composer.json"),
+            r#"{"require":{"laravel/framework":"^12"}}"#,
+        )
+        .unwrap();
         assert_eq!(docroot_for(&l), l.join("public"));
     }
 }

@@ -14,7 +14,14 @@ use paddock_core::wire::{self, EnvFile, Framework, Status, Svc};
 
 use crate::daemon;
 
-pub fn run(home: Option<&str>, site: &str, target: &str, apply: bool, remove: bool, json: bool) -> Result<()> {
+pub fn run(
+    home: Option<&str>,
+    site: &str,
+    target: &str,
+    apply: bool,
+    remove: bool,
+    json: bool,
+) -> Result<()> {
     let cfg_path = paddock_core::paths::local_config(home)?;
     let cfg = paddock_core::config::LocalConfig::load(&cfg_path)?;
     let custom = &cfg.services.custom;
@@ -31,7 +38,9 @@ pub fn run(home: Option<&str>, site: &str, target: &str, apply: bool, remove: bo
     let fw = wire::detect_framework(&dir);
     let layout = paddock_core::wordpress::detect(&dir);
     if remove {
-        let Some(layout) = layout else { bail!("`{name}` is not a WordPress site") };
+        let Some(layout) = layout else {
+            bail!("`{name}` is not a WordPress site")
+        };
         return wp_remove(home, &name, fw, &layout, json);
     }
 
@@ -115,7 +124,8 @@ pub fn run(home: Option<&str>, site: &str, target: &str, apply: bool, remove: bo
         });
         // WordPress extras; absent for every other site so its output keeps its shape.
         if let Some(w) = &wp {
-            v["wp_config"] = serde_json::json!({"file": w.file, "written": w.written, "backup": w.backup});
+            v["wp_config"] =
+                serde_json::json!({"file": w.file, "written": w.written, "backup": w.backup});
         }
         if let Some(m) = &mail_plugin {
             v["mu_plugin"] = serde_json::json!(m);
@@ -142,10 +152,25 @@ pub fn run(home: Option<&str>, site: &str, target: &str, apply: bool, remove: bo
         println!("  {line}");
     }
     if let Some(w) = &wp {
-        println!("{} {}:", if w.written { "Wrote to" } else { "Would write to" }, w.file.display());
+        println!(
+            "{} {}:",
+            if w.written {
+                "Wrote to"
+            } else {
+                "Would write to"
+            },
+            w.file.display()
+        );
         for (k, v) in &plan.wp_constants {
-            let shown = if wire::is_secret_key(k) { wire::mask(k, v) } else { v.clone() };
-            println!("  define( '{k}', {} );", paddock_core::wordpress::php_literal(k, &shown));
+            let shown = if wire::is_secret_key(k) {
+                wire::mask(k, v)
+            } else {
+                v.clone()
+            };
+            println!(
+                "  define( '{k}', {} );",
+                paddock_core::wordpress::php_literal(k, &shown)
+            );
         }
         if let Some(b) = &w.backup {
             println!("  (original kept at {})", b.display());
@@ -168,7 +193,14 @@ pub fn run(home: Option<&str>, site: &str, target: &str, apply: bool, remove: bo
     if changes.is_empty() && plan.wp_constants.is_empty() && mail_plugin.is_none() {
         println!("Nothing to wire.");
     } else if wp.is_some() || mail_plugin.is_some() {
-        println!("{}", if apply { "Done." } else { "Dry run: re-run with --apply to write wp-config.php and the mu-plugin." });
+        println!(
+            "{}",
+            if apply {
+                "Done."
+            } else {
+                "Dry run: re-run with --apply to write wp-config.php and the mu-plugin."
+            }
+        );
     } else if applied {
         println!(
             "Applied {pending} change(s). Backup: {}",
@@ -264,11 +296,19 @@ fn wp_config_step(
     }
     let file = layout.config.clone();
     let text = std::fs::read_to_string(&file).with_context(|| {
-        format!("reading {} (no wp-config.php yet? run `wp config create`, or `paddock new wordpress`)", file.display())
+        format!(
+            "reading {} (no wp-config.php yet? run `wp config create`, or `paddock new wordpress`)",
+            file.display()
+        )
     })?;
-    let updated = paddock_core::wordpress::apply_block(&text, &plan.wp_constants).map_err(|e| anyhow::anyhow!(e))?;
+    let updated = paddock_core::wordpress::apply_block(&text, &plan.wp_constants)
+        .map_err(|e| anyhow::anyhow!(e))?;
     if !apply {
-        return Ok(Some(WpConfigStep { file, written: false, backup: None }));
+        return Ok(Some(WpConfigStep {
+            file,
+            written: false,
+            backup: None,
+        }));
     }
     let mut backup = None;
     if updated != text {
@@ -281,23 +321,44 @@ fn wp_config_step(
         backup = Some(bak);
         write_preserving_mode(&file, updated.as_bytes())?;
     }
-    Ok(Some(WpConfigStep { file, written: true, backup }))
+    Ok(Some(WpConfigStep {
+        file,
+        written: true,
+        backup,
+    }))
 }
 
-fn wp_mail_step(layout: &paddock_core::wordpress::Layout, site: &str, port: u16, apply: bool) -> Result<String> {
+fn wp_mail_step(
+    layout: &paddock_core::wordpress::Layout,
+    site: &str,
+    port: u16,
+    apply: bool,
+) -> Result<String> {
     let path = layout.mu_plugin();
     if !apply {
-        return Ok(format!("Would install {} (wp_mail -> the catcher on 127.0.0.1:{port})", path.display()));
+        return Ok(format!(
+            "Would install {} (wp_mail -> the catcher on 127.0.0.1:{port})",
+            path.display()
+        ));
     }
-    paddock_core::wordpress::install_mu_plugin(layout, site, port).map_err(|e| anyhow::anyhow!(e))?;
-    Ok(format!("Installed {} (wp_mail -> the catcher on 127.0.0.1:{port})", path.display()))
+    paddock_core::wordpress::install_mu_plugin(layout, site, port)
+        .map_err(|e| anyhow::anyhow!(e))?;
+    Ok(format!(
+        "Installed {} (wp_mail -> the catcher on 127.0.0.1:{port})",
+        path.display()
+    ))
 }
 
 /// What a WordPress apply asks of the daemon: the scheduler (WP's own cron is now
 /// off, so without it nothing scheduled ever runs) and, for subdomain networks,
 /// wildcard domains. Failures come back as notes, loudly, not as errors: the
 /// files are already written.
-fn wp_daemon_steps(home: Option<&str>, site: &str, layout: &paddock_core::wordpress::Layout, secure: bool) -> Vec<String> {
+fn wp_daemon_steps(
+    home: Option<&str>,
+    site: &str,
+    layout: &paddock_core::wordpress::Layout,
+    secure: bool,
+) -> Vec<String> {
     let mut notes = Vec::new();
     let mut ask = |req: Request, what: &str, fail: &str| match daemon::call(req, home) {
         Ok(Response::Error { message }) => notes.push(format!("{fail}: {message}")),
@@ -306,7 +367,10 @@ fn wp_daemon_steps(home: Option<&str>, site: &str, layout: &paddock_core::wordpr
     };
     if !secure {
         ask(
-            Request::Secure { name: site.into(), secure: true },
+            Request::Secure {
+                name: site.into(),
+                secure: true,
+            },
             "site secured: https://<site>.test now serves WordPress without mixed content",
             "WARNING: WP_HOME says https but the site is not secured (`paddock secure <site>`)",
         );
@@ -327,16 +391,31 @@ fn wp_daemon_steps(home: Option<&str>, site: &str, layout: &paddock_core::wordpr
 }
 
 /// `--remove`: take the block and the mu-plugin back out.
-fn wp_remove(home: Option<&str>, site: &str, fw: Framework, layout: &paddock_core::wordpress::Layout, json: bool) -> Result<()> {
+fn wp_remove(
+    home: Option<&str>,
+    site: &str,
+    fw: Framework,
+    layout: &paddock_core::wordpress::Layout,
+    json: bool,
+) -> Result<()> {
     let mut did = Vec::new();
     if fw == Framework::WordPress {
         if let Ok(text) = std::fs::read_to_string(&layout.config) {
             if paddock_core::wordpress::has_block(&text) || text.contains("// [paddock] ") {
                 let dir = paddock_core::paths::state_dir(home)?.join("wire-backups");
                 std::fs::create_dir_all(&dir)?;
-                backup_private(&layout.config, &dir.join(format!("{site}-wp-config.php.bak")))?;
-                write_preserving_mode(&layout.config, paddock_core::wordpress::remove_block(&text).as_bytes())?;
-                did.push(format!("removed Paddock's block from {}", layout.config.display()));
+                backup_private(
+                    &layout.config,
+                    &dir.join(format!("{site}-wp-config.php.bak")),
+                )?;
+                write_preserving_mode(
+                    &layout.config,
+                    paddock_core::wordpress::remove_block(&text).as_bytes(),
+                )?;
+                did.push(format!(
+                    "removed Paddock's block from {}",
+                    layout.config.display()
+                ));
             }
         }
     } else {

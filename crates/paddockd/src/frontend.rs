@@ -24,10 +24,19 @@ pub fn publish(v: Vec<DevInfo>) {
     *SNAP.lock().unwrap() = v;
 }
 pub fn take_restarts() -> Vec<String> {
-    std::mem::take(&mut *RESTARTS.lock().unwrap()).into_iter().collect()
+    std::mem::take(&mut *RESTARTS.lock().unwrap())
+        .into_iter()
+        .collect()
 }
 pub fn handles(path: &str) -> bool {
-    matches!(path, "/frontend" | "/frontend.json" | "/frontend/bundle.json" | "/frontend/restart" | "/frontend/baseline")
+    matches!(
+        path,
+        "/frontend"
+            | "/frontend.json"
+            | "/frontend/bundle.json"
+            | "/frontend/restart"
+            | "/frontend/baseline"
+    )
 }
 
 // ---- build output parsing -------------------------------------------------
@@ -62,7 +71,11 @@ fn split_loc(s: &str) -> Option<(String, u32, u32)> {
     let s = s.trim().trim_end_matches(':');
     if let Some((f, rest)) = s.strip_suffix(')').and_then(|x| x.rsplit_once('(')) {
         let (l, c) = rest.split_once(',')?;
-        return Some((f.to_string(), l.trim().parse().ok()?, c.trim().parse().ok()?));
+        return Some((
+            f.to_string(),
+            l.trim().parse().ok()?,
+            c.trim().parse().ok()?,
+        ));
     }
     let (rest, last) = s.rsplit_once(':')?;
     let last: u32 = last.parse().ok()?;
@@ -82,7 +95,12 @@ pub fn parse_diags(text: &str) -> Vec<Diag> {
     let mut pending: Option<String> = None;
     let flush = |p: &mut Option<String>, out: &mut Vec<Diag>| {
         if let Some(m) = p.take() {
-            out.push(Diag { file: String::new(), line: 0, col: 0, message: m });
+            out.push(Diag {
+                file: String::new(),
+                line: 0,
+                col: 0,
+                message: m,
+            });
         }
     };
     let mut i = 0;
@@ -108,19 +126,50 @@ pub fn parse_diags(text: &str) -> Vec<Diag> {
                 .and_then(|p| p.split_once(':'))
                 .map(|(a, b)| (a.parse().unwrap_or(0), b.parse().unwrap_or(0)))
                 .unwrap_or((0, 0));
-            let message = lines[i..].iter().map(|s| s.trim()).find(|s| !s.is_empty()).unwrap_or("").to_string();
-            out.push(Diag { file, line, col, message });
-        } else if let Some(((file, line, col), msg)) = l.split_once(": error ").and_then(|(h, m)| Some((split_loc(h)?, m))) {
+            let message = lines[i..]
+                .iter()
+                .map(|s| s.trim())
+                .find(|s| !s.is_empty())
+                .unwrap_or("")
+                .to_string();
+            out.push(Diag {
+                file,
+                line,
+                col,
+                message,
+            });
+        } else if let Some(((file, line, col), msg)) = l
+            .split_once(": error ")
+            .and_then(|(h, m)| Some((split_loc(h)?, m)))
+        {
             // tsc: `src/a.ts(12,5): error TS2322: msg`
-            out.push(Diag { file, line, col, message: msg.to_string() });
-        } else if let Some(((file, line, col), msg)) = l.split_once(" - error ").and_then(|(h, m)| Some((split_loc(h)?, m))) {
-            out.push(Diag { file, line, col, message: msg.to_string() });
+            out.push(Diag {
+                file,
+                line,
+                col,
+                message: msg.to_string(),
+            });
+        } else if let Some(((file, line, col), msg)) = l
+            .split_once(" - error ")
+            .and_then(|(h, m)| Some((split_loc(h)?, m)))
+        {
+            out.push(Diag {
+                file,
+                line,
+                col,
+                message: msg.to_string(),
+            });
         } else if pending.is_some() {
             // esbuild: `    src/a.js:3:7:` ; Vite: `File: /abs/a.vue:12:5`
             let cand = l.strip_prefix("File:").unwrap_or(l).trim();
             if !cand.contains(' ') {
                 if let Some((file, line, col)) = split_loc(cand) {
-                    out.push(Diag { file, line, col, message: pending.take().unwrap() });
+                    out.push(Diag {
+                        file,
+                        line,
+                        col,
+                        message: pending.take().unwrap(),
+                    });
                 }
             }
         }
@@ -131,7 +180,11 @@ pub fn parse_diags(text: &str) -> Vec<Diag> {
 
 fn classify(l: &str) -> &'static str {
     let low = l.to_ascii_lowercase();
-    if low.contains("error") || low.contains("failed to") || l.contains('✘') || low.contains("module not found") {
+    if low.contains("error")
+        || low.contains("failed to")
+        || l.contains('✘')
+        || low.contains("module not found")
+    {
         "err"
     } else if low.contains("hmr") || low.contains("page reload") || low.contains("hot updated") {
         "hmr"
@@ -156,7 +209,9 @@ fn bucket(v: u32) -> (u32, u32) {
 
 fn entropy_bits(h: &BTreeMap<u32, u64>) -> f64 {
     let total: u64 = h.values().sum();
-    h.values().map(|&c| -(c as f64) * (c as f64 / total as f64).log2()).sum()
+    h.values()
+        .map(|&c| -(c as f64) * (c as f64 / total as f64).log2())
+        .sum()
 }
 
 /// Estimate of `gzip -6` output size: greedy LZ77 (32K window, short hash
@@ -169,7 +224,9 @@ pub fn gzip_estimate(d: &[u8]) -> usize {
     let mut prev = vec![usize::MAX; d.len()];
     let (mut ll, mut dd): (BTreeMap<u32, u64>, BTreeMap<u32, u64>) = Default::default();
     let mut extra = 0u64;
-    let hash = |i: usize| (((d[i] as usize) << 10) ^ ((d[i + 1] as usize) << 5) ^ d[i + 2] as usize) & (HB - 1);
+    let hash = |i: usize| {
+        (((d[i] as usize) << 10) ^ ((d[i + 1] as usize) << 5) ^ d[i + 2] as usize) & (HB - 1)
+    };
     let mut i = 0;
     while i < d.len() {
         let (mut best, mut bd) = (0usize, 0usize);
@@ -179,7 +236,12 @@ pub fn gzip_estimate(d: &[u8]) -> usize {
                 if p == usize::MAX || i - p > 32768 {
                     break;
                 }
-                let n = d[p..].iter().zip(&d[i..]).take(258).take_while(|(a, b)| a == b).count();
+                let n = d[p..]
+                    .iter()
+                    .zip(&d[i..])
+                    .take(258)
+                    .take_while(|(a, b)| a == b)
+                    .count();
                 if n > best {
                     (best, bd) = (n, i - p);
                 }
@@ -197,6 +259,7 @@ pub fn gzip_estimate(d: &[u8]) -> usize {
             *ll.entry(d[i] as u32).or_default() += 1;
             1
         };
+        #[allow(clippy::needless_range_loop)] // `j` is also the value stored
         for j in i..i + step {
             if j + 3 <= d.len() {
                 let h = hash(j);
@@ -211,12 +274,32 @@ pub fn gzip_estimate(d: &[u8]) -> usize {
 
 // ---- bundle scan ----------------------------------------------------------
 
-const OUT_DIRS: &[&str] = &["public/build", "public/dist", "public/assets", "dist", "build", ".next/static", ".output/public", "out"];
+const OUT_DIRS: &[&str] = &[
+    "public/build",
+    "public/dist",
+    "public/assets",
+    "dist",
+    "build",
+    ".next/static",
+    ".output/public",
+    "out",
+];
 const MAX_FILES: usize = 5000;
 const MAX_DEPTH: usize = 8;
 const MAX_READ: u64 = 4 << 20;
 const MAX_TOTAL_READ: u64 = 128 << 20;
-const TEXT_EXT: &[&str] = &["js", "mjs", "cjs", "css", "html", "json", "svg", "txt", "xml", "webmanifest"];
+const TEXT_EXT: &[&str] = &[
+    "js",
+    "mjs",
+    "cjs",
+    "css",
+    "html",
+    "json",
+    "svg",
+    "txt",
+    "xml",
+    "webmanifest",
+];
 
 #[derive(Debug, Default, Clone)]
 pub struct Scan {
@@ -241,10 +324,14 @@ pub fn scan_project(project: &Path) -> Scan {
 }
 
 fn walk(project: &Path, dir: &Path, depth: usize, s: &mut Scan, budget: &mut u64) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
     for e in rd.flatten() {
         let p = e.path();
-        let Ok(m) = p.symlink_metadata() else { continue };
+        let Ok(m) = p.symlink_metadata() else {
+            continue;
+        };
         if m.is_dir() {
             if depth < MAX_DEPTH {
                 walk(project, &p, depth + 1, s, budget);
@@ -254,8 +341,16 @@ fn walk(project: &Path, dir: &Path, depth: usize, s: &mut Scan, budget: &mut u64
                 s.truncated = true;
                 return;
             }
-            let rel = p.strip_prefix(project).unwrap_or(&p).to_string_lossy().into_owned();
-            let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
+            let rel = p
+                .strip_prefix(project)
+                .unwrap_or(&p)
+                .to_string_lossy()
+                .into_owned();
+            let ext = p
+                .extension()
+                .and_then(|x| x.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
             let raw = m.len();
             let gz = if TEXT_EXT.contains(&ext.as_str()) && *budget > 0 {
                 read_capped(&p, MAX_READ.min(*budget)).map_or(raw, |buf| {
@@ -279,7 +374,11 @@ fn walk(project: &Path, dir: &Path, depth: usize, s: &mut Scan, budget: &mut u64
 fn read_capped(p: &Path, cap: u64) -> Option<Vec<u8>> {
     use std::io::Read;
     let mut buf = Vec::new();
-    std::fs::File::open(p).ok()?.take(cap).read_to_end(&mut buf).ok()?;
+    std::fs::File::open(p)
+        .ok()?
+        .take(cap)
+        .read_to_end(&mut buf)
+        .ok()?;
     Some(buf)
 }
 
@@ -298,7 +397,13 @@ pub fn report(s: &Scan, prev: Option<&BTreeMap<String, u64>>) -> Value {
         })
         .collect();
     let removed: Vec<Value> = prev
-        .map(|pv| pv.iter().filter(|(p, _)| !s.files.contains_key(*p)).map(|(p, g)| json!({"path": p, "gzip": g})).take(50).collect())
+        .map(|pv| {
+            pv.iter()
+                .filter(|(p, _)| !s.files.contains_key(*p))
+                .map(|(p, g)| json!({"path": p, "gzip": g}))
+                .take(50)
+                .collect()
+        })
         .unwrap_or_default();
     json!({
         "dirs": s.dirs, "files": list, "removed": removed, "count": s.files.len(), "truncated": s.truncated,
@@ -311,15 +416,23 @@ pub fn report(s: &Scan, prev: Option<&BTreeMap<String, u64>>) -> Value {
 // ---- stored baselines -----------------------------------------------------
 
 fn store_path() -> Option<PathBuf> {
-    paddock_core::paths::state_dir(None).ok().map(|d| d.join("frontend-scans.json"))
+    paddock_core::paths::state_dir(None)
+        .ok()
+        .map(|d| d.join("frontend-scans.json"))
 }
 fn load_store() -> BTreeMap<String, BTreeMap<String, u64>> {
-    store_path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    store_path()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
 }
 fn save_baseline(site: &str, s: &Scan) -> std::io::Result<()> {
     let p = store_path().ok_or_else(|| std::io::Error::other("no state dir"))?;
     let mut all = load_store();
-    all.insert(site.to_string(), s.files.iter().map(|(k, v)| (k.clone(), v.1)).collect());
+    all.insert(
+        site.to_string(),
+        s.files.iter().map(|(k, v)| (k.clone(), v.1)).collect(),
+    );
     std::fs::create_dir_all(p.parent().unwrap())?;
     let tmp = p.with_extension("tmp");
     std::fs::write(&tmp, serde_json::to_vec(&all)?)?;
@@ -329,9 +442,16 @@ fn save_baseline(site: &str, s: &Scan) -> std::io::Result<()> {
 // ---- HTTP -----------------------------------------------------------------
 
 fn sites() -> Vec<(String, PathBuf)> {
-    let Ok(path) = paddock_core::paths::local_config(None) else { return vec![] };
-    let Ok(cfg) = paddock_core::config::LocalConfig::load(&path) else { return vec![] };
-    paddock_core::sites::resolve(&cfg).into_iter().map(|s| (s.name, s.path)).collect()
+    let Ok(path) = paddock_core::paths::local_config(None) else {
+        return vec![];
+    };
+    let Ok(cfg) = paddock_core::config::LocalConfig::load(&path) else {
+        return vec![];
+    };
+    paddock_core::sites::resolve(&cfg)
+        .into_iter()
+        .map(|s| (s.name, s.path))
+        .collect()
 }
 
 fn list_json() -> Value {
@@ -381,9 +501,18 @@ async fn bundle(site: &str, save: bool) -> Value {
 
 pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dumps::DumpsBody> {
     use crate::tinker::{reply, same_origin, token_ok};
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
     let plain = |s: StatusCode, m: &str| reply(s, "text/plain", m);
-    if !same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    if !same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return plain(StatusCode::FORBIDDEN, "forbidden");
     }
     let token = token_ok(hdr("x-paddock-tinker").as_deref());
@@ -403,7 +532,11 @@ pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dump
             if !token {
                 return plain(StatusCode::FORBIDDEN, "forbidden");
             }
-            let Ok(raw) = http_body_util::Limited::new(req.into_body(), 1024).collect().await.map(|c| c.to_bytes()) else {
+            let Ok(raw) = http_body_util::Limited::new(req.into_body(), 1024)
+                .collect()
+                .await
+                .map(|c| c.to_bytes())
+            else {
                 return plain(StatusCode::BAD_REQUEST, "bad body");
             };
             let v: Value = serde_json::from_slice(&raw).unwrap_or_default();
@@ -415,7 +548,9 @@ pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dump
             if known {
                 RESTARTS.lock().unwrap().insert(site);
             }
-            j(json!({"ok": known, "error": if known { Value::Null } else { json!("that site has no dev server") }}))
+            j(
+                json!({"ok": known, "error": if known { Value::Null } else { json!("that site has no dev server") }}),
+            )
         }
         _ => plain(StatusCode::NOT_FOUND, "not found"),
     }
@@ -433,11 +568,33 @@ mod tests {
                  src/a.ts(7,3): error TS2322: Type 'x' is not assignable\n\
                  src/b.ts:9:1 - error TS1005: ';' expected.\n[ERROR] orphan";
         let d = parse_diags(t);
-        assert_eq!(d[0], Diag { file: "resources/js/app.js".into(), line: 3, col: 7, message: "Could not resolve \"lodash\"".into() });
-        assert_eq!(d[1], Diag { file: "/p/src/A.vue".into(), line: 12, col: 5, message: "Unexpected token".into() });
-        assert_eq!((d[2].file.as_str(), d[2].line, d[2].col), ("./src/index.js", 12, 5));
+        assert_eq!(
+            d[0],
+            Diag {
+                file: "resources/js/app.js".into(),
+                line: 3,
+                col: 7,
+                message: "Could not resolve \"lodash\"".into()
+            }
+        );
+        assert_eq!(
+            d[1],
+            Diag {
+                file: "/p/src/A.vue".into(),
+                line: 12,
+                col: 5,
+                message: "Unexpected token".into()
+            }
+        );
+        assert_eq!(
+            (d[2].file.as_str(), d[2].line, d[2].col),
+            ("./src/index.js", 12, 5)
+        );
         assert!(d[2].message.starts_with("Module not found"));
-        assert_eq!((d[3].file.as_str(), d[3].line, d[3].col), ("src/a.ts", 7, 3));
+        assert_eq!(
+            (d[3].file.as_str(), d[3].line, d[3].col),
+            ("src/a.ts", 7, 3)
+        );
         assert_eq!((d[4].file.as_str(), d[4].line), ("src/b.ts", 9));
         assert_eq!((d[5].file.as_str(), d[5].message.as_str()), ("", "orphan"));
         assert!(parse_diags("[vite] hmr update /src/a.js").is_empty());
@@ -472,7 +629,11 @@ mod tests {
         let s = scan_project(&d);
         assert_eq!(s.dirs, ["public/build"]);
         assert_eq!(s.files.len(), 2);
-        let prev: BTreeMap<String, u64> = [("public/build/assets/small.css".to_string(), 1), ("public/build/gone.js".to_string(), 9)].into();
+        let prev: BTreeMap<String, u64> = [
+            ("public/build/assets/small.css".to_string(), 1),
+            ("public/build/gone.js".to_string(), 9),
+        ]
+        .into();
         let r = report(&s, Some(&prev));
         assert_eq!(r["files"][0]["path"], "public/build/assets/big.js");
         assert_eq!(r["files"][0]["new"], true);

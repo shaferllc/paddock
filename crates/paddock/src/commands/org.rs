@@ -8,7 +8,11 @@ use super::tags::{find, send, taggable_sites};
 use crate::cli::OrgCmd;
 
 fn of<'a>(kind: &str, s: &'a SiteInfo) -> Option<&'a str> {
-    if kind == "project" { s.project.as_deref() } else { s.group.as_deref() }
+    if kind == "project" {
+        s.project.as_deref()
+    } else {
+        s.group.as_deref()
+    }
 }
 
 pub fn run(home: Option<&str>, kind: &'static str, cmd: Option<OrgCmd>, json: bool) -> Result<()> {
@@ -18,19 +22,46 @@ pub fn run(home: Option<&str>, kind: &'static str, cmd: Option<OrgCmd>, json: bo
         OrgCmd::Add { name, sites } => {
             for site in sites {
                 let site = find(home, &site)?.name;
-                send(home, Request::SetOrg { kind: kind.into(), site, name: Some(name.clone()) })?;
+                send(
+                    home,
+                    Request::SetOrg {
+                        kind: kind.into(),
+                        site,
+                        name: Some(name.clone()),
+                    },
+                )?;
             }
             Ok(())
         }
         OrgCmd::Remove { sites } => {
             for site in sites {
                 let site = find(home, &site)?.name;
-                send(home, Request::SetOrg { kind: kind.into(), site, name: None })?;
+                send(
+                    home,
+                    Request::SetOrg {
+                        kind: kind.into(),
+                        site,
+                        name: None,
+                    },
+                )?;
             }
             Ok(())
         }
-        OrgCmd::Rename { from, to } => send(home, Request::RenameOrg { kind: kind.into(), from, to }),
-        OrgCmd::Delete { name } => send(home, Request::DeleteOrg { kind: kind.into(), name }),
+        OrgCmd::Rename { from, to } => send(
+            home,
+            Request::RenameOrg {
+                kind: kind.into(),
+                from,
+                to,
+            },
+        ),
+        OrgCmd::Delete { name } => send(
+            home,
+            Request::DeleteOrg {
+                kind: kind.into(),
+                name,
+            },
+        ),
     }
 }
 
@@ -49,8 +80,16 @@ fn list(home: Option<&str>, kind: &str, json: bool, only: Option<String>) -> Res
         }
         by.retain(|k, _| k == n);
     }
-    let other = if kind == "project" { "group" } else { "project" };
-    let unassigned: Vec<&str> = sites.iter().filter(|s| of(kind, s).is_none()).map(|s| s.name.as_str()).collect();
+    let other = if kind == "project" {
+        "group"
+    } else {
+        "project"
+    };
+    let unassigned: Vec<&str> = sites
+        .iter()
+        .filter(|s| of(kind, s).is_none())
+        .map(|s| s.name.as_str())
+        .collect();
 
     if json {
         let rows: Vec<serde_json::Value> = by
@@ -70,7 +109,9 @@ fn list(home: Option<&str>, kind: &str, json: bool, only: Option<String>) -> Res
         let key = format!("{kind}s");
         println!(
             "{}",
-            serde_json::to_string_pretty(&serde_json::json!({ key: rows, "unassigned": unassigned }))?
+            serde_json::to_string_pretty(
+                &serde_json::json!({ key: rows, "unassigned": unassigned })
+            )?
         );
         return Ok(());
     }
@@ -81,13 +122,24 @@ fn list(home: Option<&str>, kind: &str, json: bool, only: Option<String>) -> Res
     for (name, ss) in &by {
         println!("{name}  ({})", ss.len());
         for s in ss {
-            let extra = of(other, s).map(|o| format!("  [{other}: {o}]")).unwrap_or_default();
-            let prod = s.links.production.as_deref().map(|u| format!("  {u}")).unwrap_or_default();
+            let extra = of(other, s)
+                .map(|o| format!("  [{other}: {o}]"))
+                .unwrap_or_default();
+            let prod = s
+                .links
+                .production
+                .as_deref()
+                .map(|u| format!("  {u}"))
+                .unwrap_or_default();
             println!("  {}{extra}{prod}", s.name);
         }
     }
     if only.is_none() && !unassigned.is_empty() {
-        println!("\n{} site(s) in no {kind}: {}", unassigned.len(), unassigned.join(", "));
+        println!(
+            "\n{} site(s) in no {kind}: {}",
+            unassigned.len(),
+            unassigned.join(", ")
+        );
     }
     Ok(())
 }

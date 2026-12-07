@@ -110,22 +110,28 @@ pub(crate) fn php_header(line: &str) -> Option<(String, &'static str, &str)> {
         return None;
     }
     // `05-Dec-2026 10:12:01 UTC`: the zone is a name or absent; WordPress writes UTC.
-    let (when, zone) = stamp.split_once(' ').and_then(|(d, t)| {
+    let (when, zone) = stamp.split_once(' ').map(|(d, t)| {
         let (t, z) = t.split_once(' ').unwrap_or((t, ""));
-        Some((format!("{d} {t}"), z))
+        (format!("{d} {t}"), z)
     })?;
     let naive = chrono::NaiveDateTime::parse_from_str(&when, "%d-%b-%Y %H:%M:%S").ok()?;
     let local = if zone.is_empty() || !zone.eq_ignore_ascii_case("UTC") {
         naive
     } else {
-        chrono::Utc.from_utc_datetime(&naive).with_timezone(&chrono::Local).naive_local()
+        chrono::Utc
+            .from_utc_datetime(&naive)
+            .with_timezone(&chrono::Local)
+            .naive_local()
     };
     let lower = body.trim_start_matches("PHP ");
     let level = if lower.starts_with("Fatal error") || lower.starts_with("Parse error") {
         "CRITICAL"
     } else if lower.starts_with("Warning") {
         "WARNING"
-    } else if lower.starts_with("Notice") || lower.starts_with("Deprecated") || lower.starts_with("Strict") {
+    } else if lower.starts_with("Notice")
+        || lower.starts_with("Deprecated")
+        || lower.starts_with("Strict")
+    {
         "NOTICE"
     } else if body.starts_with("WordPress database error") {
         "ERROR"
@@ -164,9 +170,13 @@ pub fn parse_php_log(text: &str) -> Vec<Entry> {
 
 fn php_entry(timestamp: String, level: &'static str, body: &str) -> Entry {
     let first = body.lines().next().unwrap_or("");
-    let (mut class, mut message, mut location) = (String::new(), String::new(), String::new());
+    let (class, message);
+    let mut location = String::new();
     // `PHP Fatal error:  Uncaught Exception: boom in /f.php:12`
-    let after = first.trim_start_matches("PHP ").split_once(":  ").map(|(k, m)| (k.to_string(), m.to_string()));
+    let after = first
+        .trim_start_matches("PHP ")
+        .split_once(":  ")
+        .map(|(k, m)| (k.to_string(), m.to_string()));
     if let Some((kind, msg)) = after {
         if let Some(u) = msg.strip_prefix("Uncaught ") {
             let (cls, m) = u.split_once(": ").unwrap_or((u, ""));
@@ -177,7 +187,10 @@ fn php_entry(timestamp: String, level: &'static str, body: &str) -> Entry {
         } else {
             class = format!("PHP {kind}");
             // `Undefined variable $x in /f.php on line 12`
-            match msg.rsplit_once(" on line ").and_then(|(head, n)| head.rsplit_once(" in ").map(|(m, f)| (m, f, n))) {
+            match msg
+                .rsplit_once(" on line ")
+                .and_then(|(head, n)| head.rsplit_once(" in ").map(|(m, f)| (m, f, n)))
+            {
                 Some((m, f, n)) => {
                     message = m.to_string();
                     location = format!("{f}:{}", n.trim());
@@ -190,7 +203,10 @@ fn php_entry(timestamp: String, level: &'static str, body: &str) -> Entry {
         let m = first.trim_start_matches("WordPress database error").trim();
         message = m.split(" for query ").next().unwrap_or(m).to_string();
         if let Some((_, q)) = m.split_once(" for query ") {
-            location = q.rsplit_once(" made by ").map(|(_, by)| by.chars().take(200).collect()).unwrap_or_default();
+            location = q
+                .rsplit_once(" made by ")
+                .map(|(_, by)| by.chars().take(200).collect())
+                .unwrap_or_default();
         }
     } else {
         class = format!("log.{level}");
@@ -200,7 +216,16 @@ fn php_entry(timestamp: String, level: &'static str, body: &str) -> Entry {
     if body.chars().count() > MAX_TRACE {
         trace.push_str("\n…");
     }
-    Entry { timestamp, level: level.to_string(), class, message, location, trace, language: "php", frames: vec![] }
+    Entry {
+        timestamp,
+        level: level.to_string(),
+        class,
+        message,
+        location,
+        trace,
+        language: "php",
+        frames: vec![],
+    }
 }
 
 /// Parse the error-level entries out of a chunk of Laravel log text.
@@ -233,7 +258,12 @@ fn entry(timestamp: String, level: String, body: &str) -> Entry {
     let mut message = body.lines().next().unwrap_or("").to_string();
     if let Some(i) = body.find("[object] (") {
         let after = &body[i + "[object] (".len()..];
-        class = after.split("(code:").next().unwrap_or("").trim().replace("\\\\", "\\");
+        class = after
+            .split("(code:")
+            .next()
+            .unwrap_or("")
+            .trim()
+            .replace("\\\\", "\\");
         if let Some(msg) = after.split_once("): ").map(|(_, m)| m) {
             if let Some((m, _)) = msg.split_once(" at ") {
                 message = m.to_string();
@@ -257,7 +287,16 @@ fn entry(timestamp: String, level: String, body: &str) -> Entry {
     if body.chars().count() > MAX_TRACE {
         trace.push_str("\n…");
     }
-    Entry { timestamp, level, class, message, location, trace, language: "php", frames: vec![] }
+    Entry {
+        timestamp,
+        level,
+        class,
+        message,
+        location,
+        trace,
+        language: "php",
+        frames: vec![],
+    }
 }
 
 /// Same failure ⇒ same fingerprint: digits and quoted values are noise.
@@ -274,12 +313,19 @@ fn fingerprint(site: &str, e: &Entry) -> String {
         }
     }
     // Laravel keeps its original key so saved resolve/ignore marks still match.
-    let lang = if e.language == "php" || e.language.is_empty() { String::new() } else { format!("{}|", e.language) };
+    let lang = if e.language == "php" || e.language.is_empty() {
+        String::new()
+    } else {
+        format!("{}|", e.language)
+    };
     format!("{site}|{lang}{}|{}|{msg}", e.class, e.location)
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// Record one entry; true when its fingerprint is new.
@@ -289,10 +335,21 @@ fn record(site: &str, root: &Path, e: Entry) -> bool {
 
 /// `key_site` is what the fingerprint is built from: the site for log entries, `<site>|sentry` for
 /// Sentry ones, so the same failure seen both ways stays two groups with their own marks.
-fn record_src(site: &str, key_site: &str, root: &Path, e: Entry, source: &'static str, environment: &str) -> bool {
+fn record_src(
+    site: &str,
+    key_site: &str,
+    root: &Path,
+    e: Entry,
+    source: &'static str,
+    environment: &str,
+) -> bool {
     let key = fingerprint(key_site, &e);
     let ts = parse_ts(&e.timestamp);
-    let frames = if e.frames.is_empty() { frames(&e.location, &e.trace, root) } else { e.frames.clone() };
+    let frames = if e.frames.is_empty() {
+        frames(&e.location, &e.trace, root)
+    } else {
+        e.frames.clone()
+    };
     let mut groups = store().lock().unwrap();
     if let Some(g) = groups.get_mut(&key) {
         g.count += 1;
@@ -308,7 +365,11 @@ fn record_src(site: &str, key_site: &str, root: &Path, e: Entry, source: &'stati
         return false;
     }
     if groups.len() >= MAX_GROUPS {
-        if let Some(oldest) = groups.iter().min_by_key(|(_, g)| g.last_ms).map(|(k, _)| k.clone()) {
+        if let Some(oldest) = groups
+            .iter()
+            .min_by_key(|(_, g)| g.last_ms)
+            .map(|(k, _)| k.clone())
+        {
             groups.remove(&oldest);
         }
     }
@@ -316,7 +377,11 @@ fn record_src(site: &str, key_site: &str, root: &Path, e: Entry, source: &'stati
         key.clone(),
         Group {
             id: id_of(&key),
-            language: if e.language.is_empty() { "php" } else { e.language },
+            language: if e.language.is_empty() {
+                "php"
+            } else {
+                e.language
+            },
             level: e.level,
             frames,
             times: vec![ts],
@@ -371,8 +436,12 @@ pub fn frames(location: &str, trace: &str, root: &Path) -> Vec<Frame> {
         if out.len() >= MAX_FRAMES {
             break;
         }
-        let Some(rest) = l.strip_prefix('#') else { continue };
-        let Some((n, rest)) = rest.split_once(' ') else { continue };
+        let Some(rest) = l.strip_prefix('#') else {
+            continue;
+        };
+        let Some((n, rest)) = rest.split_once(' ') else {
+            continue;
+        };
         if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) || rest.starts_with('{') {
             continue;
         }
@@ -383,7 +452,11 @@ pub fn frames(location: &str, trace: &str, root: &Path) -> Vec<Frame> {
         });
         match parsed {
             Some((f, l, call)) => out.push(mk(&f, l, &call)),
-            None => out.push(mk("", 0, rest.strip_prefix("[internal function]: ").unwrap_or(&rest))),
+            None => out.push(mk(
+                "",
+                0,
+                rest.strip_prefix("[internal function]: ").unwrap_or(&rest),
+            )),
         }
     }
     out
@@ -410,16 +483,23 @@ fn marks() -> &'static Mutex<Marks> {
 }
 
 fn state_file() -> Option<PathBuf> {
-    paddock_core::paths::state_dir(None).ok().map(|d| d.join("exceptions-state.json"))
+    paddock_core::paths::state_dir(None)
+        .ok()
+        .map(|d| d.join("exceptions-state.json"))
 }
 
 fn load_marks(path: &Path) -> Marks {
-    let v: Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    let v: Value = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null);
     v.as_object()
         .map(|o| {
             o.iter()
                 .filter_map(|(k, v)| {
-                    let s = v["s"].as_str().filter(|s| matches!(*s, "resolved" | "ignored"))?;
+                    let s = v["s"]
+                        .as_str()
+                        .filter(|s| matches!(*s, "resolved" | "ignored"))?;
                     Some((k.clone(), (s.to_string(), v["n"].as_u64().unwrap_or(0))))
                 })
                 .take(MAX_STATE)
@@ -434,9 +514,17 @@ fn save_marks(path: &Path, m: &Marks) -> std::io::Result<()> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
-    let body: serde_json::Map<String, Value> = m.iter().map(|(k, (s, n))| (k.clone(), json!({"s": s, "n": n}))).collect();
+    let body: serde_json::Map<String, Value> = m
+        .iter()
+        .map(|(k, (s, n))| (k.clone(), json!({"s": s, "n": n})))
+        .collect();
     let tmp = path.with_extension("tmp");
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)?;
     f.write_all(Value::Object(body).to_string().as_bytes())?;
     std::fs::rename(&tmp, path)
 }
@@ -445,8 +533,15 @@ fn save_marks(path: &Path, m: &Marks) -> std::io::Result<()> {
 fn set_mark(id: &str, state: &str) -> bool {
     let (count, live) = {
         let g = store().lock().unwrap();
-        let Some(found) = g.values().find(|g| g.id == id) else { return false };
-        (found.count, g.values().map(|g| g.id.clone()).collect::<std::collections::HashSet<_>>())
+        let Some(found) = g.values().find(|g| g.id == id) else {
+            return false;
+        };
+        (
+            found.count,
+            g.values()
+                .map(|g| g.id.clone())
+                .collect::<std::collections::HashSet<_>>(),
+        )
     };
     let mut m = marks().lock().unwrap();
     match state {
@@ -483,7 +578,11 @@ fn status_of(m: &Marks, g: &Group) -> &'static str {
 
 fn is_ignored(site: &str, e: &Entry) -> bool {
     let id = id_of(&fingerprint(site, e));
-    marks().lock().unwrap().get(&id).is_some_and(|(s, _)| s == "ignored")
+    marks()
+        .lock()
+        .unwrap()
+        .get(&id)
+        .is_some_and(|(s, _)| s == "ignored")
 }
 
 /// Read-only feed for the request timeline: every remembered occurrence at or after
@@ -494,11 +593,21 @@ pub(crate) fn hits_since(since_ms: u64) -> Vec<crate::timeline::ExcHit> {
     let mut out = Vec::new();
     for g in store().lock().unwrap().values() {
         for &t in g.times.iter().filter(|t| **t >= floor) {
-            let Some(naive) = chrono::DateTime::from_timestamp(t, 0).map(|d| d.naive_utc()) else { continue };
-            let Some(local) = chrono::Local.from_local_datetime(&naive).earliest() else { continue };
+            let Some(naive) = chrono::DateTime::from_timestamp(t, 0).map(|d| d.naive_utc()) else {
+                continue;
+            };
+            let Some(local) = chrono::Local.from_local_datetime(&naive).earliest() else {
+                continue;
+            };
             let at_ms = local.timestamp_millis().max(0) as u64;
             if at_ms >= since_ms {
-                out.push(crate::timeline::ExcHit { site: g.site.clone(), id: g.id.clone(), class: g.class.clone(), message: g.message.clone(), at_ms });
+                out.push(crate::timeline::ExcHit {
+                    site: g.site.clone(),
+                    id: g.id.clone(),
+                    class: g.class.clone(),
+                    message: g.message.clone(),
+                    at_ms,
+                });
             }
         }
     }
@@ -508,7 +617,12 @@ pub(crate) fn hits_since(since_ms: u64) -> Vec<crate::timeline::ExcHit> {
 
 /// Groups of `site` that saw an occurrence at or after `since_ms` (cheap; for the debug bar).
 pub(crate) fn count_since(site: &str, since_ms: u64) -> u64 {
-    store().lock().unwrap().values().filter(|g| g.site == site && g.last_ms >= since_ms).count() as u64
+    store()
+        .lock()
+        .unwrap()
+        .values()
+        .filter(|g| g.site == site && g.last_ms >= since_ms)
+        .count() as u64
 }
 
 /// What the proxy's error page shows of the newest group for `site` seen at or after `since_ms`.
@@ -523,7 +637,10 @@ pub(crate) struct Latest {
 
 pub(crate) fn latest_for(site: &str, since_ms: u64) -> Option<Latest> {
     let s = store().lock().unwrap();
-    let g = s.values().filter(|g| g.site == site && g.last_ms >= since_ms).max_by_key(|g| g.last_ms)?;
+    let g = s
+        .values()
+        .filter(|g| g.site == site && g.last_ms >= since_ms)
+        .max_by_key(|g| g.last_ms)?;
     Some(Latest {
         language: g.language,
         class: g.class.clone(),
@@ -538,7 +655,11 @@ pub(crate) fn latest_for(site: &str, since_ms: u64) -> Option<Latest> {
 pub fn json() -> String {
     let mut v: Vec<Group> = store().lock().unwrap().values().cloned().collect();
     v.sort_by(|a, b| b.last_ms.cmp(&a.last_ms));
-    let newest = v.iter().filter_map(|g| g.times.last().copied()).max().unwrap_or(0);
+    let newest = v
+        .iter()
+        .filter_map(|g| g.times.last().copied())
+        .max()
+        .unwrap_or(0);
     let m = marks().lock().unwrap();
     let rows: Vec<Value> = v
         .iter()
@@ -566,7 +687,13 @@ pub fn json() -> String {
 
 /// Replay snippets for a site's recent PHP exception groups (newest first, capped).
 fn tinker_list(site: &str) -> Vec<Value> {
-    let mut v: Vec<Group> = store().lock().unwrap().values().filter(|g| g.site == site && g.language == "php").cloned().collect();
+    let mut v: Vec<Group> = store()
+        .lock()
+        .unwrap()
+        .values()
+        .filter(|g| g.site == site && g.language == "php")
+        .cloned()
+        .collect();
     v.sort_by(|a, b| b.last_ms.cmp(&a.last_ms));
     v.iter()
         .take(MAX_TINKER)
@@ -578,19 +705,42 @@ fn tinker_list(site: &str) -> Vec<Value> {
 }
 
 const MAX_TINKER: usize = 20;
-const SECRET_KEYS: &[&str] = &["password", "passwd", "secret", "token", "api_key", "apikey", "api-key", "authorization", "bearer", "cookie", "session", "credential", "private_key", "signature"];
+const SECRET_KEYS: &[&str] = &[
+    "password",
+    "passwd",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "api-key",
+    "authorization",
+    "bearer",
+    "cookie",
+    "session",
+    "credential",
+    "private_key",
+    "signature",
+];
 
 /// Hide secret-looking values (`password=..`, `"token":".."`, `Bearer ..`, `user:pass@`, long opaque tokens).
 /// Conservative: it masks too much rather than too little.
 pub(crate) fn mask(s: &str) -> String {
     let (low, b) = (s.to_ascii_lowercase(), s.as_bytes());
-    let stop = |c: u8| c.is_ascii_whitespace() || matches!(c, b',' | b'"' | b'\'' | b'}' | b'&' | b')' | b';' | b'@');
+    let stop = |c: u8| {
+        c.is_ascii_whitespace()
+            || matches!(c, b',' | b'"' | b'\'' | b'}' | b'&' | b')' | b';' | b'@')
+    };
     let (mut out, mut i) = (String::new(), 0);
     while i < b.len() {
         if let Some(k) = SECRET_KEYS.iter().find(|k| low[i..].starts_with(**k)) {
             let mut j = i + k.len();
             let mut sep = false;
-            while j < b.len() && matches!(b[j], b'"' | b'\'' | b']' | b' ' | b'-' | b'_' | b'=' | b':' | b'>') {
+            while j < b.len()
+                && matches!(
+                    b[j],
+                    b'"' | b'\'' | b']' | b' ' | b'-' | b'_' | b'=' | b':' | b'>'
+                )
+            {
                 sep |= matches!(b[j], b'=' | b':' | b'>') || (*k == "bearer" && b[j] == b' ');
                 j += 1;
             }
@@ -614,8 +764,18 @@ pub(crate) fn mask(s: &str) -> String {
             }
         }
         // `scheme://user:pass@host`
-        if b[i] == b':' && low[..i].rsplit(|c: char| c.is_whitespace()).next().is_some_and(|w| w.contains("://") && !w[w.find("://").unwrap() + 3..].contains('/')) {
-            if let Some(at) = s[i..].find('@').filter(|&a| !s[i + 1..i + a].contains(|c: char| c.is_whitespace() || c == '/')) {
+        if b[i] == b':'
+            && low[..i]
+                .rsplit(|c: char| c.is_whitespace())
+                .next()
+                .is_some_and(|w| {
+                    w.contains("://") && !w[w.find("://").unwrap() + 3..].contains('/')
+                })
+        {
+            if let Some(at) = s[i..]
+                .find('@')
+                .filter(|&a| !s[i + 1..i + a].contains(|c: char| c.is_whitespace() || c == '/'))
+            {
                 out.push_str(":***");
                 i += at;
                 continue;
@@ -629,7 +789,9 @@ pub(crate) fn mask(s: &str) -> String {
     let mut res = String::new();
     let mut run = String::new();
     let flush = |run: &mut String, res: &mut String| {
-        let opaque = run.len() >= 32 && run.bytes().any(|c| c.is_ascii_digit()) && run.bytes().any(|c| c.is_ascii_alphabetic());
+        let opaque = run.len() >= 32
+            && run.bytes().any(|c| c.is_ascii_digit())
+            && run.bytes().any(|c| c.is_ascii_alphabetic());
         res.push_str(if opaque { "***" } else { run });
         run.clear();
     };
@@ -650,29 +812,58 @@ fn php_class(s: &str) -> Option<String> {
     let s = s.trim().trim_start_matches('\\');
     let ok = !s.is_empty()
         && s.len() <= 200
-        && s.split('\\').all(|p| p.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+        && s.split('\\').all(|p| {
+            p.chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        });
     ok.then(|| format!("\\{s}"))
 }
 
 /// One safe PHP literal for an id: digits stay bare, short slug/uuid-like strings are quoted.
 fn php_id(s: &str) -> Option<String> {
-    let ok = !s.is_empty() && s.len() <= 40 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
-    ok.then(|| if s.bytes().all(|c| c.is_ascii_digit()) && s.len() <= 18 { s.to_string() } else { format!("'{s}'") })
+    let ok = !s.is_empty()
+        && s.len() <= 40
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
+    ok.then(|| {
+        if s.bytes().all(|c| c.is_ascii_digit()) && s.len() <= 18 {
+            s.to_string()
+        } else {
+            format!("'{s}'")
+        }
+    })
 }
 
 /// `// ` comment text on one line, so nothing in a log line can end the comment or open PHP code.
 fn comment(s: &str) -> String {
-    mask(s).chars().map(|c| if c.is_control() { ' ' } else { c }).take(300).collect::<String>().replace("?>", "? >")
+    mask(s)
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(300)
+        .collect::<String>()
+        .replace("?>", "? >")
 }
 
 /// A scratch Tinker snippet for a PHP exception: the facts as comments, then a few conservative
 /// starter lines (read-only lookups) derived from the message, stack and log context. `None` for
 /// other languages: Web Tinker only runs PHP.
-pub(crate) fn tinker_snippet(class: &str, message: &str, trace: &str, frames: &[Frame], language: &str) -> Option<String> {
+pub(crate) fn tinker_snippet(
+    class: &str,
+    message: &str,
+    trace: &str,
+    frames: &[Frame],
+    language: &str,
+) -> Option<String> {
     if language != "php" {
         return None;
     }
-    let mut l = vec!["// Paddock: replay of an exception. Nothing has run; press Run when ready.".to_string(), format!("// Exception: {}", comment(class)), format!("// Message: {}", comment(message))];
+    let mut l = vec![
+        "// Paddock: replay of an exception. Nothing has run; press Run when ready.".to_string(),
+        format!("// Exception: {}", comment(class)),
+        format!("// Message: {}", comment(message)),
+    ];
     if let Some(f) = frames.iter().find(|f| !f.vendor && !f.file.is_empty()) {
         l.push(format!("// Thrown at: {}:{}", comment(&f.file), f.line));
     }
@@ -681,16 +872,31 @@ pub(crate) fn tinker_snippet(class: &str, message: &str, trace: &str, frames: &[
     // "No query results for model [App\Models\User] 5" (also "1, 2").
     if let Some((_, rest)) = message.split_once("No query results for model [") {
         if let Some((m, ids)) = rest.split_once(']') {
-            let ids: Vec<String> = ids.split(',').filter_map(|i| php_id(i.split_whitespace().next()?.trim_end_matches('.'))).take(10).collect();
+            let ids: Vec<String> = ids
+                .split(',')
+                .filter_map(|i| php_id(i.split_whitespace().next()?.trim_end_matches('.')))
+                .take(10)
+                .collect();
             if let (Some(m), false) = (php_class(m), ids.is_empty()) {
-                let arg = if ids.len() == 1 { ids[0].clone() } else { format!("[{}]", ids.join(", ")) };
+                let arg = if ids.len() == 1 {
+                    ids[0].clone()
+                } else {
+                    format!("[{}]", ids.join(", "))
+                };
                 starters.push(format!("{m}::find({arg});"));
             }
         }
     }
     // A model named in the app's own frames: look at one row.
     for f in frames.iter().filter(|f| !f.vendor).take(8) {
-        let cls = f.call.split("->").next().unwrap_or("").split("::").next().unwrap_or("");
+        let cls = f
+            .call
+            .split("->")
+            .next()
+            .unwrap_or("")
+            .split("::")
+            .next()
+            .unwrap_or("");
         if cls.contains("\\Models\\") {
             if let Some(m) = php_class(cls) {
                 if !starters.iter().any(|x| x.starts_with(&format!("{m}::"))) {
@@ -705,12 +911,34 @@ pub(crate) fn tinker_snippet(class: &str, message: &str, trace: &str, frames: &[
     let ctx = head.split("\"exception\"").next().unwrap_or(head);
     let mut hints = 0;
     for kv in ctx.split(['{', ',']) {
-        let Some((k, v)) = kv.split_once("\":") else { continue };
+        let Some((k, v)) = kv.split_once("\":") else {
+            continue;
+        };
         let key = k.trim_start_matches('"');
-        let base = key.strip_suffix("_id").or_else(|| key.strip_suffix("Id")).unwrap_or("");
-        let num: String = v.chars().take_while(|c| c.is_ascii_digit()).take(18).collect();
-        let model: String = base.split('_').filter(|w| !w.is_empty()).map(|w| { let mut c = w.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }).collect();
-        if hints < 3 && !num.is_empty() && !model.is_empty() && model.chars().all(|c| c.is_ascii_alphanumeric()) {
+        let base = key
+            .strip_suffix("_id")
+            .or_else(|| key.strip_suffix("Id"))
+            .unwrap_or("");
+        let num: String = v
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .take(18)
+            .collect();
+        let model: String = base
+            .split('_')
+            .filter(|w| !w.is_empty())
+            .map(|w| {
+                let mut c = w.chars();
+                c.next()
+                    .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                    .unwrap_or_default()
+            })
+            .collect();
+        if hints < 3
+            && !num.is_empty()
+            && !model.is_empty()
+            && model.chars().all(|c| c.is_ascii_alphanumeric())
+        {
             starters.push(format!("// \\App\\Models\\{model}::find({num});  // from the log context; adjust the model"));
             hints += 1;
         }
@@ -719,20 +947,34 @@ pub(crate) fn tinker_snippet(class: &str, message: &str, trace: &str, frames: &[
         starters.push("\\DB::connection()->getDatabaseName();".to_string());
     }
     if starters.is_empty() {
-        starters.push("// No starter derived. Try the failing call here, e.g. app()->make(...).".to_string());
+        starters.push(
+            "// No starter derived. Try the failing call here, e.g. app()->make(...).".to_string(),
+        );
     }
     l.extend(starters);
     Some(l.join("\n") + "\n")
 }
 
 pub fn handles(path: &str) -> bool {
-    matches!(path, "/exceptions" | "/exceptions.json" | "/exceptions/state" | "/exceptions/tinker.json")
+    matches!(
+        path,
+        "/exceptions" | "/exceptions.json" | "/exceptions/state" | "/exceptions/tinker.json"
+    )
 }
 
 pub async fn handle(req: Request<Incoming>) -> Response<crate::dumps::DumpsBody> {
     use crate::tinker::{reply, same_origin, token_ok};
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
-    if !same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    if !same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return reply(StatusCode::FORBIDDEN, "text/plain", "forbidden");
     }
     let (method, path) = (req.method().clone(), req.uri().path().to_string());
@@ -740,11 +982,19 @@ pub async fn handle(req: Request<Incoming>) -> Response<crate::dumps::DumpsBody>
         (&Method::GET, "/exceptions") => reply(StatusCode::OK, "text/html; charset=utf-8", PAGE),
         (&Method::GET, "/exceptions.json") => reply(StatusCode::OK, "application/json", &json()),
         (&Method::GET, "/exceptions/tinker.json") => {
-            let site = req.uri().query().and_then(|q| crate::dbbrowse::param(q, "site")).unwrap_or_default();
+            let site = req
+                .uri()
+                .query()
+                .and_then(|q| crate::dbbrowse::param(q, "site"))
+                .unwrap_or_default();
             if site.is_empty() || site.len() > 128 {
                 return reply(StatusCode::BAD_REQUEST, "application/json", "[]");
             }
-            reply(StatusCode::OK, "application/json", &json!(tinker_list(&site)).to_string())
+            reply(
+                StatusCode::OK,
+                "application/json",
+                &json!(tinker_list(&site)).to_string(),
+            )
         }
         (&Method::POST, "/exceptions/state") => {
             if !token_ok(hdr("x-paddock-tinker").as_deref()) {
@@ -767,7 +1017,11 @@ pub async fn handle(req: Request<Incoming>) -> Response<crate::dumps::DumpsBody>
             if ok {
                 reply(StatusCode::OK, "application/json", "{\"ok\":true}")
             } else {
-                reply(StatusCode::BAD_REQUEST, "application/json", "{\"error\":\"unknown group or state\"}")
+                reply(
+                    StatusCode::BAD_REQUEST,
+                    "application/json",
+                    "{\"error\":\"unknown group or state\"}",
+                )
             }
         }
         _ => reply(StatusCode::NOT_FOUND, "text/plain", "not found"),
@@ -810,15 +1064,24 @@ pub(crate) fn read_new(path: &std::path::Path, offset: Option<u64>) -> Option<(S
     let mut text = String::from_utf8_lossy(&buf).into_owned();
     if seeding && start > 0 {
         // Landed mid-line: drop up to the first newline.
-        text = text.split_once('\n').map(|(_, r)| r.to_string()).unwrap_or_default();
+        text = text
+            .split_once('\n')
+            .map(|(_, r)| r.to_string())
+            .unwrap_or_default();
     }
     Some((text, start + upto as u64, seeding))
 }
 
 /// Non-Laravel logs worth scanning for panics: the supervised processes' output and the app's own log files.
 fn plain_logs(site: &str, root: &Path, laravel: Option<&Path>) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = crate::logs::app_logs(root, laravel).into_iter().map(|(_, p)| p).collect();
-    if let (Ok(dir), false) = (paddock_core::paths::logs_dir(None), site.contains(['/', '\\'])) {
+    let mut out: Vec<PathBuf> = crate::logs::app_logs(root, laravel)
+        .into_iter()
+        .map(|(_, p)| p)
+        .collect();
+    if let (Ok(dir), false) = (
+        paddock_core::paths::logs_dir(None),
+        site.contains(['/', '\\']),
+    ) {
         for (suffix, _) in crate::logs::PROC_LOGS {
             let p = dir.join(format!("{site}-{suffix}.log"));
             if std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()) {
@@ -862,11 +1125,20 @@ fn build_plan() -> LogPlan {
             let (site, path) = (s.name, s.path);
             let laravel = newest_log(&path);
             // Laravel's own log, then the site's captured process output and app logs (Go, Rust, Node, Python, Ruby...).
-            let mut logs: Vec<(PathBuf, Fmt)> = laravel.iter().map(|p| (p.clone(), Fmt::Laravel)).collect();
-            logs.extend(plain_logs(&site, &path, laravel.as_deref()).into_iter().map(|p| {
-                let fmt = if logs::is_wp_debug_log(&p, &path) { Fmt::Php } else { Fmt::Plain };
-                (p, fmt)
-            }));
+            let mut logs: Vec<(PathBuf, Fmt)> =
+                laravel.iter().map(|p| (p.clone(), Fmt::Laravel)).collect();
+            logs.extend(
+                plain_logs(&site, &path, laravel.as_deref())
+                    .into_iter()
+                    .map(|p| {
+                        let fmt = if logs::is_wp_debug_log(&p, &path) {
+                            Fmt::Php
+                        } else {
+                            Fmt::Plain
+                        };
+                        (p, fmt)
+                    }),
+            );
             (site, path, logs)
         })
         .collect()
@@ -912,12 +1184,27 @@ pub fn entry_from_sentry(ev: &Value) -> Option<Entry> {
         .into_iter()
         .flatten()
         .take(MAX_FRAMES)
-        .map(|f| Frame { file: text(&f["file"]), line: f["line"].as_u64().unwrap_or(0).min(u32::MAX as u64) as u32, call: text(&f["func"]), vendor: f["in_app"] == false, open: false })
+        .map(|f| Frame {
+            file: text(&f["file"]),
+            line: f["line"].as_u64().unwrap_or(0).min(u32::MAX as u64) as u32,
+            call: text(&f["func"]),
+            vendor: f["in_app"] == false,
+            open: false,
+        })
         .collect();
-    let class = top.map(|e| text(&e["type"])).filter(|c| !c.is_empty()).unwrap_or_else(|| format!("sentry.{level}"));
-    let message = top.map(|e| text(&e["value"])).filter(|m| !m.is_empty()).or_else(|| Some(text(&ev["message"])).filter(|m| !m.is_empty())).unwrap_or_else(|| text(&ev["title"]));
+    let class = top
+        .map(|e| text(&e["type"]))
+        .filter(|c| !c.is_empty())
+        .unwrap_or_else(|| format!("sentry.{level}"));
+    let message = top
+        .map(|e| text(&e["value"]))
+        .filter(|m| !m.is_empty())
+        .or_else(|| Some(text(&ev["message"])).filter(|m| !m.is_empty()))
+        .unwrap_or_else(|| text(&ev["title"]));
     let at = frames.iter().find(|f| !f.vendor).or(frames.first());
-    let location = at.map(|f| format!("{}:{}", f.file, f.line)).unwrap_or_default();
+    let location = at
+        .map(|f| format!("{}:{}", f.file, f.line))
+        .unwrap_or_default();
     let mut trace = String::new();
     for (i, f) in frames.iter().enumerate() {
         let l = format!("#{i} {}({}): {}\n", f.file, f.line, f.call);
@@ -927,14 +1214,38 @@ pub fn entry_from_sentry(ev: &Value) -> Option<Entry> {
         trace.push_str(&l);
     }
     use chrono::TimeZone;
-    let ms = ev["timestamp_ms"].as_i64().filter(|m| *m > 0).unwrap_or_else(|| now_ms() as i64);
-    let timestamp = chrono::Local.timestamp_millis_opt(ms).earliest().unwrap_or_else(chrono::Local::now).format("%Y-%m-%d %H:%M:%S").to_string();
-    Some(Entry { timestamp, level: level.into(), class, message, location, trace, language: language_of(ev["platform"].as_str().unwrap_or("")), frames })
+    let ms = ev["timestamp_ms"]
+        .as_i64()
+        .filter(|m| *m > 0)
+        .unwrap_or_else(|| now_ms() as i64);
+    let timestamp = chrono::Local
+        .timestamp_millis_opt(ms)
+        .earliest()
+        .unwrap_or_else(chrono::Local::now)
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    Some(Entry {
+        timestamp,
+        level: level.into(),
+        class,
+        message,
+        location,
+        trace,
+        language: language_of(ev["platform"].as_str().unwrap_or("")),
+        frames,
+    })
 }
 
 /// True (and remembered) when `id` has not raised an alert within the cooldown.
-fn should_alert(seen: &mut HashMap<String, std::time::Instant>, id: &str, now: std::time::Instant) -> bool {
-    if seen.get(id).is_some_and(|t| now.duration_since(*t) < ALERT_COOLDOWN) {
+fn should_alert(
+    seen: &mut HashMap<String, std::time::Instant>,
+    id: &str,
+    now: std::time::Instant,
+) -> bool {
+    if seen
+        .get(id)
+        .is_some_and(|t| now.duration_since(*t) < ALERT_COOLDOWN)
+    {
         return false;
     }
     if seen.len() >= MAX_ALERT_KEYS {
@@ -965,10 +1276,16 @@ fn sentry_alert_budget(now: std::time::Instant) -> bool {
 /// the log path raises, at most once per [`ALERT_COOLDOWN`] per failure. `sink` is where alerts go.
 pub fn ingest_sentry(sink: Option<&crate::dumps::Dumps>, site: &str, ev: &Value) {
     static SEEN: Mutex<Option<HashMap<String, std::time::Instant>>> = Mutex::new(None);
-    let Some(e) = entry_from_sentry(ev) else { return };
+    let Some(e) = entry_from_sentry(ev) else {
+        return;
+    };
     let env = paddock_core::ingest::normalize_env(ev["environment"].as_str().unwrap_or(""));
     // Staging and production failures of the same bug stay separate groups (and separate marks).
-    let key_site = if env == paddock_core::ingest::LOCAL { format!("{site}|sentry") } else { format!("{site}|sentry|{env}") };
+    let key_site = if env == paddock_core::ingest::LOCAL {
+        format!("{site}|sentry")
+    } else {
+        format!("{site}|sentry|{env}")
+    };
     let ignored = is_ignored(&key_site, &e);
     let id = id_of(&fingerprint(&key_site, &e));
     let (loud, class, message) = (e.level != "WARNING", e.class.clone(), e.message.clone());
@@ -977,11 +1294,17 @@ pub fn ingest_sentry(sink: Option<&crate::dumps::Dumps>, site: &str, ev: &Value)
         let mut seen = SEEN.lock().unwrap_or_else(|p| p.into_inner());
         let now = std::time::Instant::now();
         // Cap across all failures too: a page that forges many distinct events cannot flood the alert stream.
-        crate::notify::env_alerts(&env) && sentry_alert_budget(now) && should_alert(seen.get_or_insert_with(Default::default), &id, now)
+        crate::notify::env_alerts(&env)
+            && sentry_alert_budget(now)
+            && should_alert(seen.get_or_insert_with(Default::default), &id, now)
     };
     if let (true, Some(d)) = (go, sink) {
         let body: String = format!("{class}: {message}").chars().take(200).collect();
-        let title = if new { format!("New exception · {site}") } else { format!("Exception again · {site}") };
+        let title = if new {
+            format!("New exception · {site}")
+        } else {
+            format!("Exception again · {site}")
+        };
         d.push_alert(json!({"type": "alert", "kind": "exception", "site": site, "title": crate::notify::tag_title(title, &env), "body": body, "environment": env}));
     }
 }
@@ -994,13 +1317,20 @@ pub async fn watch(dumps: Arc<crate::dumps::Dumps>) {
     loop {
         tokio::time::sleep(POLL).await;
         if tick % RESCAN_EVERY == 0 {
-            plan = tokio::task::spawn_blocking(build_plan).await.unwrap_or_default();
+            plan = tokio::task::spawn_blocking(build_plan)
+                .await
+                .unwrap_or_default();
         }
         tick = tick.wrapping_add(1);
         let mut alerts = Vec::new();
-        for (site, path, logs) in plan.iter().map(|(s, p, l)| (s.clone(), p.clone(), l.clone())) {
+        for (site, path, logs) in plan
+            .iter()
+            .map(|(s, p, l)| (s.clone(), p.clone(), l.clone()))
+        {
             for (log, fmt) in logs {
-                let Some((text, next, seeding)) = read_new(&log, offsets.get(&log).copied()) else { continue };
+                let Some((text, next, seeding)) = read_new(&log, offsets.get(&log).copied()) else {
+                    continue;
+                };
                 offsets.insert(log, next);
                 let mut entries = match fmt {
                     Fmt::Laravel => parse(&text),
@@ -1040,7 +1370,10 @@ mod tests {
         let es = parse(LOG);
         assert_eq!(es.len(), 2);
         assert_eq!(es[0].class, "Error");
-        assert_eq!(es[0].location, "/app/Http/Controllers/UserController.php:42");
+        assert_eq!(
+            es[0].location,
+            "/app/Http/Controllers/UserController.php:42"
+        );
         assert!(es[0].message.starts_with("Call to undefined method"));
         assert!(es[0].trace.contains("#1 {main}"));
         assert_eq!(es[1].class, "log.ERROR");
@@ -1051,27 +1384,53 @@ mod tests {
     fn frames_split_vendor_from_app_and_only_open_inside_the_site() {
         let e = &parse(LOG)[0];
         let fr = frames(&e.location, &e.trace, Path::new("/app"));
-        assert_eq!(fr[0], Frame { file: "/app/Http/Controllers/UserController.php".into(), line: 42, call: "thrown here".into(), vendor: false, open: true });
+        assert_eq!(
+            fr[0],
+            Frame {
+                file: "/app/Http/Controllers/UserController.php".into(),
+                line: 42,
+                call: "thrown here".into(),
+                vendor: false,
+                open: true
+            }
+        );
         assert_eq!(fr.len(), 2, "{{main}} is not a frame");
         assert!(fr[1].vendor && !fr[1].open);
         assert_eq!(fr[1].line, 54);
         assert_eq!(fr[1].call, "App\\Http\\Controllers\\UserController->show()");
         // A different root: nothing is openable.
-        assert!(frames(&e.location, &e.trace, Path::new("/other")).iter().all(|f| !f.open));
+        assert!(frames(&e.location, &e.trace, Path::new("/other"))
+            .iter()
+            .all(|f| !f.open));
     }
 
     fn f(file: &str, call: &str, vendor: bool) -> Frame {
-        Frame { file: file.into(), line: 7, call: call.into(), vendor, open: !vendor }
+        Frame {
+            file: file.into(),
+            line: 7,
+            call: call.into(),
+            vendor,
+            open: !vendor,
+        }
     }
 
     #[test]
     fn mask_hides_secrets_and_keeps_the_rest() {
         for (i, want) in [
             ("password=hunter2 failed", "password=*** failed"),
-            ("{\"api_key\":\"abc123\",\"id\":4}", "{\"api_key\":\"***\",\"id\":4}"),
+            (
+                "{\"api_key\":\"abc123\",\"id\":4}",
+                "{\"api_key\":\"***\",\"id\":4}",
+            ),
             ("Authorization: Bearer abc.def", "Authorization: ***"),
-            ("mysql://root:s3cr3t@127.0.0.1/db", "mysql://root:***@127.0.0.1/db"),
-            ("key sk_live_0123456789abcdef0123456789abcdef used", "key *** used"),
+            (
+                "mysql://root:s3cr3t@127.0.0.1/db",
+                "mysql://root:***@127.0.0.1/db",
+            ),
+            (
+                "key sk_live_0123456789abcdef0123456789abcdef used",
+                "key *** used",
+            ),
             ("Undefined index: name", "Undefined index: name"),
         ] {
             assert_eq!(mask(i), want, "{i}");
@@ -1081,24 +1440,77 @@ mod tests {
     #[test]
     fn snippet_is_php_only_and_derives_conservative_starters() {
         assert!(tinker_snippet("Err", "x", "", &[], "go").is_none());
-        let fr = [f("/s/vendor/x.php", "Illuminate\\Foo->bar()", true), f("/s/app/Http/C.php", "App\\Models\\Post->publish()", false)];
-        let s = tinker_snippet("Illuminate\\Database\\Eloquent\\ModelNotFoundException", "No query results for model [App\\Models\\User] 5", "", &fr, "php").unwrap();
+        let fr = [
+            f("/s/vendor/x.php", "Illuminate\\Foo->bar()", true),
+            f("/s/app/Http/C.php", "App\\Models\\Post->publish()", false),
+        ];
+        let s = tinker_snippet(
+            "Illuminate\\Database\\Eloquent\\ModelNotFoundException",
+            "No query results for model [App\\Models\\User] 5",
+            "",
+            &fr,
+            "php",
+        )
+        .unwrap();
         assert!(s.contains("// Thrown at: /s/app/Http/C.php:7"));
         assert!(s.contains("\n\\App\\Models\\User::find(5);\n"));
         assert!(s.contains("\\App\\Models\\Post::query()->first();"));
-        let multi = tinker_snippet("E", "No query results for model [App\\Models\\User] 1, 2", "", &[], "php").unwrap();
+        let multi = tinker_snippet(
+            "E",
+            "No query results for model [App\\Models\\User] 1, 2",
+            "",
+            &[],
+            "php",
+        )
+        .unwrap();
         assert!(multi.contains("::find([1, 2]);"));
         // Hostile model names and ids never reach code.
-        let evil = tinker_snippet("E", "No query results for model [A\\B;system('x')] 5", "", &[], "php").unwrap();
-        assert!(evil.lines().filter(|l| !l.starts_with("//")).all(|l| !l.contains("system")), "{evil}");
-        let evil = tinker_snippet("E", "No query results for model [App\\U] 5);system('x'", "", &[], "php").unwrap();
-        assert!(evil.lines().filter(|l| !l.starts_with("//")).all(|l| !l.contains("system")), "{evil}");
+        let evil = tinker_snippet(
+            "E",
+            "No query results for model [A\\B;system('x')] 5",
+            "",
+            &[],
+            "php",
+        )
+        .unwrap();
+        assert!(
+            evil.lines()
+                .filter(|l| !l.starts_with("//"))
+                .all(|l| !l.contains("system")),
+            "{evil}"
+        );
+        let evil = tinker_snippet(
+            "E",
+            "No query results for model [App\\U] 5);system('x'",
+            "",
+            &[],
+            "php",
+        )
+        .unwrap();
+        assert!(
+            evil.lines()
+                .filter(|l| !l.starts_with("//"))
+                .all(|l| !l.contains("system")),
+            "{evil}"
+        );
     }
 
     #[test]
     fn snippet_comments_cannot_break_out_and_hide_secrets() {
-        let s = tinker_snippet("E\nsystem('x');", "boom ?> <?php evil(); password=hunter2\nrm -rf", "", &[], "php").unwrap();
-        assert!(s.lines().filter(|l| !l.is_empty()).all(|l| l.starts_with("//")), "{s}");
+        let s = tinker_snippet(
+            "E\nsystem('x');",
+            "boom ?> <?php evil(); password=hunter2\nrm -rf",
+            "",
+            &[],
+            "php",
+        )
+        .unwrap();
+        assert!(
+            s.lines()
+                .filter(|l| !l.is_empty())
+                .all(|l| l.starts_with("//")),
+            "{s}"
+        );
         assert!(!s.contains("?>") && !s.contains("hunter2"), "{s}");
     }
 
@@ -1108,7 +1520,14 @@ mod tests {
         let s = tinker_snippet("RuntimeException", "Payment failed", trace, &[], "php").unwrap();
         assert!(s.contains("\n// \\App\\Models\\User::find(12);"), "{s}");
         assert!(s.contains("// \\App\\Models\\Order::find(99);"), "{s}");
-        let q = tinker_snippet("Illuminate\\Database\\QueryException", "SQLSTATE[42S02]: Base table", "", &[], "php").unwrap();
+        let q = tinker_snippet(
+            "Illuminate\\Database\\QueryException",
+            "SQLSTATE[42S02]: Base table",
+            "",
+            &[],
+            "php",
+        )
+        .unwrap();
         assert!(q.contains("\\DB::connection()->getDatabaseName();"));
     }
 
@@ -1130,7 +1549,10 @@ mod tests {
         m.insert("abc".into(), ("ignored".into(), 3));
         save_marks(&p, &m).unwrap();
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         assert_eq!(load_marks(&p), m);
         std::fs::write(&p, r#"{"x":{"s":"bogus"},"y":5}"#).unwrap();
         assert!(load_marks(&p).is_empty());
@@ -1143,10 +1565,23 @@ mod tests {
     fn wordpress_debug_log_yields_fatals_warnings_and_db_errors_but_not_deprecations() {
         let es = parse_php_log(WP_LOG);
         assert_eq!(es.len(), 3, "{es:?}");
-        assert_eq!((es[0].class.as_str(), es[0].level.as_str()), ("PHP Warning", "WARNING"));
+        assert_eq!(
+            (es[0].class.as_str(), es[0].level.as_str()),
+            ("PHP Warning", "WARNING")
+        );
         assert_eq!(es[0].message, "Undefined variable $x");
-        assert_eq!(es[0].location, "/srv/wp/wp-content/themes/t/functions.php:12");
-        assert_eq!((es[1].class.as_str(), es[1].message.as_str(), es[1].level.as_str()), ("Exception", "boom 7", "CRITICAL"));
+        assert_eq!(
+            es[0].location,
+            "/srv/wp/wp-content/themes/t/functions.php:12"
+        );
+        assert_eq!(
+            (
+                es[1].class.as_str(),
+                es[1].message.as_str(),
+                es[1].level.as_str()
+            ),
+            ("Exception", "boom 7", "CRITICAL")
+        );
         assert_eq!(es[1].location, "/srv/wp/wp-content/plugins/p/p.php:20");
         assert!(es[1].trace.contains("#1 {main}") && es[1].trace.contains("thrown in"));
         let fr = frames(&es[1].location, &es[1].trace, Path::new("/srv/wp"));
@@ -1156,29 +1591,53 @@ mod tests {
         assert!(es[2].message.contains("doesn't exist") && !es[2].message.contains("SELECT"));
         // timestamps are normalised to local YYYY-MM-DD HH:MM:SS so the sparkline can parse them
         assert!(parse_ts(&es[0].timestamp) > 0, "{}", es[0].timestamp);
-        assert!(php_header("[2026-12-04 08:12:01] local.ERROR: x").is_none(), "Laravel lines are not PHP-log lines");
+        assert!(
+            php_header("[2026-12-04 08:12:01] local.ERROR: x").is_none(),
+            "Laravel lines are not PHP-log lines"
+        );
     }
 
     #[test]
     fn numbers_do_not_split_a_group() {
-        let a = Entry { class: "log.ERROR".into(), message: "Payment 4411 failed".into(), ..Default::default() };
-        let b = Entry { class: "log.ERROR".into(), message: "Payment 9 failed".into(), ..Default::default() };
+        let a = Entry {
+            class: "log.ERROR".into(),
+            message: "Payment 4411 failed".into(),
+            ..Default::default()
+        };
+        let b = Entry {
+            class: "log.ERROR".into(),
+            message: "Payment 9 failed".into(),
+            ..Default::default()
+        };
         assert_eq!(fingerprint("s", &a), fingerprint("s", &b));
     }
 
     #[test]
     fn go_panic_from_process_output_becomes_a_language_tagged_group() {
-        let out = "panic: boom 7\n\ngoroutine 1 [running]:\nmain.main()\n\t/srv/gosite/main.go:9 +0x1\n";
+        let out =
+            "panic: boom 7\n\ngoroutine 1 [running]:\nmain.main()\n\t/srv/gosite/main.go:9 +0x1\n";
         let mk = |n: &str| {
-            let mut e = crate::langtrace::parse(&out.replace('7', n), Path::new("/srv/gosite")).remove(0);
+            let mut e =
+                crate::langtrace::parse(&out.replace('7', n), Path::new("/srv/gosite")).remove(0);
             e.timestamp = "2026-12-05 10:00:00".into();
             e
         };
         assert!(record("go-test-site", Path::new("/srv/gosite"), mk("7")));
-        assert!(!record("go-test-site", Path::new("/srv/gosite"), mk("8")), "digits do not split the group");
+        assert!(
+            !record("go-test-site", Path::new("/srv/gosite"), mk("8")),
+            "digits do not split the group"
+        );
         let v: Value = serde_json::from_str(&json()).unwrap();
-        let row = v.as_array().unwrap().iter().find(|r| r["site"] == "go-test-site").unwrap();
-        assert_eq!((row["language"].as_str(), row["count"].as_u64()), (Some("go"), Some(2)));
+        let row = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["site"] == "go-test-site")
+            .unwrap();
+        assert_eq!(
+            (row["language"].as_str(), row["count"].as_u64()),
+            (Some("go"), Some(2))
+        );
         assert_eq!(row["frames"][0]["in_app"], true);
         assert_eq!(row["frames"][0]["file"], "/srv/gosite/main.go");
     }
@@ -1189,7 +1648,12 @@ mod tests {
         assert!(record("test-site-x", Path::new("/p"), mk()));
         assert!(!record("test-site-x", Path::new("/p"), mk()));
         let v: Value = serde_json::from_str(&json()).unwrap();
-        let row = v.as_array().unwrap().iter().find(|r| r["site"] == "test-site-x").unwrap();
+        let row = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["site"] == "test-site-x")
+            .unwrap();
         assert_eq!(row["count"], 2);
     }
 
@@ -1203,21 +1667,67 @@ mod tests {
 
     #[test]
     fn sentry_events_become_language_aware_entries() {
-        let e = entry_from_sentry(&sentry_ev("python", "error", "error", "ValueError", "bad amount 42")).unwrap();
-        assert_eq!((e.class.as_str(), e.message.as_str(), e.level.as_str(), e.language), ("ValueError", "bad amount 42", "ERROR", "python"));
+        let e = entry_from_sentry(&sentry_ev(
+            "python",
+            "error",
+            "error",
+            "ValueError",
+            "bad amount 42",
+        ))
+        .unwrap();
+        assert_eq!(
+            (
+                e.class.as_str(),
+                e.message.as_str(),
+                e.level.as_str(),
+                e.language
+            ),
+            ("ValueError", "bad amount 42", "ERROR", "python")
+        );
         assert_eq!(e.location, "/srv/app/handlers.py:12");
-        assert!(e.frames[1].vendor && !e.frames[0].vendor && e.frames.iter().all(|f| !f.open), "never an editor link: the site root is unknown");
+        assert!(
+            e.frames[1].vendor && !e.frames[0].vendor && e.frames.iter().all(|f| !f.open),
+            "never an editor link: the site root is unknown"
+        );
         assert!(e.trace.starts_with("#0 /srv/app/handlers.py(12): charge"));
-        for (platform, lang) in [("javascript", "node"), ("node", "node"), ("go", "go"), ("rust", "rust"), ("php", "php"), ("ruby", "ruby"), ("cobol", "other"), ("", "other")] {
-            assert_eq!(entry_from_sentry(&sentry_ev(platform, "error", "error", "E", "m")).unwrap().language, lang, "{platform}");
+        for (platform, lang) in [
+            ("javascript", "node"),
+            ("node", "node"),
+            ("go", "go"),
+            ("rust", "rust"),
+            ("php", "php"),
+            ("ruby", "ruby"),
+            ("cobol", "other"),
+            ("", "other"),
+        ] {
+            assert_eq!(
+                entry_from_sentry(&sentry_ev(platform, "error", "error", "E", "m"))
+                    .unwrap()
+                    .language,
+                lang,
+                "{platform}"
+            );
         }
-        assert_eq!(entry_from_sentry(&sentry_ev("go", "fatal", "error", "E", "m")).unwrap().level, "CRITICAL");
-        assert_eq!(entry_from_sentry(&sentry_ev("go", "warning", "error", "E", "m")).unwrap().level, "WARNING");
+        assert_eq!(
+            entry_from_sentry(&sentry_ev("go", "fatal", "error", "E", "m"))
+                .unwrap()
+                .level,
+            "CRITICAL"
+        );
+        assert_eq!(
+            entry_from_sentry(&sentry_ev("go", "warning", "error", "E", "m"))
+                .unwrap()
+                .level,
+            "WARNING"
+        );
         assert!(entry_from_sentry(&sentry_ev("go", "info", "error", "E", "m")).is_none());
         assert!(entry_from_sentry(&sentry_ev("go", "error", "transaction", "E", "m")).is_none());
         // A message-only event (capture_message) still gets a class and text.
         let m = entry_from_sentry(&json!({"kind": "error", "level": "error", "platform": "go", "message": "disk full", "title": "disk full", "exceptions": []})).unwrap();
-        assert_eq!((m.class.as_str(), m.message.as_str()), ("sentry.ERROR", "disk full"));
+        assert_eq!(
+            (m.class.as_str(), m.message.as_str()),
+            ("sentry.ERROR", "disk full")
+        );
     }
 
     #[test]
@@ -1234,7 +1744,10 @@ mod tests {
         let t0 = std::time::Instant::now();
         assert!(should_alert(&mut seen, "a", t0));
         assert!(!should_alert(&mut seen, "a", t0 + Duration::from_secs(299)));
-        assert!(should_alert(&mut seen, "b", t0 + Duration::from_secs(1)), "other failures are independent");
+        assert!(
+            should_alert(&mut seen, "b", t0 + Duration::from_secs(1)),
+            "other failures are independent"
+        );
         assert!(should_alert(&mut seen, "a", t0 + ALERT_COOLDOWN));
         for i in 0..(MAX_ALERT_KEYS * 2) {
             should_alert(&mut seen, &i.to_string(), t0);
@@ -1246,25 +1759,71 @@ mod tests {
     fn sentry_errors_group_alert_once_and_are_marked_source_sentry() {
         let sink = crate::dumps::Dumps::new();
         let site = "sentry-unit-site";
-        let ev = |v: &str| sentry_ev("python", "error", "error", "KeyError", &format!("missing {v}"));
+        let ev = |v: &str| {
+            sentry_ev(
+                "python",
+                "error",
+                "error",
+                "KeyError",
+                &format!("missing {v}"),
+            )
+        };
         ingest_sentry(Some(&sink), site, &ev("7"));
         ingest_sentry(Some(&sink), site, &ev("8")); // same failure, digits differ: cooled down
-        let alerts = || sink.snapshot().into_iter().filter(|p| p["type"] == "alert").collect::<Vec<_>>();
+        let alerts = || {
+            sink.snapshot()
+                .into_iter()
+                .filter(|p| p["type"] == "alert")
+                .collect::<Vec<_>>()
+        };
         assert_eq!(alerts().len(), 1, "{:?}", alerts());
-        assert_eq!((alerts()[0]["kind"].as_str(), alerts()[0]["site"].as_str()), (Some("exception"), Some(site)));
-        assert!(alerts()[0]["title"].as_str().unwrap().starts_with("New exception"));
+        assert_eq!(
+            (alerts()[0]["kind"].as_str(), alerts()[0]["site"].as_str()),
+            (Some("exception"), Some(site))
+        );
+        assert!(alerts()[0]["title"]
+            .as_str()
+            .unwrap()
+            .starts_with("New exception"));
         assert!(alerts()[0]["body"].as_str().unwrap().contains("KeyError"));
         // A warning is recorded but never interrupts.
-        ingest_sentry(Some(&sink), site, &sentry_ev("python", "warning", "error", "UserWarning", "careful"));
+        ingest_sentry(
+            Some(&sink),
+            site,
+            &sentry_ev("python", "warning", "error", "UserWarning", "careful"),
+        );
         assert_eq!(alerts().len(), 1);
         let v: Value = serde_json::from_str(&json()).unwrap();
-        let rows: Vec<&Value> = v.as_array().unwrap().iter().filter(|r| r["site"] == site).collect();
+        let rows: Vec<&Value> = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["site"] == site)
+            .collect();
         assert_eq!(rows.len(), 2);
         let key = rows.iter().find(|r| r["class"] == "KeyError").unwrap();
-        assert_eq!((key["source"].as_str(), key["language"].as_str(), key["count"].as_u64()), (Some("sentry"), Some("python"), Some(2)));
+        assert_eq!(
+            (
+                key["source"].as_str(),
+                key["language"].as_str(),
+                key["count"].as_u64()
+            ),
+            (Some("sentry"), Some("python"), Some(2))
+        );
         // Laravel-log groups say so.
-        assert!(record("log-source-site", Path::new("/p"), parse("[2026-12-04 08:00:00] local.ERROR: Boom {\"a\":1}\n").remove(0)));
+        assert!(record(
+            "log-source-site",
+            Path::new("/p"),
+            parse("[2026-12-04 08:00:00] local.ERROR: Boom {\"a\":1}\n").remove(0)
+        ));
         let v: Value = serde_json::from_str(&json()).unwrap();
-        assert_eq!(v.as_array().unwrap().iter().find(|r| r["site"] == "log-source-site").unwrap()["source"], "log");
+        assert_eq!(
+            v.as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["site"] == "log-source-site")
+                .unwrap()["source"],
+            "log"
+        );
     }
 }

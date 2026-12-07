@@ -31,7 +31,9 @@ fn file() -> Option<std::path::PathBuf> {
 }
 
 fn current() -> Flags {
-    let Some(p) = file() else { return Flags::default() };
+    let Some(p) = file() else {
+        return Flags::default();
+    };
     let mtime = std::fs::metadata(&p).and_then(|m| m.modified()).ok();
     let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     match (mtime, c.as_ref()) {
@@ -66,8 +68,17 @@ fn json_reply(status: StatusCode, v: Value) -> Response<DumpsBody> {
 }
 
 pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
-    if !same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    if !same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return reply(StatusCode::FORBIDDEN, "text/plain", "forbidden");
     }
     let token = hdr("x-paddock-tinker");
@@ -80,7 +91,10 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
                 return reply(StatusCode::FORBIDDEN, "text/plain", "forbidden");
             }
             let set = path == "/flags/set";
-            let body = match http_body_util::Limited::new(req.into_body(), MAX_BODY).collect().await {
+            let body = match http_body_util::Limited::new(req.into_body(), MAX_BODY)
+                .collect()
+                .await
+            {
                 Ok(c) => c.to_bytes(),
                 Err(_) => Bytes::new(),
             };
@@ -88,7 +102,10 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
             match tokio::task::spawn_blocking(move || write(&v, set)).await {
                 Ok(Ok(())) => json_reply(StatusCode::OK, json!({ "flags": current() })),
                 Ok(Err(e)) => json_reply(StatusCode::BAD_REQUEST, json!({ "error": e })),
-                Err(_) => json_reply(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": "internal error" })),
+                Err(_) => json_reply(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({ "error": "internal error" }),
+                ),
             }
         }
         _ => reply(StatusCode::NOT_FOUND, "text/plain", "not found"),

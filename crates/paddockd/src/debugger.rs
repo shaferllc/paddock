@@ -51,14 +51,24 @@ const MAX_BODY: usize = 16 * 1024;
 const INIT_TIMEOUT: Duration = Duration::from_secs(5);
 const CMD_TIMEOUT: Duration = Duration::from_secs(10);
 const RUN_TIMEOUT: Duration = Duration::from_secs(120);
-const SOURCE_EXTS: &[&str] = &["php", "phtml", "inc", "module", "theme", "install", "twig", "tpl", "html"];
+const SOURCE_EXTS: &[&str] = &[
+    "php", "phtml", "inc", "module", "theme", "install", "twig", "tpl", "html",
+];
 
 fn idle() -> Duration {
-    Duration::from_secs(paddock_core::env::var("PADDOCK_DEBUG_IDLE_SECS").and_then(|s| s.parse().ok()).filter(|n| *n > 0).unwrap_or(60))
+    Duration::from_secs(
+        paddock_core::env::var("PADDOCK_DEBUG_IDLE_SECS")
+            .and_then(|s| s.parse().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(60),
+    )
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 // ---------------------------------------------------------------------------- shared state
@@ -106,7 +116,8 @@ fn log(msg: impl AsRef<str>) {
     if s.events.len() >= MAX_EVENTS {
         s.events.pop_front();
     }
-    s.events.push_back(json!({"t": now_ms(), "m": dbgp::cut(msg.as_ref(), 240)}));
+    s.events
+        .push_back(json!({"t": now_ms(), "m": dbgp::cut(msg.as_ref(), 240)}));
 }
 
 fn set_view(f: impl FnOnce(&mut Value)) {
@@ -121,20 +132,41 @@ fn set_view(f: impl FnOnce(&mut Value)) {
 /// `file:///a%20b.php` -> `/a b.php`; anything not a plain `file://` URI is returned as is.
 fn path_of_uri(uri: &str) -> String {
     match uri.strip_prefix("file://") {
-        Some(p) => percent_encoding::percent_decode_str(p).decode_utf8_lossy().into_owned(),
+        Some(p) => percent_encoding::percent_decode_str(p)
+            .decode_utf8_lossy()
+            .into_owned(),
         None => uri.to_string(),
     }
 }
 
 fn uri_of_path(path: &str) -> String {
-    const SET: &percent_encoding::AsciiSet =
-        &percent_encoding::CONTROLS.add(b' ').add(b'"').add(b'%').add(b'#').add(b'?').add(b'<').add(b'>').add(b'`').add(b'\\').add(b'^').add(b'{').add(b'}').add(b'|');
-    format!("file://{}", percent_encoding::utf8_percent_encode(path, SET))
+    const SET: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
+        .add(b' ')
+        .add(b'"')
+        .add(b'%')
+        .add(b'#')
+        .add(b'?')
+        .add(b'<')
+        .add(b'>')
+        .add(b'`')
+        .add(b'\\')
+        .add(b'^')
+        .add(b'{')
+        .add(b'}')
+        .add(b'|');
+    format!(
+        "file://{}",
+        percent_encoding::utf8_percent_encode(path, SET)
+    )
 }
 
 fn site_roots() -> Vec<(String, PathBuf)> {
-    let Ok(path) = paddock_core::paths::local_config(None) else { return vec![] };
-    let Ok(cfg) = paddock_core::config::LocalConfig::load(&path) else { return vec![] };
+    let Ok(path) = paddock_core::paths::local_config(None) else {
+        return vec![];
+    };
+    let Ok(cfg) = paddock_core::config::LocalConfig::load(&path) else {
+        return vec![];
+    };
     paddock_core::sites::resolve(&cfg)
         .into_iter()
         .filter_map(|s| s.path.canonicalize().ok().map(|p| (s.name, p)))
@@ -144,13 +176,19 @@ fn site_roots() -> Vec<(String, PathBuf)> {
 /// Canonicalize `path` and require it inside one of `roots` with no dot-component below the root
 /// (`.env`, `.git`). Returns the canonical path and the site name.
 fn confine(path: &str, roots: &[(String, PathBuf)]) -> Result<(PathBuf, String), String> {
-    if path.is_empty() || path.len() > 1024 || path.contains('\0') || !Path::new(path).is_absolute() {
+    if path.is_empty() || path.len() > 1024 || path.contains('\0') || !Path::new(path).is_absolute()
+    {
         return Err("not an absolute file path".into());
     }
-    let real = Path::new(path).canonicalize().map_err(|_| "no such file".to_string())?;
+    let real = Path::new(path)
+        .canonicalize()
+        .map_err(|_| "no such file".to_string())?;
     for (name, root) in roots {
         if let Ok(rel) = real.strip_prefix(root) {
-            if rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
+            if rel
+                .components()
+                .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+            {
                 return Err("hidden files are not shown".into());
             }
             return Ok((real, name.clone()));
@@ -160,7 +198,10 @@ fn confine(path: &str, roots: &[(String, PathBuf)]) -> Result<(PathBuf, String),
 }
 
 fn read_source(path: &Path) -> Result<(String, bool), String> {
-    let ext_ok = path.extension().and_then(|e| e.to_str()).is_some_and(|e| SOURCE_EXTS.contains(&e.to_ascii_lowercase().as_str()));
+    let ext_ok = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| SOURCE_EXTS.contains(&e.to_ascii_lowercase().as_str()));
     if !ext_ok {
         return Err("only source files (php, phtml, inc, twig, ...) are shown".into());
     }
@@ -169,7 +210,8 @@ fn read_source(path: &Path) -> Result<(String, bool), String> {
         return Err("not a regular file".into());
     }
     let mut buf = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::Read::take(f, MAX_SOURCE as u64 + 1), &mut buf).map_err(|e| e.to_string())?;
+    std::io::Read::read_to_end(&mut std::io::Read::take(f, MAX_SOURCE as u64 + 1), &mut buf)
+        .map_err(|e| e.to_string())?;
     let truncated = buf.len() > MAX_SOURCE;
     buf.truncate(MAX_SOURCE);
     Ok((String::from_utf8_lossy(&buf).into_owned(), truncated))
@@ -191,7 +233,11 @@ impl Conn {
             if let Some(xml) = dbgp::take_frame(&mut self.buf)? {
                 return dbgp::parse_xml(&xml);
             }
-            let n = self.stream.read(&mut tmp).await.map_err(|e| e.to_string())?;
+            let n = self
+                .stream
+                .read(&mut tmp)
+                .await
+                .map_err(|e| e.to_string())?;
             if n == 0 {
                 return Err("Xdebug closed the connection".into());
             }
@@ -199,10 +245,18 @@ impl Conn {
         }
     }
 
-    async fn send(&mut self, cmd: &str, args: &[(char, &str)], data: Option<&str>) -> Result<u32, String> {
+    async fn send(
+        &mut self,
+        cmd: &str,
+        args: &[(char, &str)],
+        data: Option<&str>,
+    ) -> Result<u32, String> {
         self.txid += 1;
         let bytes = dbgp::encode(cmd, self.txid, args, data)?;
-        tokio::time::timeout(CMD_TIMEOUT, self.stream.write_all(&bytes)).await.map_err(|_| "write timed out".to_string())?.map_err(|e| e.to_string())?;
+        tokio::time::timeout(CMD_TIMEOUT, self.stream.write_all(&bytes))
+            .await
+            .map_err(|_| "write timed out".to_string())?
+            .map_err(|e| e.to_string())?;
         Ok(self.txid)
     }
 
@@ -220,15 +274,28 @@ impl Conn {
         Err("no matching response".into())
     }
 
-    async fn call(&mut self, cmd: &str, args: &[(char, &str)], data: Option<&str>) -> Result<Node, String> {
+    async fn call(
+        &mut self,
+        cmd: &str,
+        args: &[(char, &str)],
+        data: Option<&str>,
+    ) -> Result<Node, String> {
         let tx = self.send(cmd, args, data).await?;
-        tokio::time::timeout(CMD_TIMEOUT, self.response(tx)).await.map_err(|_| format!("`{cmd}` timed out"))?
+        tokio::time::timeout(CMD_TIMEOUT, self.response(tx))
+            .await
+            .map_err(|_| format!("`{cmd}` timed out"))?
     }
 }
 
 enum Msg {
     Act(&'static str, oneshot::Sender<Result<(), String>>),
-    Prop { name: String, ctx: u8, depth: u32, page: u32, reply: oneshot::Sender<Result<Value, String>> },
+    Prop {
+        name: String,
+        ctx: u8,
+        depth: u32,
+        page: u32,
+        reply: oneshot::Sender<Result<Value, String>>,
+    },
     Sync,
 }
 
@@ -236,7 +303,6 @@ enum Outcome {
     Break,
     Ended,
 }
-
 
 // ---------------------------------------------------------------------------- listener
 
@@ -247,7 +313,12 @@ fn permits() -> &'static Arc<tokio::sync::Semaphore> {
 
 /// Read the init packet, then queue the connection for the runner.
 async fn admit(stream: TcpStream) {
-    let mut c = Conn { stream, buf: Vec::new(), txid: 0, init: Node::default() };
+    let mut c = Conn {
+        stream,
+        buf: Vec::new(),
+        txid: 0,
+        init: Node::default(),
+    };
     match tokio::time::timeout(INIT_TIMEOUT, c.read_node()).await {
         Ok(Ok(n)) if n.name == "init" => c.init = n,
         _ => return log("a connection to the debug port did not speak DBGp; dropped"),
@@ -294,7 +365,8 @@ async fn start(port: u16) -> Result<(), (String, Option<u16>)> {
     let l = match TcpListener::bind(("127.0.0.1", port)).await {
         Ok(l) => l,
         Err(e) => {
-            let free = (port.saturating_add(1)..=port.saturating_add(100)).find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok());
+            let free = (port.saturating_add(1)..=port.saturating_add(100))
+                .find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok());
             let why = if e.kind() == std::io::ErrorKind::AddrInUse {
                 format!("port {port} is in use, probably by your IDE's debug listener. Stop that, or use another port")
             } else {
@@ -362,8 +434,10 @@ async fn session(mut c: Conn) {
             b.xid = None;
             b.err = None;
         }
-        s.view = Some(json!({"state": "starting", "file": dbgp::cut(&file, 300), "line": 0, "site": site,
-            "idekey": dbgp::cut(c.init.attr("idekey").unwrap_or(""), 40), "since": now_ms(), "stack": [], "locals": [], "globals": []}));
+        s.view = Some(
+            json!({"state": "starting", "file": dbgp::cut(&file, 300), "line": 0, "site": site,
+            "idekey": dbgp::cut(c.init.attr("idekey").unwrap_or(""), 40), "since": now_ms(), "stack": [], "locals": [], "globals": []}),
+        );
     }
     log(format!("session from {}", dbgp::cut(&file, 200)));
     let reason = match drive(&mut c, &mut rx).await {
@@ -381,7 +455,12 @@ async fn session(mut c: Conn) {
 }
 
 async fn drive(c: &mut Conn, rx: &mut mpsc::Receiver<Msg>) -> Result<String, String> {
-    for (k, v) in [("max_depth", "1".to_string()), ("max_children", dbgp::MAX_CHILDREN.to_string()), ("max_data", dbgp::MAX_STR.to_string()), ("show_hidden", "0".into())] {
+    for (k, v) in [
+        ("max_depth", "1".to_string()),
+        ("max_children", dbgp::MAX_CHILDREN.to_string()),
+        ("max_data", dbgp::MAX_STR.to_string()),
+        ("show_hidden", "0".into()),
+    ] {
         let _ = c.call("feature_set", &[('n', k), ('v', &v)], None).await;
     }
     sync_bps(c).await;
@@ -396,17 +475,30 @@ async fn drive(c: &mut Conn, rx: &mut mpsc::Receiver<Msg>) -> Result<String, Str
         let cmd = loop {
             let Ok(Some(msg)) = tokio::time::timeout(idle(), rx.recv()).await else {
                 let _ = c.send("detach", &[], None).await;
-                return Ok(format!("idle for {} s, detached so the request could finish", idle().as_secs()));
+                return Ok(format!(
+                    "idle for {} s, detached so the request could finish",
+                    idle().as_secs()
+                ));
             };
             match msg {
                 Msg::Sync => sync_bps(c).await,
-                Msg::Prop { name, ctx, depth, page, reply } => {
+                Msg::Prop {
+                    name,
+                    ctx,
+                    depth,
+                    page,
+                    reply,
+                } => {
                     let _ = reply.send(prop(c, &name, ctx, depth, page).await);
                 }
                 Msg::Act(cmd @ ("stop" | "detach"), reply) => {
                     let r = c.send(cmd, &[], None).await;
                     let _ = reply.send(r.map(|_| ()));
-                    return Ok(if cmd == "stop" { "stopped from the page".into() } else { "detached from the page".into() });
+                    return Ok(if cmd == "stop" {
+                        "stopped from the page".into()
+                    } else {
+                        "detached from the page".into()
+                    });
                 }
                 Msg::Act(cmd, reply) => {
                     let _ = reply.send(Ok(()));
@@ -459,10 +551,25 @@ async fn snapshot(c: &mut Conn) -> Result<(), String> {
                 "file": dbgp::cut(&path_of_uri(n.attr("filename").unwrap_or("")), 300), "line": n.attr("lineno").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0)})
         })
         .collect();
-    let locals = c.call("context_get", &[('c', "0"), ('d', "0")], None).await.map(|r| dbgp::props_json(&r.children)).unwrap_or_default();
-    let globals = c.call("context_get", &[('c', "1"), ('d', "0")], None).await.map(|r| dbgp::props_json(&r.children)).unwrap_or_default();
-    let (file, line) = frames.first().map(|f| (f["file"].clone(), f["line"].clone())).unwrap_or((Value::Null, json!(0)));
-    log(format!("break at {}:{}", file.as_str().unwrap_or("?"), line));
+    let locals = c
+        .call("context_get", &[('c', "0"), ('d', "0")], None)
+        .await
+        .map(|r| dbgp::props_json(&r.children))
+        .unwrap_or_default();
+    let globals = c
+        .call("context_get", &[('c', "1"), ('d', "0")], None)
+        .await
+        .map(|r| dbgp::props_json(&r.children))
+        .unwrap_or_default();
+    let (file, line) = frames
+        .first()
+        .map(|f| (f["file"].clone(), f["line"].clone()))
+        .unwrap_or((Value::Null, json!(0)));
+    log(format!(
+        "break at {}:{}",
+        file.as_str().unwrap_or("?"),
+        line
+    ));
     set_view(|v| {
         v["state"] = json!("break");
         v["seq"] = json!(v["seq"].as_u64().unwrap_or(0) + 1);
@@ -490,8 +597,12 @@ async fn sync_bps(c: &mut Conn) {
     let (rm, add) = {
         let mut s = st().lock().unwrap();
         let rm = std::mem::take(&mut s.removed);
-        let add: Vec<(u32, String, u32, Option<String>)> =
-            s.bps.iter().filter(|b| b.xid.is_none() && b.err.is_none()).map(|b| (b.id, b.file.clone(), b.line, b.cond.clone())).collect();
+        let add: Vec<(u32, String, u32, Option<String>)> = s
+            .bps
+            .iter()
+            .filter(|b| b.xid.is_none() && b.err.is_none())
+            .map(|b| (b.id, b.file.clone(), b.line, b.cond.clone()))
+            .collect();
         (rm, add)
     };
     for x in rm {
@@ -500,8 +611,22 @@ async fn sync_bps(c: &mut Conn) {
     for (id, file, line, cond) in add {
         let (uri, ln) = (uri_of_path(&file), line.to_string());
         let r = match &cond {
-            Some(e) => c.call("breakpoint_set", &[('t', "conditional"), ('f', &uri), ('n', &ln)], Some(e)).await,
-            None => c.call("breakpoint_set", &[('t', "line"), ('f', &uri), ('n', &ln)], None).await,
+            Some(e) => {
+                c.call(
+                    "breakpoint_set",
+                    &[('t', "conditional"), ('f', &uri), ('n', &ln)],
+                    Some(e),
+                )
+                .await
+            }
+            None => {
+                c.call(
+                    "breakpoint_set",
+                    &[('t', "line"), ('f', &uri), ('n', &ln)],
+                    None,
+                )
+                .await
+            }
         };
         let mut s = st().lock().unwrap();
         if let Some(b) = s.bps.iter_mut().find(|b| b.id == id) {
@@ -534,26 +659,53 @@ fn state_json() -> Value {
 }
 
 async fn ask<T>(msg: impl FnOnce(oneshot::Sender<Result<T, String>>) -> Msg) -> Result<T, String> {
-    let tx = st().lock().unwrap().tx.clone().ok_or("no debug session is waiting")?;
+    let tx = st()
+        .lock()
+        .unwrap()
+        .tx
+        .clone()
+        .ok_or("no debug session is waiting")?;
     let (r, rx) = oneshot::channel();
-    tx.send(msg(r)).await.map_err(|_| "the session just ended".to_string())?;
-    tokio::time::timeout(CMD_TIMEOUT + Duration::from_secs(2), rx).await.map_err(|_| "timed out".to_string())?.map_err(|_| "the session just ended".to_string())?
+    tx.send(msg(r))
+        .await
+        .map_err(|_| "the session just ended".to_string())?;
+    tokio::time::timeout(CMD_TIMEOUT + Duration::from_secs(2), rx)
+        .await
+        .map_err(|_| "timed out".to_string())?
+        .map_err(|_| "the session just ended".to_string())?
 }
 
 fn query_param(q: &str, k: &str) -> Option<String> {
-    q.split('&').find_map(|p| p.strip_prefix(k)?.strip_prefix('=')).map(|v| percent_encoding::percent_decode_str(v).decode_utf8_lossy().into_owned())
+    q.split('&')
+        .find_map(|p| p.strip_prefix(k)?.strip_prefix('='))
+        .map(|v| {
+            percent_encoding::percent_decode_str(v)
+                .decode_utf8_lossy()
+                .into_owned()
+        })
 }
 
 pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
     let plain = |s: StatusCode, m: &'static str| crate::tinker::reply(s, "text/plain", m);
-    if !crate::tinker::same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    if !crate::tinker::same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return plain(StatusCode::FORBIDDEN, "forbidden");
     }
     let (method, path) = (req.method().clone(), req.uri().path().to_string());
     let query = req.uri().query().unwrap_or("").to_string();
     match (&method, path.as_str()) {
-        (&Method::GET, "/debugger") => return crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", PAGE),
+        (&Method::GET, "/debugger") => {
+            return crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", PAGE)
+        }
         (&Method::GET, "/debugger.json") => return jr(StatusCode::OK, state_json()),
         _ => {}
     }
@@ -562,17 +714,34 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
         return plain(StatusCode::FORBIDDEN, "forbidden");
     }
     if method == Method::GET && path == "/debugger/source" {
-        let Some(file) = query_param(&query, "file") else { return jr(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "no file"})) };
-        return match confine(&file, &site_roots()).and_then(|(p, site)| read_source(&p).map(|(text, truncated)| (p, site, text, truncated))) {
-            Ok((p, site, text, truncated)) => jr(StatusCode::OK, json!({"ok": true, "file": p.to_string_lossy(), "site": site, "text": text, "truncated": truncated})),
+        let Some(file) = query_param(&query, "file") else {
+            return jr(
+                StatusCode::BAD_REQUEST,
+                json!({"ok": false, "error": "no file"}),
+            );
+        };
+        return match confine(&file, &site_roots()).and_then(|(p, site)| {
+            read_source(&p).map(|(text, truncated)| (p, site, text, truncated))
+        }) {
+            Ok((p, site, text, truncated)) => jr(
+                StatusCode::OK,
+                json!({"ok": true, "file": p.to_string_lossy(), "site": site, "text": text, "truncated": truncated}),
+            ),
             Err(e) => jr(StatusCode::OK, json!({"ok": false, "error": e})),
         };
     }
     if method != Method::POST {
         return plain(StatusCode::NOT_FOUND, "not found");
     }
-    let Ok(body) = Limited::new(req.into_body(), MAX_BODY).collect().await.map(|c| c.to_bytes()) else {
-        return jr(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "bad body"}));
+    let Ok(body) = Limited::new(req.into_body(), MAX_BODY)
+        .collect()
+        .await
+        .map(|c| c.to_bytes())
+    else {
+        return jr(
+            StatusCode::BAD_REQUEST,
+            json!({"ok": false, "error": "bad body"}),
+        );
     };
     let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let fail = |e: String| jr(StatusCode::OK, json!({"ok": false, "error": e}));
@@ -587,8 +756,14 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
                 return fail("the port must be between 1024 and 65535".into());
             }
             match start(port as u16).await {
-                Ok(()) => jr(StatusCode::OK, json!({"ok": true, "listening": true, "port": port})),
-                Err((why, free)) => jr(StatusCode::OK, json!({"ok": false, "error": why, "suggested": free})),
+                Ok(()) => jr(
+                    StatusCode::OK,
+                    json!({"ok": true, "listening": true, "port": port}),
+                ),
+                Err((why, free)) => jr(
+                    StatusCode::OK,
+                    json!({"ok": false, "error": why, "suggested": free}),
+                ),
             }
         }
         "/debugger/action" => {
@@ -609,14 +784,28 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
         "/debugger/prop" => {
             let name = v["name"].as_str().unwrap_or("");
             if !dbgp::valid_var_name(name) {
-                return fail("only plain variable paths ($a, $a->b, $a['k']) can be looked up".into());
+                return fail(
+                    "only plain variable paths ($a, $a->b, $a['k']) can be looked up".into(),
+                );
             }
-            let (ctx, depth, page) = (v["ctx"].as_u64().unwrap_or(0), v["depth"].as_u64().unwrap_or(0), v["page"].as_u64().unwrap_or(0));
+            let (ctx, depth, page) = (
+                v["ctx"].as_u64().unwrap_or(0),
+                v["depth"].as_u64().unwrap_or(0),
+                v["page"].as_u64().unwrap_or(0),
+            );
             if ctx > 1 || depth >= MAX_FRAMES as u64 || page > 1000 {
                 return fail("bad context, depth or page".into());
             }
             let name = name.to_string();
-            match ask(|reply| Msg::Prop { name, ctx: ctx as u8, depth: depth as u32, page: page as u32, reply }).await {
+            match ask(|reply| Msg::Prop {
+                name,
+                ctx: ctx as u8,
+                depth: depth as u32,
+                page: page as u32,
+                reply,
+            })
+            .await
+            {
                 Ok(props) => jr(StatusCode::OK, json!({"ok": true, "props": props})),
                 Err(e) => fail(e),
             }
@@ -640,7 +829,11 @@ fn breakpoint(v: &Value) -> Result<(), String> {
         Some("remove") => {
             let id = v["id"].as_u64().ok_or("no breakpoint id")? as u32;
             let mut s = st().lock().unwrap();
-            let i = s.bps.iter().position(|b| b.id == id).ok_or("no such breakpoint")?;
+            let i = s
+                .bps
+                .iter()
+                .position(|b| b.id == id)
+                .ok_or("no such breakpoint")?;
             if let Some(x) = s.bps.remove(i).xid {
                 s.removed.push(x);
             }
@@ -648,7 +841,10 @@ fn breakpoint(v: &Value) -> Result<(), String> {
         }
         Some("add") => {
             let (real, _) = confine(v["file"].as_str().unwrap_or(""), &site_roots())?;
-            let line = v["line"].as_u64().filter(|l| (1..=1_000_000).contains(l)).ok_or("bad line number")? as u32;
+            let line = v["line"]
+                .as_u64()
+                .filter(|l| (1..=1_000_000).contains(l))
+                .ok_or("bad line number")? as u32;
             let cond = match v["cond"].as_str().map(str::trim).filter(|c| !c.is_empty()) {
                 Some(c) => Some(dbgp::condition_expr(c)?),
                 None => None,
@@ -665,7 +861,14 @@ fn breakpoint(v: &Value) -> Result<(), String> {
             }
             s.next_bp += 1;
             let id = s.next_bp;
-            s.bps.push(Bp { id, file, line, cond, xid: None, err: None });
+            s.bps.push(Bp {
+                id,
+                file,
+                line,
+                cond,
+                xid: None,
+                err: None,
+            });
             Ok(())
         }
         _ => Err("unknown breakpoint operation".into()),
@@ -678,7 +881,11 @@ mod tests {
 
     #[test]
     fn uris_round_trip_and_stay_one_token() {
-        for p in ["/srv/app/index.php", "/Users/me/My Site/a b#c.php", "/x/%41/é.php"] {
+        for p in [
+            "/srv/app/index.php",
+            "/Users/me/My Site/a b#c.php",
+            "/x/%41/é.php",
+        ] {
             let u = uri_of_path(p);
             assert!(!u.contains(' ') && !u.contains('#'), "{u}");
             assert_eq!(path_of_uri(&u), p);
@@ -702,14 +909,20 @@ mod tests {
         let ok = |p: &Path| confine(&p.to_string_lossy(), &roots);
         assert_eq!(ok(&site.join("src/a.php")).unwrap().1, "s");
         assert!(ok(&site.join(".env")).is_err(), "dotfiles");
-        assert!(ok(&site.join("src/../../other/secret.php")).is_err(), "dotdot escape");
+        assert!(
+            ok(&site.join("src/../../other/secret.php")).is_err(),
+            "dotdot escape"
+        );
         assert!(ok(&site.join("link/secret.php")).is_err(), "symlink escape");
         assert!(ok(&other.join("secret.php")).is_err());
         assert!(confine("relative.php", &roots).is_err());
         assert!(confine("/etc/passwd", &roots).is_err());
         assert!(confine("/a\0b", &roots).is_err());
         assert!(read_source(&site.join("src/a.php")).is_ok());
-        assert!(read_source(&site.join("notes.txt")).is_err(), "extension allow-list");
+        assert!(
+            read_source(&site.join("notes.txt")).is_err(),
+            "extension allow-list"
+        );
         std::fs::write(site.join("big.php"), vec![b'x'; MAX_SOURCE + 10]).unwrap();
         let (text, truncated) = read_source(&site.join("big.php")).unwrap();
         assert!(truncated && text.len() == MAX_SOURCE);

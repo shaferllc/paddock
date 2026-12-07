@@ -103,13 +103,12 @@ fn answer(stdout: &str) -> String {
     stdout
         .lines()
         .map(str::trim)
-        .filter(|l| {
+        .rfind(|l| {
             !l.is_empty()
                 && !["Deprecated:", "Warning:", "WARNING:", "Notice:", "PHP "]
                     .iter()
                     .any(|p| l.starts_with(p))
         })
-        .last()
         .unwrap_or("")
         .to_string()
 }
@@ -123,7 +122,9 @@ pub fn run(home: Option<&str>, mut args: Vec<String>) -> Result<()> {
     if args.first().map(String::as_str) == Some("status") {
         args.remove(0);
         args.retain(|a| a != "--json");
-        let [site] = &args[..] else { bail!("usage: paddock wp status <site> [--json]") };
+        let [site] = &args[..] else {
+            bail!("usage: paddock wp status <site> [--json]")
+        };
         return status(home, site);
     }
     // `paddock wp -- plugin list` (no site) means the site in the current directory.
@@ -146,14 +147,27 @@ pub fn run(home: Option<&str>, mut args: Vec<String>) -> Result<()> {
 /// Reads files only (no wp-cli, no daemon), so it is cheap and works while a service is down.
 fn status(home: Option<&str>, site: &str) -> Result<()> {
     let cfg = paddock_core::config::LocalConfig::load(&paddock_core::paths::local_config(home)?)?;
-    let name = site.trim_end_matches(&format!(".{}", cfg.primary_tld())).to_lowercase();
+    let name = site
+        .trim_end_matches(&format!(".{}", cfg.primary_tld()))
+        .to_lowercase();
     let resolved = paddock_core::sites::resolve_one(&cfg, &name)
         .with_context(|| format!("no site named `{name}` (see `paddock sites`)"))?;
-    let layout = wordpress::detect(&resolved.path)
-        .with_context(|| format!("`{name}` is not a WordPress site (no wp-config.php or wp-content in {})", resolved.path.display()))?;
+    let layout = wordpress::detect(&resolved.path).with_context(|| {
+        format!(
+            "`{name}` is not a WordPress site (no wp-config.php or wp-content in {})",
+            resolved.path.display()
+        )
+    })?;
     let config = std::fs::read_to_string(&layout.config).unwrap_or_default();
     let env = std::fs::read_to_string(resolved.path.join(".env")).unwrap_or_default();
-    let v = status_json(&name, &resolved.path, &layout, &config, &env, &resolved.url());
+    let v = status_json(
+        &name,
+        &resolved.path,
+        &layout,
+        &config,
+        &env,
+        &resolved.url(),
+    );
     println!("{}", serde_json::to_string_pretty(&v)?);
     Ok(())
 }
@@ -167,7 +181,14 @@ fn env_value(env: &str, key: &str) -> Option<String> {
         .next_back()
 }
 
-pub fn status_json(name: &str, project: &Path, layout: &Layout, config: &str, env: &str, url: &str) -> serde_json::Value {
+pub fn status_json(
+    name: &str,
+    project: &Path,
+    layout: &Layout,
+    config: &str,
+    env: &str,
+    url: &str,
+) -> serde_json::Value {
     let kind = if layout.bedrock {
         "bedrock"
     } else if layout.docroot == project.join("wordpress") {
@@ -185,11 +206,16 @@ pub fn status_json(name: &str, project: &Path, layout: &Layout, config: &str, en
         if layout.bedrock {
             env_value(env, k)
         } else {
-            wordpress::block_defines(config).into_iter().find(|(n, _)| n == k).map(|(_, v)| v)
+            wordpress::block_defines(config)
+                .into_iter()
+                .find(|(n, _)| n == k)
+                .map(|(_, v)| v)
         }
     };
     let on = |k: &str| get(k).is_some_and(|v| v.eq_ignore_ascii_case("true"));
-    let url = get("WP_HOME").filter(|u| u.starts_with("http")).unwrap_or_else(|| url.to_string());
+    let url = get("WP_HOME")
+        .filter(|u| u.starts_with("http"))
+        .unwrap_or_else(|| url.to_string());
     let limits: Vec<_> = wordpress::PHP_VALUES
         .lines()
         .filter_map(|l| l.split_once('='))
@@ -219,8 +245,16 @@ pub fn status_json(name: &str, project: &Path, layout: &Layout, config: &str, en
 /// stores, and (a network) the bare host that `wp_blogs.domain` keeps.
 /// `http(s)://host[:port][/path]` with no whitespace, quotes or leading dash.
 pub fn valid_site_url(u: &str) -> bool {
-    let rest = u.strip_prefix("https://").or_else(|| u.strip_prefix("http://"));
-    rest.is_some_and(|r| !r.is_empty() && !r.starts_with('-') && !r.starts_with('/') && r.chars().all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '`' | '\\')))
+    let rest = u
+        .strip_prefix("https://")
+        .or_else(|| u.strip_prefix("http://"));
+    rest.is_some_and(|r| {
+        !r.is_empty()
+            && !r.starts_with('-')
+            && !r.starts_with('/')
+            && r.chars()
+                .all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '`' | '\\'))
+    })
 }
 
 pub fn replacements(old: &str, new: &str, network: bool) -> Vec<(String, String)> {
@@ -270,13 +304,17 @@ fn import(home: Option<&str>, args: Vec<String>) -> Result<()> {
     let src = &absolute(src);
     let ctx = load(home, site)?;
     // A fresh private directory, created atomically (fails if the name exists), never a shared guessable one.
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let work = std::env::temp_dir().join(format!("paddock-wp-import-{}-{nanos}", std::process::id()));
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let work =
+        std::env::temp_dir().join(format!("paddock-wp-import-{}-{nanos}", std::process::id()));
     {
         let mut b = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-        b.create(&work).context("creating a private work directory")?;
+        b.create(&work)
+            .context("creating a private work directory")?;
     }
     let dump = fetch(src, &work);
     let result = dump.and_then(|dump| import_dump(&ctx, &dump, from));
@@ -326,7 +364,10 @@ fn fetch(src: &str, work: &Path) -> Result<PathBuf> {
     };
     if local.extension().and_then(|e| e.to_str()) == Some("gz") {
         let out = work.join("dump.sql");
-        let f = std::fs::OpenOptions::new().write(true).create_new(true).open(&out)?;
+        let f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&out)?;
         let st = Command::new("gzip")
             .arg("-dc")
             .arg(&local)
@@ -416,7 +457,14 @@ mod tests {
             multisite: ms,
         };
         let cfg = "<?php\n// BEGIN Paddock\ndefine( 'WP_DEBUG_LOG', true );\ndefine( 'DISABLE_WP_CRON', true );\ndefine( 'DB_NAME', 'wp' );\n// END Paddock\n";
-        let v = status_json("blog", Path::new("/p"), &l(false, Multisite::No, "/p"), cfg, "", "http://blog.test");
+        let v = status_json(
+            "blog",
+            Path::new("/p"),
+            &l(false, Multisite::No, "/p"),
+            cfg,
+            "",
+            "http://blog.test",
+        );
         assert_eq!(v["layout"], "classic");
         assert_eq!(v["multisite"], "none");
         assert_eq!(v["wired"]["config_block"], true);
@@ -425,11 +473,28 @@ mod tests {
         assert_eq!(v["wired"]["mu_plugin"], false);
         assert_eq!(v["admin_url"], "http://blog.test/wp-admin/");
         assert_eq!(v["php_limits"][0]["name"], "upload_max_filesize");
-        let v = status_json("blog", Path::new("/p"), &l(false, Multisite::Subdomain, "/p/wordpress"), "<?php", "", "http://blog.test");
-        assert_eq!((v["layout"].as_str(), v["multisite"].as_str()), (Some("subfolder"), Some("subdomains")));
+        let v = status_json(
+            "blog",
+            Path::new("/p"),
+            &l(false, Multisite::Subdomain, "/p/wordpress"),
+            "<?php",
+            "",
+            "http://blog.test",
+        );
+        assert_eq!(
+            (v["layout"].as_str(), v["multisite"].as_str()),
+            (Some("subfolder"), Some("subdomains"))
+        );
         assert_eq!(v["wired"]["config_block"], false);
         let env = "WP_HOME='https://b.test'\nWP_DEBUG_LOG=true\nDISABLE_WP_CRON=false\n";
-        let v = status_json("b", Path::new("/p"), &l(true, Multisite::Subdirectory, "/p/web"), "", env, "http://b.test");
+        let v = status_json(
+            "b",
+            Path::new("/p"),
+            &l(true, Multisite::Subdirectory, "/p/web"),
+            "",
+            env,
+            "http://b.test",
+        );
         assert_eq!(v["layout"], "bedrock");
         assert_eq!(v["admin_url"], "https://b.test/wp-admin/");
         assert_eq!(v["wired"]["config_block"], true);
@@ -449,7 +514,16 @@ mod tests {
     #[test]
     fn old_url_must_be_plain_http() {
         assert!(valid_site_url("https://old.com/blog") && valid_site_url("http://localhost:8080"));
-        for bad in ["--skip-plugins", "-x", "ftp://x", "https://", "https:// a", "https://a;b'", "javascript:1", ""] {
+        for bad in [
+            "--skip-plugins",
+            "-x",
+            "ftp://x",
+            "https://",
+            "https:// a",
+            "https://a;b'",
+            "javascript:1",
+            "",
+        ] {
             assert!(!valid_site_url(bad), "{bad}");
         }
     }

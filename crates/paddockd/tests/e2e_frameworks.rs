@@ -24,7 +24,10 @@ fn wait_body(sb: &Sandbox, host: &str, path: &str, needle: &str, secs: u64) -> S
         last = format!("{st}: {}", &body[..body.len().min(300)]);
         std::thread::sleep(Duration::from_millis(500));
     }
-    panic!("{host}{path} never showed `{needle}`; last {last}\n{}", sb.log_tail());
+    panic!(
+        "{host}{path} never showed `{needle}`; last {last}\n{}",
+        sb.log_tail()
+    );
 }
 
 fn viewer_get(sb: &Sandbox, path: &str, secs: u64) -> String {
@@ -73,7 +76,10 @@ fn express_style_node_project_gets_port_and_loopback_host() {
         &sb,
         "api",
         &[
-            ("package.json", r#"{"scripts":{"dev":"node server.js"},"dependencies":{"express":"4"}}"#),
+            (
+                "package.json",
+                r#"{"scripts":{"dev":"node server.js"},"dependencies":{"express":"4"}}"#,
+            ),
             (
                 "server.js",
                 r#"require("http").createServer((q, r) => r.end(JSON.stringify({host: q.headers.host, bind: process.env.HOST, port: process.env.PORT, site: process.env.PADDOCK_SITE, dumps: process.env.DUMPS_PORT, pinned: process.env.PINNED_NODE}))).listen(Number(process.env.PORT), process.env.HOST);"#,
@@ -83,11 +89,18 @@ fn express_style_node_project_gets_port_and_loopback_host() {
     // A managed Node pinned by .nvmrc: its bin dir must be first on PATH, even
     // though the shell's own profile reorders PATH.
     std::fs::write(dir.join(".nvmrc"), "20.1.0\n").unwrap();
-    let real = std::process::Command::new("sh").args(["-c", "command -v node"]).output().unwrap();
+    let real = std::process::Command::new("sh")
+        .args(["-c", "command -v node"])
+        .output()
+        .unwrap();
     let real = String::from_utf8_lossy(&real.stdout).trim().to_string();
     let bin = sb.paddock_dir().join("runtimes/node/20.1.0/bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("node"), format!("#!/bin/sh\nPINNED_NODE=1 exec {real} \"$@\"\n")).unwrap();
+    std::fs::write(
+        bin.join("node"),
+        format!("#!/bin/sh\nPINNED_NODE=1 exec {real} \"$@\"\n"),
+    )
+    .unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -95,10 +108,19 @@ fn express_style_node_project_gets_port_and_loopback_host() {
     }
     serve(&sb, "api", &dir, "node-server");
     let body = wait_body(&sb, "api.test", "/", "\"bind\":\"127.0.0.1\"", 60);
-    assert!(body.contains("\"host\":\"api.test\""), "Host is passed through: {body}");
+    assert!(
+        body.contains("\"host\":\"api.test\""),
+        "Host is passed through: {body}"
+    );
     assert!(body.contains("\"site\":\"api\""), "{body}");
-    assert!(body.contains("\"pinned\":\"1\""), "the project's managed Node ran: {body}");
-    assert!(body.contains(&format!("\"dumps\":\"{}\"", sb.ports.dumps)), "{body}");
+    assert!(
+        body.contains("\"pinned\":\"1\""),
+        "the project's managed Node ran: {body}"
+    );
+    assert!(
+        body.contains(&format!("\"dumps\":\"{}\"", sb.ports.dumps)),
+        "{body}"
+    );
 }
 
 #[test]
@@ -131,7 +153,10 @@ fn rails_app_boots_as_a_site_and_feeds_the_debug_tools() {
         return skip("PADDOCK_E2E_RAILS_DIR not set (opt-in: needs Ruby, Rails and a bundled app)");
     };
     let sb = Sandbox::new("fw-rails");
-    for line in std::env::var("PADDOCK_E2E_RAILS_ENV").unwrap_or_default().lines() {
+    for line in std::env::var("PADDOCK_E2E_RAILS_ENV")
+        .unwrap_or_default()
+        .lines()
+    {
         if let Some((k, v)) = line.split_once('=') {
             sb.set_env(k.trim(), v.trim());
         }
@@ -160,7 +185,10 @@ fn rails_app_boots_as_a_site_and_feeds_the_debug_tools() {
     sb.paddock_ok(&["adapter", "set", "demo-rails", "rails"]);
 
     let body = wait_body(&sb, "demo-rails.test", "/", "demo-rails on Rails", 180);
-    assert!(body.contains("host demo-rails.test"), "Rails accepts the .test host: {body}");
+    assert!(
+        body.contains("host demo-rails.test"),
+        "Rails accepts the .test host: {body}"
+    );
 
     // The initializer posts each request and query to the dumps receiver.
     let _ = sb.get("demo-rails.test", "/");
@@ -175,7 +203,14 @@ fn rails_app_boots_as_a_site_and_feeds_the_debug_tools() {
             break;
         }
     }
-    assert!(stream.to_lowercase().contains("select") && stream.contains("notes"), "queries: {stream}");
+    assert!(
+        stream.to_lowercase().contains("select") && stream.contains("notes"),
+        "queries: {stream}"
+    );
     assert!(stream.contains("/boom"), "request timing: {stream}");
-    assert!(exceptions.contains("exploded on purpose") && exceptions.contains("\"site\":\"demo-rails\""), "{exceptions}");
+    assert!(
+        exceptions.contains("exploded on purpose")
+            && exceptions.contains("\"site\":\"demo-rails\""),
+        "{exceptions}"
+    );
 }

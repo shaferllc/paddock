@@ -100,7 +100,13 @@ pub fn connection(def: &ServiceDef, port: u16, database: Option<&str>) -> Connec
         host: host.into(),
         port,
         username: user.into(),
-        password: if def.conn == Conn::Amqp { "guest".into() } else if def.conn == Conn::Surreal { "root".into() } else { String::new() },
+        password: if def.conn == Conn::Amqp {
+            "guest".into()
+        } else if def.conn == Conn::Surreal {
+            "root".into()
+        } else {
+            String::new()
+        },
         database: db.into(),
         url,
         cli,
@@ -371,21 +377,45 @@ mod tests {
     #[test]
     fn new_engine_connections() {
         let c = connection(def("clickhouse"), 8124, Some("logs"));
-        assert_eq!((c.url.as_str(), c.database.as_str(), c.username.as_str()), ("http://127.0.0.1:8124", "logs", "default"));
+        assert_eq!(
+            (c.url.as_str(), c.database.as_str(), c.username.as_str()),
+            ("http://127.0.0.1:8124", "logs", "default")
+        );
         assert_eq!(c.cli, "clickhouse client --port 9001");
         assert_eq!(c.ui.as_deref(), Some("http://127.0.0.1:8124/play"));
         let c = connection(def("cockroachdb"), 26257, None);
-        assert_eq!(c.url, "postgresql://root@127.0.0.1:26257/defaultdb?sslmode=disable");
+        assert_eq!(
+            c.url,
+            "postgresql://root@127.0.0.1:26257/defaultdb?sslmode=disable"
+        );
         assert_eq!(c.cli, "cockroach sql --insecure --host 127.0.0.1:26257");
         assert_eq!(c.ui.as_deref(), Some("http://127.0.0.1:26258"));
         let c = connection(def("rabbitmq"), 5672, None);
-        assert_eq!((c.url.as_str(), c.username.as_str(), c.password.as_str()), ("amqp://guest:guest@127.0.0.1:5672", "guest", "guest"));
+        assert_eq!(
+            (c.url.as_str(), c.username.as_str(), c.password.as_str()),
+            ("amqp://guest:guest@127.0.0.1:5672", "guest", "guest")
+        );
         assert_eq!(c.ui.as_deref(), Some("http://127.0.0.1:15672"));
-        assert_eq!(connection(def("nats"), 4222, None).url, "nats://127.0.0.1:4222");
-        assert_eq!(connection(def("surrealdb"), 8000, None).env["SURREALDB_USER"], "root");
-        assert_eq!(connection(def("elasticsearch"), 9201, None).url, "http://127.0.0.1:9201");
-        assert_eq!(connection(def("keydb"), 6380, None).url, "redis://127.0.0.1:6380");
-        assert_eq!(connection(def("influxdb"), 8086, None).ui.as_deref(), Some("http://127.0.0.1:8086"));
+        assert_eq!(
+            connection(def("nats"), 4222, None).url,
+            "nats://127.0.0.1:4222"
+        );
+        assert_eq!(
+            connection(def("surrealdb"), 8000, None).env["SURREALDB_USER"],
+            "root"
+        );
+        assert_eq!(
+            connection(def("elasticsearch"), 9201, None).url,
+            "http://127.0.0.1:9201"
+        );
+        assert_eq!(
+            connection(def("keydb"), 6380, None).url,
+            "redis://127.0.0.1:6380"
+        );
+        assert_eq!(
+            connection(def("influxdb"), 8086, None).ui.as_deref(),
+            Some("http://127.0.0.1:8086")
+        );
         assert!(connection(def("postgres"), 5432, None).ui.is_none());
         // No new engine is a GUI-client target except through the Postgres/Redis wire.
         assert!(!Client::DBeaver.supports(def("clickhouse")));

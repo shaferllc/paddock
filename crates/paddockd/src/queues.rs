@@ -72,13 +72,24 @@ struct Ctx {
 // ------------------------------------------------------------- detection
 
 /// Which backend a site uses, from its files. Pure.
-fn detect(artisan: bool, gemfile: &str, package: &str, env: &BTreeMap<String, String>) -> (Option<Backend>, String) {
+fn detect(
+    artisan: bool,
+    gemfile: &str,
+    package: &str,
+    env: &BTreeMap<String, String>,
+) -> (Option<Backend>, String) {
     if artisan {
-        let conn = env.get("QUEUE_CONNECTION").map(String::as_str).unwrap_or("sync");
+        let conn = env
+            .get("QUEUE_CONNECTION")
+            .map(String::as_str)
+            .unwrap_or("sync");
         return match conn {
             "redis" => (Some(Backend::LaravelRedis), String::new()),
             "database" => (Some(Backend::LaravelDb), String::new()),
-            c => (None, format!("QUEUE_CONNECTION={c}: only redis and database queues can be browsed.")),
+            c => (
+                None,
+                format!("QUEUE_CONNECTION={c}: only redis and database queues can be browsed."),
+            ),
         };
     }
     if gemfile.contains("sidekiq") {
@@ -87,7 +98,10 @@ fn detect(artisan: bool, gemfile: &str, package: &str, env: &BTreeMap<String, St
     if package.contains("\"bullmq\"") {
         return (Some(Backend::Bull), String::new());
     }
-    (None, "No queue backend detected (looked for Laravel, Sidekiq and BullMQ).".into())
+    (
+        None,
+        "No queue backend detected (looked for Laravel, Sidekiq and BullMQ).".into(),
+    )
 }
 
 fn url_port(u: &str) -> Option<u16> {
@@ -102,11 +116,15 @@ fn is_local(host: &str) -> bool {
 
 /// The running Redis the site's `.env` points at (or the first one); `None` for a remote host.
 fn pick_port(known: &[Instance], env: &BTreeMap<String, String>) -> Option<u16> {
-    if env.get("REDIS_HOST").map_or(false, |h| !is_local(h)) {
+    if env.get("REDIS_HOST").is_some_and(|h| !is_local(h)) {
         return None;
     }
-    let want = env.get("REDIS_PORT").and_then(|p| p.parse().ok()).or_else(|| env.get("REDIS_URL").and_then(|u| url_port(u)));
-    want.filter(|p| redis::is_known(known, *p)).or_else(|| known.first().map(|i| i.port))
+    let want = env
+        .get("REDIS_PORT")
+        .and_then(|p| p.parse().ok())
+        .or_else(|| env.get("REDIS_URL").and_then(|u| url_port(u)));
+    want.filter(|p| redis::is_known(known, *p))
+        .or_else(|| known.first().map(|i| i.port))
 }
 
 /// Laravel's default Redis prefix: `Str::slug(APP_NAME, '_') . '_database_'`.
@@ -115,7 +133,11 @@ fn laravel_prefix(env: &BTreeMap<String, String>) -> String {
         return p.clone();
     }
     let mut slug = String::new();
-    for c in env.get("APP_NAME").map_or("laravel", String::as_str).chars() {
+    for c in env
+        .get("APP_NAME")
+        .map_or("laravel", String::as_str)
+        .chars()
+    {
         if c.is_ascii_alphanumeric() {
             slug.push(c.to_ascii_lowercase());
         } else if !slug.ends_with('_') {
@@ -128,26 +150,58 @@ fn laravel_prefix(env: &BTreeMap<String, String>) -> String {
 fn ctx_for(name: &str, path: &Path, known: &[Instance]) -> Ctx {
     let read = |f: &str| std::fs::read_to_string(path.join(f)).unwrap_or_default();
     let env = paddock_core::health::parse_env(&read(".env"));
-    let (backend, mut note) = detect(path.join("artisan").exists(), &read("Gemfile"), &read("package.json"), &env);
+    let (backend, mut note) = detect(
+        path.join("artisan").exists(),
+        &read("Gemfile"),
+        &read("package.json"),
+        &env,
+    );
     let port = pick_port(known, &env);
-    if backend.map_or(false, |b| b != Backend::LaravelDb) && port.is_none() {
-        note = "No running local Redis/Valkey for this site (start one with `paddock services`).".into();
+    if backend.is_some_and(|b| b != Backend::LaravelDb) && port.is_none() {
+        note = "No running local Redis/Valkey for this site (start one with `paddock services`)."
+            .into();
     }
-    Ctx { name: name.into(), backend, note, port, prefix: laravel_prefix(&env) }
+    Ctx {
+        name: name.into(),
+        backend,
+        note,
+        port,
+        prefix: laravel_prefix(&env),
+    }
 }
 
 fn all_ctx() -> Vec<Ctx> {
     let known = redis::instances(&crate::services::Services::new().list());
-    let Ok(p) = paddock_core::paths::local_config(None) else { return vec![] };
-    let Ok(cfg) = paddock_core::config::LocalConfig::load(&p) else { return vec![] };
-    paddock_core::sites::resolve(&cfg).into_iter().map(|s| ctx_for(&s.name, &s.path, &known)).collect()
+    let Ok(p) = paddock_core::paths::local_config(None) else {
+        return vec![];
+    };
+    let Ok(cfg) = paddock_core::config::LocalConfig::load(&p) else {
+        return vec![];
+    };
+    paddock_core::sites::resolve(&cfg)
+        .into_iter()
+        .map(|s| ctx_for(&s.name, &s.path, &known))
+        .collect()
 }
 
 // ------------------------------------------------------------- redaction
 
 fn sensitive(key: &str) -> bool {
     let k = key.to_ascii_lowercase();
-    ["pass", "secret", "token", "key", "auth", "cookie", "card", "ssn", "credential", "bearer"].iter().any(|w| k.contains(w))
+    [
+        "pass",
+        "secret",
+        "token",
+        "key",
+        "auth",
+        "cookie",
+        "card",
+        "ssn",
+        "credential",
+        "bearer",
+    ]
+    .iter()
+    .any(|w| k.contains(w))
 }
 
 /// Mask values of sensitive properties in PHP-serialized text (`s:8:"password";s:6:"hunter";`).
@@ -163,7 +217,11 @@ fn mask_serialized(s: &str) -> String {
             let start = idx + 4 + n_len + 2;
             let len: usize = digits[..n_len].parse().unwrap_or(usize::MAX);
             let key = s[..idx].rfind(":\"").map_or("", |k| &s[k + 2..idx]);
-            if sensitive(key) && start.checked_add(len).map_or(false, |e| e <= s.len() && s.is_char_boundary(e)) {
+            if sensitive(key)
+                && start
+                    .checked_add(len)
+                    .is_some_and(|e| e <= s.len() && s.is_char_boundary(e))
+            {
                 out.push_str(&s[i..start]);
                 out.push_str("***");
                 i = start + len;
@@ -252,16 +310,31 @@ fn scan_all(c: &mut Client, pat: &str) -> Result<Vec<String>> {
     Ok(out)
 }
 fn glob_escape(p: &str) -> String {
-    p.chars().flat_map(|c| if "*?[]\\".contains(c) { vec!['\\', c] } else { vec![c] }).collect()
+    p.chars()
+        .flat_map(|c| {
+            if "*?[]\\".contains(c) {
+                vec!['\\', c]
+            } else {
+                vec![c]
+            }
+        })
+        .collect()
 }
 /// `(member, score)` pairs of a sorted set, or `(item, "")` of a list.
 fn range(c: &mut Client, key: &str, zset: bool) -> Result<Vec<(String, String)>> {
     let last = (MAX_ITEMS - 1).to_string();
     if zset {
         let flat = arr(&c.cmd(&["ZRANGE", key, "0", &last, "WITHSCORES"])?);
-        Ok(flat.chunks(2).filter(|p| p.len() == 2).map(|p| (p[0].clone(), p[1].clone())).collect())
+        Ok(flat
+            .chunks(2)
+            .filter(|p| p.len() == 2)
+            .map(|p| (p[0].clone(), p[1].clone()))
+            .collect())
     } else {
-        Ok(arr(&c.cmd(&["LRANGE", key, "0", &last])?).into_iter().map(|x| (x, String::new())).collect())
+        Ok(arr(&c.cmd(&["LRANGE", key, "0", &last])?)
+            .into_iter()
+            .map(|x| (x, String::new()))
+            .collect())
     }
 }
 
@@ -290,8 +363,16 @@ fn laravel_job(raw: &str, key: &str, zset: bool, score: &str) -> Job {
         _ => j["data"].to_string(),
     };
     Job {
-        id: j["uuid"].as_str().map(str::to_string).or_else(|| j["id"].as_str().map(str::to_string)).unwrap_or_else(|| raw.chars().take(40).collect()),
-        label: j["displayName"].as_str().or(j["job"].as_str()).unwrap_or("job").into(),
+        id: j["uuid"]
+            .as_str()
+            .map(str::to_string)
+            .or_else(|| j["id"].as_str().map(str::to_string))
+            .unwrap_or_else(|| raw.chars().take(40).collect()),
+        label: j["displayName"]
+            .as_str()
+            .or(j["job"].as_str())
+            .unwrap_or("job")
+            .into(),
         body,
         exception: None,
         at: (!score.is_empty()).then(|| score.into()),
@@ -304,10 +385,16 @@ fn laravel_job(raw: &str, key: &str, zset: bool, score: &str) -> Job {
 
 fn sidekiq_job(raw: &str, key: &str, zset: bool, score: &str, tag: &str) -> Job {
     let j: Json = serde_json::from_str(raw).unwrap_or(Json::Null);
-    let exception = j["error_class"].as_str().map(|c| format!("{c}: {}", j["error_message"].as_str().unwrap_or("")));
+    let exception = j["error_class"]
+        .as_str()
+        .map(|c| format!("{c}: {}", j["error_message"].as_str().unwrap_or("")));
     Job {
         id: format!("{tag}{}", j["jid"].as_str().unwrap_or("?")),
-        label: j["wrapped"].as_str().or(j["class"].as_str()).unwrap_or("job").into(),
+        label: j["wrapped"]
+            .as_str()
+            .or(j["class"].as_str())
+            .unwrap_or("job")
+            .into(),
         body: j["args"].to_string(),
         exception,
         at: (!score.is_empty()).then(|| score.into()),
@@ -321,14 +408,25 @@ fn sidekiq_job(raw: &str, key: &str, zset: bool, score: &str, tag: &str) -> Job 
 fn bull_jobs(c: &mut Client, queue: &str, key: &str, zset: bool) -> Result<Vec<Job>> {
     let mut out = vec![];
     for (id, score) in range(c, key, zset)?.into_iter().take(LIST_MAX) {
-        let h = arr(&c.cmd(&["HMGET", &format!("bull:{queue}:{id}"), "name", "data", "failedReason", "timestamp"])?);
-        let [name, data, failed, ts] = h.as_slice() else { continue };
+        let h = arr(&c.cmd(&[
+            "HMGET",
+            &format!("bull:{queue}:{id}"),
+            "name",
+            "data",
+            "failedReason",
+            "timestamp",
+        ])?);
+        let [name, data, failed, ts] = h.as_slice() else {
+            continue;
+        };
         out.push(Job {
             id: id.clone(),
             label: name.clone(),
             body: data.clone(),
             exception: (!failed.is_empty()).then(|| failed.clone()),
-            at: (!score.is_empty()).then_some(score).or_else(|| (!ts.is_empty()).then(|| ts.clone())),
+            at: (!score.is_empty())
+                .then_some(score)
+                .or_else(|| (!ts.is_empty()).then(|| ts.clone())),
             key: key.into(),
             zset,
             raw: id,
@@ -339,7 +437,10 @@ fn bull_jobs(c: &mut Client, queue: &str, key: &str, zset: bool) -> Result<Vec<J
 }
 
 fn valid(x: &str) -> bool {
-    !x.is_empty() && x.len() <= 120 && x.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:/-() ".contains(&b))
+    !x.is_empty()
+        && x.len() <= 120
+        && x.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:/-() ".contains(&b))
 }
 
 /// Jobs in `state` of `queue` for the Redis backends (Laravel failed is PHP).
@@ -403,7 +504,13 @@ fn job_json(j: &Job, max: usize) -> Json {
 
 // -------------------------------------------------------------- overview
 
-fn row(name: &str, pending: Option<i64>, processing: Option<i64>, delayed: Option<i64>, failed: Option<i64>) -> Json {
+fn row(
+    name: &str,
+    pending: Option<i64>,
+    processing: Option<i64>,
+    delayed: Option<i64>,
+    failed: Option<i64>,
+) -> Json {
     json!({"name": name, "pending": pending, "processing": processing, "delayed": delayed, "failed": failed})
 }
 
@@ -415,32 +522,57 @@ fn overview_redis(c: &mut Client, ctx: &Ctx) -> Result<Vec<Json>> {
             let mut names = BTreeSet::new();
             for k in scan_all(c, &format!("{}*", glob_escape(&pre)))? {
                 if let Some(n) = k.strip_prefix(&pre) {
-                    let n = [":delayed", ":reserved", ":notify"].iter().find_map(|s| n.strip_suffix(s)).unwrap_or(n);
+                    let n = [":delayed", ":reserved", ":notify"]
+                        .iter()
+                        .find_map(|s| n.strip_suffix(s))
+                        .unwrap_or(n);
                     names.insert(n.to_string());
                 }
             }
             for n in names {
                 let k = format!("{pre}{n}");
-                rows.push(row(&n, Some(len(c, "LLEN", &k)?), Some(len(c, "ZCARD", &format!("{k}:reserved"))?), Some(len(c, "ZCARD", &format!("{k}:delayed"))?), None));
+                rows.push(row(
+                    &n,
+                    Some(len(c, "LLEN", &k)?),
+                    Some(len(c, "ZCARD", &format!("{k}:reserved"))?),
+                    Some(len(c, "ZCARD", &format!("{k}:delayed"))?),
+                    None,
+                ));
             }
         }
         Some(Backend::Sidekiq) => {
             let mut names = arr(&c.cmd(&["SMEMBERS", "queues"])?);
             names.sort();
             for n in names.iter().filter(|n| valid(n)) {
-                rows.push(row(n, Some(len(c, "LLEN", &format!("queue:{n}"))?), None, None, None));
+                rows.push(row(
+                    n,
+                    Some(len(c, "LLEN", &format!("queue:{n}"))?),
+                    None,
+                    None,
+                    None,
+                ));
             }
             let mut busy = 0;
             for p in arr(&c.cmd(&["SMEMBERS", "processes"])?).iter().take(50) {
                 busy += len(c, "HLEN", &format!("{p}:work"))?;
             }
             let failed = len(c, "ZCARD", "retry")? + len(c, "ZCARD", "dead")?;
-            rows.push(row(ALL, None, Some(busy), Some(len(c, "ZCARD", "schedule")?), Some(failed)));
+            rows.push(row(
+                ALL,
+                None,
+                Some(busy),
+                Some(len(c, "ZCARD", "schedule")?),
+                Some(failed),
+            ));
         }
         Some(Backend::Bull) => {
             let mut names: Vec<String> = scan_all(c, "bull:*:id")?
                 .iter()
-                .filter_map(|k| k.strip_prefix("bull:")?.strip_suffix(":id").map(str::to_string))
+                .filter_map(|k| {
+                    k.strip_prefix("bull:")?
+                        .strip_suffix(":id")
+                        .map(str::to_string)
+                })
                 .filter(|n| valid(n))
                 .collect();
             names.sort();
@@ -473,15 +605,28 @@ async fn php(site: &str, body: &str) -> Result<Json> {
     let code = format!("echo '@@Q'.json_encode((function(){{ {body} }})()).'@@Q';");
     let r = crate::tinker::run(site, &code).await;
     if r["ok"] != json!(true) {
-        bail!("{}", r["error"].as_str().or(r["output"].as_str()).unwrap_or("PHP failed"));
+        bail!(
+            "{}",
+            r["error"]
+                .as_str()
+                .or(r["output"].as_str())
+                .unwrap_or("PHP failed")
+        );
     }
     let out = r["output"].as_str().unwrap_or("");
-    let j = out.split("@@Q").nth(1).ok_or_else(|| anyhow!("unexpected PHP output: {}", out.chars().take(200).collect::<String>()))?;
+    let j = out.split("@@Q").nth(1).ok_or_else(|| {
+        anyhow!(
+            "unexpected PHP output: {}",
+            out.chars().take(200).collect::<String>()
+        )
+    })?;
     Ok(serde_json::from_str(j)?)
 }
 
 fn sub(code: &str, q: &str, state: &str, id: &str) -> String {
-    code.replace("@Q", q).replace("@S", state).replace("@ID", id)
+    code.replace("@Q", q)
+        .replace("@S", state)
+        .replace("@ID", id)
 }
 
 fn php_jobs(v: &Json, max: usize) -> Json {
@@ -513,13 +658,26 @@ fn err(status: StatusCode, msg: &str) -> Response<DumpsBody> {
 fn param(query: &str, name: &str) -> Option<String> {
     query.split('&').find_map(|kv| {
         let (k, v) = kv.split_once('=')?;
-        (k == name).then(|| percent_encoding::percent_decode_str(&v.replace('+', " ")).decode_utf8_lossy().into_owned())
+        (k == name).then(|| {
+            percent_encoding::percent_decode_str(&v.replace('+', " "))
+                .decode_utf8_lossy()
+                .into_owned()
+        })
     })
 }
 
 pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
-    if !same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    if !same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return reply(StatusCode::FORBIDDEN, "text/plain", "forbidden");
     }
     let token = token_ok(hdr("x-paddock-tinker").as_deref());
@@ -533,7 +691,12 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
         return reply(StatusCode::FORBIDDEN, "text/plain", "forbidden");
     }
     let args: Json = if post {
-        let b = req.into_body().collect().await.map(|c| c.to_bytes()).unwrap_or_else(|_| Bytes::new());
+        let b = req
+            .into_body()
+            .collect()
+            .await
+            .map(|c| c.to_bytes())
+            .unwrap_or_else(|_| Bytes::new());
         serde_json::from_slice(&b).unwrap_or(Json::Null)
     } else {
         let g = |n: &str| param(&query, n).map_or(Json::Null, Json::String);
@@ -553,17 +716,29 @@ async fn route(method: &Method, path: &str, a: &Json, token: bool) -> Response<D
     }
     let g = |k: &str| a[k].as_str().unwrap_or("").to_string();
     let (site, queue, state, id) = (g("site"), g("queue"), g("state"), g("id"));
-    if !["", "pending", "processing", "delayed", "failed"].contains(&state.as_str()) || ![&queue, &id].iter().all(|x| x.is_empty() || valid(x)) {
+    if !["", "pending", "processing", "delayed", "failed"].contains(&state.as_str())
+        || ![&queue, &id].iter().all(|x| x.is_empty() || valid(x))
+    {
         return err(StatusCode::BAD_REQUEST, "bad queue, state or id");
     }
     let name = site.clone();
-    let Some(ctx) = tokio::task::spawn_blocking(move || all_ctx().into_iter().find(|c| c.name == name)).await.ok().flatten() else {
+    let Some(ctx) =
+        tokio::task::spawn_blocking(move || all_ctx().into_iter().find(|c| c.name == name))
+            .await
+            .ok()
+            .flatten()
+    else {
         return err(StatusCode::BAD_REQUEST, "unknown site");
     };
-    let Some(backend) = ctx.backend else { return err(StatusCode::BAD_REQUEST, &ctx.note) };
+    let Some(backend) = ctx.backend else {
+        return err(StatusCode::BAD_REQUEST, &ctx.note);
+    };
     let needs_php = backend == Backend::LaravelDb || (backend.laravel() && state == "failed");
     if needs_php && !token && !matches!(path, "/queues/overview.json") {
-        return err(StatusCode::FORBIDDEN, "this reads through the app (needs the access token)");
+        return err(
+            StatusCode::FORBIDDEN,
+            "this reads through the app (needs the access token)",
+        );
     }
     let fail = |e: anyhow::Error| err(StatusCode::BAD_GATEWAY, &format!("{e:#}"));
     let ok = |m: String| json_reply(StatusCode::OK, json!({"ok": true, "message": m}));
@@ -578,7 +753,7 @@ async fn route(method: &Method, path: &str, a: &Json, token: bool) -> Response<D
                     let v = php(&site, PHP_DB_OVERVIEW).await?;
                     v.as_object().map(|m| m.iter().map(|(k, x)| row(k, x["pending"].as_i64(), x["processing"].as_i64(), x["delayed"].as_i64(), Some(0))).collect()).unwrap_or_default()
                 } else {
-                    with_redis(&ctx, |c, ctx| overview_redis(c, ctx)).await?
+                    with_redis(&ctx, overview_redis).await?
                 };
                 if backend.laravel() && token {
                     let counts = php(&site, PHP_FAILED_COUNTS).await?;
@@ -660,8 +835,17 @@ async fn route(method: &Method, path: &str, a: &Json, token: bool) -> Response<D
 }
 
 /// Connect to the site's Redis and run `f` off the async threads.
-async fn with_redis<T: Send + 'static>(ctx: &Ctx, f: impl FnOnce(&mut Client, &Ctx) -> Result<T> + Send + 'static) -> Result<T> {
-    let c = Ctx { name: ctx.name.clone(), backend: ctx.backend, note: ctx.note.clone(), port: ctx.port, prefix: ctx.prefix.clone() };
+async fn with_redis<T: Send + 'static>(
+    ctx: &Ctx,
+    f: impl FnOnce(&mut Client, &Ctx) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let c = Ctx {
+        name: ctx.name.clone(),
+        backend: ctx.backend,
+        note: ctx.note.clone(),
+        port: ctx.port,
+        prefix: ctx.prefix.clone(),
+    };
     tokio::task::spawn_blocking(move || {
         let port = c.port.ok_or_else(|| anyhow!("{}", c.note))?;
         f(&mut Client::connect(port)?, &c)
@@ -676,7 +860,11 @@ fn act_redis(c: &mut Client, ctx: &Ctx, queue: &str, j: &Job, retry: bool) -> Re
         bail!("that payload is too large to act on safely");
     }
     let remove = |c: &mut Client| -> Result<i64> {
-        let args: Vec<&str> = if j.zset { vec!["ZREM", &j.key, &j.raw] } else { vec!["LREM", &j.key, "1", &j.raw] };
+        let args: Vec<&str> = if j.zset {
+            vec!["ZREM", &j.key, &j.raw]
+        } else {
+            vec!["LREM", &j.key, "1", &j.raw]
+        };
         Ok(int(&c.cmd(&args)?))
     };
     let state_failed = j.key.ends_with(":failed") || j.key == "retry" || j.key == "dead";
@@ -697,7 +885,14 @@ fn act_redis(c: &mut Client, ctx: &Ctx, queue: &str, j: &Job, retry: bool) -> Re
                 if remove(c)? == 0 {
                     bail!("that job is gone");
                 }
-                c.cmd(&["HDEL", &jk, "failedReason", "finishedOn", "processedOn", "returnvalue"])?;
+                c.cmd(&[
+                    "HDEL",
+                    &jk,
+                    "failedReason",
+                    "finishedOn",
+                    "processedOn",
+                    "returnvalue",
+                ])?;
                 c.cmd(&["RPUSH", &format!("bull:{queue}:wait"), &j.raw])?;
             }
         }
@@ -707,7 +902,11 @@ fn act_redis(c: &mut Client, ctx: &Ctx, queue: &str, j: &Job, retry: bool) -> Re
         bail!("that job is gone");
     }
     if ctx.backend == Some(Backend::Bull) {
-        c.cmd(&["DEL", &format!("bull:{queue}:{}", j.raw), &format!("bull:{queue}:{}:logs", j.raw)])?;
+        c.cmd(&[
+            "DEL",
+            &format!("bull:{queue}:{}", j.raw),
+            &format!("bull:{queue}:{}:logs", j.raw),
+        ])?;
     }
     Ok("Deleted.".into())
 }
@@ -723,7 +922,11 @@ fn flush_redis(c: &mut Client, ctx: &Ctx, queue: &str) -> Result<String> {
             }
             let fk = format!("bull:{queue}:failed");
             for id in arr(&c.cmd(&["ZRANGE", &fk, "0", "999"])?) {
-                c.cmd(&["DEL", &format!("bull:{queue}:{id}"), &format!("bull:{queue}:{id}:logs")])?;
+                c.cmd(&[
+                    "DEL",
+                    &format!("bull:{queue}:{id}"),
+                    &format!("bull:{queue}:{id}:logs"),
+                ])?;
             }
             c.cmd(&["DEL", &fk])?;
         }
@@ -737,45 +940,91 @@ mod tests {
     use super::*;
 
     fn env(kv: &[(&str, &str)]) -> BTreeMap<String, String> {
-        kv.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        kv.iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     #[test]
     fn backend_is_detected_from_the_site_files() {
-        assert_eq!(detect(true, "", "", &env(&[("QUEUE_CONNECTION", "redis")])).0, Some(Backend::LaravelRedis));
-        assert_eq!(detect(true, "", "", &env(&[("QUEUE_CONNECTION", "database")])).0, Some(Backend::LaravelDb));
+        assert_eq!(
+            detect(true, "", "", &env(&[("QUEUE_CONNECTION", "redis")])).0,
+            Some(Backend::LaravelRedis)
+        );
+        assert_eq!(
+            detect(true, "", "", &env(&[("QUEUE_CONNECTION", "database")])).0,
+            Some(Backend::LaravelDb)
+        );
         let (b, note) = detect(true, "", "", &env(&[]));
         assert!(b.is_none() && note.contains("sync"));
-        assert_eq!(detect(false, "gem 'sidekiq'", "", &env(&[])).0, Some(Backend::Sidekiq));
-        assert_eq!(detect(false, "", r#"{"dependencies":{"bullmq":"^5"}}"#, &env(&[])).0, Some(Backend::Bull));
+        assert_eq!(
+            detect(false, "gem 'sidekiq'", "", &env(&[])).0,
+            Some(Backend::Sidekiq)
+        );
+        assert_eq!(
+            detect(false, "", r#"{"dependencies":{"bullmq":"^5"}}"#, &env(&[])).0,
+            Some(Backend::Bull)
+        );
         assert!(detect(false, "", "{}", &env(&[])).0.is_none());
     }
 
     #[test]
     fn redis_port_comes_from_env_and_must_be_a_known_instance() {
-        let k = [Instance { name: "a".into(), engine: "redis".into(), port: 6380 }, Instance { name: "b".into(), engine: "redis".into(), port: 6381 }];
+        let k = [
+            Instance {
+                name: "a".into(),
+                engine: "redis".into(),
+                port: 6380,
+            },
+            Instance {
+                name: "b".into(),
+                engine: "redis".into(),
+                port: 6381,
+            },
+        ];
         assert_eq!(pick_port(&k, &env(&[("REDIS_PORT", "6381")])), Some(6381));
-        assert_eq!(pick_port(&k, &env(&[("REDIS_URL", "redis://:pw@localhost:6381/0")])), Some(6381));
+        assert_eq!(
+            pick_port(&k, &env(&[("REDIS_URL", "redis://:pw@localhost:6381/0")])),
+            Some(6381)
+        );
         assert_eq!(pick_port(&k, &env(&[("REDIS_PORT", "1")])), Some(6380));
-        assert_eq!(pick_port(&k, &env(&[("REDIS_HOST", "cache.prod.example")])), None);
+        assert_eq!(
+            pick_port(&k, &env(&[("REDIS_HOST", "cache.prod.example")])),
+            None
+        );
     }
 
     #[test]
     fn laravel_prefix_follows_app_name() {
-        assert_eq!(laravel_prefix(&env(&[("APP_NAME", "My App!")])), "my_app_database_");
+        assert_eq!(
+            laravel_prefix(&env(&[("APP_NAME", "My App!")])),
+            "my_app_database_"
+        );
         assert_eq!(laravel_prefix(&env(&[])), "laravel_database_");
         assert_eq!(laravel_prefix(&env(&[("REDIS_PREFIX", "x:")])), "x:");
     }
 
     #[test]
     fn secrets_are_masked_in_json_and_in_serialized_php() {
-        let p = preview(r#"{"password":"hunter2","user":{"api_token":"abc","name":"Ann"}}"#, 500);
-        assert!(!p.contains("hunter2") && !p.contains("abc") && p.contains("Ann"), "{p}");
+        let p = preview(
+            r#"{"password":"hunter2","user":{"api_token":"abc","name":"Ann"}}"#,
+            500,
+        );
+        assert!(
+            !p.contains("hunter2") && !p.contains("abc") && p.contains("Ann"),
+            "{p}"
+        );
         let php = r#"O:8:"SendMail":2:{s:5:"email";s:7:"a@b.com";s:8:"password";s:7:"hunter2";}"#;
         let m = mask_serialized(php);
-        assert_eq!(m, r#"O:8:"SendMail":2:{s:5:"email";s:7:"a@b.com";s:8:"password";s:7:"***";}"#);
+        assert_eq!(
+            m,
+            r#"O:8:"SendMail":2:{s:5:"email";s:7:"a@b.com";s:8:"password";s:7:"***";}"#
+        );
         // a lying length must not panic or eat the rest
-        assert_eq!(mask_serialized(r#"s:8:"password";s:999:"x";"#), r#"s:8:"password";s:999:"x";"#);
+        assert_eq!(
+            mask_serialized(r#"s:8:"password";s:999:"x";"#),
+            r#"s:8:"password";s:999:"x";"#
+        );
     }
 
     #[test]
@@ -786,10 +1035,24 @@ mod tests {
 
     #[test]
     fn laravel_and_sidekiq_payloads_become_jobs() {
-        let j = laravel_job(r#"{"uuid":"u1","displayName":"App\\Jobs\\Ship","data":{"command":"O:1:\"X\":0:{}"}}"#, "q", false, "");
+        let j = laravel_job(
+            r#"{"uuid":"u1","displayName":"App\\Jobs\\Ship","data":{"command":"O:1:\"X\":0:{}"}}"#,
+            "q",
+            false,
+            "",
+        );
         assert_eq!((j.id.as_str(), j.label.as_str()), ("u1", "App\\Jobs\\Ship"));
-        let s = sidekiq_job(r#"{"jid":"abc","class":"Hard","queue":"mail","args":[1],"error_class":"Boom","error_message":"x"}"#, "retry", true, "1", "retry/");
-        assert_eq!((s.id.as_str(), s.retry_to.as_deref()), ("retry/abc", Some("queue:mail")));
+        let s = sidekiq_job(
+            r#"{"jid":"abc","class":"Hard","queue":"mail","args":[1],"error_class":"Boom","error_message":"x"}"#,
+            "retry",
+            true,
+            "1",
+            "retry/",
+        );
+        assert_eq!(
+            (s.id.as_str(), s.retry_to.as_deref()),
+            ("retry/abc", Some("queue:mail"))
+        );
         assert_eq!(s.exception.as_deref(), Some("Boom: x"));
     }
 

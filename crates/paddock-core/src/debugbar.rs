@@ -15,23 +15,39 @@ pub fn path(override_home: Option<&str>) -> Result<PathBuf> {
 }
 
 pub fn load(p: &Path) -> BTreeSet<String> {
-    std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    std::fs::read(p)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
 }
 
 pub fn save(set: &BTreeSet<String>, p: &Path) -> Result<()> {
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    crate::config::atomic_write(p, serde_json::to_string_pretty(set).unwrap_or_default().as_bytes())
+    crate::config::atomic_write(
+        p,
+        serde_json::to_string_pretty(set)
+            .unwrap_or_default()
+            .as_bytes(),
+    )
 }
 
 /// Site names are lowercase DNS-ish labels; anything else is refused.
 pub fn valid_site(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 63 && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.'))
+    !s.is_empty()
+        && s.len() <= 63
+        && s.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.')
+        })
 }
 
 /// Turn a site on or off; returns whether anything changed.
-pub fn set(sites: &mut BTreeSet<String>, site: &str, on: bool) -> std::result::Result<bool, String> {
+pub fn set(
+    sites: &mut BTreeSet<String>,
+    site: &str,
+    on: bool,
+) -> std::result::Result<bool, String> {
     let site = site.to_lowercase();
     if !valid_site(&site) {
         return Err(format!("invalid site name `{site}`"));
@@ -39,7 +55,11 @@ pub fn set(sites: &mut BTreeSet<String>, site: &str, on: bool) -> std::result::R
     if on && !sites.contains(&site) && sites.len() >= MAX_SITES {
         return Err(format!("too many sites (max {MAX_SITES})"));
     }
-    Ok(if on { sites.insert(site) } else { sites.remove(&site) })
+    Ok(if on {
+        sites.insert(site)
+    } else {
+        sites.remove(&site)
+    })
 }
 
 #[cfg(test)]

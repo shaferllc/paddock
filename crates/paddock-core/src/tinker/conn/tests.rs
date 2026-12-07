@@ -92,7 +92,8 @@ fn hostile() -> Vec<String> {
     .iter()
     .map(|s| s.to_string())
     .collect();
-    v.push("x".repeat(100_000));
+    // Used twice in one script below, and Linux caps one argument at 128 KiB.
+    v.push("x".repeat(60_000));
     v.push("'".repeat(5_000));
     v.push("a'b\n".repeat(2_000));
     // Deterministic fuzz: LCG over a hostile alphabet.

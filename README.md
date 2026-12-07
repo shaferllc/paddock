@@ -62,12 +62,12 @@ the move on demand and lists old services still installed; `sudo paddock setup`
   its own Node pin.
 - **Tooling** — `paddock doctor` health checks with one-click fixes, `paddock parity`,
   and Valet import.
-- **GUI** — `Paddock.app` (SwiftUI), a native front-end that drives the same
-  `paddock` binary the terminal uses; privileged setup runs in-app behind the macOS
-  authorization sheet.
+- **GUI** — `Paddock.app` (Tauri, in [`app/`](app/)), a front-end that drives the
+  same `paddock` binary the terminal uses and bundles it with `paddockd`.
+  Download `Paddock.dmg` from the
+  [releases page](https://github.com/shaferllc/paddock/releases).
 
-Not yet: a Developer ID-signed bundle (so setup could use `SMAppService` for a
-resident helper instead of a per-invocation authorization prompt).
+Not yet: using `SMAppService` for a resident helper (setup is a `sudo` command).
 
 ## Go and Rust frameworks
 

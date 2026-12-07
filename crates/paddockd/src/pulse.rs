@@ -50,7 +50,9 @@ pub fn hour_of(ms: u64) -> u64 {
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 fn bump(map: &mut HashMap<String, Stat>, key: String, ms: f64) {
@@ -61,12 +63,17 @@ fn bump(map: &mut HashMap<String, Stat>, key: String, ms: f64) {
 }
 
 fn class_of(status: u64) -> Option<usize> {
-    (100..600).contains(&status).then(|| (status / 100 - 1) as usize)
+    (100..600)
+        .contains(&status)
+        .then(|| (status / 100 - 1) as usize)
 }
 
 impl Pulse {
     pub const fn new() -> Self {
-        Pulse { buckets: BTreeMap::new(), dirty: false }
+        Pulse {
+            buckets: BTreeMap::new(),
+            dirty: false,
+        }
     }
 
     /// Drop hours outside the retention window (and implausible future ones).
@@ -76,7 +83,9 @@ impl Pulse {
     }
 
     pub fn observe_at(&mut self, p: &Value, now: u64) {
-        let Some((kind, site, name, ms)) = extract(p) else { return };
+        let Some((kind, site, name, ms)) = extract(p) else {
+            return;
+        };
         let h = hour_of(now);
         if !self.buckets.contains_key(&h) {
             self.buckets.insert(h, Bucket::default());
@@ -125,7 +134,7 @@ impl Pulse {
         self.dirty = true;
     }
 
-    fn window<'a>(&'a self, from_h: u64, to_h: u64) -> impl Iterator<Item = (&'a u64, &'a Bucket)> {
+    fn window(&self, from_h: u64, to_h: u64) -> impl Iterator<Item = (&u64, &Bucket)> {
         self.buckets.range(from_h..=to_h)
     }
 
@@ -144,7 +153,14 @@ impl Pulse {
             m
         };
         let routes = sum(|b| &b.routes, from, now_h);
-        let (cur, prev) = (sum(|b| &b.routes, now_h, now_h), sum(|b| &b.routes, now_h.saturating_sub(1), now_h.saturating_sub(1)));
+        let (cur, prev) = (
+            sum(|b| &b.routes, now_h, now_h),
+            sum(
+                |b| &b.routes,
+                now_h.saturating_sub(1),
+                now_h.saturating_sub(1),
+            ),
+        );
         let queries = sum(|b| &b.queries, from, now_h);
         fn split(k: &str) -> (&str, &str) {
             k.split_once(SEP).unwrap_or(("", k))
@@ -152,7 +168,13 @@ impl Pulse {
         let rows = |m: &HashMap<&str, Stat>, by_total: bool, trend: bool| {
             let mut v: Vec<_> = m.iter().collect();
             v.sort_by(|a, b| {
-                let k = |s: &Stat| if by_total { s.total_ms } else { s.quantile(0.95) };
+                let k = |s: &Stat| {
+                    if by_total {
+                        s.total_ms
+                    } else {
+                        s.quantile(0.95)
+                    }
+                };
                 k(b.1).total_cmp(&k(a.1))
             });
             v.into_iter()
@@ -175,7 +197,10 @@ impl Pulse {
         // Per-site rollup + a sparkline series at hourly resolution (>= 24 points).
         let series_h = hours.max(24);
         let series_from = now_h.saturating_sub(series_h - 1);
-        let mut names: Vec<&String> = self.window(from, now_h).flat_map(|(_, b)| b.sites.keys()).collect();
+        let mut names: Vec<&String> = self
+            .window(from, now_h)
+            .flat_map(|(_, b)| b.sites.keys())
+            .collect();
         names.sort();
         names.dedup();
         let agg = |site: &str, lo: u64, hi: u64| {
@@ -190,7 +215,11 @@ impl Pulse {
         };
         let err_rate = |st: &[u64; 5]| {
             let n: u64 = st.iter().sum();
-            if n == 0 { 0.0 } else { st[4] as f64 / n as f64 }
+            if n == 0 {
+                0.0
+            } else {
+                st[4] as f64 / n as f64
+            }
         };
         let brief = |lo: u64, hi: u64, site: &str| {
             let (a, st) = agg(site, lo, hi);
@@ -223,7 +252,12 @@ impl Pulse {
 }
 
 fn status_json(st: &[u64; 5]) -> Value {
-    CLASSES.iter().zip(st).map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<_, _>>().into()
+    CLASSES
+        .iter()
+        .zip(st)
+        .map(|(k, v)| (k.to_string(), json!(v)))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
 }
 
 // ---- persistence -----------------------------------------------------------------------
@@ -236,7 +270,12 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("json.tmp");
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)?;
     f.write_all(bytes)?;
     f.sync_all()?;
     std::fs::rename(&tmp, path)
@@ -251,14 +290,19 @@ impl Pulse {
 
     /// A missing or corrupt file is an empty history, never an error.
     fn load_from(path: &Path) -> Pulse {
-        std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        std::fs::read(path)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
     }
 }
 
 static PULSE: Mutex<Pulse> = Mutex::new(Pulse::new());
 
 fn file() -> Option<std::path::PathBuf> {
-    paddock_core::paths::state_dir(None).ok().map(|d| d.join("pulse.json"))
+    paddock_core::paths::state_dir(None)
+        .ok()
+        .map(|d| d.join("pulse.json"))
 }
 
 /// Called for every ingested event (right beside `perf::observe`).
@@ -297,16 +341,35 @@ pub fn handles(path: &str) -> bool {
     matches!(path, "/pulse" | "/pulse.json")
 }
 
-pub async fn handle(req: hyper::Request<hyper::body::Incoming>) -> hyper::Response<crate::dumps::DumpsBody> {
+pub async fn handle(
+    req: hyper::Request<hyper::body::Incoming>,
+) -> hyper::Response<crate::dumps::DumpsBody> {
     use hyper::{Method, StatusCode};
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
-    if !crate::tinker::same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    if !crate::tinker::same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return crate::tinker::reply(StatusCode::FORBIDDEN, "text/plain", "forbidden");
     }
     match (req.method(), req.uri().path()) {
-        (&Method::GET, "/pulse") => crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", PAGE),
+        (&Method::GET, "/pulse") => {
+            crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", PAGE)
+        }
         (&Method::GET, "/pulse.json") => {
-            let hours = match req.uri().query().unwrap_or("").split('&').find_map(|kv| kv.strip_prefix("range=")) {
+            let hours = match req
+                .uri()
+                .query()
+                .unwrap_or("")
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("range="))
+            {
                 Some("1h") => 1,
                 Some("7d") => 168,
                 _ => 24,
@@ -377,7 +440,10 @@ mod tests {
         before.save_to(&path).unwrap();
         assert!(!before.dirty);
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         assert!(!path.with_extension("json.tmp").exists());
 
         let mut after = Pulse::new(); // the new daemon already saw one request this hour
@@ -390,7 +456,9 @@ mod tests {
         // Corrupt or missing files are an empty history.
         std::fs::write(&path, b"{nope").unwrap();
         assert!(Pulse::load_from(&path).buckets.is_empty());
-        assert!(Pulse::load_from(&dir.join("absent.json")).buckets.is_empty());
+        assert!(Pulse::load_from(&dir.join("absent.json"))
+            .buckets
+            .is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -410,7 +478,10 @@ mod tests {
 
         let day = p.report(24, now);
         let a = &day["sites"][0];
-        assert_eq!((a["site"].as_str(), a["count"].as_u64()), (Some("a"), Some(102)));
+        assert_eq!(
+            (a["site"].as_str(), a["count"].as_u64()),
+            (Some("a"), Some(102))
+        );
         assert_eq!(a["status"]["5xx"], 5);
         assert!((day["err_rate"].as_f64().unwrap() - 5.0 / 102.0).abs() < 1e-9);
         assert_eq!(a["series"].as_array().unwrap().len(), 24);
@@ -430,7 +501,13 @@ mod tests {
         let hour = p.report(1, now);
         assert_eq!(hour["sites"][0]["count"], 1);
         assert_eq!(hour["sites"][0]["series"].as_array().unwrap().len(), 24);
-        assert_eq!(p.report(168, now)["sites"][0]["series"].as_array().unwrap().len(), 168);
+        assert_eq!(
+            p.report(168, now)["sites"][0]["series"]
+                .as_array()
+                .unwrap()
+                .len(),
+            168
+        );
         assert_eq!(p.report(24, 9999 * H)["sites"].as_array().unwrap().len(), 0);
     }
 }

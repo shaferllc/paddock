@@ -17,8 +17,25 @@ struct Remote {
     rps: Option<u64>,
 }
 
-fn call(home: Option<&str>, action: &str, site: Option<String>, path: Option<String>, secs: Option<u64>, conc: Option<u64>, r: &Remote) -> Result<Value> {
-    let req = Request::Loadtest { action: action.into(), site, path, secs, conc, url: r.url.clone(), confirm: r.confirm, rps: r.rps };
+fn call(
+    home: Option<&str>,
+    action: &str,
+    site: Option<String>,
+    path: Option<String>,
+    secs: Option<u64>,
+    conc: Option<u64>,
+    r: &Remote,
+) -> Result<Value> {
+    let req = Request::Loadtest {
+        action: action.into(),
+        site,
+        path,
+        secs,
+        conc,
+        url: r.url.clone(),
+        confirm: r.confirm,
+        rps: r.rps,
+    };
     match daemon::call(req, home)? {
         Response::Message { text } => Ok(serde_json::from_str(&text)?),
         Response::Error { message } => bail!(message),
@@ -27,12 +44,34 @@ fn call(home: Option<&str>, action: &str, site: Option<String>, path: Option<Str
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn run(home: Option<&str>, site: Option<String>, path: String, url: Option<String>, i_own_this: bool, rps: Option<u64>, duration: u64, concurrency: u64, json: bool) -> Result<()> {
+pub fn run(
+    home: Option<&str>,
+    site: Option<String>,
+    path: String,
+    url: Option<String>,
+    i_own_this: bool,
+    rps: Option<u64>,
+    duration: u64,
+    concurrency: u64,
+    json: bool,
+) -> Result<()> {
     if site.is_none() && url.is_none() {
         bail!("give a site (see `paddock sites`) or --url https://...");
     }
-    let remote = Remote { url, confirm: i_own_this, rps };
-    let started = call(home, "start", site.map(|s| s.to_lowercase()), Some(path), Some(duration), Some(concurrency), &remote)?;
+    let remote = Remote {
+        url,
+        confirm: i_own_this,
+        rps,
+    };
+    let started = call(
+        home,
+        "start",
+        site.map(|s| s.to_lowercase()),
+        Some(path),
+        Some(duration),
+        Some(concurrency),
+        &remote,
+    )?;
     if let Some(w) = started["warning"].as_str() {
         eprintln!("{w}");
     }
@@ -40,10 +79,16 @@ pub fn run(home: Option<&str>, site: Option<String>, path: String, url: Option<S
     let result = loop {
         std::thread::sleep(Duration::from_millis(500));
         let s = call(home, "status", None, None, None, None, &Remote::default())?;
-        if let Some(r) = s["runs"].as_array().and_then(|r| r.iter().find(|r| r["id"].as_u64() == Some(id))) {
+        if let Some(r) = s["runs"]
+            .as_array()
+            .and_then(|r| r.iter().find(|r| r["id"].as_u64() == Some(id)))
+        {
             break r.clone();
         }
-        match s["running"].as_object().filter(|r| r["id"].as_u64() == Some(id)) {
+        match s["running"]
+            .as_object()
+            .filter(|r| r["id"].as_u64() == Some(id))
+        {
             Some(r) if !json => {
                 eprint!(
                     "\r{:>5.1}s  {} requests  {:.0} rps  p95 {:.1} ms   ",
@@ -68,13 +113,26 @@ pub fn run(home: Option<&str>, site: Option<String>, path: String, url: Option<S
         "{}{}{}  {}s x {} connections",
         result["host"].as_str().unwrap_or(""),
         result["path"].as_str().unwrap_or(""),
-        if result["tls"].as_bool() == Some(true) { " (https)" } else { "" },
+        if result["tls"].as_bool() == Some(true) {
+            " (https)"
+        } else {
+            ""
+        },
         result["duration"],
         result["concurrency"]
     );
     println!("requests  {}  ({:.1} rps)", result["requests"], f("rps"));
-    println!("latency   p50 {:.1} ms   p95 {:.1} ms   p99 {:.1} ms   max {:.1} ms", f("p50"), f("p95"), f("p99"), f("max"));
-    println!("errors    {} ({} transport)", result["errors"], result["transport_errors"]);
+    println!(
+        "latency   p50 {:.1} ms   p95 {:.1} ms   p99 {:.1} ms   max {:.1} ms",
+        f("p50"),
+        f("p95"),
+        f("p99"),
+        f("max")
+    );
+    println!(
+        "errors    {} ({} transport)",
+        result["errors"], result["transport_errors"]
+    );
     if let Some(m) = result["status"].as_object() {
         let hist: Vec<String> = m.iter().map(|(k, v)| format!("{k}: {v}")).collect();
         println!("status    {}", hist.join("  "));

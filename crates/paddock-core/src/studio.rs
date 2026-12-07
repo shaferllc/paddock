@@ -148,7 +148,12 @@ pub struct Conn {
 impl Conn {
     pub fn url(&self) -> DbUrl {
         DbUrl {
-            scheme: if self.engine == "postgres" { "postgresql" } else { "mysql" }.into(),
+            scheme: if self.engine == "postgres" {
+                "postgresql"
+            } else {
+                "mysql"
+            }
+            .into(),
             user: self.user.clone(),
             password: self.password.clone().filter(|p| !p.is_empty()),
             host: self.host.clone(),
@@ -168,7 +173,11 @@ pub fn connection(
     get: impl Fn(&str) -> Option<String>,
 ) -> Conn {
     let url = crate::dburl::from_env(&get).map(|(_, u)| u);
-    let pick = |k: &str| get(k).filter(|v| !v.is_empty()).or_else(|| url.as_ref().and_then(|u| u.share_value(k)));
+    let pick = |k: &str| {
+        get(k)
+            .filter(|v| !v.is_empty())
+            .or_else(|| url.as_ref().and_then(|u| u.share_value(k)))
+    };
     let pg = engine == "postgres";
     Conn {
         engine: engine.into(),
@@ -220,8 +229,15 @@ fn migrate_url(c: &Conn) -> String {
     if c.engine == "postgres" {
         return c.url().with_scheme("postgres").render();
     }
-    let pw = c.password.as_deref().map(|p| format!(":{p}")).unwrap_or_default();
-    format!("mysql://{}{pw}@tcp({}:{})/{}", c.user, c.host, c.port, c.database)
+    let pw = c
+        .password
+        .as_deref()
+        .map(|p| format!(":{p}"))
+        .unwrap_or_default();
+    format!(
+        "mysql://{}{pw}@tcp({}:{})/{}",
+        c.user, c.host, c.port, c.database
+    )
 }
 
 pub fn plan(tool: Tool, c: &Conn) -> Plan {
@@ -320,12 +336,21 @@ pub fn plan(tool: Tool, c: &Conn) -> Plan {
             vec!["Point config/runtime.exs at DATABASE_URL (the Phoenix default).".into()],
         ),
     };
-    Plan { tool, env, commands, runnable, notes }
+    Plan {
+        tool,
+        env,
+        commands,
+        runnable,
+        notes,
+    }
 }
 
 /// Quote one argument for a POSIX shell, only when it needs it. Display only.
 pub fn shell_quote(s: &str) -> String {
-    if !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./:=@%+,".contains(&b)) {
+    if !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_./:=@%+,".contains(&b))
+    {
         s.to_string()
     } else {
         format!("'{}'", s.replace('\'', "'\\''"))
@@ -347,10 +372,16 @@ mod tests {
     use std::collections::HashMap;
 
     fn detect_in(files: &[(&str, &str)]) -> Vec<Tool> {
-        let m: HashMap<String, String> = files.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        let m: HashMap<String, String> = files
+            .iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect();
         let has = |p: &str| m.contains_key(p);
         let read = |p: &str| m.get(p).cloned();
-        detect(&Files { has: &has, read: &read })
+        detect(&Files {
+            has: &has,
+            read: &read,
+        })
     }
 
     #[test]
@@ -362,21 +393,39 @@ mod tests {
             (&[("drizzle.config.mjs", "")], &[Tool::Drizzle]),
             (&[("manage.py", "")], &[Tool::Django]),
             (&[("bin/rails", "")], &[Tool::Rails]),
-            (&[("config/application.rb", ""), ("Gemfile", "")], &[Tool::Rails]),
+            (
+                &[("config/application.rb", ""), ("Gemfile", "")],
+                &[Tool::Rails],
+            ),
             (&[("config/application.rb", "")], &[]),
             (&[("artisan", "")], &[Tool::Laravel]),
-            (&[("Cargo.toml", "[dependencies]\nsqlx = \"0.8\"")], &[Tool::Sqlx]),
+            (
+                &[("Cargo.toml", "[dependencies]\nsqlx = \"0.8\"")],
+                &[Tool::Sqlx],
+            ),
             (&[("Cargo.toml", "diesel = \"2\"")], &[Tool::Diesel]),
-            (&[("Cargo.toml", "sea-orm = \"1\"\nsqlx = \"0.8\"")], &[Tool::SeaOrm, Tool::Sqlx]),
+            (
+                &[("Cargo.toml", "sea-orm = \"1\"\nsqlx = \"0.8\"")],
+                &[Tool::SeaOrm, Tool::Sqlx],
+            ),
             (&[("Cargo.toml", "serde = \"1\"")], &[]),
-            (&[("go.mod", "require github.com/golang-migrate/migrate/v4 v4.17")], &[Tool::GoMigrate]),
+            (
+                &[(
+                    "go.mod",
+                    "require github.com/golang-migrate/migrate/v4 v4.17",
+                )],
+                &[Tool::GoMigrate],
+            ),
             (&[("go.mod", "module x"), ("sqlc.yaml", "")], &[Tool::Sqlc]),
             (&[("go.mod", "require entgo.io/ent v0.13")], &[Tool::Ent]),
             (&[("go.mod", "require gorm.io/gorm v1")], &[Tool::Gorm]),
             (&[("go.mod", "module plain")], &[]),
             (&[("mix.exs", "{:phoenix_ecto, \"~> 4\"}")], &[Tool::Ecto]),
             (&[("mix.exs", "{:plug, \"~> 1\"}")], &[]),
-            (&[("prisma/schema.prisma", ""), ("artisan", "")], &[Tool::Prisma, Tool::Laravel]),
+            (
+                &[("prisma/schema.prisma", ""), ("artisan", "")],
+                &[Tool::Prisma, Tool::Laravel],
+            ),
             (&[], &[]),
         ];
         for (files, want) in cases {
@@ -397,7 +446,14 @@ mod tests {
 
     #[test]
     fn primary_commands_per_tool() {
-        let first = |t: Tool| plan(t, &pg()).commands.first().cloned().unwrap_or_default().join(" ");
+        let first = |t: Tool| {
+            plan(t, &pg())
+                .commands
+                .first()
+                .cloned()
+                .unwrap_or_default()
+                .join(" ")
+        };
         assert_eq!(first(Tool::Prisma), "npx prisma studio");
         assert_eq!(first(Tool::Drizzle), "npx drizzle-kit studio");
         assert_eq!(first(Tool::Django), "python3 manage.py dbshell");
@@ -407,15 +463,36 @@ mod tests {
         assert_eq!(first(Tool::Diesel), "diesel migration run");
         assert_eq!(first(Tool::Gorm), "");
         let p = plan(Tool::Prisma, &pg());
-        assert_eq!(p.env, [("DATABASE_URL".to_string(), "postgresql://postgres@127.0.0.1:5433/demo".to_string())]);
+        assert_eq!(
+            p.env,
+            [(
+                "DATABASE_URL".to_string(),
+                "postgresql://postgres@127.0.0.1:5433/demo".to_string()
+            )]
+        );
     }
 
     #[test]
     fn only_the_allow_listed_tools_run() {
-        for t in [Tool::Prisma, Tool::Drizzle, Tool::Django, Tool::Rails, Tool::Laravel] {
+        for t in [
+            Tool::Prisma,
+            Tool::Drizzle,
+            Tool::Django,
+            Tool::Rails,
+            Tool::Laravel,
+        ] {
             assert!(plan(t, &pg()).run_argv().is_some(), "{t:?}");
         }
-        for t in [Tool::Diesel, Tool::SeaOrm, Tool::Sqlx, Tool::GoMigrate, Tool::Sqlc, Tool::Ent, Tool::Gorm, Tool::Ecto] {
+        for t in [
+            Tool::Diesel,
+            Tool::SeaOrm,
+            Tool::Sqlx,
+            Tool::GoMigrate,
+            Tool::Sqlc,
+            Tool::Ent,
+            Tool::Gorm,
+            Tool::Ecto,
+        ] {
             assert!(plan(t, &pg()).run_argv().is_none(), "{t:?} must print only");
         }
         // Even a runnable plan refuses a program outside the allow-list.
@@ -434,14 +511,22 @@ mod tests {
             password: Some("p@ss w/rd".into()),
             database: "blog".into(),
         };
-        assert_eq!(plan(Tool::Prisma, &c).env[0].1, "mysql://root:p%40ss%20w%2Frd@127.0.0.1:3307/blog");
+        assert_eq!(
+            plan(Tool::Prisma, &c).env[0].1,
+            "mysql://root:p%40ss%20w%2Frd@127.0.0.1:3307/blog"
+        );
         let l = plan(Tool::Laravel, &c);
         let get = |k: &str| l.env.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str());
-        assert_eq!((get("DB_CONNECTION"), get("DB_PASSWORD"), get("DB_PORT")), (Some("mysql"), Some("p@ss w/rd"), Some("3307")));
+        assert_eq!(
+            (get("DB_CONNECTION"), get("DB_PASSWORD"), get("DB_PORT")),
+            (Some("mysql"), Some("p@ss w/rd"), Some("3307"))
+        );
         // golang-migrate's mysql driver wants the tcp() form.
         let m = plan(Tool::GoMigrate, &c);
         assert!(m.commands[0].last().is_some_and(|a| a == "up"));
-        assert!(m.commands[0].contains(&"mysql://root:p@ss w/rd@tcp(127.0.0.1:3307)/blog".to_string()));
+        assert!(
+            m.commands[0].contains(&"mysql://root:p@ss w/rd@tcp(127.0.0.1:3307)/blog".to_string())
+        );
         let m = plan(Tool::GoMigrate, &pg());
         assert!(m.commands[0].contains(&"postgres://postgres@127.0.0.1:5433/demo".to_string()));
     }
@@ -449,15 +534,51 @@ mod tests {
     #[test]
     fn connection_prefers_db_keys_then_url_then_defaults() {
         let env = |pairs: &[(&str, &str)]| {
-            let m: HashMap<String, String> = pairs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+            let m: HashMap<String, String> = pairs
+                .iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect();
             move |k: &str| m.get(k).cloned()
         };
-        let c = connection("postgres", "shop", Some(5433), env(&[("DB_HOST", "db.local"), ("DB_USERNAME", "app"), ("DB_PASSWORD", "x")]));
-        assert_eq!((c.host.as_str(), c.port, c.user.as_str(), c.password.as_deref()), ("db.local", 5433, "app", Some("x")));
-        let c = connection("mysql", "blog", None, env(&[("DATABASE_URL", "mysql://me:p%40@h:3310/blog")]));
-        assert_eq!((c.host.as_str(), c.port, c.user.as_str(), c.password.as_deref()), ("h", 3310, "me", Some("p@")));
+        let c = connection(
+            "postgres",
+            "shop",
+            Some(5433),
+            env(&[
+                ("DB_HOST", "db.local"),
+                ("DB_USERNAME", "app"),
+                ("DB_PASSWORD", "x"),
+            ]),
+        );
+        assert_eq!(
+            (
+                c.host.as_str(),
+                c.port,
+                c.user.as_str(),
+                c.password.as_deref()
+            ),
+            ("db.local", 5433, "app", Some("x"))
+        );
+        let c = connection(
+            "mysql",
+            "blog",
+            None,
+            env(&[("DATABASE_URL", "mysql://me:p%40@h:3310/blog")]),
+        );
+        assert_eq!(
+            (
+                c.host.as_str(),
+                c.port,
+                c.user.as_str(),
+                c.password.as_deref()
+            ),
+            ("h", 3310, "me", Some("p@"))
+        );
         let c = connection("postgres", "shop", None, env(&[]));
-        assert_eq!((c.host.as_str(), c.port, c.user.as_str(), c.password), ("127.0.0.1", 5432, "postgres", None));
+        assert_eq!(
+            (c.host.as_str(), c.port, c.user.as_str(), c.password),
+            ("127.0.0.1", 5432, "postgres", None)
+        );
         let c = connection("mysql", "blog", None, env(&[]));
         assert_eq!((c.port, c.user.as_str()), (3306, "root"));
     }
@@ -469,8 +590,14 @@ mod tests {
         assert_eq!(shell_quote("it's"), "'it'\\''s'");
         assert_eq!(shell_quote("$(rm -rf ~)"), "'$(rm -rf ~)'");
         assert_eq!(shell_quote(""), "''");
-        let line = shell_line(&[("DATABASE_URL".into(), "postgresql://u:a%3Bb@h/d".into())], &argv(&["npx", "prisma", "studio"]));
-        assert_eq!(line, "DATABASE_URL=postgresql://u:a%3Bb@h/d npx prisma studio");
+        let line = shell_line(
+            &[("DATABASE_URL".into(), "postgresql://u:a%3Bb@h/d".into())],
+            &argv(&["npx", "prisma", "studio"]),
+        );
+        assert_eq!(
+            line,
+            "DATABASE_URL=postgresql://u:a%3Bb@h/d npx prisma studio"
+        );
         let line = shell_line(&[("X".into(), "a;b".into())], &argv(&["echo"]));
         assert_eq!(line, "X='a;b' echo");
     }

@@ -27,21 +27,64 @@ const SHOPIFY_ORDERS_CREATE: &str = r##"{"id":820982911946154500,"admin_graphql_
 const SHOPIFY_PRODUCTS_UPDATE: &str = r#"{"id":632910392,"admin_graphql_api_id":"gid://shopify/Product/632910392","title":"Sample T-Shirt","vendor":"Paddock Test","product_type":"Apparel","handle":"sample-t-shirt","status":"active","updated_at":"2024-10-27T12:00:00-04:00","tags":"summer, cotton","variants":[{"id":808950810,"product_id":632910392,"title":"Medium","sku":"TSHIRT-M","price":"45.00","inventory_quantity":12}],"options":[{"id":594680422,"name":"Size","values":["Small","Medium","Large"]}]}"#;
 
 pub const CATALOG: &[Sample] = &[
-    Sample { provider: "stripe", event: "payment_intent.succeeded", body: STRIPE_PAYMENT_INTENT_SUCCEEDED },
-    Sample { provider: "stripe", event: "charge.refunded", body: STRIPE_CHARGE_REFUNDED },
-    Sample { provider: "stripe", event: "checkout.session.completed", body: STRIPE_CHECKOUT_COMPLETED },
-    Sample { provider: "stripe", event: "invoice.paid", body: STRIPE_INVOICE_PAID },
-    Sample { provider: "stripe", event: "customer.subscription.updated", body: STRIPE_SUBSCRIPTION_UPDATED },
-    Sample { provider: "github", event: "push", body: GITHUB_PUSH },
-    Sample { provider: "github", event: "pull_request", body: GITHUB_PULL_REQUEST },
-    Sample { provider: "github", event: "issues", body: GITHUB_ISSUES },
-    Sample { provider: "shopify", event: "orders/create", body: SHOPIFY_ORDERS_CREATE },
-    Sample { provider: "shopify", event: "products/update", body: SHOPIFY_PRODUCTS_UPDATE },
+    Sample {
+        provider: "stripe",
+        event: "payment_intent.succeeded",
+        body: STRIPE_PAYMENT_INTENT_SUCCEEDED,
+    },
+    Sample {
+        provider: "stripe",
+        event: "charge.refunded",
+        body: STRIPE_CHARGE_REFUNDED,
+    },
+    Sample {
+        provider: "stripe",
+        event: "checkout.session.completed",
+        body: STRIPE_CHECKOUT_COMPLETED,
+    },
+    Sample {
+        provider: "stripe",
+        event: "invoice.paid",
+        body: STRIPE_INVOICE_PAID,
+    },
+    Sample {
+        provider: "stripe",
+        event: "customer.subscription.updated",
+        body: STRIPE_SUBSCRIPTION_UPDATED,
+    },
+    Sample {
+        provider: "github",
+        event: "push",
+        body: GITHUB_PUSH,
+    },
+    Sample {
+        provider: "github",
+        event: "pull_request",
+        body: GITHUB_PULL_REQUEST,
+    },
+    Sample {
+        provider: "github",
+        event: "issues",
+        body: GITHUB_ISSUES,
+    },
+    Sample {
+        provider: "shopify",
+        event: "orders/create",
+        body: SHOPIFY_ORDERS_CREATE,
+    },
+    Sample {
+        provider: "shopify",
+        event: "products/update",
+        body: SHOPIFY_PRODUCTS_UPDATE,
+    },
 ];
 
 /// `[{provider, event}]` for the page's picker.
 pub fn list() -> Value {
-    CATALOG.iter().map(|s| json!({"provider": s.provider, "event": s.event})).collect()
+    CATALOG
+        .iter()
+        .map(|s| json!({"provider": s.provider, "event": s.event}))
+        .collect()
 }
 
 /// `X-Shopify-Hmac-Sha256`: base64 of HMAC-SHA256(body).
@@ -52,18 +95,35 @@ fn sign_shopify(secret: &[u8], body: &[u8]) -> String {
 
 /// Headers and body for one sample delivery. `secret` empty = unsigned.
 /// `uniq` makes each delivery's ids distinct; `now` is the Stripe signature time.
-pub fn build(provider: &str, event: &str, secret: &str, uniq: u64, now: u64) -> Option<(Vec<(String, String)>, Vec<u8>)> {
-    let s = CATALOG.iter().find(|s| s.provider.eq_ignore_ascii_case(provider) && s.event == event)?;
-    let body = s.body.replace("__ID__", &format!("{uniq:016x}")).into_bytes();
+pub fn build(
+    provider: &str,
+    event: &str,
+    secret: &str,
+    uniq: u64,
+    now: u64,
+) -> Option<(Vec<(String, String)>, Vec<u8>)> {
+    let s = CATALOG
+        .iter()
+        .find(|s| s.provider.eq_ignore_ascii_case(provider) && s.event == event)?;
+    let body = s
+        .body
+        .replace("__ID__", &format!("{uniq:016x}"))
+        .into_bytes();
     let h = |k: &str, v: &str| (k.to_string(), v.to_string());
     let mut headers = vec![h("content-type", "application/json")];
     let sig = secret.as_bytes();
     let guid = format!("{uniq:016x}-0000-4000-8000-000000000000");
     match s.provider {
         "stripe" => {
-            headers.push(h("user-agent", "Stripe/1.0 (+https://stripe.com/docs/webhooks)"));
+            headers.push(h(
+                "user-agent",
+                "Stripe/1.0 (+https://stripe.com/docs/webhooks)",
+            ));
             if !sig.is_empty() {
-                headers.push(h("stripe-signature", &crate::webhooks::sign_stripe(sig, &body, now)));
+                headers.push(h(
+                    "stripe-signature",
+                    &crate::webhooks::sign_stripe(sig, &body, now),
+                ));
             }
         }
         "github" => {
@@ -71,7 +131,10 @@ pub fn build(provider: &str, event: &str, secret: &str, uniq: u64, now: u64) -> 
             headers.push(h("x-github-event", s.event));
             headers.push(h("x-github-delivery", &guid));
             if !sig.is_empty() {
-                headers.push(h("x-hub-signature-256", &crate::webhooks::sign_github(sig, &body)));
+                headers.push(h(
+                    "x-hub-signature-256",
+                    &crate::webhooks::sign_github(sig, &body),
+                ));
             }
         }
         _ => {
@@ -93,7 +156,10 @@ mod tests {
     use crate::webhooks::{verify_github, verify_stripe, Verdict};
 
     fn hdr<'a>(h: &'a [(String, String)], n: &str) -> &'a str {
-        h.iter().find(|(k, _)| k == n).map(|(_, v)| v.as_str()).unwrap_or("")
+        h.iter()
+            .find(|(k, _)| k == n)
+            .map(|(_, v)| v.as_str())
+            .unwrap_or("")
     }
 
     #[test]
@@ -102,7 +168,8 @@ mod tests {
         for s in CATALOG {
             let (_, body) = build(s.provider, s.event, "", 7, 0).unwrap();
             assert!(!String::from_utf8_lossy(&body).contains("__ID__"));
-            let v: Value = serde_json::from_slice(&body).unwrap_or_else(|e| panic!("{} {}: {e}", s.provider, s.event));
+            let v: Value = serde_json::from_slice(&body)
+                .unwrap_or_else(|e| panic!("{} {}: {e}", s.provider, s.event));
             let keys: &[&str] = match (s.provider, s.event) {
                 ("stripe", _) => &["id", "object", "type", "data"],
                 ("github", "push") => &["ref", "commits", "repository"],
@@ -118,30 +185,56 @@ mod tests {
                 assert!(v["data"]["object"].is_object());
             }
         }
-        let pr: Value = serde_json::from_slice(&build("github", "pull_request", "", 1, 0).unwrap().1).unwrap();
+        let pr: Value =
+            serde_json::from_slice(&build("github", "pull_request", "", 1, 0).unwrap().1).unwrap();
         assert_eq!(pr["action"], "opened");
-        assert!(build("stripe", "nope", "", 1, 0).is_none() && build("paypal", "push", "", 1, 0).is_none());
+        assert!(
+            build("stripe", "nope", "", 1, 0).is_none()
+                && build("paypal", "push", "", 1, 0).is_none()
+        );
     }
 
     #[test]
     fn stripe_and_github_signatures_pass_the_existing_verifier() {
         let (h, b) = build("stripe", "invoice.paid", "whsec_x", 1, 1_730_000_000).unwrap();
-        assert_eq!(verify_stripe(b"whsec_x", &b, hdr(&h, "stripe-signature"), 1_730_000_000), Verdict::Valid);
-        assert!(matches!(verify_stripe(b"other", &b, hdr(&h, "stripe-signature"), 1_730_000_000), Verdict::Invalid(_)));
+        assert_eq!(
+            verify_stripe(b"whsec_x", &b, hdr(&h, "stripe-signature"), 1_730_000_000),
+            Verdict::Valid
+        );
+        assert!(matches!(
+            verify_stripe(b"other", &b, hdr(&h, "stripe-signature"), 1_730_000_000),
+            Verdict::Invalid(_)
+        ));
         let (h, b) = build("GitHub", "push", "s3cret", 1, 0).unwrap();
-        assert_eq!(verify_github(b"s3cret", &b, hdr(&h, "x-hub-signature-256")), Verdict::Valid);
+        assert_eq!(
+            verify_github(b"s3cret", &b, hdr(&h, "x-hub-signature-256")),
+            Verdict::Valid
+        );
         assert_eq!(hdr(&h, "x-github-event"), "push");
     }
 
     #[test]
     fn shopify_signature_is_base64_hmac_and_no_secret_means_unsigned() {
         let (h, b) = build("shopify", "orders/create", "shh", 1, 0).unwrap();
-        let sig = base64::engine::general_purpose::STANDARD.decode(hdr(&h, "x-shopify-hmac-sha256")).unwrap();
-        assert!(ring::hmac::verify(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"shh"), &b, &sig).is_ok());
+        let sig = base64::engine::general_purpose::STANDARD
+            .decode(hdr(&h, "x-shopify-hmac-sha256"))
+            .unwrap();
+        assert!(ring::hmac::verify(
+            &ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"shh"),
+            &b,
+            &sig
+        )
+        .is_ok());
         assert_eq!(hdr(&h, "x-shopify-topic"), "orders/create");
-        for (p, e) in [("stripe", "invoice.paid"), ("github", "push"), ("shopify", "orders/create")] {
+        for (p, e) in [
+            ("stripe", "invoice.paid"),
+            ("github", "push"),
+            ("shopify", "orders/create"),
+        ] {
             let (h, _) = build(p, e, "", 1, 0).unwrap();
-            assert!(!h.iter().any(|(k, _)| k.contains("signature") || k.contains("hmac")));
+            assert!(!h
+                .iter()
+                .any(|(k, _)| k.contains("signature") || k.contains("hmac")));
         }
     }
 }

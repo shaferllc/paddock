@@ -8,6 +8,7 @@
 //!   - `POST /api/<id>/envelope/`: a Sentry envelope, so an app can set its DSN to
 //!     `http://key@127.0.0.1:4318/1`. Error events and transactions are kept;
 //!     every other item type is ignored. gzip bodies are refused (415).
+//!
 //!   Requests over 1 MB are refused, and a non-loopback `Host` is a 403 (DNS
 //!   rebinding). If the port is taken the daemon logs and skips it.
 //! * **Viewer** — `GET /traces`, `GET /traces.json[?trace=ID|event=N]` on the dumps
@@ -22,7 +23,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use bytes::Bytes;
 use http_body_util::{BodyExt, Limited};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
@@ -51,7 +51,9 @@ const MAX_CONNS: usize = 64;
 const CONN_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub fn port() -> u16 {
-    paddock_core::env::var("PADDOCK_TRACES_PORT").and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_PORT)
+    paddock_core::env::var("PADDOCK_TRACES_PORT")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(DEFAULT_PORT)
 }
 
 fn clamp(s: &str) -> String {
@@ -66,7 +68,10 @@ fn clamp(s: &str) -> String {
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 // ---- model -------------------------------------------------------------------------
@@ -176,7 +181,10 @@ impl Store {
     }
 
     pub fn event(&self, id: u64) -> Option<Value> {
-        self.events.iter().find(|e| e["id"].as_u64() == Some(id)).cloned()
+        self.events
+            .iter()
+            .find(|e| e["id"].as_u64() == Some(id))
+            .cloned()
     }
 
     pub fn clear(&mut self) {
@@ -218,7 +226,10 @@ fn attr_list(v: &Value) -> Vec<(String, String)> {
 
 /// Nanosecond timestamps arrive as strings (proto3 JSON uint64) or numbers.
 fn nanos(v: &Value) -> u64 {
-    v.as_str().and_then(|s| s.parse().ok()).or_else(|| v.as_u64()).unwrap_or(0)
+    v.as_str()
+        .and_then(|s| s.parse().ok())
+        .or_else(|| v.as_u64())
+        .unwrap_or(0)
 }
 
 /// `status.code` is `2`, `"STATUS_CODE_ERROR"` or `"ERROR"` for an error.
@@ -233,23 +244,45 @@ pub fn parse_otlp(body: &[u8]) -> Result<Vec<Span>, String> {
 }
 
 fn parse_otlp_value(v: &Value) -> Result<Vec<Span>, String> {
-    let rs = v["resourceSpans"].as_array().ok_or("missing resourceSpans")?;
+    let rs = v["resourceSpans"]
+        .as_array()
+        .ok_or("missing resourceSpans")?;
     let mut out = Vec::new();
     for r in rs {
         let res = attr_list(&r["resource"]["attributes"]);
         let environment = paddock_core::ingest::normalize_env(
-            res.iter().find(|(k, _)| k == "deployment.environment.name").or_else(|| res.iter().find(|(k, _)| k == "deployment.environment")).map_or("", |(_, v)| v.as_str()),
+            res.iter()
+                .find(|(k, _)| k == "deployment.environment.name")
+                .or_else(|| res.iter().find(|(k, _)| k == "deployment.environment"))
+                .map_or("", |(_, v)| v.as_str()),
         );
-        let service = res.iter().find(|(k, _)| k == "service.name").map(|(_, v)| v.clone()).unwrap_or_else(|| "unknown".into());
+        let service = res
+            .iter()
+            .find(|(k, _)| k == "service.name")
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| "unknown".into());
         // Newer exporters say `scopeSpans`, older ones `instrumentationLibrarySpans`.
-        for scope in r["scopeSpans"].as_array().into_iter().chain(r["instrumentationLibrarySpans"].as_array()).flatten() {
+        for scope in r["scopeSpans"]
+            .as_array()
+            .into_iter()
+            .chain(r["instrumentationLibrarySpans"].as_array())
+            .flatten()
+        {
             for s in scope["spans"].as_array().into_iter().flatten() {
-                let (Some(trace_id), Some(span_id)) = (s["traceId"].as_str(), s["spanId"].as_str()) else { continue };
+                let (Some(trace_id), Some(span_id)) = (s["traceId"].as_str(), s["spanId"].as_str())
+                else {
+                    continue;
+                };
                 let start = nanos(&s["startTimeUnixNano"]);
                 let end = nanos(&s["endTimeUnixNano"]).max(start);
                 let error = is_error(&s["status"]["code"]);
                 let mut attrs = attr_list(&s["attributes"]);
-                attrs.extend(res.iter().filter(|(k, _)| k != "service.name").take(MAX_ATTRS.saturating_sub(attrs.len())).cloned());
+                attrs.extend(
+                    res.iter()
+                        .filter(|(k, _)| k != "service.name")
+                        .take(MAX_ATTRS.saturating_sub(attrs.len()))
+                        .cloned(),
+                );
                 out.push(Span {
                     trace_id: clamp(trace_id),
                     span_id: clamp(span_id),
@@ -395,7 +428,9 @@ pub fn pb_to_json(body: &[u8]) -> Result<Value, String> {
                                 (15, Pb::Bytes(st)) => {
                                     for (f, x) in pb_fields(st)? {
                                         match (f, x) {
-                                            (2, Pb::Bytes(m)) => s["status"]["message"] = json!(pb_str(m)),
+                                            (2, Pb::Bytes(m)) => {
+                                                s["status"]["message"] = json!(pb_str(m))
+                                            }
                                             (3, Pb::Num(c)) => s["status"]["code"] = json!(c),
                                             _ => {}
                                         }
@@ -411,7 +446,8 @@ pub fn pb_to_json(body: &[u8]) -> Result<Value, String> {
                 _ => {}
             }
         }
-        rspans.push(json!({"resource": {"attributes": res_attrs}, "scopeSpans": [{"spans": spans}]}));
+        rspans
+            .push(json!({"resource": {"attributes": res_attrs}, "scopeSpans": [{"spans": spans}]}));
     }
     Ok(json!({"resourceSpans": rspans}))
 }
@@ -433,7 +469,8 @@ pub fn parse_envelope(body: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
             rest = rest.get(n + 1..).unwrap_or(&[]);
             continue;
         }
-        let h: Value = serde_json::from_slice(&rest[..n]).map_err(|e| format!("bad item header: {e}"))?;
+        let h: Value =
+            serde_json::from_slice(&rest[..n]).map_err(|e| format!("bad item header: {e}"))?;
         rest = rest.get(n + 1..).unwrap_or(&[]);
         let len = match h["length"].as_u64() {
             Some(l) => {
@@ -445,7 +482,10 @@ pub fn parse_envelope(body: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
             }
             None => line_end(rest),
         };
-        items.push((h["type"].as_str().unwrap_or("").to_string(), rest[..len].to_vec()));
+        items.push((
+            h["type"].as_str().unwrap_or("").to_string(),
+            rest[..len].to_vec(),
+        ));
         rest = rest.get(len + 1..).unwrap_or(&[]);
     }
     Ok(items)
@@ -463,10 +503,23 @@ fn sentry_ts(v: &Value) -> u64 {
 }
 
 fn sentry_map(v: &Value) -> Vec<(String, String)> {
-    let s = |x: &Value| x.as_str().map(clamp).unwrap_or_else(|| clamp(&x.to_string()));
+    let s = |x: &Value| {
+        x.as_str()
+            .map(clamp)
+            .unwrap_or_else(|| clamp(&x.to_string()))
+    };
     match v {
-        Value::Object(m) => m.iter().filter(|(_, x)| !x.is_null()).take(MAX_TAGS).map(|(k, x)| (clamp(k), s(x))).collect(),
-        Value::Array(a) => a.iter().filter_map(|p| Some((s(p.get(0)?), s(p.get(1)?)))).take(MAX_TAGS).collect(),
+        Value::Object(m) => m
+            .iter()
+            .filter(|(_, x)| !x.is_null())
+            .take(MAX_TAGS)
+            .map(|(k, x)| (clamp(k), s(x)))
+            .collect(),
+        Value::Array(a) => a
+            .iter()
+            .filter_map(|p| Some((s(p.get(0)?), s(p.get(1)?))))
+            .take(MAX_TAGS)
+            .collect(),
         _ => vec![],
     }
 }
@@ -477,13 +530,18 @@ pub fn parse_event(p: &[u8], transaction: bool) -> Option<Value> {
     let v: Value = serde_json::from_slice(p).ok().filter(Value::is_object)?;
     let text = |x: &Value| x.as_str().map(clamp).unwrap_or_default();
     // `exception` is `{values:[…]}` or a bare list.
-    let exc_vals = v["exception"]["values"].as_array().or(v["exception"].as_array());
+    let exc_vals = v["exception"]["values"]
+        .as_array()
+        .or(v["exception"].as_array());
     let exceptions: Vec<Value> = exc_vals
         .into_iter()
         .flatten()
         .take(MAX_EXC)
         .map(|e| {
-            let fr = e["stacktrace"]["frames"].as_array().cloned().unwrap_or_default();
+            let fr = e["stacktrace"]["frames"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
             // Frames run oldest to newest; keep the newest and show them newest first.
             let frames: Vec<Value> = fr
                 .iter()
@@ -491,10 +549,23 @@ pub fn parse_event(p: &[u8], transaction: bool) -> Option<Value> {
                 .take(MAX_FRAMES)
                 .map(|f| {
                     // sentry-go and sentry-rust omit `in_app`, `lineno` or `function` on some frames.
-                    let file = text(if f["filename"].is_null() { &f["abs_path"] } else { &f["filename"] });
-                    let func = if f["function"].is_string() { text(&f["function"]) } else { text(&f["symbol"]) };
-                    let in_app = f["in_app"].as_bool().unwrap_or_else(|| !crate::langtrace::vendor_path(&file));
-                    let line = f["lineno"].as_u64().or_else(|| f["lineno"].as_f64().map(|n| n.max(0.0) as u64)).unwrap_or(0);
+                    let file = text(if f["filename"].is_null() {
+                        &f["abs_path"]
+                    } else {
+                        &f["filename"]
+                    });
+                    let func = if f["function"].is_string() {
+                        text(&f["function"])
+                    } else {
+                        text(&f["symbol"])
+                    };
+                    let in_app = f["in_app"]
+                        .as_bool()
+                        .unwrap_or_else(|| !crate::langtrace::vendor_path(&file));
+                    let line = f["lineno"]
+                        .as_u64()
+                        .or_else(|| f["lineno"].as_f64().map(|n| n.max(0.0) as u64))
+                        .unwrap_or(0);
                     json!({"file": file, "line": line, "func": func, "in_app": in_app})
                 })
                 .collect();
@@ -511,11 +582,28 @@ pub fn parse_event(p: &[u8], transaction: bool) -> Option<Value> {
         .map(|b| json!({"ts_ms": sentry_ts(&b["timestamp"]) / 1_000_000, "category": text(&b["category"]), "level": text(&b["level"]),
             "message": text(&b["message"]), "type": text(&b["type"])}))
         .collect();
-    let message = if v["message"].is_string() { text(&v["message"]) } else if v["logentry"]["formatted"].is_string() { text(&v["logentry"]["formatted"]) } else { text(&v["logentry"]["message"]) };
+    let message = if v["message"].is_string() {
+        text(&v["message"])
+    } else if v["logentry"]["formatted"].is_string() {
+        text(&v["logentry"]["formatted"])
+    } else {
+        text(&v["logentry"]["message"])
+    };
     let (start, end) = (sentry_ts(&v["start_timestamp"]), sentry_ts(&v["timestamp"]));
-    let level = if transaction { "info".to_string() } else { v["level"].as_str().map(clamp).unwrap_or_else(|| "error".into()) };
+    let level = if transaction {
+        "info".to_string()
+    } else {
+        v["level"]
+            .as_str()
+            .map(clamp)
+            .unwrap_or_else(|| "error".into())
+    };
     let title = match exceptions.first() {
-        Some(e) if !transaction => format!("{}: {}", e["type"].as_str().unwrap_or(""), e["value"].as_str().unwrap_or("")),
+        Some(e) if !transaction => format!(
+            "{}: {}",
+            e["type"].as_str().unwrap_or(""),
+            e["value"].as_str().unwrap_or("")
+        ),
         _ if transaction => text(&v["transaction"]),
         _ => message.clone(),
     };
@@ -524,14 +612,28 @@ pub fn parse_event(p: &[u8], transaction: bool) -> Option<Value> {
     let ctx = &v["contexts"]["trace"];
     let mut spans = Vec::new();
     if transaction {
-        let svc = if server.is_empty() { "sentry".to_string() } else { server.clone() };
+        let svc = if server.is_empty() {
+            "sentry".to_string()
+        } else {
+            server.clone()
+        };
         let trace_id = text(&ctx["trace_id"]);
         if !trace_id.is_empty() {
             spans.push(json!({"span_id": text(&ctx["span_id"]), "parent": text(&ctx["parent_span_id"]), "name": text(&v["transaction"]), "service": svc,
                 "start_ns": start, "end_ns": end.max(start), "error": false, "status": text(&ctx["status"]), "attrs": sentry_map(&json!({"op": ctx["op"]}))}));
-            for s in v["spans"].as_array().into_iter().flatten().take(MAX_TX_SPANS) {
+            for s in v["spans"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(MAX_TX_SPANS)
+            {
                 let (st, en) = (sentry_ts(&s["start_timestamp"]), sentry_ts(&s["timestamp"]));
-                let name = [text(&s["op"]), text(&s["description"])].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" ");
+                let name = [text(&s["op"]), text(&s["description"])]
+                    .iter()
+                    .filter(|x| !x.is_empty())
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 spans.push(json!({"span_id": text(&s["span_id"]), "parent": text(&s["parent_span_id"]), "name": name, "service": svc,
                     "start_ns": st, "end_ns": en.max(st), "error": s["status"].as_str().is_some_and(|x| x != "ok"), "status": text(&s["status"]),
                     "attrs": sentry_map(&s["data"])}));
@@ -562,30 +664,61 @@ pub fn site_of(body: &[u8], auth: Option<&str>) -> String {
     let hdr = body.split(|&c| c == b'\n').next().unwrap_or(&[]);
     let from_dsn = serde_json::from_slice::<Value>(hdr).ok().and_then(|h| {
         let dsn = h["dsn"].as_str()?;
-        Some(dsn.split_once("://")?.1.split_once('@')?.0.split(':').next()?.to_string())
+        Some(
+            dsn.split_once("://")?
+                .1
+                .split_once('@')?
+                .0
+                .split(':')
+                .next()?
+                .to_string(),
+        )
     });
-    let from_auth = auth.and_then(|a| a.split([',', ' ']).find_map(|p| p.trim().strip_prefix("sentry_key=")).map(str::to_string));
-    from_dsn.or(from_auth).map(|k| k.to_lowercase()).filter(|k| paddock_core::debugbar::valid_site(k)).unwrap_or_else(|| "sentry".into())
+    let from_auth = auth.and_then(|a| {
+        a.split([',', ' '])
+            .find_map(|p| p.trim().strip_prefix("sentry_key="))
+            .map(str::to_string)
+    });
+    from_dsn
+        .or(from_auth)
+        .map(|k| k.to_lowercase())
+        .filter(|k| paddock_core::debugbar::valid_site(k))
+        .unwrap_or_else(|| "sentry".into())
 }
 
 /// [`ingest_envelope`], calling `on_error` with each parsed error event (not transactions).
-pub fn ingest_envelope_with(body: &[u8], st: &mut Store, on_error: &mut dyn FnMut(&Value)) -> Result<String, String> {
+#[cfg(test)]
+pub fn ingest_envelope_with(
+    body: &[u8],
+    st: &mut Store,
+    on_error: &mut dyn FnMut(&Value),
+) -> Result<String, String> {
     ingest_envelope_tagged(body, st, &mut |_| {}, on_error)
 }
 
 /// [`ingest_envelope_with`], letting `tag` adjust each parsed event (its environment) before it is stored.
-pub fn ingest_envelope_tagged(body: &[u8], st: &mut Store, tag: &mut dyn FnMut(&mut Value), on_error: &mut dyn FnMut(&Value)) -> Result<String, String> {
+pub fn ingest_envelope_tagged(
+    body: &[u8],
+    st: &mut Store,
+    tag: &mut dyn FnMut(&mut Value),
+    on_error: &mut dyn FnMut(&Value),
+) -> Result<String, String> {
     let items = parse_envelope(body)?;
     // The envelope header's event_id is what the SDK expects echoed back.
     let hdr = body.split(|&c| c == b'\n').next().unwrap_or(&[]);
-    let mut first = serde_json::from_slice::<Value>(hdr).ok().and_then(|h| h["event_id"].as_str().map(clamp)).unwrap_or_default();
+    let mut first = serde_json::from_slice::<Value>(hdr)
+        .ok()
+        .and_then(|h| h["event_id"].as_str().map(clamp))
+        .unwrap_or_default();
     for (ty, payload) in items {
         let tx = match ty.as_str() {
             "event" => false,
             "transaction" => true,
             _ => continue,
         };
-        let Some(mut ev) = parse_event(&payload, tx) else { continue };
+        let Some(mut ev) = parse_event(&payload, tx) else {
+            continue;
+        };
         tag(&mut ev);
         if first.is_empty() {
             first = ev["event_id"].as_str().unwrap_or("").to_string();
@@ -610,7 +743,14 @@ pub fn ingest_envelope_tagged(body: &[u8], st: &mut Store, tag: &mut dyn FnMut(&
                     end_ns: s["end_ns"].as_u64().unwrap_or(0),
                     error: s["error"].as_bool().unwrap_or(false),
                     status: s["status"].as_str().unwrap_or("").to_string(),
-                    attrs: s["attrs"].as_array().into_iter().flatten().filter_map(|p| Some((p[0].as_str()?.to_string(), p[1].as_str()?.to_string()))).collect(),
+                    attrs: s["attrs"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|p| {
+                            Some((p[0].as_str()?.to_string(), p[1].as_str()?.to_string()))
+                        })
+                        .collect(),
                     environment: ev["environment"].as_str().unwrap_or("local").to_string(),
                 })
                 .collect(),
@@ -625,7 +765,11 @@ pub fn ingest_envelope_tagged(body: &[u8], st: &mut Store, tag: &mut dyn FnMut(&
 /// Only a loopback `Host` may reach the ingest port (DNS rebinding).
 pub fn host_ok(host: Option<&str>) -> bool {
     let Some(h) = host else { return false };
-    let name = if let Some(rest) = h.strip_prefix('[') { rest.split(']').next().unwrap_or("") } else { h.rsplit_once(':').map_or(h, |(n, _)| n) };
+    let name = if let Some(rest) = h.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        h.rsplit_once(':').map_or(h, |(n, _)| n)
+    };
     matches!(name, "127.0.0.1" | "localhost" | "::1")
 }
 
@@ -638,11 +782,24 @@ pub struct Origin<'a> {
 }
 
 /// Store one OTLP or Sentry body. Shared by the loopback listener and the token-gated remote one.
-pub fn process(body: &[u8], otlp: bool, proto: bool, site: &str, origin: Origin) -> Result<Value, String> {
+pub fn process(
+    body: &[u8],
+    otlp: bool,
+    proto: bool,
+    site: &str,
+    origin: Origin,
+) -> Result<Value, String> {
     let local = paddock_core::ingest::LOCAL;
-    let fb = origin.fallback.map(paddock_core::ingest::normalize_env).filter(|e| e != local);
+    let fb = origin
+        .fallback
+        .map(paddock_core::ingest::normalize_env)
+        .filter(|e| e != local);
     if otlp {
-        let mut spans = if proto { pb_to_json(body).and_then(|v| parse_otlp_value(&v)) } else { parse_otlp(body) }?;
+        let mut spans = if proto {
+            pb_to_json(body).and_then(|v| parse_otlp_value(&v))
+        } else {
+            parse_otlp(body)
+        }?;
         for s in &mut spans {
             if let Some(f) = origin.forced {
                 s.environment = f.to_string();
@@ -657,16 +814,26 @@ pub fn process(body: &[u8], otlp: bool, proto: bool, site: &str, origin: Origin)
     let mut st = store().lock().unwrap();
     let mut tag = |ev: &mut Value| {
         let claimed = ev["environment"].as_str().unwrap_or(local).to_string();
-        let env = origin.forced.map(str::to_string).or_else(|| (claimed == local).then(|| fb.clone()).flatten()).unwrap_or(claimed);
+        let env = origin
+            .forced
+            .map(str::to_string)
+            .or_else(|| (claimed == local).then(|| fb.clone()).flatten())
+            .unwrap_or(claimed);
         ev["environment"] = json!(env);
     };
-    ingest_envelope_tagged(body, &mut st, &mut tag, &mut |ev| crate::exceptions::ingest_sentry(sink, site, ev)).map(|id| json!({"id": id}))
+    ingest_envelope_tagged(body, &mut st, &mut tag, &mut |ev| {
+        crate::exceptions::ingest_sentry(sink, site, ev)
+    })
+    .map(|id| json!({"id": id}))
 }
 
 /// `/api/<digits>/envelope[/]`
 pub(crate) fn is_envelope_path(p: &str) -> bool {
     p.strip_prefix("/api/")
-        .and_then(|r| r.strip_suffix("/envelope/").or_else(|| r.strip_suffix("/envelope")))
+        .and_then(|r| {
+            r.strip_suffix("/envelope/")
+                .or_else(|| r.strip_suffix("/envelope"))
+        })
         .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
 }
 
@@ -675,7 +842,9 @@ pub async fn serve() -> Result<()> {
         anyhow::bail!("PADDOCK_TRACES_PORT must differ from the dumps and webhook ports");
     }
     let addr = SocketAddr::from(([127, 0, 0, 1], port()));
-    let listener = TcpListener::bind(addr).await.with_context(|| format!("binding traces on {addr}"))?;
+    let listener = TcpListener::bind(addr)
+        .await
+        .with_context(|| format!("binding traces on {addr}"))?;
     tracing::info!(port = port(), "trace ingest listening");
     serve_on(listener).await
 }
@@ -683,8 +852,12 @@ pub async fn serve() -> Result<()> {
 pub async fn serve_on(listener: TcpListener) -> Result<()> {
     let slots = Arc::new(Semaphore::new(MAX_CONNS));
     loop {
-        let Ok((stream, _)) = listener.accept().await else { continue };
-        let Ok(permit) = slots.clone().try_acquire_owned() else { continue };
+        let Ok((stream, _)) = listener.accept().await else {
+            continue;
+        };
+        let Ok(permit) = slots.clone().try_acquire_owned() else {
+            continue;
+        };
         tokio::spawn(async move {
             let conn = http1::Builder::new()
                 .timer(TokioTimer::new())
@@ -706,25 +879,53 @@ async fn ingest(req: Request<Incoming>) -> Result<Response<DumpsBody>, std::conv
     let (parts, body) = req.into_parts();
     let hdr = |n: &str| parts.headers.get(n).and_then(|v| v.to_str().ok());
     if !host_ok(hdr("host")) {
-        return Ok(reply(StatusCode::FORBIDDEN, json!({"error": "loopback Host only"})));
+        return Ok(reply(
+            StatusCode::FORBIDDEN,
+            json!({"error": "loopback Host only"}),
+        ));
     }
     let path = parts.uri.path();
     let otlp = path == "/v1/traces";
     if !(otlp || is_envelope_path(path)) {
-        return Ok(reply(StatusCode::NOT_FOUND, json!({"error": "POST /v1/traces (OTLP JSON) or /api/<id>/envelope/ (Sentry)"})));
+        return Ok(reply(
+            StatusCode::NOT_FOUND,
+            json!({"error": "POST /v1/traces (OTLP JSON) or /api/<id>/envelope/ (Sentry)"}),
+        ));
     }
     if parts.method != Method::POST {
-        return Ok(reply(StatusCode::METHOD_NOT_ALLOWED, json!({"error": "POST only"})));
+        return Ok(reply(
+            StatusCode::METHOD_NOT_ALLOWED,
+            json!({"error": "POST only"}),
+        ));
     }
     if hdr("content-encoding").is_some_and(|e| !e.eq_ignore_ascii_case("identity")) {
-        return Ok(reply(StatusCode::UNSUPPORTED_MEDIA_TYPE, json!({"error": "compressed bodies are not supported; disable compression"})));
+        return Ok(reply(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            json!({"error": "compressed bodies are not supported; disable compression"}),
+        ));
     }
     let proto = otlp && hdr("content-type").is_some_and(|c| c.contains("protobuf"));
-    let Ok(body) = Limited::new(body, MAX_BODY).collect().await.map(|c| c.to_bytes()) else {
-        return Ok(reply(StatusCode::PAYLOAD_TOO_LARGE, json!({"error": "body over 1 MB"})));
+    let Ok(body) = Limited::new(body, MAX_BODY)
+        .collect()
+        .await
+        .map(|c| c.to_bytes())
+    else {
+        return Ok(reply(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({"error": "body over 1 MB"}),
+        ));
     };
     let site = site_of(&body, hdr("x-sentry-auth"));
-    let res = process(&body, otlp, proto, &site, Origin { forced: None, fallback: hdr("x-paddock-env") });
+    let res = process(
+        &body,
+        otlp,
+        proto,
+        &site,
+        Origin {
+            forced: None,
+            fallback: hdr("x-paddock-env"),
+        },
+    );
     Ok(match res {
         Ok(_) if proto => crate::tinker::reply(StatusCode::OK, "application/x-protobuf", ""),
         Ok(v) => reply(StatusCode::OK, v),
@@ -739,15 +940,30 @@ pub fn handles(path: &str) -> bool {
 }
 
 pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
     let plain = |s: StatusCode, m: &'static str| crate::tinker::reply(s, "text/plain", m);
-    if !crate::tinker::same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    if !crate::tinker::same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return plain(StatusCode::FORBIDDEN, "forbidden");
     }
     let q = req.uri().query().unwrap_or("").to_string();
-    let param = |k: &str| q.split('&').find_map(|p| p.strip_prefix(k)?.strip_prefix('=')).map(str::to_string);
+    let param = |k: &str| {
+        q.split('&')
+            .find_map(|p| p.strip_prefix(k)?.strip_prefix('='))
+            .map(str::to_string)
+    };
     match (req.method().clone(), req.uri().path()) {
-        (Method::GET, "/traces") => crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", PAGE),
+        (Method::GET, "/traces") => {
+            crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", PAGE)
+        }
         (Method::GET, "/traces.json") => {
             let st = store().lock().unwrap();
             if let Some(id) = param("trace") {
@@ -760,8 +976,11 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
                 };
             }
             let p = port();
-            reply(StatusCode::OK, json!({"traces": st.traces(), "events": st.event_list(), "ring": RING,
-                "otlp": format!("http://127.0.0.1:{p}/v1/traces"), "dsn": format!("http://paddock@127.0.0.1:{p}/1")}))
+            reply(
+                StatusCode::OK,
+                json!({"traces": st.traces(), "events": st.event_list(), "ring": RING,
+                "otlp": format!("http://127.0.0.1:{p}/v1/traces"), "dsn": format!("http://paddock@127.0.0.1:{p}/1")}),
+            )
         }
         (Method::POST, "/traces/clear") => {
             if !crate::tinker::token_ok(hdr("x-paddock-tinker").as_deref()) {
@@ -793,17 +1012,45 @@ mod tests {
     fn otlp_json_becomes_spans_with_service_lanes_and_errors() {
         let spans = parse_otlp(OTLP.as_bytes()).unwrap();
         assert_eq!(spans.len(), 2);
-        assert_eq!((spans[0].service.as_str(), spans[0].name.as_str(), spans[0].error), ("web", "GET /orders", false));
+        assert_eq!(
+            (
+                spans[0].service.as_str(),
+                spans[0].name.as_str(),
+                spans[0].error
+            ),
+            ("web", "GET /orders", false)
+        );
         assert_eq!(spans[0].end_ns - spans[0].start_ns, 250_000_000);
-        assert!(spans[0].attrs.contains(&("http.status_code".into(), "200".into())));
-        assert!(spans[0].attrs.contains(&("http.sampled".into(), "true".into())));
-        assert!(spans[0].attrs.contains(&("host.name".into(), "mbp".into())), "resource attrs ride along");
-        assert_eq!((spans[1].service.as_str(), spans[1].error, spans[1].status.as_str()), ("billing", true, "card declined"));
+        assert!(spans[0]
+            .attrs
+            .contains(&("http.status_code".into(), "200".into())));
+        assert!(spans[0]
+            .attrs
+            .contains(&("http.sampled".into(), "true".into())));
+        assert!(
+            spans[0].attrs.contains(&("host.name".into(), "mbp".into())),
+            "resource attrs ride along"
+        );
+        assert_eq!(
+            (
+                spans[1].service.as_str(),
+                spans[1].error,
+                spans[1].status.as_str()
+            ),
+            ("billing", true, "card declined")
+        );
         let mut st = Store::default();
         st.add_spans(spans);
         let t = st.traces();
         assert_eq!(t.len(), 1);
-        assert_eq!((t[0]["name"].as_str(), t[0]["spans"].as_u64(), t[0]["errors"].as_u64()), (Some("GET /orders"), Some(2), Some(1)));
+        assert_eq!(
+            (
+                t[0]["name"].as_str(),
+                t[0]["spans"].as_u64(),
+                t[0]["errors"].as_u64()
+            ),
+            (Some("GET /orders"), Some(2), Some(1))
+        );
         assert_eq!(t[0]["services"], json!(["billing", "web"]));
         assert_eq!(t[0]["duration_ms"].as_f64(), Some(250.0));
         assert_eq!(st.trace("5b8efff798038103d269b633813fc60c").len(), 2);
@@ -813,7 +1060,9 @@ mod tests {
     fn otlp_rejects_garbage_and_skips_spans_without_ids() {
         assert!(parse_otlp(b"not json").is_err());
         assert!(parse_otlp(b"{}").is_err());
-        let v = parse_otlp(br#"{"resourceSpans":[{"scopeSpans":[{"spans":[{"name":"no ids"}]}]}]}"#).unwrap();
+        let v =
+            parse_otlp(br#"{"resourceSpans":[{"scopeSpans":[{"spans":[{"name":"no ids"}]}]}]}"#)
+                .unwrap();
         assert!(v.is_empty());
         // Error status as an enum name, and a missing service name.
         let v = parse_otlp(br#"{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"t","spanId":"s","name":"n","status":{"code":"STATUS_CODE_ERROR"}}]}]}]}"#).unwrap();
@@ -836,7 +1085,13 @@ mod tests {
     }
     fn pb_request(svc: &str) -> Vec<u8> {
         let res = ld(1, &kv("service.name", ld(1, svc.as_bytes())));
-        let mut span = [ld(1, &[0xab; 16]), ld(2, &[0xcd; 8]), ld(4, &[0xef; 8]), ld(5, b"GET /pb")].concat();
+        let mut span = [
+            ld(1, &[0xab; 16]),
+            ld(2, &[0xcd; 8]),
+            ld(4, &[0xef; 8]),
+            ld(5, b"GET /pb"),
+        ]
+        .concat();
         span.extend([0x30, 2]); // kind = 2
         span.push(0x39);
         span.extend(1_700_000_000_000_000_000u64.to_le_bytes());
@@ -844,7 +1099,13 @@ mod tests {
         span.extend(1_700_000_000_250_000_000u64.to_le_bytes());
         span.extend(ld(9, &kv("http.status_code", vec![0x18, 200, 1]))); // intValue 200
         span.extend(ld(9, &kv("ok", vec![0x10, 1]))); // boolValue
-        span.extend(ld(9, &kv("ratio", [vec![0x21], 0.5f64.to_le_bytes().to_vec()].concat())));
+        span.extend(ld(
+            9,
+            &kv(
+                "ratio",
+                [vec![0x21], 0.5f64.to_le_bytes().to_vec()].concat(),
+            ),
+        ));
         span.extend(ld(15, &[ld(2, b"boom"), vec![0x18, 2]].concat()));
         ld(1, &[ld(1, &res), ld(2, &ld(2, &span))].concat())
     }
@@ -854,9 +1115,20 @@ mod tests {
         let spans = parse_otlp_value(&pb_to_json(&pb_request("go-api")).unwrap()).unwrap();
         assert_eq!(spans.len(), 1);
         let s = &spans[0];
-        assert_eq!((s.service.as_str(), s.name.as_str(), s.error, s.status.as_str()), ("go-api", "GET /pb", true, "boom"));
+        assert_eq!(
+            (
+                s.service.as_str(),
+                s.name.as_str(),
+                s.error,
+                s.status.as_str()
+            ),
+            ("go-api", "GET /pb", true, "boom")
+        );
         assert_eq!(s.trace_id, "ab".repeat(16));
-        assert_eq!((s.span_id.as_str(), s.parent.as_str()), ("cdcdcdcdcdcdcdcd", "efefefefefefefef"));
+        assert_eq!(
+            (s.span_id.as_str(), s.parent.as_str()),
+            ("cdcdcdcdcdcdcdcd", "efefefefefefefef")
+        );
         assert_eq!(s.end_ns - s.start_ns, 250_000_000);
         assert!(s.attrs.contains(&("http.status_code".into(), "200".into())));
         assert!(s.attrs.contains(&("ok".into(), "true".into())));
@@ -878,7 +1150,19 @@ mod tests {
     #[test]
     fn rings_are_bounded() {
         let mut st = Store::default();
-        let mk = |i: usize| Span { trace_id: format!("t{}", i % 7), span_id: i.to_string(), parent: String::new(), name: "n".into(), service: "s".into(), start_ns: i as u64, end_ns: i as u64 + 1, error: false, status: String::new(), attrs: vec![], environment: "local".into() };
+        let mk = |i: usize| Span {
+            trace_id: format!("t{}", i % 7),
+            span_id: i.to_string(),
+            parent: String::new(),
+            name: "n".into(),
+            service: "s".into(),
+            start_ns: i as u64,
+            end_ns: i as u64 + 1,
+            error: false,
+            status: String::new(),
+            attrs: vec![],
+            environment: "local".into(),
+        };
         st.add_spans((0..RING + 123).map(mk).collect());
         assert_eq!(st.spans.len(), RING);
         assert_eq!(st.spans.front().unwrap().span_id, "123", "oldest go first");
@@ -888,7 +1172,10 @@ mod tests {
         assert_eq!(st.events.len(), RING);
         assert_eq!(st.event_list()[0]["title"], (RING + 4).to_string());
         assert!(st.event(1).is_none() && st.event(RING as u64 + 5).is_some());
-        assert!(clamp(&"é".repeat(2000)).len() < MAX_STR + 8, "clamp is char-boundary safe");
+        assert!(
+            clamp(&"é".repeat(2000)).len() < MAX_STR + 8,
+            "clamp is char-boundary safe"
+        );
     }
 
     fn envelope(items: &[(&str, &str)], with_len: bool) -> Vec<u8> {
@@ -919,20 +1206,57 @@ mod tests {
     #[test]
     fn envelope_with_error_and_transaction_is_stored_with_trace_and_crumbs() {
         for with_len in [true, false] {
-            let body = envelope(&[("event", &ERR.replace('\n', " ")), ("attachment", "ignored"), ("transaction", &TX.replace('\n', " "))], with_len);
+            let body = envelope(
+                &[
+                    ("event", &ERR.replace('\n', " ")),
+                    ("attachment", "ignored"),
+                    ("transaction", &TX.replace('\n', " ")),
+                ],
+                with_len,
+            );
             let mut st = Store::default();
-            assert_eq!(ingest_envelope(&body, &mut st).unwrap(), "9ec79c33ec9942ab8353589fcb2e04dc");
+            assert_eq!(
+                ingest_envelope(&body, &mut st).unwrap(),
+                "9ec79c33ec9942ab8353589fcb2e04dc"
+            );
             assert_eq!(st.events.len(), 2, "attachment is ignored (len={with_len})");
             let e = st.event(1).unwrap();
             assert_eq!(e["kind"], "error");
-            assert_eq!(e["title"], "TypeError: Cannot read properties of undefined (reading 'id')");
-            assert_eq!(e["exceptions"][0]["frames"][0]["file"], "app/cart.js", "newest frame first");
-            assert_eq!((e["exceptions"][0]["frames"][0]["line"].as_u64(), e["exceptions"][0]["frames"][0]["in_app"].as_bool()), (Some(42), Some(true)));
-            assert_eq!(e["breadcrumbs"][0]["category"], "xhr", "newest breadcrumb first");
-            assert!(e["tags"].as_array().unwrap().contains(&json!(["browser", "Chrome"])));
-            assert_eq!((e["release"].as_str(), e["environment"].as_str()), (Some("web@1.2.3"), Some("local")));
+            assert_eq!(
+                e["title"],
+                "TypeError: Cannot read properties of undefined (reading 'id')"
+            );
+            assert_eq!(
+                e["exceptions"][0]["frames"][0]["file"], "app/cart.js",
+                "newest frame first"
+            );
+            assert_eq!(
+                (
+                    e["exceptions"][0]["frames"][0]["line"].as_u64(),
+                    e["exceptions"][0]["frames"][0]["in_app"].as_bool()
+                ),
+                (Some(42), Some(true))
+            );
+            assert_eq!(
+                e["breadcrumbs"][0]["category"], "xhr",
+                "newest breadcrumb first"
+            );
+            assert!(e["tags"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(["browser", "Chrome"])));
+            assert_eq!(
+                (e["release"].as_str(), e["environment"].as_str()),
+                (Some("web@1.2.3"), Some("local"))
+            );
             let t = st.event(2).unwrap();
-            assert_eq!((t["kind"].as_str(), t["duration_ms"].as_f64().map(f64::round)), (Some("transaction"), Some(250.0)));
+            assert_eq!(
+                (
+                    t["kind"].as_str(),
+                    t["duration_ms"].as_f64().map(f64::round)
+                ),
+                (Some("transaction"), Some(250.0))
+            );
             let spans = st.trace("5b8efff798038103d269b633813fc60c");
             assert_eq!(spans.len(), 2);
             assert_eq!(spans[1]["name"], "db.query select * from orders");
@@ -948,7 +1272,14 @@ mod tests {
         // Header only is valid and empty; a non-object payload is skipped, not fatal.
         assert!(parse_envelope(b"{}\n").unwrap().is_empty());
         let mut st = Store::default();
-        assert_eq!(ingest_envelope(b"{}\n{\"type\":\"event\"}\n[1,2]\n{\"type\":\"event\"}\nnope\n", &mut st).unwrap(), "");
+        assert_eq!(
+            ingest_envelope(
+                b"{}\n{\"type\":\"event\"}\n[1,2]\n{\"type\":\"event\"}\nnope\n",
+                &mut st
+            )
+            .unwrap(),
+            ""
+        );
         assert!(st.events.is_empty());
         // A sparse event still lands.
         ingest_envelope(b"{}\n{\"type\":\"event\"}\n{\"message\":\"hi\"}\n", &mut st).unwrap();
@@ -957,23 +1288,44 @@ mod tests {
 
     #[test]
     fn host_and_path_rules() {
-        for h in ["127.0.0.1:4318", "localhost:4318", "[::1]:4318", "127.0.0.1"] {
+        for h in [
+            "127.0.0.1:4318",
+            "localhost:4318",
+            "[::1]:4318",
+            "127.0.0.1",
+        ] {
             assert!(host_ok(Some(h)), "{h}");
         }
-        for h in ["evil.example:4318", "127.0.0.1.evil.com", "10.0.0.5:4318", ""] {
+        for h in [
+            "evil.example:4318",
+            "127.0.0.1.evil.com",
+            "10.0.0.5:4318",
+            "",
+        ] {
             assert!(!host_ok(Some(h)), "{h}");
         }
         assert!(!host_ok(None));
         for p in ["/api/1/envelope/", "/api/42/envelope"] {
             assert!(is_envelope_path(p), "{p}");
         }
-        for p in ["/api//envelope/", "/api/x/envelope/", "/api/1/store/", "/v1/traces"] {
+        for p in [
+            "/api//envelope/",
+            "/api/x/envelope/",
+            "/api/1/store/",
+            "/v1/traces",
+        ] {
             assert!(!is_envelope_path(p), "{p}");
         }
     }
 
     /// Raw HTTP/1.1 round trip against the real ingest service on an ephemeral port.
-    async fn post(addr: SocketAddr, host: &str, path: &str, extra: &str, body: &[u8]) -> (u16, String) {
+    async fn post(
+        addr: SocketAddr,
+        host: &str,
+        path: &str,
+        extra: &str,
+        body: &[u8],
+    ) -> (u16, String) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
         let head = format!("POST {path} HTTP/1.1\r\nHost: {host}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len());
@@ -982,7 +1334,13 @@ mod tests {
         let mut out = Vec::new();
         let _ = s.read_to_end(&mut out).await;
         let t = String::from_utf8_lossy(&out).into_owned();
-        (t.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0), t)
+        (
+            t.split_whitespace()
+                .nth(1)
+                .and_then(|c| c.parse().ok())
+                .unwrap_or(0),
+            t,
+        )
     }
 
     #[tokio::test]
@@ -992,45 +1350,154 @@ mod tests {
         tokio::spawn(serve_on(l));
         let h = format!("127.0.0.1:{}", addr.port());
         let body = OTLP.replace("web", "route-test-svc");
-        assert_eq!(post(addr, &h, "/v1/traces", "Content-Type: application/json\r\n", body.as_bytes()).await.0, 200);
-        assert!(store().lock().unwrap().spans.iter().any(|s| s.service == "route-test-svc"));
-        assert_eq!(post(addr, "evil.example", "/v1/traces", "", body.as_bytes()).await.0, 403);
-        assert_eq!(post(addr, &h, "/v1/traces", "Content-Type: application/x-protobuf\r\n", b"\x0a\x02").await.0, 400);
-        let (code, t) = post(addr, &h, "/v1/traces", "Content-Type: application/x-protobuf\r\n", &pb_request("route-pb-svc")).await;
+        assert_eq!(
+            post(
+                addr,
+                &h,
+                "/v1/traces",
+                "Content-Type: application/json\r\n",
+                body.as_bytes()
+            )
+            .await
+            .0,
+            200
+        );
+        assert!(store()
+            .lock()
+            .unwrap()
+            .spans
+            .iter()
+            .any(|s| s.service == "route-test-svc"));
+        assert_eq!(
+            post(addr, "evil.example", "/v1/traces", "", body.as_bytes())
+                .await
+                .0,
+            403
+        );
+        assert_eq!(
+            post(
+                addr,
+                &h,
+                "/v1/traces",
+                "Content-Type: application/x-protobuf\r\n",
+                b"\x0a\x02"
+            )
+            .await
+            .0,
+            400
+        );
+        let (code, t) = post(
+            addr,
+            &h,
+            "/v1/traces",
+            "Content-Type: application/x-protobuf\r\n",
+            &pb_request("route-pb-svc"),
+        )
+        .await;
         assert_eq!(code, 200, "{t}");
         assert!(t.to_lowercase().contains("application/x-protobuf"));
-        assert!(store().lock().unwrap().spans.iter().any(|s| s.service == "route-pb-svc"));
-        assert_eq!(post(addr, &h, "/v1/traces", "Content-Encoding: gzip\r\n", b"\x1f\x8b").await.0, 415);
+        assert!(store()
+            .lock()
+            .unwrap()
+            .spans
+            .iter()
+            .any(|s| s.service == "route-pb-svc"));
+        assert_eq!(
+            post(
+                addr,
+                &h,
+                "/v1/traces",
+                "Content-Encoding: gzip\r\n",
+                b"\x1f\x8b"
+            )
+            .await
+            .0,
+            415
+        );
         assert_eq!(post(addr, &h, "/v1/traces", "", b"{oops").await.0, 400);
-        assert_eq!(post(addr, &h, "/v1/traces", "", &vec![b' '; MAX_BODY + 1]).await.0, 413);
+        assert_eq!(
+            post(addr, &h, "/v1/traces", "", &vec![b' '; MAX_BODY + 1])
+                .await
+                .0,
+            413
+        );
         assert_eq!(post(addr, &h, "/nope", "", b"{}").await.0, 404);
-        let (code, t) = post(addr, &h, "/api/1/envelope/", "", &envelope(&[("event", "{\"message\":\"route-test-event\"}")], true)).await;
+        let (code, t) = post(
+            addr,
+            &h,
+            "/api/1/envelope/",
+            "",
+            &envelope(&[("event", "{\"message\":\"route-test-event\"}")], true),
+        )
+        .await;
         assert_eq!(code, 200, "{t}");
         assert!(t.contains("9ec79c33ec9942ab8353589fcb2e04dc"));
-        assert!(store().lock().unwrap().events.iter().any(|e| e["title"] == "route-test-event"));
-        assert_eq!(post(addr, &h, "/api/1/envelope/", "", b"garbage").await.0, 400);
+        assert!(store()
+            .lock()
+            .unwrap()
+            .events
+            .iter()
+            .any(|e| e["title"] == "route-test-event"));
+        assert_eq!(
+            post(addr, &h, "/api/1/envelope/", "", b"garbage").await.0,
+            400
+        );
     }
 
     #[test]
     fn the_site_comes_from_the_dsn_key_or_auth_header_and_is_validated() {
         let env = |h: &str| format!("{h}\n{{\"type\":\"event\"}}\n{{}}\n").into_bytes();
-        assert_eq!(site_of(&env(r#"{"dsn":"http://Shop@127.0.0.1:9913/1"}"#), None), "shop");
-        assert_eq!(site_of(&env(r#"{"dsn":"http://shop:secret@127.0.0.1:9913/1"}"#), None), "shop");
-        assert_eq!(site_of(&env("{}"), Some("Sentry sentry_version=7, sentry_key=blog, sentry_client=x/1")), "blog");
+        assert_eq!(
+            site_of(&env(r#"{"dsn":"http://Shop@127.0.0.1:9913/1"}"#), None),
+            "shop"
+        );
+        assert_eq!(
+            site_of(
+                &env(r#"{"dsn":"http://shop:secret@127.0.0.1:9913/1"}"#),
+                None
+            ),
+            "shop"
+        );
+        assert_eq!(
+            site_of(
+                &env("{}"),
+                Some("Sentry sentry_version=7, sentry_key=blog, sentry_client=x/1")
+            ),
+            "blog"
+        );
         // Header beats auth; junk and traversal fall back to `sentry`.
-        assert_eq!(site_of(&env(r#"{"dsn":"http://a@h/1"}"#), Some("Sentry sentry_key=b")), "a");
+        assert_eq!(
+            site_of(
+                &env(r#"{"dsn":"http://a@h/1"}"#),
+                Some("Sentry sentry_key=b")
+            ),
+            "a"
+        );
         for bad in ["../x", "a b", "A/B", ""] {
-            assert_eq!(site_of(&env(&format!(r#"{{"dsn":"http://{bad}@h/1"}}"#)), None), "sentry", "{bad}");
+            assert_eq!(
+                site_of(&env(&format!(r#"{{"dsn":"http://{bad}@h/1"}}"#)), None),
+                "sentry",
+                "{bad}"
+            );
         }
         assert_eq!(site_of(b"not json", None), "sentry");
     }
 
     #[test]
     fn the_error_hook_sees_errors_but_not_transactions() {
-        let body = envelope(&[("event", &ERR.replace('\n', " ")), ("transaction", &TX.replace('\n', " "))], true);
+        let body = envelope(
+            &[
+                ("event", &ERR.replace('\n', " ")),
+                ("transaction", &TX.replace('\n', " ")),
+            ],
+            true,
+        );
         let mut st = Store::default();
         let mut seen = Vec::new();
-        ingest_envelope_with(&body, &mut st, &mut |ev| seen.push(ev["kind"].as_str().unwrap().to_string())).unwrap();
+        ingest_envelope_with(&body, &mut st, &mut |ev| {
+            seen.push(ev["kind"].as_str().unwrap().to_string())
+        })
+        .unwrap();
         assert_eq!(seen, ["error"]);
     }
 
@@ -1040,25 +1507,53 @@ mod tests {
         let o = |forced, fallback| Origin { forced, fallback };
         process(otlp.as_bytes(), true, false, "s", o(None, None)).unwrap();
         process(OTLP.as_bytes(), true, false, "s", o(None, Some("STAGE"))).unwrap();
-        process(OTLP.as_bytes(), true, false, "s", o(Some("qa"), Some("production"))).unwrap();
+        process(
+            OTLP.as_bytes(),
+            true,
+            false,
+            "s",
+            o(Some("qa"), Some("production")),
+        )
+        .unwrap();
         let st = store().lock().unwrap();
-        let envs: Vec<(&str, &str)> = st.spans.iter().filter(|s| s.name == "GET /orders").map(|s| (s.service.as_str(), s.environment.as_str())).collect();
+        let envs: Vec<(&str, &str)> = st
+            .spans
+            .iter()
+            .filter(|s| s.name == "GET /orders")
+            .map(|s| (s.service.as_str(), s.environment.as_str()))
+            .collect();
         assert!(envs.contains(&("web", "production")), "{envs:?}");
-        assert!(envs.contains(&("web", "staging")) && envs.contains(&("web", "qa")), "{envs:?}");
-        assert!(st.spans.iter().filter(|s| s.service == "billing").any(|s| s.environment == "staging"));
+        assert!(
+            envs.contains(&("web", "staging")) && envs.contains(&("web", "qa")),
+            "{envs:?}"
+        );
+        assert!(st
+            .spans
+            .iter()
+            .filter(|s| s.service == "billing")
+            .any(|s| s.environment == "staging"));
     }
 
     #[test]
     fn a_token_overrides_what_a_sentry_event_claims() {
         let ev = br#"{"event_id":"abc","environment":"production","level":"error","exception":{"values":[{"type":"E","value":"v"}]}}"#;
-        let body = format!("{{\"event_id\":\"abc\"}}\n{{\"type\":\"event\"}}\n{}\n", String::from_utf8_lossy(ev));
+        let body = format!(
+            "{{\"event_id\":\"abc\"}}\n{{\"type\":\"event\"}}\n{}\n",
+            String::from_utf8_lossy(ev)
+        );
         let mut seen = Vec::new();
         let mut st = Store::default();
         let mut tag = |e: &mut Value| e["environment"] = json!("staging");
-        ingest_envelope_tagged(body.as_bytes(), &mut st, &mut tag, &mut |e| seen.push(e["environment"].as_str().unwrap().to_string())).unwrap();
+        ingest_envelope_tagged(body.as_bytes(), &mut st, &mut tag, &mut |e| {
+            seen.push(e["environment"].as_str().unwrap().to_string())
+        })
+        .unwrap();
         assert_eq!(seen, ["staging"]);
         let mut st = Store::default();
-        ingest_envelope_with(body.as_bytes(), &mut st, &mut |e| seen.push(e["environment"].as_str().unwrap().to_string())).unwrap();
+        ingest_envelope_with(body.as_bytes(), &mut st, &mut |e| {
+            seen.push(e["environment"].as_str().unwrap().to_string())
+        })
+        .unwrap();
         assert_eq!(seen[1], "production");
     }
 }

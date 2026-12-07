@@ -28,7 +28,9 @@ static TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// Where the token lives, for `paddock tinker --web`.
 pub fn token_file() -> Option<std::path::PathBuf> {
-    paddock_core::paths::runtime_dir(None).ok().map(|d| d.join("tinker-token"))
+    paddock_core::paths::runtime_dir(None)
+        .ok()
+        .map(|d| d.join("tinker-token"))
 }
 
 /// Generate this daemon's token and write it (mode 0600). Call once at start.
@@ -36,7 +38,10 @@ pub fn init() {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     let mut raw = [0u8; 32];
-    if std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut raw)).is_err() {
+    if std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut raw))
+        .is_err()
+    {
         tracing::warn!("no randomness for the Web Tinker token — Web Tinker disabled");
         return;
     }
@@ -44,11 +49,16 @@ pub fn init() {
     let Some(path) = token_file() else { return };
     std::fs::create_dir_all(path.parent().unwrap()).ok();
     let written = std::fs::OpenOptions::new()
-        .write(true).create(true).truncate(true).mode(0o600).open(&path)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&path)
         .and_then(|mut f| std::io::Write::write_all(&mut f, token.as_bytes()));
     // Tighten a pre-existing file's mode too (`mode` only applies on create).
     if written.is_ok() {
-        let _ = std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600));
+        let _ =
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600));
         let _ = TOKEN.set(token);
     } else {
         tracing::warn!("couldn't write the Web Tinker token — Web Tinker disabled");
@@ -57,8 +67,15 @@ pub fn init() {
 
 /// Constant-time comparison; a missing token (init failed) never matches.
 pub(crate) fn token_ok(given: Option<&str>) -> bool {
-    let (Some(given), Some(want)) = (given, TOKEN.get()) else { return false };
-    given.len() == want.len() && given.bytes().zip(want.bytes()).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0
+    let (Some(given), Some(want)) = (given, TOKEN.get()) else {
+        return false;
+    };
+    given.len() == want.len()
+        && given
+            .bytes()
+            .zip(want.bytes())
+            .fold(0u8, |d, (a, b)| d | (a ^ b))
+            == 0
 }
 
 const PAGE: &str = include_str!("tinker.html");
@@ -68,8 +85,10 @@ const MAX_OUTPUT: usize = 256 * 1024;
 /// Is this request from our own page? Pure, so the rules are testable.
 pub(crate) fn same_origin(host: Option<&str>, origin: Option<&str>, port: u16) -> bool {
     let ok_hosts = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
-    let Some(host) = host.filter(|h| ok_hosts.iter().any(|o| o == h)) else { return false };
-    origin.map_or(true, |o| o == format!("http://{host}"))
+    let Some(host) = host.filter(|h| ok_hosts.iter().any(|o| o == h)) else {
+        return false;
+    };
+    origin.is_none_or(|o| o == format!("http://{host}"))
 }
 
 pub fn handles(path: &str) -> bool {
@@ -77,8 +96,17 @@ pub fn handles(path: &str) -> bool {
 }
 
 pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
-    if !same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    if !same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return reply(StatusCode::FORBIDDEN, "text/plain", "forbidden");
     }
     let (method, path) = (req.method().clone(), req.uri().path().to_string());
@@ -109,7 +137,10 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
         }
         (&Method::POST, "/tinker/run") => {
             let Ok(body) = req.into_body().collect().await.map(|c| c.to_bytes()) else {
-                return json_reply(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "bad body"}));
+                return json_reply(
+                    StatusCode::BAD_REQUEST,
+                    json!({"ok": false, "error": "bad body"}),
+                );
             };
             let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
             let (site, code) = (v["site"].as_str().unwrap_or(""), v["code"].as_str().unwrap_or(""));
@@ -123,9 +154,16 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
 
 /// Every local site's name — the engine picks the driver, so it isn't only Laravel.
 pub(crate) fn site_names() -> Vec<String> {
-    let Ok(path) = paddock_core::paths::local_config(None) else { return vec![] };
-    let Ok(cfg) = paddock_core::config::LocalConfig::load(&path) else { return vec![] };
-    paddock_core::sites::resolve(&cfg).into_iter().map(|s| s.name).collect()
+    let Ok(path) = paddock_core::paths::local_config(None) else {
+        return vec![];
+    };
+    let Ok(cfg) = paddock_core::config::LocalConfig::load(&path) else {
+        return vec![];
+    };
+    paddock_core::sites::resolve(&cfg)
+        .into_iter()
+        .map(|s| s.name)
+        .collect()
 }
 
 /// PHP, for the other daemon pages that read an application through Tinker.
@@ -153,7 +191,9 @@ async fn run_in(site: &str, code: &str, language: &str, write: bool) -> Value {
         // PHP's query list stays out of the text, as before: other pages parse it.
         let show_queries = req.language != "php";
         let (mut text, mut ok) = (String::new(), false);
-        let node = |v: &paddock_core::tinker::events::Node| render_value(&serde_json::to_value(v).unwrap_or(Value::Null), 0);
+        let node = |v: &paddock_core::tinker::events::Node| {
+            render_value(&serde_json::to_value(v).unwrap_or(Value::Null), 0)
+        };
         tinker::run(None, &target, None, req, None, &mut |ev, _| match ev {
             // Stop collecting once the reply is full; the engine kills floods.
             _ if text.len() > MAX_OUTPUT && !matches!(ev, Event::End { .. }) => {}
@@ -161,13 +201,21 @@ async fn run_in(site: &str, code: &str, language: &str, write: bool) -> Value {
             Event::Stdout { text: t, .. } => text.push_str(&t),
             Event::Result { value, .. } => text.push_str(&format!("=> {}\n", node(&value))),
             Event::Dump { value, .. } => text.push_str(&format!("dump: {}\n", node(&value))),
-            Event::Log { level, message, .. } => text.push_str(&format!("log.{level}: {message}\n")),
-            Event::Warning { severity, message, line, .. } => {
-                text.push_str(&format!("{severity}: {message} (line {line})\n"))
+            Event::Log { level, message, .. } => {
+                text.push_str(&format!("log.{level}: {message}\n"))
             }
-            Event::Error { class, message, line, .. } => {
-                text.push_str(&format!("{class}: {message} (line {line})\n"))
-            }
+            Event::Warning {
+                severity,
+                message,
+                line,
+                ..
+            } => text.push_str(&format!("{severity}: {message} (line {line})\n")),
+            Event::Error {
+                class,
+                message,
+                line,
+                ..
+            } => text.push_str(&format!("{class}: {message} (line {line})\n")),
             Event::End { ok: o, .. } => ok = o,
             _ => {}
         })?;
@@ -178,7 +226,7 @@ async fn run_in(site: &str, code: &str, language: &str, write: bool) -> Value {
         Ok(Err(e)) => fail(format!("{e}")),
         Ok(Ok(Err(e))) => fail(format!("{e:#}")),
         Ok(Ok(Ok((ok, mut text)))) => {
-            text.truncate(text.floor_char_boundary(MAX_OUTPUT));
+            text.truncate(paddock_core::floor_char_boundary(&text, MAX_OUTPUT));
             json!({"ok": ok, "output": text.trim_end()})
         }
     }
@@ -191,7 +239,15 @@ const UI_MARK: &str = "<!--paddock-ui-->";
 /// Expands the UI marker in an HTML page; bodies without it pass through.
 pub(crate) fn expand_ui(body: &str) -> std::borrow::Cow<'_, str> {
     if body.contains(UI_MARK) {
-        body.replace(UI_MARK, &format!("<style>{}</style><script>{}</script>", include_str!("ui.css"), include_str!("ui.js"))).into()
+        body.replace(
+            UI_MARK,
+            &format!(
+                "<style>{}</style><script>{}</script>",
+                include_str!("ui.css"),
+                include_str!("ui.js")
+            ),
+        )
+        .into()
     } else {
         body.into()
     }
@@ -239,11 +295,19 @@ mod tests {
     #[test]
     fn only_our_own_loopback_page_is_allowed() {
         assert!(same_origin(Some("127.0.0.1:9912"), None, 9912));
-        assert!(same_origin(Some("localhost:9912"), Some("http://localhost:9912"), 9912));
+        assert!(same_origin(
+            Some("localhost:9912"),
+            Some("http://localhost:9912"),
+            9912
+        ));
         // DNS rebinding: attacker hostname resolving to 127.0.0.1.
         assert!(!same_origin(Some("evil.example:9912"), None, 9912));
         // Cross-site fetch carries a foreign Origin.
-        assert!(!same_origin(Some("127.0.0.1:9912"), Some("https://evil.example"), 9912));
+        assert!(!same_origin(
+            Some("127.0.0.1:9912"),
+            Some("https://evil.example"),
+            9912
+        ));
         assert!(!same_origin(None, None, 9912));
     }
 }
@@ -260,7 +324,12 @@ mod ui_pages_tests {
             .unwrap()
             .filter_map(|e| e.ok())
             .filter(|e| e.path().extension().is_some_and(|x| x == "html"))
-            .map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(e.path()).unwrap()))
+            .map(|e| {
+                (
+                    e.file_name().to_string_lossy().into_owned(),
+                    std::fs::read_to_string(e.path()).unwrap(),
+                )
+            })
             .collect();
         v.sort();
         v
@@ -281,7 +350,11 @@ mod ui_pages_tests {
 
     #[test]
     fn every_page_script_parses_with_the_shared_helpers() {
-        if std::process::Command::new("node").arg("--version").output().is_err() {
+        if std::process::Command::new("node")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
             eprintln!("node missing; skipping");
             return;
         }
@@ -290,11 +363,23 @@ mod ui_pages_tests {
         let ui = include_str!("ui.js");
         for (name, html) in pages() {
             let js = scripts(&html);
-            let src = if html.contains(UI_MARK) { format!("{ui}\n{js}") } else { js };
+            let src = if html.contains(UI_MARK) {
+                format!("{ui}\n{js}")
+            } else {
+                js
+            };
             let f = dir.join(format!("{name}.js"));
             std::fs::write(&f, src).unwrap();
-            let out = std::process::Command::new("node").arg("--check").arg(&f).output().unwrap();
-            assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+            let out = std::process::Command::new("node")
+                .arg("--check")
+                .arg(&f)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{name}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
         }
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -303,11 +388,19 @@ mod ui_pages_tests {
     fn pages_build_dom_safely_and_expand_the_design_system() {
         for (name, html) in pages() {
             let js = scripts(&html);
-            for bad in [".innerHTML", ".outerHTML", "insertAdjacentHTML", "document.write("] {
+            for bad in [
+                ".innerHTML",
+                ".outerHTML",
+                "insertAdjacentHTML",
+                "document.write(",
+            ] {
                 assert!(!js.contains(bad), "{name} uses {bad}");
             }
             if html.contains(UI_MARK) {
-                assert!(!expand_ui(&html).contains(UI_MARK), "{name}: marker left in place");
+                assert!(
+                    !expand_ui(&html).contains(UI_MARK),
+                    "{name}: marker left in place"
+                );
             }
         }
     }

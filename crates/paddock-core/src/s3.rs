@@ -36,7 +36,9 @@ pub fn sha256_hex(data: &[u8]) -> String {
 }
 
 fn hmac256(key: &[u8], data: &[u8]) -> Vec<u8> {
-    hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, key), data).as_ref().to_vec()
+    hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, key), data)
+        .as_ref()
+        .to_vec()
 }
 
 /// `kSigning` of the SigV4 key-derivation chain.
@@ -52,7 +54,9 @@ pub fn uri_encode(s: &str, keep_slash: bool) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
             b'/' if keep_slash => out.push('/'),
             _ => out.push_str(&format!("%{b:02X}")),
         }
@@ -62,10 +66,15 @@ pub fn uri_encode(s: &str, keep_slash: bool) -> String {
 
 /// The query string as signed and as sent: encoded, sorted.
 pub fn canonical_query(query: &[(&str, &str)]) -> String {
-    let mut q: Vec<(String, String)> =
-        query.iter().map(|(k, v)| (uri_encode(k, false), uri_encode(v, false))).collect();
+    let mut q: Vec<(String, String)> = query
+        .iter()
+        .map(|(k, v)| (uri_encode(k, false), uri_encode(v, false)))
+        .collect();
     q.sort();
-    q.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("&")
+    q.iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join("&")
 }
 
 pub struct Signed {
@@ -90,11 +99,17 @@ pub fn sign(
     service: &str,
     amz_date: &str,
 ) -> Signed {
-    let mut hs: Vec<(String, String)> =
-        headers.iter().map(|(k, v)| (k.to_ascii_lowercase(), v.trim().to_string())).collect();
+    let mut hs: Vec<(String, String)> = headers
+        .iter()
+        .map(|(k, v)| (k.to_ascii_lowercase(), v.trim().to_string()))
+        .collect();
     hs.sort();
     let canonical_headers: String = hs.iter().map(|(k, v)| format!("{k}:{v}\n")).collect();
-    let signed_headers = hs.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(";");
+    let signed_headers = hs
+        .iter()
+        .map(|(k, _)| k.as_str())
+        .collect::<Vec<_>>()
+        .join(";");
     let canonical_request = format!(
         "{method}\n{}\n{}\n{canonical_headers}\n{signed_headers}\n{payload_hash}",
         uri_encode(path, true),
@@ -106,11 +121,19 @@ pub fn sign(
         "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
         sha256_hex(canonical_request.as_bytes())
     );
-    let signature = hex(&hmac256(&signing_key(secret, date, region, service), to_sign.as_bytes()));
+    let signature = hex(&hmac256(
+        &signing_key(secret, date, region, service),
+        to_sign.as_bytes(),
+    ));
     let authorization = format!(
         "AWS4-HMAC-SHA256 Credential={access}/{scope}, SignedHeaders={signed_headers}, Signature={signature}"
     );
-    Signed { canonical_request, signed_headers, signature, authorization }
+    Signed {
+        canonical_request,
+        signed_headers,
+        signature,
+        authorization,
+    }
 }
 
 // ------------------------------------------------------- name safety
@@ -119,7 +142,8 @@ pub fn sign(
 pub fn valid_bucket(name: &str) -> bool {
     let b = name.as_bytes();
     (3..=63).contains(&b.len())
-        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'.' || *c == b'-')
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'.' || *c == b'-')
         && b[0].is_ascii_alphanumeric()
         && b[b.len() - 1].is_ascii_alphanumeric()
         && !name.contains("..")
@@ -129,7 +153,9 @@ fn clean_path(p: &str) -> bool {
     p.len() <= 1024
         && !p.starts_with('/')
         && !p.chars().any(|c| c.is_control() || c == '\\')
-        && p.trim_end_matches('/').split('/').all(|seg| !matches!(seg, "" | "." | ".."))
+        && p.trim_end_matches('/')
+            .split('/')
+            .all(|seg| !matches!(seg, "" | "." | ".."))
 }
 
 /// A listing prefix the viewer may use: empty, or `a/b/` (a trailing `/` is
@@ -250,14 +276,20 @@ pub fn parse_buckets(xml: &str) -> Vec<Bucket> {
     blocks(xml, "Bucket")
         .into_iter()
         .filter_map(|b| {
-            Some(Bucket { name: first(b, "Name")?, created: first(b, "CreationDate").unwrap_or_default() })
+            Some(Bucket {
+                name: first(b, "Name")?,
+                created: first(b, "CreationDate").unwrap_or_default(),
+            })
         })
         .collect()
 }
 
 pub fn parse_listing(xml: &str) -> Listing {
     Listing {
-        prefixes: blocks(xml, "CommonPrefixes").into_iter().filter_map(|b| first(b, "Prefix")).collect(),
+        prefixes: blocks(xml, "CommonPrefixes")
+            .into_iter()
+            .filter_map(|b| first(b, "Prefix"))
+            .collect(),
         objects: blocks(xml, "Contents")
             .into_iter()
             .filter_map(|b| {
@@ -294,8 +326,15 @@ pub struct Reply {
 fn dechunk(mut b: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     loop {
-        let nl = b.windows(2).position(|w| w == b"\r\n").ok_or_else(|| anyhow!("bad chunked body"))?;
-        let size = std::str::from_utf8(&b[..nl])?.split(';').next().unwrap_or("").trim();
+        let nl = b
+            .windows(2)
+            .position(|w| w == b"\r\n")
+            .ok_or_else(|| anyhow!("bad chunked body"))?;
+        let size = std::str::from_utf8(&b[..nl])?
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim();
         let n = usize::from_str_radix(size, 16)?;
         b = &b[nl + 2..];
         if n == 0 {
@@ -312,8 +351,12 @@ fn dechunk(mut b: &[u8]) -> Result<Vec<u8>> {
 /// Read an HTTP/1.1 reply that ends at EOF (`Connection: close`), keeping at most `max` body bytes.
 pub fn read_reply(r: &mut impl Read, max: usize) -> Result<Reply> {
     let mut buf = Vec::new();
-    r.take((MAX_HEAD + max + 1024) as u64).read_to_end(&mut buf)?;
-    let split = buf.windows(4).position(|w| w == b"\r\n\r\n").ok_or_else(|| anyhow!("no HTTP reply"))?;
+    r.take((MAX_HEAD + max + 1024) as u64)
+        .read_to_end(&mut buf)?;
+    let split = buf
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or_else(|| anyhow!("no HTTP reply"))?;
     if split > MAX_HEAD {
         bail!("reply headers too large");
     }
@@ -329,7 +372,10 @@ pub fn read_reply(r: &mut impl Read, max: usize) -> Result<Reply> {
         .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))
         .collect();
     let raw = &buf[split + 4..];
-    let body = if headers.get("transfer-encoding").is_some_and(|t| t.contains("chunked")) {
+    let body = if headers
+        .get("transfer-encoding")
+        .is_some_and(|t| t.contains("chunked"))
+    {
         dechunk(raw)?
     } else {
         raw.to_vec()
@@ -337,7 +383,11 @@ pub fn read_reply(r: &mut impl Read, max: usize) -> Result<Reply> {
     if body.len() > max {
         bail!("response larger than {} MB", max / 1024 / 1024);
     }
-    Ok(Reply { status, headers, body })
+    Ok(Reply {
+        status,
+        headers,
+        body,
+    })
 }
 
 pub struct Client {
@@ -348,7 +398,11 @@ pub struct Client {
 
 impl Client {
     pub fn new(port: u16, access: &str, secret: &str) -> Self {
-        Client { port, access: access.into(), secret: secret.into() }
+        Client {
+            port,
+            access: access.into(),
+            secret: secret.into(),
+        }
     }
 
     /// A client with the catalog's credentials for this engine.
@@ -365,7 +419,11 @@ impl Client {
             method,
             path,
             query,
-            &[("host", &host), ("x-amz-content-sha256", &empty), ("x-amz-date", &amz_date)],
+            &[
+                ("host", &host),
+                ("x-amz-content-sha256", &empty),
+                ("x-amz-date", &amz_date),
+            ],
             &empty,
             (&self.access, &self.secret),
             REGION,
@@ -373,7 +431,11 @@ impl Client {
             &amz_date,
         );
         let q = canonical_query(query);
-        let target = format!("{}{}{q}", uri_encode(path, true), if q.is_empty() { "" } else { "?" });
+        let target = format!(
+            "{}{}{q}",
+            uri_encode(path, true),
+            if q.is_empty() { "" } else { "?" }
+        );
         let req = format!(
             "{method} {target} HTTP/1.1\r\nHost: {host}\r\nx-amz-date: {amz_date}\r\nx-amz-content-sha256: {empty}\r\nAuthorization: {}\r\nContent-Length: 0\r\nConnection: close\r\nUser-Agent: paddock\r\n\r\n",
             s.authorization
@@ -386,7 +448,11 @@ impl Client {
         let reply = read_reply(&mut c, max)?;
         if !(200..300).contains(&reply.status) {
             let xml = String::from_utf8_lossy(&reply.body);
-            bail!("S3 {}: {}", reply.status, parse_error(&xml).unwrap_or_else(|| "request failed".into()));
+            bail!(
+                "S3 {}: {}",
+                reply.status,
+                parse_error(&xml).unwrap_or_else(|| "request failed".into())
+            );
         }
         Ok(reply)
     }
@@ -402,7 +468,12 @@ impl Client {
             bail!("invalid bucket name");
         }
         let max = PAGE.to_string();
-        let mut q = vec![("list-type", "2"), ("delimiter", "/"), ("max-keys", max.as_str()), ("prefix", prefix)];
+        let mut q = vec![
+            ("list-type", "2"),
+            ("delimiter", "/"),
+            ("max-keys", max.as_str()),
+            ("prefix", prefix),
+        ];
         if let Some(t) = token {
             q.push(("continuation-token", t));
         }
@@ -424,7 +495,8 @@ impl Client {
         if !valid_bucket(bucket) {
             bail!("`{bucket}` is not a valid bucket name (3-63 of a-z, 0-9, '.', '-')");
         }
-        self.call("PUT", &format!("/{bucket}"), &[], MAX_XML).map(|_| ())
+        self.call("PUT", &format!("/{bucket}"), &[], MAX_XML)
+            .map(|_| ())
     }
 }
 
@@ -441,17 +513,37 @@ mod tests {
     const DATE: &str = "20130524T000000Z";
 
     fn vector(path: &str, query: &[(&str, &str)], extra: &[(&str, &str)]) -> Signed {
-        let mut h = vec![("host", HOST), ("x-amz-content-sha256", EMPTY), ("x-amz-date", DATE)];
+        let mut h = vec![
+            ("host", HOST),
+            ("x-amz-content-sha256", EMPTY),
+            ("x-amz-date", DATE),
+        ];
         h.extend_from_slice(extra);
-        sign("GET", path, query, &h, EMPTY, (AK, SK), "us-east-1", "s3", DATE)
+        sign(
+            "GET",
+            path,
+            query,
+            &h,
+            EMPTY,
+            (AK, SK),
+            "us-east-1",
+            "s3",
+            DATE,
+        )
     }
 
     // The AWS documentation's "Examples: Signature Calculations in AWS Signature Version 4".
     #[test]
     fn sigv4_get_object_with_range_matches_the_aws_vector() {
         let s = vector("/test.txt", &[], &[("range", "bytes=0-9")]);
-        assert_eq!(s.signed_headers, "host;range;x-amz-content-sha256;x-amz-date");
-        assert_eq!(s.signature, "f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41");
+        assert_eq!(
+            s.signed_headers,
+            "host;range;x-amz-content-sha256;x-amz-date"
+        );
+        assert_eq!(
+            s.signature,
+            "f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
+        );
         assert_eq!(
             s.authorization,
             "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
@@ -461,26 +553,43 @@ mod tests {
     #[test]
     fn sigv4_bucket_lifecycle_matches_the_aws_vector() {
         let s = vector("/", &[("lifecycle", "")], &[]);
-        assert_eq!(s.signature, "fea454ca298b7da1c68078a5d1bdbfbbe0d65c699e0f91ac7a200a0136783543");
+        assert_eq!(
+            s.signature,
+            "fea454ca298b7da1c68078a5d1bdbfbbe0d65c699e0f91ac7a200a0136783543"
+        );
     }
 
     #[test]
     fn sigv4_list_objects_matches_the_aws_vector() {
         let s = vector("/", &[("max-keys", "2"), ("prefix", "J")], &[]);
-        assert_eq!(s.signature, "34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7");
+        assert_eq!(
+            s.signature,
+            "34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7"
+        );
     }
 
     #[test]
     fn signing_key_matches_the_aws_iam_vector() {
-        let k = signing_key("wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", "20150830", "us-east-1", "iam");
-        assert_eq!(hex(&k), "c4afb1cc5771d871763a393e44b703571b55cc28424d1a5e86da6ed3c154a4b9");
+        let k = signing_key(
+            "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+            "20150830",
+            "us-east-1",
+            "iam",
+        );
+        assert_eq!(
+            hex(&k),
+            "c4afb1cc5771d871763a393e44b703571b55cc28424d1a5e86da6ed3c154a4b9"
+        );
     }
 
     #[test]
     fn uri_encoding_and_query_order() {
         assert_eq!(uri_encode("a b/c+d~é", true), "a%20b/c%2Bd~%C3%A9");
         assert_eq!(uri_encode("a/b", false), "a%2Fb");
-        assert_eq!(canonical_query(&[("prefix", "a/b"), ("delimiter", "/"), ("list-type", "2")]), "delimiter=%2F&list-type=2&prefix=a%2Fb");
+        assert_eq!(
+            canonical_query(&[("prefix", "a/b"), ("delimiter", "/"), ("list-type", "2")]),
+            "delimiter=%2F&list-type=2&prefix=a%2Fb"
+        );
     }
 
     const LIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -497,18 +606,31 @@ mod tests {
         let l = parse_listing(LIST);
         assert_eq!(l.prefixes, ["photos/2026/", "photos/A/"]);
         assert_eq!(l.objects.len(), 2);
-        assert_eq!(l.objects[0], Object { key: "photos/a & b.txt".into(), size: 1536, modified: "2026-12-04T10:00:00.000Z".into() });
+        assert_eq!(
+            l.objects[0],
+            Object {
+                key: "photos/a & b.txt".into(),
+                size: 1536,
+                modified: "2026-12-04T10:00:00.000Z".into()
+            }
+        );
         assert!(l.truncated);
         assert_eq!(l.next.as_deref(), Some("1abc/def=="));
         // The request's own <Prefix> is not a sub-prefix.
         assert!(!l.prefixes.contains(&"photos/".to_string()));
-        assert_eq!(parse_listing("<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>"), Listing::default());
+        assert_eq!(
+            parse_listing("<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>"),
+            Listing::default()
+        );
     }
 
     #[test]
     fn buckets_and_errors_are_parsed() {
         let b = parse_buckets("<ListAllMyBucketsResult><Owner><ID>x</ID></Owner><Buckets><Bucket><Name>one</Name><CreationDate>2026-01-01T00:00:00.000Z</CreationDate></Bucket><Bucket><Name>two</Name></Bucket></Buckets></ListAllMyBucketsResult>");
-        assert_eq!(b.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["one", "two"]);
+        assert_eq!(
+            b.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(),
+            ["one", "two"]
+        );
         assert_eq!(b[0].created, "2026-01-01T00:00:00.000Z");
         assert_eq!(parse_error("<Error><Code>NoSuchBucket</Code><Message>The specified bucket does not exist</Message></Error>").unwrap(), "NoSuchBucket: The specified bucket does not exist");
     }
@@ -519,14 +641,32 @@ mod tests {
         assert_eq!(clean_prefix("a/b").as_deref(), Some("a/b/"));
         assert_eq!(clean_prefix("a/b/").as_deref(), Some("a/b/"));
         assert_eq!(clean_prefix("a b/ü/").as_deref(), Some("a b/ü/"));
-        for bad in ["/a", "a/../b", "..", "../x/", "a//b", "./a", "a\\b", "a\nb", "a\0b", &"x/".repeat(600)] {
+        for bad in [
+            "/a",
+            "a/../b",
+            "..",
+            "../x/",
+            "a//b",
+            "./a",
+            "a\\b",
+            "a\nb",
+            "a\0b",
+            &"x/".repeat(600),
+        ] {
             assert_eq!(clean_prefix(bad), None, "{bad:?}");
         }
         assert_eq!(clean_key("a/b.txt"), Some("a/b.txt"));
         for bad in ["", "a/", "../etc/passwd", "a/./b", "/abs", "a\r\nb"] {
             assert_eq!(clean_key(bad), None, "{bad:?}");
         }
-        assert!(valid_bucket("my-bucket.01") && !valid_bucket("ab") && !valid_bucket("Up") && !valid_bucket("a/b") && !valid_bucket("-ab") && !valid_bucket("a..b"));
+        assert!(
+            valid_bucket("my-bucket.01")
+                && !valid_bucket("ab")
+                && !valid_bucket("Up")
+                && !valid_bucket("a/b")
+                && !valid_bucket("-ab")
+                && !valid_bucket("a..b")
+        );
         assert!(clean_token("1abc/def==") && !clean_token("") && !clean_token("a\nb"));
     }
 
@@ -535,17 +675,34 @@ mod tests {
         assert_eq!(parent_prefix("a/b/"), "a/");
         assert_eq!(parent_prefix("a/"), "");
         assert_eq!(parent_prefix(""), "");
-        assert_eq!(crumbs("a/b/"), [("a".to_string(), "a/".to_string()), ("b".to_string(), "a/b/".to_string())]);
+        assert_eq!(
+            crumbs("a/b/"),
+            [
+                ("a".to_string(), "a/".to_string()),
+                ("b".to_string(), "a/b/".to_string())
+            ]
+        );
         assert!(crumbs("").is_empty());
     }
 
     #[test]
     fn replies_parse_plain_chunked_and_oversize() {
-        let plain = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello";
+        let plain =
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello";
         let r = read_reply(&mut &plain[..], 100).unwrap();
-        assert_eq!((r.status, r.body.as_slice(), r.headers["content-type"].as_str()), (200, &b"hello"[..], "text/plain"));
+        assert_eq!(
+            (
+                r.status,
+                r.body.as_slice(),
+                r.headers["content-type"].as_str()
+            ),
+            (200, &b"hello"[..], "text/plain")
+        );
         let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6;x=1\r\n world\r\n0\r\n\r\n";
-        assert_eq!(read_reply(&mut &chunked[..], 100).unwrap().body, b"hello world");
+        assert_eq!(
+            read_reply(&mut &chunked[..], 100).unwrap().body,
+            b"hello world"
+        );
         assert!(read_reply(&mut &plain[..], 3).is_err());
         assert!(read_reply(&mut &b"garbage"[..], 10).is_err());
     }
@@ -577,11 +734,22 @@ mod tests {
     #[test]
     #[ignore]
     fn live_minio_round_trip() {
-        let port: u16 = std::env::var("PADDOCK_LIVE_S3_PORT").unwrap().parse().unwrap();
+        let port: u16 = std::env::var("PADDOCK_LIVE_S3_PORT")
+            .unwrap()
+            .parse()
+            .unwrap();
         let c = Client::new(port, "minioadmin", "minioadmin");
         let _ = c.create_bucket("live-test");
-        assert!(c.create_bucket("live-test").unwrap_err().to_string().contains("BucketAlreadyOwnedByYou"));
-        assert!(c.list_buckets().unwrap().iter().any(|b| b.name == "live-test"));
+        assert!(c
+            .create_bucket("live-test")
+            .unwrap_err()
+            .to_string()
+            .contains("BucketAlreadyOwnedByYou"));
+        assert!(c
+            .list_buckets()
+            .unwrap()
+            .iter()
+            .any(|b| b.name == "live-test"));
         let l = c.list_objects("live-test", "", None).unwrap();
         eprintln!("{l:?}");
         if let Some(o) = l.objects.first() {
@@ -593,25 +761,51 @@ mod tests {
     #[test]
     fn client_signs_and_encodes_a_listing_request() {
         let (port, h) = fake("200 OK", LIST);
-        let l = Client::new(port, "minioadmin", "minioadmin").list_objects("media", "photos/", Some("tok/en")).unwrap();
+        let l = Client::new(port, "minioadmin", "minioadmin")
+            .list_objects("media", "photos/", Some("tok/en"))
+            .unwrap();
         assert_eq!(l.objects.len(), 2);
         let head = h.join().unwrap();
         assert_eq!(head[0], "GET /media?continuation-token=tok%2Fen&delimiter=%2F&list-type=2&max-keys=200&prefix=photos%2F HTTP/1.1");
-        let auth = head.iter().find(|l| l.starts_with("Authorization:")).unwrap();
-        assert!(auth.contains("Credential=minioadmin/") && auth.contains("/us-east-1/s3/aws4_request"), "{auth}");
+        let auth = head
+            .iter()
+            .find(|l| l.starts_with("Authorization:"))
+            .unwrap();
+        assert!(
+            auth.contains("Credential=minioadmin/") && auth.contains("/us-east-1/s3/aws4_request"),
+            "{auth}"
+        );
         assert!(auth.contains("SignedHeaders=host;x-amz-content-sha256;x-amz-date"));
         assert!(head.iter().any(|l| l.starts_with("Host: 127.0.0.1:")));
     }
 
     #[test]
     fn client_surfaces_s3_errors_and_refuses_bad_names_before_connecting() {
-        let (port, h) = fake("404 Not Found", "<Error><Code>NoSuchBucket</Code><Message>gone</Message></Error>");
-        let e = Client::new(port, "a", "b").list_buckets().unwrap_err().to_string();
+        let (port, h) = fake(
+            "404 Not Found",
+            "<Error><Code>NoSuchBucket</Code><Message>gone</Message></Error>",
+        );
+        let e = Client::new(port, "a", "b")
+            .list_buckets()
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("404") && e.contains("NoSuchBucket: gone"), "{e}");
         h.join().unwrap();
         let c = Client::new(1, "a", "b"); // port 1: would fail to connect if we got that far
-        assert!(c.create_bucket("Bad Name").unwrap_err().to_string().contains("not a valid bucket"));
-        assert!(c.get_object("media", "../x").unwrap_err().to_string().contains("invalid"));
-        assert!(c.list_objects("a/b", "", None).unwrap_err().to_string().contains("invalid"));
+        assert!(c
+            .create_bucket("Bad Name")
+            .unwrap_err()
+            .to_string()
+            .contains("not a valid bucket"));
+        assert!(c
+            .get_object("media", "../x")
+            .unwrap_err()
+            .to_string()
+            .contains("invalid"));
+        assert!(c
+            .list_objects("a/b", "", None)
+            .unwrap_err()
+            .to_string()
+            .contains("invalid"));
     }
 }

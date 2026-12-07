@@ -46,7 +46,11 @@ impl Cache {
     fn has(&mut self, file: &std::path::Path, site: &str) -> bool {
         let stamp = std::fs::metadata(file).and_then(|m| m.modified()).ok();
         if stamp != self.stamp {
-            self.sites = if stamp.is_some() { paddock_core::debugbar::load(file) } else { BTreeSet::new() };
+            self.sites = if stamp.is_some() {
+                paddock_core::debugbar::load(file)
+            } else {
+                BTreeSet::new()
+            };
             self.stamp = stamp;
         }
         self.sites.contains(site)
@@ -55,7 +59,12 @@ impl Cache {
 
 /// `PADDOCK_DEBUGBAR=0|off|false` switches the feature off for the whole daemon.
 pub(crate) fn killed(v: Option<&str>) -> bool {
-    v.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+    v.is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "0" | "off" | "false" | "no"
+        )
+    })
 }
 
 pub fn enabled(site: &str) -> bool {
@@ -64,8 +73,14 @@ pub fn enabled(site: &str) -> bool {
     if *KILL.get_or_init(|| killed(paddock_core::env::var("PADDOCK_DEBUGBAR").as_deref())) {
         return false;
     }
-    let Ok(file) = paddock_core::debugbar::path(None) else { return false };
-    CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Cache::default).has(&file, site)
+    let Ok(file) = paddock_core::debugbar::path(None) else {
+        return false;
+    };
+    CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(Cache::default)
+        .has(&file, site)
 }
 
 // ---- eligibility ------------------------------------------------------------------
@@ -80,8 +95,15 @@ pub fn wants_request(method: &Method, h: &HeaderMap) -> bool {
         && header(h, "accept").is_some_and(|a| a.to_ascii_lowercase().contains("text/html"))
         && !h.contains_key("x-requested-with")
         && !h.contains_key("range")
-        && header(h, "sec-fetch-dest").map_or(true, |d| d.eq_ignore_ascii_case("document"))
-        && !["x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip"].iter().any(|n| h.contains_key(*n))
+        && header(h, "sec-fetch-dest").is_none_or(|d| d.eq_ignore_ascii_case("document"))
+        && ![
+            "x-forwarded-for",
+            "forwarded",
+            "cf-connecting-ip",
+            "x-real-ip",
+        ]
+        .iter()
+        .any(|n| h.contains_key(*n))
 }
 
 pub fn eligible_response(status: StatusCode, h: &HeaderMap) -> bool {
@@ -92,8 +114,9 @@ pub fn eligible_response(status: StatusCode, h: &HeaderMap) -> bool {
     let ct = header(h, "content-type").unwrap_or("").to_ascii_lowercase();
     ct.starts_with("text/html")
         && !ct.contains("utf-16")
-        && header(h, "content-encoding").map_or(true, |e| e.trim().eq_ignore_ascii_case("identity"))
-        && !header(h, "content-disposition").is_some_and(|d| d.to_ascii_lowercase().contains("attachment"))
+        && header(h, "content-encoding").is_none_or(|e| e.trim().eq_ignore_ascii_case("identity"))
+        && !header(h, "content-disposition")
+            .is_some_and(|d| d.to_ascii_lowercase().contains("attachment"))
         && !h.contains_key("content-security-policy")
         && !h.contains_key("upgrade")
         && !header(h, "x-paddock-debugbar").is_some_and(|v| v.trim().eq_ignore_ascii_case("off"))
@@ -112,13 +135,20 @@ pub struct Stats {
 /// Queries for one request. With the backend's `X-Request-Id` the ring events that carry that
 /// id; otherwise the site's events received since the request began.
 /// ponytail: two overlapping requests on one site share the time window; send X-Request-Id to split.
-pub fn stats<'a>(ring: impl Iterator<Item = &'a Value>, site: &str, from_ms: u64, rid: Option<&str>) -> Stats {
+pub fn stats<'a>(
+    ring: impl Iterator<Item = &'a Value>,
+    site: &str,
+    from_ms: u64,
+    rid: Option<&str>,
+) -> Stats {
     let mut out = Stats::default();
     let mut shapes: std::collections::HashMap<&str, u64> = Default::default();
     for p in ring.filter(|p| p["site"] == site) {
         let mine = match rid {
             Some(r) => p["request"] == r,
-            None => p["received_at"].as_u64().is_some_and(|t| t + SKEW_MS >= from_ms),
+            None => p["received_at"]
+                .as_u64()
+                .is_some_and(|t| t + SKEW_MS >= from_ms),
         };
         if !mine {
             continue;
@@ -126,12 +156,21 @@ pub fn stats<'a>(ring: impl Iterator<Item = &'a Value>, site: &str, from_ms: u64
         match p["type"].as_str() {
             Some("query") => {
                 out.queries += 1;
-                out.db_ms += ["time_ms", "duration_ms"].iter().find_map(|k| p[*k].as_f64()).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0);
+                out.db_ms += ["time_ms", "duration_ms"]
+                    .iter()
+                    .find_map(|k| p[*k].as_f64())
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .unwrap_or(0.0);
                 *shapes.entry(p["shape"].as_str().unwrap_or("")).or_default() += 1;
             }
             Some("request") => {
-                let m = ["memory_peak", "peak_memory", "memory"].iter().find_map(|k| p[*k].as_f64());
-                out.memory = m.filter(|v| v.is_finite() && *v >= 0.0).map(|v| v as u64).or(out.memory);
+                let m = ["memory_peak", "peak_memory", "memory"]
+                    .iter()
+                    .find_map(|k| p[*k].as_f64());
+                out.memory = m
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .map(|v| v as u64)
+                    .or(out.memory);
             }
             _ => {}
         }
@@ -163,7 +202,10 @@ impl Ctx {
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 fn pct(s: &str) -> String {
@@ -183,7 +225,9 @@ pub fn script_json(v: &Value) -> String {
     let mut o = String::new();
     for c in v.to_string().chars() {
         match c {
-            '<' | '>' | '&' | '\u{2028}' | '\u{2029}' => o.push_str(&format!("\\u{:04x}", c as u32)),
+            '<' | '>' | '&' | '\u{2028}' | '\u{2029}' => {
+                o.push_str(&format!("\\u{:04x}", c as u32))
+            }
             c if (c as u32) > 0x7e => {
                 let mut b = [0u16; 2];
                 for u in c.encode_utf16(&mut b) {
@@ -197,7 +241,14 @@ pub fn script_json(v: &Value) -> String {
 }
 
 /// The `<script>` element for one response.
-pub fn snippet(ctx: &Ctx, status: u16, ms: f64, st: &Stats, exceptions: u64, have_events: bool) -> String {
+pub fn snippet(
+    ctx: &Ctx,
+    status: u16,
+    ms: f64,
+    st: &Stats,
+    exceptions: u64,
+    have_events: bool,
+) -> String {
     let base = format!("http://127.0.0.1:{}", crate::dumps::port());
     let cfg = json!({
         "ms": ms, "status": status, "exceptions": exceptions,
@@ -208,7 +259,10 @@ pub fn snippet(ctx: &Ctx, status: u16, ms: f64, st: &Stats, exceptions: u64, hav
         "queriesUrl": format!("{base}/queries"),
         "exceptionsUrl": format!("{base}/exceptions"),
     });
-    format!("<script data-paddock-debugbar>({JS})({});</script>", script_json(&cfg))
+    format!(
+        "<script data-paddock-debugbar>({JS})({});</script>",
+        script_json(&cfg)
+    )
 }
 
 /// Insert `snippet` before the last `</body>`. `None` when there is none, or it is already there.
@@ -217,7 +271,9 @@ pub fn inject_bytes(body: &[u8], snippet: &str) -> Option<Vec<u8>> {
     if body.windows(MARK.len()).any(|w| w == MARK) {
         return None;
     }
-    let at = body.windows(7).rposition(|w| w.eq_ignore_ascii_case(b"</body>"))?;
+    let at = body
+        .windows(7)
+        .rposition(|w| w.eq_ignore_ascii_case(b"</body>"))?;
     let mut out = Vec::with_capacity(body.len() + snippet.len());
     out.extend_from_slice(&body[..at]);
     out.extend_from_slice(snippet.as_bytes());
@@ -237,7 +293,12 @@ pub async fn apply(resp: Response<ProxyBody>, ctx: &Ctx) -> Response<ProxyBody> 
     let ms = ctx.started.elapsed().as_secs_f64() * 1000.0;
     // The length must be known up front: from the body itself, or a declared Content-Length
     // (static files stream, but say how long they are).
-    let declared = resp.body().size_hint().exact().or_else(|| header(resp.headers(), "content-length")?.trim().parse().ok());
+    let declared = resp.body().size_hint().exact().or_else(|| {
+        header(resp.headers(), "content-length")?
+            .trim()
+            .parse()
+            .ok()
+    });
     match declared {
         Some(n) if n > 0 && n <= MAX_BODY => {}
         _ => return resp,
@@ -252,16 +313,23 @@ pub async fn apply(resp: Response<ProxyBody>, ctx: &Ctx) -> Response<ProxyBody> 
         }
     }
     let bytes = Bytes::from(buf);
-    let rid = header(&parts.headers, "x-request-id").filter(|r| r.len() <= 128).map(str::to_string);
+    let rid = header(&parts.headers, "x-request-id")
+        .filter(|r| r.len() <= 128)
+        .map(str::to_string);
     let (st, have) = match crate::dumps::global() {
-        Some(d) => (d.scan(|r| stats(r.iter(), &ctx.site, ctx.wall_start_ms, rid.as_deref())), true),
+        Some(d) => (
+            d.scan(|r| stats(r.iter(), &ctx.site, ctx.wall_start_ms, rid.as_deref())),
+            true,
+        ),
         None => (Stats::default(), false),
     };
     let exc = crate::exceptions::count_since(&ctx.site, ctx.wall_start_ms.saturating_sub(SKEW_MS));
     let snip = snippet(ctx, parts.status.as_u16(), ms, &st, exc, have);
     match inject_bytes(&bytes, &snip) {
         Some(out) => {
-            parts.headers.insert(hyper::header::CONTENT_LENGTH, out.len().into());
+            parts
+                .headers
+                .insert(hyper::header::CONTENT_LENGTH, out.len().into());
             parts.headers.remove(hyper::header::ETAG);
             Response::from_parts(parts, full(out))
         }
@@ -277,26 +345,53 @@ mod tests {
     fn hm(pairs: &[(&str, &str)]) -> HeaderMap {
         let mut h = HeaderMap::new();
         for (k, v) in pairs {
-            h.insert(hyper::header::HeaderName::from_bytes(k.as_bytes()).unwrap(), HeaderValue::from_str(v).unwrap());
+            h.insert(
+                hyper::header::HeaderName::from_bytes(k.as_bytes()).unwrap(),
+                HeaderValue::from_str(v).unwrap(),
+            );
         }
         h
     }
 
     #[test]
     fn only_browser_navigations_are_wanted() {
-        let nav = hm(&[("accept", "text/html,application/xhtml+xml,*/*;q=0.8"), ("sec-fetch-dest", "document")]);
+        let nav = hm(&[
+            ("accept", "text/html,application/xhtml+xml,*/*;q=0.8"),
+            ("sec-fetch-dest", "document"),
+        ]);
         assert!(wants_request(&Method::GET, &nav));
         assert!(!wants_request(&Method::POST, &nav));
         assert!(!wants_request(&Method::HEAD, &nav));
         // fetch()/XHR default to */*; explicit JSON; an iframe or image; a header-marked XHR; a range.
         assert!(!wants_request(&Method::GET, &hm(&[("accept", "*/*")])));
-        assert!(!wants_request(&Method::GET, &hm(&[("accept", "application/json")])));
-        assert!(!wants_request(&Method::GET, &hm(&[("accept", "text/html"), ("sec-fetch-dest", "iframe")])));
-        assert!(!wants_request(&Method::GET, &hm(&[("accept", "text/html"), ("x-requested-with", "XMLHttpRequest")])));
-        assert!(!wants_request(&Method::GET, &hm(&[("accept", "text/html"), ("range", "bytes=0-9")])));
+        assert!(!wants_request(
+            &Method::GET,
+            &hm(&[("accept", "application/json")])
+        ));
+        assert!(!wants_request(
+            &Method::GET,
+            &hm(&[("accept", "text/html"), ("sec-fetch-dest", "iframe")])
+        ));
+        assert!(!wants_request(
+            &Method::GET,
+            &hm(&[
+                ("accept", "text/html"),
+                ("x-requested-with", "XMLHttpRequest")
+            ])
+        ));
+        assert!(!wants_request(
+            &Method::GET,
+            &hm(&[("accept", "text/html"), ("range", "bytes=0-9")])
+        ));
         // Through a tunnel or another proxy: never.
-        assert!(!wants_request(&Method::GET, &hm(&[("accept", "text/html"), ("cf-connecting-ip", "1.2.3.4")])));
-        assert!(!wants_request(&Method::GET, &hm(&[("accept", "text/html"), ("x-forwarded-for", "1.2.3.4")])));
+        assert!(!wants_request(
+            &Method::GET,
+            &hm(&[("accept", "text/html"), ("cf-connecting-ip", "1.2.3.4")])
+        ));
+        assert!(!wants_request(
+            &Method::GET,
+            &hm(&[("accept", "text/html"), ("x-forwarded-for", "1.2.3.4")])
+        ));
         // curl-style: no Sec-Fetch-Dest at all is fine.
         assert!(wants_request(&Method::GET, &hm(&[("accept", "text/html")])));
     }
@@ -306,20 +401,47 @@ mod tests {
         let ok = StatusCode::OK;
         let html = [("content-type", "text/html; charset=utf-8")];
         assert!(eligible_response(ok, &hm(&html)));
-        assert!(eligible_response(StatusCode::INTERNAL_SERVER_ERROR, &hm(&html)));
+        assert!(eligible_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &hm(&html)
+        ));
         for s in [101u16, 204, 206, 301, 302, 304, 307] {
-            assert!(!eligible_response(StatusCode::from_u16(s).unwrap(), &hm(&html)), "{s}");
+            assert!(
+                !eligible_response(StatusCode::from_u16(s).unwrap(), &hm(&html)),
+                "{s}"
+            );
         }
         let with = |extra: (&'static str, &'static str)| hm(&[html[0], extra]);
-        assert!(!eligible_response(ok, &hm(&[("content-type", "text/event-stream")])));
-        assert!(!eligible_response(ok, &hm(&[("content-type", "application/json")])));
-        assert!(!eligible_response(ok, &hm(&[("content-type", "application/pdf")])));
+        assert!(!eligible_response(
+            ok,
+            &hm(&[("content-type", "text/event-stream")])
+        ));
+        assert!(!eligible_response(
+            ok,
+            &hm(&[("content-type", "application/json")])
+        ));
+        assert!(!eligible_response(
+            ok,
+            &hm(&[("content-type", "application/pdf")])
+        ));
         assert!(!eligible_response(ok, &with(("content-encoding", "gzip"))));
-        assert!(eligible_response(ok, &with(("content-encoding", "identity"))));
-        assert!(!eligible_response(ok, &with(("content-disposition", "attachment; filename=a.html"))));
-        assert!(!eligible_response(ok, &with(("content-security-policy", "default-src 'self'"))));
+        assert!(eligible_response(
+            ok,
+            &with(("content-encoding", "identity"))
+        ));
+        assert!(!eligible_response(
+            ok,
+            &with(("content-disposition", "attachment; filename=a.html"))
+        ));
+        assert!(!eligible_response(
+            ok,
+            &with(("content-security-policy", "default-src 'self'"))
+        ));
         assert!(!eligible_response(ok, &with(("x-paddock-debugbar", "off"))));
-        assert!(!eligible_response(ok, &hm(&[("content-type", "text/html; charset=utf-16")])));
+        assert!(!eligible_response(
+            ok,
+            &hm(&[("content-type", "text/html; charset=utf-16")])
+        ));
         assert!(!eligible_response(ok, &HeaderMap::new()));
     }
 
@@ -332,34 +454,52 @@ mod tests {
         assert_eq!(out, b"<script>'</body>'</script><body><S></body>");
         assert!(inject_bytes(b"<p>fragment</p>", "<S>").is_none());
         // Never twice.
-        let once = inject_bytes(b"<body></body>", "<script data-paddock-debugbar>1</script>").unwrap();
+        let once =
+            inject_bytes(b"<body></body>", "<script data-paddock-debugbar>1</script>").unwrap();
         assert!(inject_bytes(&once, "<script data-paddock-debugbar>1</script>").is_none());
     }
 
     #[test]
     fn script_json_cannot_close_the_script_or_carry_raw_non_ascii() {
-        let s = script_json(&json!({"a": "</script><!--", "b": "caf\u{e9} \u{1F600} \u{2028}", "n": 1.5}));
-        assert!(!s.contains('<') && !s.contains('>') && !s.contains('&') && s.is_ascii(), "{s}");
+        let s = script_json(
+            &json!({"a": "</script><!--", "b": "caf\u{e9} \u{1F600} \u{2028}", "n": 1.5}),
+        );
+        assert!(
+            !s.contains('<') && !s.contains('>') && !s.contains('&') && s.is_ascii(),
+            "{s}"
+        );
         assert!(s.contains("\\u003c/script\\u003e"));
-        assert_eq!(serde_json::from_str::<Value>(&s).unwrap()["b"], "caf\u{e9} \u{1F600} \u{2028}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&s).unwrap()["b"],
+            "caf\u{e9} \u{1F600} \u{2028}"
+        );
     }
 
     #[test]
     fn snippet_escapes_a_hostile_path_and_names_no_external_host() {
-        let ctx = Ctx::new("shop", "/a\"</script><img src=x onerror=alert(1)>?token=secret#f");
+        let ctx = Ctx::new(
+            "shop",
+            "/a\"</script><img src=x onerror=alert(1)>?token=secret#f",
+        );
         let s = snippet(&ctx, 200, 12.5, &Stats::default(), 0, true);
-        assert!(!s.contains("token") && !s.contains("secret"), "query strings never leak into links");
+        assert!(
+            !s.contains("token") && !s.contains("secret"),
+            "query strings never leak into links"
+        );
         assert_eq!(s.matches("</script>").count(), 1, "{s}");
         assert!(!s.contains("onerror=alert(1)>"));
         for url in s.split("http").skip(1) {
-            assert!(url.starts_with("://127.0.0.1:"), "only loopback links: {url}");
+            assert!(
+                url.starts_with("://127.0.0.1:"),
+                "only loopback links: {url}"
+            );
         }
     }
 
     #[test]
     fn stats_count_queries_dups_and_time_for_this_request_only() {
         let q = |site: &str, t: u64, shape: &str, ms: f64| json!({"type": "query", "site": site, "received_at": t, "shape": shape, "time_ms": ms});
-        let ring = vec![
+        let ring = [
             q("a", 500, "old", 1.0), // before the request
             q("a", 1000, "select ?", 2.0),
             q("a", 1100, "select ?", 3.0),
@@ -372,7 +512,7 @@ mod tests {
         assert_eq!((s.queries, s.dup), (4, 2));
         assert!((s.db_ms - 9.5).abs() < 1e-9);
         // With a request id only the events carrying it count, whatever their time.
-        let ring = vec![
+        let ring = [
             json!({"type": "query", "site": "a", "request": "r1", "received_at": 1, "shape": "s", "time_ms": 1.0}),
             json!({"type": "query", "site": "a", "request": "r2", "received_at": 2000, "shape": "s", "time_ms": 1.0}),
             json!({"type": "request", "site": "a", "request": "r1", "peak_memory": 4194304}),
@@ -392,7 +532,8 @@ mod tests {
 
     #[test]
     fn site_list_cache_follows_the_file() {
-        let p = std::env::temp_dir().join(format!("paddock-dbar-cache-{}.json", std::process::id()));
+        let p =
+            std::env::temp_dir().join(format!("paddock-dbar-cache-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&p);
         let mut c = Cache::default();
         assert!(!c.has(&p, "a"));
@@ -414,47 +555,101 @@ mod tests {
         };
         let ctx = Ctx::new("shop", "/p?x=1");
         let out = apply(resp("text/html", "<body>hi</body>"), &ctx).await;
-        let len: usize = out.headers()["content-length"].to_str().unwrap().parse().unwrap();
+        let len: usize = out.headers()["content-length"]
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap();
         assert!(out.headers().get("etag").is_none());
         let body = out.into_body().collect().await.unwrap().to_bytes();
         assert_eq!(body.len(), len);
         let text = String::from_utf8(body.to_vec()).unwrap();
-        assert!(text.starts_with("<body>hi<script data-paddock-debugbar>") && text.ends_with("</script></body>"), "{text}");
+        assert!(
+            text.starts_with("<body>hi<script data-paddock-debugbar>")
+                && text.ends_with("</script></body>"),
+            "{text}"
+        );
         assert!(text.contains("/timeline?q=/p\""), "{text}");
         // JSON and fragments pass through byte for byte, headers intact.
         let out = apply(resp("application/json", "{\"a\":1}"), &ctx).await;
         assert!(out.headers().get("etag").is_some());
-        assert_eq!(out.into_body().collect().await.unwrap().to_bytes(), "{\"a\":1}");
+        assert_eq!(
+            out.into_body().collect().await.unwrap().to_bytes(),
+            "{\"a\":1}"
+        );
         let out = apply(resp("text/html", "<p>no body tag</p>"), &ctx).await;
-        assert_eq!(out.into_body().collect().await.unwrap().to_bytes(), "<p>no body tag</p>");
+        assert_eq!(
+            out.into_body().collect().await.unwrap().to_bytes(),
+            "<p>no body tag</p>"
+        );
     }
 
     #[tokio::test]
     async fn oversized_and_streamed_bodies_are_not_buffered() {
         let big = vec![b'x'; MAX_BODY as usize + 1];
-        let r = Response::builder().header("content-type", "text/html").body(Full::new(Bytes::from(big)).map_err(|e| match e {}).boxed()).unwrap();
+        let r = Response::builder()
+            .header("content-type", "text/html")
+            .body(Full::new(Bytes::from(big)).map_err(|e| match e {}).boxed())
+            .unwrap();
         let out = apply(r, &Ctx::new("a", "/")).await;
-        assert_eq!(out.into_body().collect().await.unwrap().to_bytes().len(), MAX_BODY as usize + 1);
+        assert_eq!(
+            out.into_body().collect().await.unwrap().to_bytes().len(),
+            MAX_BODY as usize + 1
+        );
         // No known length (chunked): untouched, even though it has a </body>.
-        let chunks = tokio_stream::iter(vec![Ok::<_, Box<dyn std::error::Error + Send + Sync>>(hyper::body::Frame::data(Bytes::from("<body></body>")))]);
-        let r = Response::builder().header("content-type", "text/html").body(http_body_util::StreamBody::new(chunks).boxed()).unwrap();
+        let chunks = tokio_stream::iter(vec![Ok::<_, Box<dyn std::error::Error + Send + Sync>>(
+            hyper::body::Frame::data(Bytes::from("<body></body>")),
+        )]);
+        let r = Response::builder()
+            .header("content-type", "text/html")
+            .body(http_body_util::StreamBody::new(chunks).boxed())
+            .unwrap();
         let out = apply(r, &Ctx::new("a", "/")).await;
-        assert_eq!(out.into_body().collect().await.unwrap().to_bytes(), "<body></body>");
+        assert_eq!(
+            out.into_body().collect().await.unwrap().to_bytes(),
+            "<body></body>"
+        );
     }
 
     #[test]
     fn the_script_parses_and_is_self_contained() {
-        for bad in ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "fetch(", "XMLHttpRequest", "import(", "eval(", "src =", ".src=", "<script", "http:", "https:"] {
+        for bad in [
+            "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "document.write",
+            "fetch(",
+            "XMLHttpRequest",
+            "import(",
+            "eval(",
+            "src =",
+            ".src=",
+            "<script",
+            "http:",
+            "https:",
+        ] {
             assert!(!JS.contains(bad), "debugbar.js uses {bad}");
         }
-        if std::process::Command::new("node").arg("--version").output().is_err() {
+        if std::process::Command::new("node")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
             eprintln!("node missing; skipping");
             return;
         }
         let f = std::env::temp_dir().join(format!("paddock-debugbar-js-{}.js", std::process::id()));
         std::fs::write(&f, format!("({JS})")).unwrap();
-        let out = std::process::Command::new("node").arg("--check").arg(&f).output().unwrap();
+        let out = std::process::Command::new("node")
+            .arg("--check")
+            .arg(&f)
+            .output()
+            .unwrap();
         let _ = std::fs::remove_file(&f);
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }

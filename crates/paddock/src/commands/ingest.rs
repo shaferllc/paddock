@@ -17,22 +17,43 @@ fn mask(t: &str) -> String {
 }
 
 fn print_recipe(t: &Token, tunnel: Option<&str>) {
-    let base = tunnel.map(|t| t.trim_end_matches('/').to_string()).unwrap_or_else(|| "https://<your-tunnel-host>".into());
-    println!("environment  {}{}", t.env, t.site.as_deref().map(|s| format!("  (site label: {s})")).unwrap_or_default());
+    let base = tunnel
+        .map(|t| t.trim_end_matches('/').to_string())
+        .unwrap_or_else(|| "https://<your-tunnel-host>".into());
+    println!(
+        "environment  {}{}",
+        t.env,
+        t.site
+            .as_deref()
+            .map(|s| format!("  (site label: {s})"))
+            .unwrap_or_default()
+    );
     println!("token        {}", t.token);
     println!();
     println!("Point the app at it (the token decides the environment, whatever the app claims):");
-    println!("  Sentry SDK     SENTRY_DSN={}", ingest::dsn(&t.token, &format!("{base}/ingest")));
-    println!("  Paddock kits   PADDOCK_ENV={} PADDOCK_INGEST_URL={base}/ingest PADDOCK_INGEST_TOKEN={}", t.env, t.token);
+    println!(
+        "  Sentry SDK     SENTRY_DSN={}",
+        ingest::dsn(&t.token, &format!("{base}/ingest"))
+    );
+    println!(
+        "  Paddock kits   PADDOCK_ENV={} PADDOCK_INGEST_URL={base}/ingest PADDOCK_INGEST_TOKEN={}",
+        t.env, t.token
+    );
     println!(
         "  OpenTelemetry  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT={base}/ingest/v1/traces OTEL_EXPORTER_OTLP_HEADERS=x-paddock-token={}",
         t.token
     );
     println!();
-    println!("Paddock listens on 127.0.0.1:{} only. Reach it with a tunnel you run, for example:", port());
+    println!(
+        "Paddock listens on 127.0.0.1:{} only. Reach it with a tunnel you run, for example:",
+        port()
+    );
     println!("  cloudflared tunnel --url http://127.0.0.1:{}", port());
     println!("  ssh -R 127.0.0.1:{0}:127.0.0.1:{0} you@your-server   (then proxy a TLS hostname to that port)", port());
-    println!("Treat the token like a password. `paddock ingest rotate --env {}` replaces it.", t.env);
+    println!(
+        "Treat the token like a password. `paddock ingest rotate --env {}` replaces it.",
+        t.env
+    );
 }
 
 pub fn run(home: Option<&str>, cmd: IngestCmd, json: bool) -> Result<()> {
@@ -50,24 +71,40 @@ pub fn run(home: Option<&str>, cmd: IngestCmd, json: bool) -> Result<()> {
             out(&t, tunnel.as_deref(), json)
         }
         IngestCmd::Disable { env, all } => {
-            anyhow::ensure!(all || env.is_some(), "say which: --env production, or --all");
+            anyhow::ensure!(
+                all || env.is_some(),
+                "say which: --env production, or --all"
+            );
             let n = cfg.disable(if all { None } else { env.as_deref() });
             cfg.save(&path)?;
             if json {
                 println!("{}", json!({"removed": n, "enabled": cfg.enabled()}));
             } else {
-                println!("removed {n} token(s); remote ingest is {}", if cfg.enabled() { "still on for other environments" } else { "off" });
+                println!(
+                    "removed {n} token(s); remote ingest is {}",
+                    if cfg.enabled() {
+                        "still on for other environments"
+                    } else {
+                        "off"
+                    }
+                );
             }
             Ok(())
         }
-        IngestCmd::Status { show_tokens, tunnel } => {
+        IngestCmd::Status {
+            show_tokens,
+            tunnel,
+        } => {
             if json {
                 let rows: Vec<_> = cfg
                     .tokens
                     .iter()
                     .map(|t| json!({"environment": t.env, "site": t.site, "created": t.created, "token": if show_tokens { t.token.clone() } else { mask(&t.token) }}))
                     .collect();
-                println!("{}", json!({"enabled": cfg.enabled(), "port": port(), "tokens": rows}));
+                println!(
+                    "{}",
+                    json!({"enabled": cfg.enabled(), "port": port(), "tokens": rows})
+                );
             } else if !cfg.enabled() {
                 println!("remote ingest is off. `paddock ingest enable --env production` turns it on for one environment.");
             } else {

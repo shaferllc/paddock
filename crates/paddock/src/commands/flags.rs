@@ -18,29 +18,52 @@ pub fn run(home: Option<&str>, cmd: FlagsCmd, json: bool) -> Result<()> {
             let site = site.or_else(|| super::reverb::resolve_site(home, None).ok());
             return list(&all, site.as_deref(), branch.as_deref(), json);
         }
-        FlagsCmd::Set { name, value, site, branch } => (site, branch, name, Some(flags::parse_value(&value).map_err(anyhow::Error::msg)?)),
+        FlagsCmd::Set {
+            name,
+            value,
+            site,
+            branch,
+        } => (
+            site,
+            branch,
+            name,
+            Some(flags::parse_value(&value).map_err(anyhow::Error::msg)?),
+        ),
         FlagsCmd::On { name, site, branch } => (site, branch, name, Some(Value::Bool(true))),
         FlagsCmd::Off { name, site, branch } => (site, branch, name, Some(Value::Bool(false))),
         FlagsCmd::Unset { name, site, branch } => (site, branch, name, None),
     };
     let site = super::reverb::resolve_site(home, site)?;
     let name = flags::normalize_name(&name).map_err(anyhow::Error::msg)?;
-    let scope = branch.as_deref().map(|b| format!(" on branch `{b}`")).unwrap_or_default();
+    let scope = branch
+        .as_deref()
+        .map(|b| format!(" on branch `{b}`"))
+        .unwrap_or_default();
     let shown = value.as_ref().map(flags::render);
-    if all.apply(&site, branch.as_deref(), &name, value).map_err(anyhow::Error::msg)? {
+    if all
+        .apply(&site, branch.as_deref(), &name, value)
+        .map_err(anyhow::Error::msg)?
+    {
         all.save(&path)?;
     } else if shown.is_none() {
         bail!("{site}: no flag {name}{scope}");
     }
     match shown {
-        Some(v) => println!("✓ {site}{scope}: {}{name}={v} (live on the next request)", flags::PREFIX),
+        Some(v) => println!(
+            "✓ {site}{scope}: {}{name}={v} (live on the next request)",
+            flags::PREFIX
+        ),
         None => println!("✓ {site}{scope}: removed {name}"),
     }
     Ok(())
 }
 
 /// Flat rows: (site, branch, name, value).
-fn rows(all: &Flags, site: Option<&str>, branch: Option<&str>) -> Vec<(String, String, String, Value)> {
+fn rows(
+    all: &Flags,
+    site: Option<&str>,
+    branch: Option<&str>,
+) -> Vec<(String, String, String, Value)> {
     let site = site.map(str::to_lowercase);
     let mut out = Vec::new();
     for (s, scopes) in &all.0 {
@@ -48,7 +71,10 @@ fn rows(all: &Flags, site: Option<&str>, branch: Option<&str>) -> Vec<(String, S
             if site.as_deref().is_some_and(|w| w != s) || branch.is_some_and(|w| w != b) {
                 continue;
             }
-            out.extend(m.iter().map(|(n, v)| (s.clone(), b.clone(), n.clone(), v.clone())));
+            out.extend(
+                m.iter()
+                    .map(|(n, v)| (s.clone(), b.clone(), n.clone(), v.clone())),
+            );
         }
     }
     out
@@ -61,13 +87,21 @@ fn list(all: &Flags, site: Option<&str>, branch: Option<&str>, json: bool) -> Re
             .iter()
             .map(|(s, b, n, v)| serde_json::json!({"site": s, "branch": (!b.is_empty()).then_some(b), "name": n, "env": format!("{}{n}", flags::PREFIX), "value": v}))
             .collect();
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "flags": v }))?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({ "flags": v }))?
+        );
     } else if r.is_empty() {
         println!("No flags. Set one with `paddock flags on NAME [site] [--branch B]`.");
     } else {
         println!("{:<16} {:<20} FLAG", "SITE", "BRANCH");
         for (s, b, n, v) in r {
-            println!("{s:<16} {:<20} {}{n}={}", if b.is_empty() { "(all)" } else { &b }, flags::PREFIX, flags::render(&v));
+            println!(
+                "{s:<16} {:<20} {}{n}={}",
+                if b.is_empty() { "(all)" } else { &b },
+                flags::PREFIX,
+                flags::render(&v)
+            );
         }
     }
     Ok(())

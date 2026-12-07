@@ -337,7 +337,7 @@ const MU_MARK: &str = "Managed by Paddock";
 /// that arrived over https through a proxy or tunnel counts as https, so WP
 /// builds https URLs (no mixed content).
 pub fn mu_plugin(site: &str, smtp_port: u16) -> String {
-    let site = site.replace('\\', "").replace('\'', "");
+    let site = site.replace(['\\', '\''], "");
     format!(
         "<?php\n/**\n * Plugin Name: Paddock local dev\n * Description: {MU_MARK}: sends wp_mail() to the Paddock mail catcher. Remove with `paddock wire {site} wordpress --remove`.\n */\n\
 if ( ( $_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '' ) === 'https' ) {{\n\t$_SERVER['HTTPS'] = 'on';\n}}\n\

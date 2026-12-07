@@ -715,12 +715,18 @@ pub fn write_pin(lang: Lang, dir: &Path, version: &str) -> Result<PathBuf> {
             doc["toolchain"]["channel"] = toml_edit::value(v);
             write("rust-toolchain.toml", doc.to_string())
         }
-        Lang::Dotnet if v.split('.').count() == 3 && v.split('.').all(|p| p.chars().all(|c| c.is_ascii_digit())) => {
+        Lang::Dotnet
+            if v.split('.').count() == 3
+                && v.split('.').all(|p| p.chars().all(|c| c.is_ascii_digit())) =>
+        {
             // An exact SDK goes in the tool's own `global.json`, keeping its other keys.
             let path = dir.join("global.json");
             let mut doc: serde_json::Value = match std::fs::read_to_string(&path) {
                 Ok(t) => serde_json::from_str(&t).map_err(|e| {
-                    msg(format!("{}: {e} (comments? set the version by hand)", path.display()))
+                    msg(format!(
+                        "{}: {e} (comments? set the version by hand)",
+                        path.display()
+                    ))
                 })?,
                 Err(_) => serde_json::json!({}),
             };
@@ -785,7 +791,9 @@ pub fn pick_pin<'a>(installed: &'a [Installed], pin: &Pin) -> Option<&'a Install
     if hit.is_none() && !pin.at_least && installed.first().is_some_and(|i| i.lang == Lang::Dotnet) {
         // global.json's default `latestPatch`: a later patch in the same
         // feature band (8.0.3xx) satisfies `8.0.300`.
-        return installed.iter().find(|i| dotnet_patch_of(&i.version, &pin.version));
+        return installed
+            .iter()
+            .find(|i| dotnet_patch_of(&i.version, &pin.version));
     }
     hit
 }
@@ -1236,9 +1244,11 @@ pub fn project_bin_dirs(home: Option<&str>, project: &Path) -> Vec<PathBuf> {
 fn has_dotnet_project(dir: &Path) -> bool {
     std::fs::read_dir(dir).is_ok_and(|rd| {
         rd.flatten().any(|e| {
-            e.path()
-                .extension()
-                .is_some_and(|x| ["csproj", "fsproj", "vbproj", "sln", "slnx"].iter().any(|k| x == *k))
+            e.path().extension().is_some_and(|x| {
+                ["csproj", "fsproj", "vbproj", "sln", "slnx"]
+                    .iter()
+                    .any(|k| x == *k)
+            })
         })
     })
 }
@@ -1649,7 +1659,11 @@ pub fn allowed_host(lang: Lang, url: &str) -> bool {
         return false;
     };
     // No userinfo, port, query, fragment, backslash, dot-dot or whitespace.
-    if rest.contains(['@', '\\', '?', '#', ' ', '\t', '\n']) || rest.contains("..") || rest.contains("/./") || has_dangerous_escape(rest) {
+    if rest.contains(['@', '\\', '?', '#', ' ', '\t', '\n'])
+        || rest.contains("..")
+        || rest.contains("/./")
+        || has_dangerous_escape(rest)
+    {
         return false;
     }
     let Some((host, path)) = rest.split_once('/') else {
@@ -2049,7 +2063,12 @@ fn install_into(plan: &Plan, stage: &Path, final_dir: &Path, opts: &InstallOpts)
     // Everything is downloaded and checked before anything is unpacked.
     let otp = match &plan.extra {
         Some(x) => {
-            let name = x.url.rsplit('/').next().filter(|n| !n.is_empty() && !n.contains(['\\', ':'])).unwrap_or("extra");
+            let name = x
+                .url
+                .rsplit('/')
+                .next()
+                .filter(|n| !n.is_empty() && !n.contains(['\\', ':']))
+                .unwrap_or("extra");
             let path = stage.join(format!("extra-{name}"));
             say(&format!("Downloading Erlang/OTP {}: {}", x.version, x.url));
             opts.fetcher.file(&x.url, &path)?;
@@ -3510,15 +3529,24 @@ not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
     }
 
     fn texts(pairs: &[(&str, String)]) -> BTreeMap<String, String> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .collect()
     }
 
     #[test]
     fn dotnet_plan_uses_the_published_sha512_and_skips_previews() {
         let fake = Multi {
             texts: texts(&[
-                (crate::runtimes_plans::DOTNET_INDEX_URL, dotnet_index(DOTNET_RELEASES)),
-                (DOTNET_RELEASES, dotnet_releases("builds.dotnet.microsoft.com")),
+                (
+                    crate::runtimes_plans::DOTNET_INDEX_URL,
+                    dotnet_index(DOTNET_RELEASES),
+                ),
+                (
+                    DOTNET_RELEASES,
+                    dotnet_releases("builds.dotnet.microsoft.com"),
+                ),
             ]),
             archives: BTreeMap::new(),
             files: RefCell::new(vec![]),
@@ -3531,43 +3559,90 @@ not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
         assert!(p.url.ends_with("dotnet-sdk-9.0.321-osx-arm64.tar.gz"));
         assert_eq!(p.kind, Kind::Dotnet);
         // A feature band, an exact version, and `latest` (the preview channel is skipped).
-        assert_eq!(plan_for(Lang::Dotnet, "9.0.124", DARWIN, &fake).unwrap().version, "9.0.124");
-        assert_eq!(plan_for(Lang::Dotnet, "9.0.300", DARWIN, &fake).unwrap().version, "9.0.300");
-        assert_eq!(plan_for(Lang::Dotnet, "9", DARWIN, &fake).unwrap().version, "9.0.321");
-        assert_eq!(plan_for(Lang::Dotnet, "latest", DARWIN, &fake).unwrap().version, "9.0.321");
-        assert!(plan_for(Lang::Dotnet, "9.0.400", DARWIN, &fake).is_err(), "previews are not offered");
+        assert_eq!(
+            plan_for(Lang::Dotnet, "9.0.124", DARWIN, &fake)
+                .unwrap()
+                .version,
+            "9.0.124"
+        );
+        assert_eq!(
+            plan_for(Lang::Dotnet, "9.0.300", DARWIN, &fake)
+                .unwrap()
+                .version,
+            "9.0.300"
+        );
+        assert_eq!(
+            plan_for(Lang::Dotnet, "9", DARWIN, &fake).unwrap().version,
+            "9.0.321"
+        );
+        assert_eq!(
+            plan_for(Lang::Dotnet, "latest", DARWIN, &fake)
+                .unwrap()
+                .version,
+            "9.0.321"
+        );
+        assert!(
+            plan_for(Lang::Dotnet, "9.0.400", DARWIN, &fake).is_err(),
+            "previews are not offered"
+        );
         assert!(plan_for(Lang::Dotnet, "7.0", DARWIN, &fake).is_err());
-        let intel = Platform { os: "macos", arch: "x86_64" };
-        assert!(plan_for(Lang::Dotnet, "9.0", intel, &fake).unwrap().url.contains("osx-x64"));
-        assert!(plan_for(Lang::Dotnet, "9.0", Platform { os: "windows", arch: "x86_64" }, &fake).is_err());
+        let intel = Platform {
+            os: "macos",
+            arch: "x86_64",
+        };
+        assert!(plan_for(Lang::Dotnet, "9.0", intel, &fake)
+            .unwrap()
+            .url
+            .contains("osx-x64"));
+        assert!(plan_for(
+            Lang::Dotnet,
+            "9.0",
+            Platform {
+                os: "windows",
+                arch: "x86_64"
+            },
+            &fake
+        )
+        .is_err());
         assert_eq!(
             crate::runtimes_plans::dotnet_versions(&dotnet_index(DOTNET_RELEASES)).unwrap(),
             ["9.0.321", "8.0.420"]
         );
-        assert_eq!(available(Lang::Dotnet, &fake, 5).unwrap(), ["9.0.321", "8.0.420"]);
+        assert_eq!(
+            available(Lang::Dotnet, &fake, 5).unwrap(),
+            ["9.0.321", "8.0.420"]
+        );
     }
 
     #[test]
     fn dotnet_metadata_cannot_send_us_elsewhere() {
         // The index names a releases.json on another host: never fetched.
-        let evil_index = dotnet_index("https://evil.example/dotnet/release-metadata/9.0/releases.json");
+        let evil_index =
+            dotnet_index("https://evil.example/dotnet/release-metadata/9.0/releases.json");
         let fake = Multi {
             texts: texts(&[(crate::runtimes_plans::DOTNET_INDEX_URL, evil_index)]),
             archives: BTreeMap::new(),
             files: RefCell::new(vec![]),
         };
-        let e = plan_for(Lang::Dotnet, "9.0", DARWIN, &fake).unwrap_err().to_string();
+        let e = plan_for(Lang::Dotnet, "9.0", DARWIN, &fake)
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("refusing"), "{e}");
         // The metadata names a tarball on another host.
         let fake = Multi {
             texts: texts(&[
-                (crate::runtimes_plans::DOTNET_INDEX_URL, dotnet_index(DOTNET_RELEASES)),
+                (
+                    crate::runtimes_plans::DOTNET_INDEX_URL,
+                    dotnet_index(DOTNET_RELEASES),
+                ),
                 (DOTNET_RELEASES, dotnet_releases("evil.example")),
             ]),
             archives: BTreeMap::new(),
             files: RefCell::new(vec![]),
         };
-        let e = plan_for(Lang::Dotnet, "9.0", DARWIN, &fake).unwrap_err().to_string();
+        let e = plan_for(Lang::Dotnet, "9.0", DARWIN, &fake)
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("refusing to download"), "{e}");
         assert!(fake.files.borrow().is_empty());
     }
@@ -3577,7 +3652,10 @@ not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
         let ok = |l, u: &str| allowed_host(l, u);
         let net = "https://builds.dotnet.microsoft.com/dotnet/Sdk/9.0.321/dotnet-sdk-9.0.321-osx-arm64.tar.gz";
         assert!(ok(Lang::Dotnet, net));
-        assert!(ok(Lang::Dotnet, "https://dotnetcli.blob.core.windows.net/dotnet/Sdk/9.0.321/x.tar.gz"));
+        assert!(ok(
+            Lang::Dotnet,
+            "https://dotnetcli.blob.core.windows.net/dotnet/Sdk/9.0.321/x.tar.gz"
+        ));
         for bad in [
             "http://builds.dotnet.microsoft.com/dotnet/Sdk/1/x.tar.gz",
             "https://builds.dotnet.microsoft.com/dotnet/Sdk/%2e%2e/%2e%2e/evil/x.tar.gz",
@@ -3600,7 +3678,8 @@ not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
         }
         assert!(!ok(Lang::Go, net), "another language's host");
 
-        let ex = "https://github.com/elixir-lang/elixir/releases/download/v1.18.4/elixir-otp-27.zip";
+        let ex =
+            "https://github.com/elixir-lang/elixir/releases/download/v1.18.4/elixir-otp-27.zip";
         let otp = "https://github.com/erlef/otp_builds/releases/download/OTP-27.3.4.9/OTP-27.3.4.9-macos-arm64.tar.gz";
         assert!(ok(Lang::Elixir, ex) && ok(Lang::Elixir, otp));
         assert!(!ok(Lang::Bun, otp));
@@ -3630,7 +3709,10 @@ not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
         let tar = flat_tarball(
             &w,
             "sdk",
-            &[("dotnet", "#!/bin/sh\necho 9.0.321\n"), ("sdk/9.0.321/x.dll", "x")],
+            &[
+                ("dotnet", "#!/bin/sh\necho 9.0.321\n"),
+                ("sdk/9.0.321/x.dll", "x"),
+            ],
         );
         let url = "https://builds.dotnet.microsoft.com/dotnet/Sdk/9.0.321/dotnet-sdk-9.0.321-osx-arm64.tar.gz";
         let fake = Multi {
@@ -3657,20 +3739,35 @@ not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
         };
         // A wrong sha512 (and a right sha256 is not accepted in its place).
         let err = install(h(&home), &plan, &opts).unwrap_err().to_string();
-        assert!(err.contains("checksum mismatch") && err.contains("sha512"), "{err}");
+        assert!(
+            err.contains("checksum mismatch") && err.contains("sha512"),
+            "{err}"
+        );
         let root = home.join(".paddock/runtimes/dotnet");
         assert!(
             std::fs::read_dir(&root).unwrap().flatten().next().is_none(),
             "nothing unpacked or staged"
         );
-        let good = Plan { sha512: Some(sum), ..plan };
+        let good = Plan {
+            sha512: Some(sum),
+            ..plan
+        };
         let inst = install(h(&home), &good, &opts).unwrap();
         assert_eq!(inst.version, "9.0.321");
-        assert_eq!(inst.bin_dir, inst.dir, "`dotnet` sits at the top of the install");
+        assert_eq!(
+            inst.bin_dir, inst.dir,
+            "`dotnet` sits at the top of the install"
+        );
         assert!(inst.dir.join("sdk/9.0.321/x.dll").is_file());
         let env = env_for(&inst, None);
-        assert!(env.contains(&("DOTNET_ROOT".into(), inst.dir.to_string_lossy().into_owned())));
-        assert!(!env.iter().any(|(k, _)| k.contains("TELEMETRY")), "telemetry stays the user's");
+        assert!(env.contains(&(
+            "DOTNET_ROOT".into(),
+            inst.dir.to_string_lossy().into_owned()
+        )));
+        assert!(
+            !env.iter().any(|(k, _)| k.contains("TELEMETRY")),
+            "telemetry stays the user's"
+        );
         assert!(env_remove_for(&inst).contains(&"DOTNET_ROOT_ARM64".to_string()));
         let _ = std::fs::remove_dir_all(&w);
     }
@@ -3740,30 +3837,56 @@ not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
         assert_eq!(p.version, "1.18.4");
         // Elixir ships for OTP 26-28, erlef has 26, 27, 29: 27 is the newest of both.
         assert!(p.url.ends_with("/v1.18.4/elixir-otp-27.zip"), "{}", p.url);
-        assert_eq!(p.sha256, SHA_A, "the release's .sha256sum, not the asset digest");
+        assert_eq!(
+            p.sha256, SHA_A,
+            "the release's .sha256sum, not the asset digest"
+        );
         let x = p.extra.as_ref().unwrap();
-        assert_eq!(x.version, "27.3.4.10", "the newest 27.x, compared numerically");
+        assert_eq!(
+            x.version, "27.3.4.10",
+            "the newest 27.x, compared numerically"
+        );
         assert!(x.url.ends_with("OTP-27.3.4.10-macos-arm64.tar.gz"));
         assert_eq!(x.sha256, SHA_B);
         assert_eq!((x.dir, p.kind), ("otp", Kind::Elixir));
         assert!(allowed_host(Lang::Elixir, &p.url) && allowed_host(Lang::Elixir, &x.url));
         // Intel Macs take the amd64 build.
-        let intel = Platform { os: "macos", arch: "x86_64" };
+        let intel = Platform {
+            os: "macos",
+            arch: "x86_64",
+        };
         let q = plan_for(Lang::Elixir, "1.18.4", intel, &fake).unwrap();
         let qx = q.extra.unwrap();
-        assert_eq!(qx.version, "27.3.4.9", "the newest 27.x that has an amd64 build");
+        assert_eq!(
+            qx.version, "27.3.4.9",
+            "the newest 27.x that has an amd64 build"
+        );
         assert!(qx.url.ends_with("macos-amd64.tar.gz"));
         // Without a .sha256sum asset the asset digest is the checksum.
         let p = plan_for(Lang::Elixir, "latest", DARWIN, &elixir_fake(false)).unwrap();
         assert_eq!(p.sha256, SHA_B);
         assert!(plan_for(Lang::Elixir, "1.12", DARWIN, &fake).is_err());
-        assert!(plan_for(Lang::Elixir, "1.19", DARWIN, &fake).is_err(), "release candidates are not offered");
+        assert!(
+            plan_for(Lang::Elixir, "1.19", DARWIN, &fake).is_err(),
+            "release candidates are not offered"
+        );
         // erlef's builds are macOS only.
-        let e = plan_for(Lang::Elixir, "1.18", Platform { os: "linux", arch: "x86_64" }, &fake)
-            .unwrap_err()
-            .to_string();
+        let e = plan_for(
+            Lang::Elixir,
+            "1.18",
+            Platform {
+                os: "linux",
+                arch: "x86_64",
+            },
+            &fake,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(e.contains("macOS"), "{e}");
-        assert_eq!(available(Lang::Elixir, &fake, 5).unwrap(), ["1.18.4", "1.17.3"]);
+        assert_eq!(
+            available(Lang::Elixir, &fake, 5).unwrap(),
+            ["1.18.4", "1.17.3"]
+        );
     }
 
     #[cfg(unix)]
@@ -3778,21 +3901,33 @@ not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
             std::fs::write(zip_dir.join("bin").join(t), "#!/bin/sh\n").unwrap();
         }
         let zip = w.join("elixir-otp-27.zip");
-        assert!(std::process::Command::new("sh")
-            .arg("-c")
-            .arg("cd \"$1\" && zip -qr \"$2\" bin")
-            .arg("sh")
-            .arg(&zip_dir)
-            .arg(&zip)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false), "needs the system zip");
-        let otp = flat_tarball(&w, "otp", &[("bin/erl", "#!/bin/sh\n"), ("lib/kernel/x", "x")]);
-        let ex_url = "https://github.com/elixir-lang/elixir/releases/download/v1.18.4/elixir-otp-27.zip";
+        assert!(
+            std::process::Command::new("sh")
+                .arg("-c")
+                .arg("cd \"$1\" && zip -qr \"$2\" bin")
+                .arg("sh")
+                .arg(&zip_dir)
+                .arg(&zip)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false),
+            "needs the system zip"
+        );
+        let otp = flat_tarball(
+            &w,
+            "otp",
+            &[("bin/erl", "#!/bin/sh\n"), ("lib/kernel/x", "x")],
+        );
+        let ex_url =
+            "https://github.com/elixir-lang/elixir/releases/download/v1.18.4/elixir-otp-27.zip";
         let otp_url = "https://github.com/erlef/otp_builds/releases/download/OTP-27.3.4.9/OTP-27.3.4.9-macos-arm64.tar.gz";
         let fake = Multi {
             texts: BTreeMap::new(),
-            archives: [(ex_url.to_string(), zip.clone()), (otp_url.to_string(), otp.clone())].into(),
+            archives: [
+                (ex_url.to_string(), zip.clone()),
+                (otp_url.to_string(), otp.clone()),
+            ]
+            .into(),
             files: RefCell::new(vec![]),
         };
         let opts = InstallOpts {
@@ -3818,7 +3953,11 @@ not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
         // A wrong Erlang checksum fails the install and leaves nothing.
         let err = install(h(&home), &plan, &opts).unwrap_err().to_string();
         assert!(err.contains("checksum mismatch"), "{err}");
-        assert!(std::fs::read_dir(home.join(".paddock/runtimes/elixir")).unwrap().flatten().next().is_none());
+        assert!(std::fs::read_dir(home.join(".paddock/runtimes/elixir"))
+            .unwrap()
+            .flatten()
+            .next()
+            .is_none());
         // A wrong Elixir checksum too.
         let mut bad = plan.clone();
         bad.sha256 = SHA_A.into();
@@ -3839,9 +3978,18 @@ not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
         assert!(inst.dir.join("otp/bin/erl").is_file());
         let d = delta_for(&inst);
         let p = |s: &str| inst.dir.join(s);
-        assert_eq!(d.prepend, [p("mix-home/escripts"), p("otp/bin"), inst.bin_dir.clone()]);
-        assert!(d.set.contains(&("MIX_HOME".into(), p("mix-home").to_string_lossy().into_owned())));
-        assert!(d.set.contains(&("HEX_HOME".into(), p("hex-home").to_string_lossy().into_owned())));
+        assert_eq!(
+            d.prepend,
+            [p("mix-home/escripts"), p("otp/bin"), inst.bin_dir.clone()]
+        );
+        assert!(d.set.contains(&(
+            "MIX_HOME".into(),
+            p("mix-home").to_string_lossy().into_owned()
+        )));
+        assert!(d.set.contains(&(
+            "HEX_HOME".into(),
+            p("hex-home").to_string_lossy().into_owned()
+        )));
         let _ = std::fs::remove_dir_all(&w);
     }
 
@@ -3855,14 +4003,21 @@ not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
         )
         .unwrap();
         let p = read_pin(Lang::Dotnet, &w).unwrap();
-        assert_eq!((p.version.as_str(), p.file.as_str(), p.at_least), ("8.0.300", "global.json", false));
+        assert_eq!(
+            (p.version.as_str(), p.file.as_str(), p.at_least),
+            ("8.0.300", "global.json", false)
+        );
         std::fs::write(
             w.join("global.json"),
             r#"{"sdk": {"version": "8.0.300", "rollForward": "latestMajor"}}"#,
         )
         .unwrap();
         assert!(read_pin(Lang::Dotnet, &w).unwrap().at_least);
-        std::fs::write(w.join("global.json"), r#"{"sdk": {"rollForward": "latestMajor"}}"#).unwrap();
+        std::fs::write(
+            w.join("global.json"),
+            r#"{"sdk": {"rollForward": "latestMajor"}}"#,
+        )
+        .unwrap();
         assert!(read_pin(Lang::Dotnet, &w).is_none());
         // paddock.toml beats the language's own file.
         std::fs::write(w.join("global.json"), r#"{"sdk": {"version": "8.0.300"}}"#).unwrap();
@@ -3879,11 +4034,26 @@ not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
         };
         let all = vec![mk("9.0.321"), mk("8.0.405"), mk("8.0.308"), mk("8.0.200")];
         let pin = |v: &str, roll: bool| Pin::new(v, "global.json", roll);
-        assert_eq!(pick_pin(&all, &pin("8.0.300", false)).unwrap().version, "8.0.308");
-        assert_eq!(pick_pin(&all, &pin("8.0.200", false)).unwrap().version, "8.0.200");
-        assert!(pick_pin(&all, &pin("8.0.100", false)).is_none(), "another feature band");
-        assert!(pick_pin(&all, &pin("8.0.500", false)).is_none(), "older than the pin");
-        assert_eq!(pick_pin(&all, &pin("8.0.500", true)).unwrap().version, "9.0.321");
+        assert_eq!(
+            pick_pin(&all, &pin("8.0.300", false)).unwrap().version,
+            "8.0.308"
+        );
+        assert_eq!(
+            pick_pin(&all, &pin("8.0.200", false)).unwrap().version,
+            "8.0.200"
+        );
+        assert!(
+            pick_pin(&all, &pin("8.0.100", false)).is_none(),
+            "another feature band"
+        );
+        assert!(
+            pick_pin(&all, &pin("8.0.500", false)).is_none(),
+            "older than the pin"
+        );
+        assert_eq!(
+            pick_pin(&all, &pin("8.0.500", true)).unwrap().version,
+            "9.0.321"
+        );
 
         // mix.exs
         let mix = |req: &str| {
@@ -3895,7 +4065,10 @@ not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
             read_pin(Lang::Elixir, &w)
         };
         let p = mix("~> 1.15").unwrap();
-        assert_eq!((p.version.as_str(), p.range, p.file.as_str()), ("~> 1.15", true, "mix.exs"));
+        assert_eq!(
+            (p.version.as_str(), p.range, p.file.as_str()),
+            ("~> 1.15", true, "mix.exs")
+        );
         let ex = |v: &str| Installed {
             lang: Lang::Elixir,
             version: v.into(),
@@ -3903,7 +4076,11 @@ not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
             bin_dir: w.join(v).join("bin"),
         };
         let all = vec![ex("1.18.4"), ex("1.16.3"), ex("1.14.5")];
-        assert_eq!(pick_pin(&all, &p).unwrap().version, "1.18.4", "~> 1.15 allows 1.x");
+        assert_eq!(
+            pick_pin(&all, &p).unwrap().version,
+            "1.18.4",
+            "~> 1.15 allows 1.x"
+        );
         let p = mix("~> 1.15.2").unwrap();
         assert!(pick_pin(&all, &p).is_none(), "~> 1.15.2 is 1.15.x");
         let p = mix(">= 1.14.0 and < 1.17.0").unwrap();
@@ -3911,9 +4088,16 @@ not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
         let p = mix("~> 1.14 or ~> 1.18").unwrap();
         assert_eq!(pick_pin(&all, &p).unwrap().version, "1.18.4");
         let p = mix("1.16.3").unwrap();
-        assert_eq!((p.range, pick_pin(&all, &p).unwrap().version.as_str()), (false, "1.16.3"));
+        assert_eq!(
+            (p.range, pick_pin(&all, &p).unwrap().version.as_str()),
+            (false, "1.16.3")
+        );
         // No `elixir:` key, or one that is not a requirement.
-        std::fs::write(w.join("mix.exs"), "defmodule X do\n  def project, do: [elixirc_paths: [\"lib\"]]\nend\n").unwrap();
+        std::fs::write(
+            w.join("mix.exs"),
+            "defmodule X do\n  def project, do: [elixirc_paths: [\"lib\"]]\nend\n",
+        )
+        .unwrap();
         assert!(read_pin(Lang::Elixir, &w).is_none());
         let _ = std::fs::remove_dir_all(&w);
     }
@@ -3928,17 +4112,31 @@ not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
         .unwrap();
         let path = write_pin(Lang::Dotnet, &w, "9.0.321").unwrap();
         assert_eq!(path, w.join("global.json"));
-        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(v["sdk"]["version"], "9.0.321");
         assert_eq!(v["sdk"]["rollForward"], "latestFeature");
         assert_eq!(v["msbuild-sdks"]["A"], "1");
         // A partial version has no business in global.json: paddock.toml.
-        assert_eq!(write_pin(Lang::Dotnet, &w, "9.0").unwrap(), w.join("paddock.toml"));
-        assert_eq!(write_pin(Lang::Elixir, &w, "1.18.4").unwrap(), w.join("paddock.toml"));
+        assert_eq!(
+            write_pin(Lang::Dotnet, &w, "9.0").unwrap(),
+            w.join("paddock.toml")
+        );
+        assert_eq!(
+            write_pin(Lang::Elixir, &w, "1.18.4").unwrap(),
+            w.join("paddock.toml")
+        );
         let t = std::fs::read_to_string(w.join("paddock.toml")).unwrap();
-        assert!(t.contains("dotnet = \"9.0\"") && t.contains("elixir = \"1.18.4\""), "{t}");
+        assert!(
+            t.contains("dotnet = \"9.0\"") && t.contains("elixir = \"1.18.4\""),
+            "{t}"
+        );
         // A global.json with comments is refused rather than rewritten into a loss.
-        std::fs::write(w.join("global.json"), "{\n // hi\n \"sdk\": {\"version\": \"8.0.100\"}}").unwrap();
+        std::fs::write(
+            w.join("global.json"),
+            "{\n // hi\n \"sdk\": {\"version\": \"8.0.100\"}}",
+        )
+        .unwrap();
         assert!(write_pin(Lang::Dotnet, &w, "9.0.321").is_err());
         let _ = std::fs::remove_dir_all(&w);
     }
@@ -3971,7 +4169,14 @@ not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
             _ => vec![],
         };
         let none = |_: Lang| None;
-        let e = site_env_with(&w, Some(&w), Some(std::ffi::OsStr::new("/usr/bin")), false, &managed, &none);
+        let e = site_env_with(
+            &w,
+            Some(&w),
+            Some(std::ffi::OsStr::new("/usr/bin")),
+            false,
+            &managed,
+            &none,
+        );
         assert_eq!(e.chosen.len(), 2);
         let path = e.path.unwrap();
         let parts: Vec<PathBuf> = std::env::split_paths(&path).collect();
@@ -3979,7 +4184,10 @@ not-a-hash  cpython-3.10.1+20261201-aarch64-apple-darwin-install_only.tar.gz
         assert_eq!(parts.last().unwrap(), Path::new("/usr/bin"));
         let get = |k: &str| e.set.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
         assert_eq!(get("DOTNET_ROOT").unwrap(), net.dir.to_string_lossy());
-        assert_eq!(get("MIX_HOME").unwrap(), ex.dir.join("mix-home").to_string_lossy());
+        assert_eq!(
+            get("MIX_HOME").unwrap(),
+            ex.dir.join("mix-home").to_string_lossy()
+        );
         assert!(get("DOTNET_CLI_TELEMETRY_OPTOUT").is_none());
         assert_eq!(Lang::parse(".NET"), Some(Lang::Dotnet));
         assert_eq!(Lang::parse("erlang"), Some(Lang::Elixir));

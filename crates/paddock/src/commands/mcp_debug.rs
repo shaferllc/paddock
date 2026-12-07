@@ -268,13 +268,22 @@ fn qs(pairs: &[(&str, Option<&str>)]) -> String {
     let enc = |v: &str| -> String {
         v.bytes()
             .map(|b| match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                    (b as char).to_string()
+                }
                 _ => format!("%{b:02X}"),
             })
             .collect()
     };
-    let q: Vec<String> = pairs.iter().filter_map(|(k, v)| v.map(|v| format!("{k}={}", enc(v)))).collect();
-    if q.is_empty() { String::new() } else { format!("?{}", q.join("&")) }
+    let q: Vec<String> = pairs
+        .iter()
+        .filter_map(|(k, v)| v.map(|v| format!("{k}={}", enc(v))))
+        .collect();
+    if q.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", q.join("&"))
+    }
 }
 
 fn s_arg<'a>(args: &'a Value, k: &str) -> Option<&'a str> {
@@ -697,9 +706,8 @@ fn timeline(api: &Api, args: &Value) -> Result<String> {
     let pick = if want == "latest" {
         reqs.first()
     } else {
-        reqs.iter().find(|r| {
-            r["key"] == want || r["request_id"] == want || r["capture_id"].to_string() == want
-        })
+        reqs.iter()
+            .find(|r| r["key"] == want || r["request_id"] == want || r["capture_id"] == want)
     };
     let Some(pick) = pick else {
         bail!("no request `{want}` in the timeline (try request: \"list\")")
@@ -1261,7 +1269,14 @@ mod tests {
 
     #[test]
     fn query_values_keep_tilde_but_escape_the_rest() {
-        assert_eq!(qs(&[("key", Some("demo~r1.a-b_c")), ("q", Some("a b&c")), ("x", None)]), "?key=demo~r1.a-b_c&q=a%20b%26c");
+        assert_eq!(
+            qs(&[
+                ("key", Some("demo~r1.a-b_c")),
+                ("q", Some("a b&c")),
+                ("x", None)
+            ]),
+            "?key=demo~r1.a-b_c&q=a%20b%26c"
+        );
         assert_eq!(qs(&[("x", None)]), "");
     }
 

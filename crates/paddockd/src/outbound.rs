@@ -85,7 +85,9 @@ fn clean_host(h: &str) -> Option<String> {
     let h = h.trim_end_matches('.').to_ascii_lowercase();
     let ok = !h.is_empty()
         && h.len() <= 253
-        && (h.parse::<IpAddr>().is_ok() || h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b'_'));
+        && (h.parse::<IpAddr>().is_ok()
+            || h.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b'_'));
     ok.then_some(h)
 }
 
@@ -135,12 +137,29 @@ pub fn parse_resolve(s: &str) -> HashMap<String, SocketAddr> {
 }
 
 fn site_name(h: &HeaderMap) -> String {
-    let v = h.get("proxy-authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Basic "));
+    let v = h
+        .get("proxy-authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Basic "));
     let user = v
-        .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b.trim()).ok())
-        .map(|b| String::from_utf8_lossy(&b).split(':').next().unwrap_or("").to_string())
+        .and_then(|b| {
+            base64::engine::general_purpose::STANDARD
+                .decode(b.trim())
+                .ok()
+        })
+        .map(|b| {
+            String::from_utf8_lossy(&b)
+                .split(':')
+                .next()
+                .unwrap_or("")
+                .to_string()
+        })
         .unwrap_or_default();
-    if user.len() <= 64 && user.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b'_') {
+    if user.len() <= 64
+        && user
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b'_')
+    {
         user
     } else {
         String::new()
@@ -154,7 +173,10 @@ fn masked_headers(h: &HeaderMap) -> Vec<(String, String)> {
             let val = if reqlog::is_secret_name(k.as_str()) {
                 REDACTED.to_string()
             } else {
-                String::from_utf8_lossy(v.as_bytes()).chars().take(reqlog::MAX_HEADER_VALUE).collect()
+                String::from_utf8_lossy(v.as_bytes())
+                    .chars()
+                    .take(reqlog::MAX_HEADER_VALUE)
+                    .collect()
             };
             (k.as_str().to_string(), val)
         })
@@ -163,7 +185,10 @@ fn masked_headers(h: &HeaderMap) -> Vec<(String, String)> {
 
 /// A text body worth keeping: only when `on`, small, textual and not compressed.
 fn kept_body(on: bool, h: &HeaderMap, body: &[u8]) -> String {
-    let encoded = h.get("content-encoding").and_then(|v| v.to_str().ok()).is_some_and(|v| !v.eq_ignore_ascii_case("identity"));
+    let encoded = h
+        .get("content-encoding")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| !v.eq_ignore_ascii_case("identity"));
     if !on || body.is_empty() || encoded || !crate::requests::is_text(h) {
         return String::new();
     }
@@ -173,8 +198,17 @@ fn kept_body(on: bool, h: &HeaderMap, body: &[u8]) -> String {
 fn hop_by_hop(name: &str) -> bool {
     matches!(
         name,
-        "connection" | "keep-alive" | "proxy-authenticate" | "proxy-authorization" | "proxy-connection" | "te" | "trailer"
-            | "transfer-encoding" | "upgrade" | "content-length" | "host"
+        "connection"
+            | "keep-alive"
+            | "proxy-authenticate"
+            | "proxy-authorization"
+            | "proxy-connection"
+            | "te"
+            | "trailer"
+            | "transfer-encoding"
+            | "upgrade"
+            | "content-length"
+            | "host"
     )
 }
 
@@ -215,8 +249,16 @@ impl Rec {
     fn url(&self) -> String {
         let scheme = if self.kind == "http" { "http" } else { "https" };
         let default = if self.kind == "http" { 80 } else { 443 };
-        let p = if self.port == default { String::new() } else { format!(":{}", self.port) };
-        let host = if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
+        let p = if self.port == default {
+            String::new()
+        } else {
+            format!(":{}", self.port)
+        };
+        let host = if self.host.contains(':') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
         format!("{scheme}://{host}{p}{}", self.target)
     }
 
@@ -242,12 +284,18 @@ impl Rec {
         let sq = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
         let mut out = format!("curl -X {} {}", sq(&self.method), sq(&self.url()));
         for (k, v) in &self.req_headers {
-            if !matches!(k.as_str(), "host" | "content-length" | "accept-encoding" | "proxy-connection") {
+            if !matches!(
+                k.as_str(),
+                "host" | "content-length" | "accept-encoding" | "proxy-connection"
+            ) {
                 out.push_str(&format!(" -H {}", sq(&format!("{k}: {v}"))));
             }
         }
         if !self.req_body.is_empty() {
-            out.push_str(&format!(" --data-raw {}", sq(&reqlog::redact_body(&self.req_ct, &self.req_body))));
+            out.push_str(&format!(
+                " --data-raw {}",
+                sq(&reqlog::redact_body(&self.req_ct, &self.req_body))
+            ));
         }
         out
     }
@@ -289,13 +337,19 @@ pub struct Shared {
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
 
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 pub fn public_client_config() -> Arc<rustls::ClientConfig> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    Arc::new(rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth())
+    Arc::new(
+        rustls::ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    )
 }
 
 impl Shared {
@@ -329,7 +383,10 @@ impl Shared {
 
     /// FastCGI params for a site: only when it opted in and the proxy is up.
     fn params(&self, site: &str) -> Vec<(String, String)> {
-        if !self.any_site.load(Ordering::Relaxed) || self.port() == 0 || !self.st().sites.contains(site) {
+        if !self.any_site.load(Ordering::Relaxed)
+            || self.port() == 0
+            || !self.st().sites.contains(site)
+        {
             return Vec::new();
         }
         let url = self.url(site);
@@ -362,7 +419,9 @@ impl Shared {
     fn set_inspect(&self, host: &str, on: bool) -> Result<(), String> {
         let host = clean_host(host).ok_or("not a host name")?;
         if host.parse::<IpAddr>().is_ok() {
-            return Err("only DNS names can be inspected (a certificate for an IP isn't supported)".into());
+            return Err(
+                "only DNS names can be inspected (a certificate for an IP isn't supported)".into(),
+            );
         }
         if on && self.cfg.ca.is_none() {
             return Err("the local CA isn't available".into());
@@ -408,15 +467,25 @@ impl Shared {
             None => false,
         };
         if local {
-            let p = if port == 443 { crate::tls::https_port() } else { self.cfg.http_port };
+            let p = if port == 443 {
+                crate::tls::https_port()
+            } else {
+                self.cfg.http_port
+            };
             if p == 0 {
                 return Err("the daemon's own proxy isn't listening there".into());
             }
             return Ok((Kind::Local, SocketAddr::from(([127, 0, 0, 1], p))));
         }
-        let refuse = || format!("refused: {host} is a loopback or private address, which this proxy never connects to");
+        let refuse = || {
+            format!("refused: {host} is a loopback or private address, which this proxy never connects to")
+        };
         if let Ok(ip) = host.parse::<IpAddr>() {
-            return if public_ip(ip) { Ok((Kind::Public, SocketAddr::new(ip, port))) } else { Err(refuse()) };
+            return if public_ip(ip) {
+                Ok((Kind::Public, SocketAddr::new(ip, port)))
+            } else {
+                Err(refuse())
+            };
         }
         let addrs: Vec<SocketAddr> = timeout(CONNECT_T, tokio::net::lookup_host((host, port)))
             .await
@@ -462,14 +531,31 @@ impl Shared {
         }
     }
 
-    async fn connect(self: Arc<Self>, req: Request<Incoming>, site: String) -> Response<Full<Bytes>> {
+    async fn connect(
+        self: Arc<Self>,
+        req: Request<Incoming>,
+        site: String,
+    ) -> Response<Full<Bytes>> {
         let t0 = Instant::now();
-        let (host, port) = match req.uri().authority().map(|a| a.as_str()).map(parse_authority) {
+        let (host, port) = match req
+            .uri()
+            .authority()
+            .map(|a| a.as_str())
+            .map(parse_authority)
+        {
             Some(Ok(v)) => v,
             Some(Err(e)) => return text(StatusCode::BAD_REQUEST, e),
             None => return text(StatusCode::BAD_REQUEST, "CONNECT needs host:port"),
         };
-        let mut rec = Rec { at_ms: now_ms(), site: site.clone(), kind: "tunnel", method: "CONNECT".into(), host: host.clone(), port, ..Default::default() };
+        let mut rec = Rec {
+            at_ms: now_ms(),
+            site: site.clone(),
+            kind: "tunnel",
+            method: "CONNECT".into(),
+            host: host.clone(),
+            port,
+            ..Default::default()
+        };
         let (_, addr) = match self.resolve(&host, port).await {
             Ok(v) => v,
             Err(e) => {
@@ -557,7 +643,11 @@ impl Shared {
         };
         let tls = match timeout(CONNECT_T, tokio_rustls::TlsAcceptor::from(cfg).accept(io)).await {
             Ok(Ok(t)) => t,
-            Ok(Err(e)) => return fail(format!("TLS handshake with the app failed ({e}); does it trust the Paddock CA?")),
+            Ok(Err(e)) => {
+                return fail(format!(
+                    "TLS handshake with the app failed ({e}); does it trust the Paddock CA?"
+                ))
+            }
             Err(_) => return fail("TLS handshake with the app timed out".into()),
         };
         let me = self.clone();
@@ -573,25 +663,50 @@ impl Shared {
     }
 
     fn leaf_config(&self, host: &str) -> Result<Arc<rustls::ServerConfig>, String> {
-        if let Some(c) = self.leaf.lock().unwrap_or_else(|e| e.into_inner()).get(host) {
+        if let Some(c) = self
+            .leaf
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(host)
+        {
             return Ok(c.clone());
         }
         let ca = self.cfg.ca.as_ref().ok_or("the local CA isn't available")?;
-        let (cert, key) = ca.issue(host).map_err(|e| format!("minting a certificate for {host}: {e}"))?;
-        let mut c = rustls::ServerConfig::builder().with_no_client_auth().with_single_cert(vec![cert], key).map_err(|e| e.to_string())?;
+        let (cert, key) = ca
+            .issue(host)
+            .map_err(|e| format!("minting a certificate for {host}: {e}"))?;
+        let mut c = rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key)
+            .map_err(|e| e.to_string())?;
         // HTTP/1.1 only: the relay below speaks nothing else.
         c.alpn_protocols = vec![b"http/1.1".to_vec()];
         let c = Arc::new(c);
-        self.leaf.lock().unwrap_or_else(|e| e.into_inner()).insert(host.to_string(), c.clone());
+        self.leaf
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(host.to_string(), c.clone());
         Ok(c)
     }
 
     /// Relay one request upstream, buffering both bodies (<= [`MAX_BODY`]) and recording it.
-    async fn forward(&self, req: Request<Incoming>, scheme: &'static str, host: String, port: u16, site: &str, inspected: bool) -> Response<Full<Bytes>> {
+    async fn forward(
+        &self,
+        req: Request<Incoming>,
+        scheme: &'static str,
+        host: String,
+        port: u16,
+        site: &str,
+        inspected: bool,
+    ) -> Response<Full<Bytes>> {
         let t0 = Instant::now();
         let bodies = self.bodies.load(Ordering::Relaxed);
         let (parts, body) = req.into_parts();
-        let target = parts.uri.path_and_query().map(|p| p.as_str().to_string()).unwrap_or_else(|| "/".into());
+        let target = parts
+            .uri
+            .path_and_query()
+            .map(|p| p.as_str().to_string())
+            .unwrap_or_else(|| "/".into());
         let mut rec = Rec {
             at_ms: now_ms(),
             site: site.into(),
@@ -602,7 +717,12 @@ impl Shared {
             target: reqlog::redact_target(&target),
             inspected,
             req_headers: masked_headers(&parts.headers),
-            req_ct: parts.headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").into(),
+            req_ct: parts
+                .headers
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .into(),
             ..Default::default()
         };
         let done = |this: &Self, mut rec: Rec, status: StatusCode, err: Option<String>| {
@@ -612,8 +732,17 @@ impl Shared {
             this.push(rec);
             text(status, &err.unwrap_or_default())
         };
-        let Ok(reqb) = Limited::new(body, MAX_BODY).collect().await.map(|c| c.to_bytes()) else {
-            return done(self, rec, StatusCode::PAYLOAD_TOO_LARGE, Some("request body over the 8 MiB cap".into()));
+        let Ok(reqb) = Limited::new(body, MAX_BODY)
+            .collect()
+            .await
+            .map(|c| c.to_bytes())
+        else {
+            return done(
+                self,
+                rec,
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Some("request body over the 8 MiB cap".into()),
+            );
         };
         rec.bytes_out = reqb.len() as u64;
         rec.req_body = kept_body(bodies, &parts.headers, &reqb);
@@ -622,7 +751,9 @@ impl Shared {
             Ok(v) => v,
             Err(e) => return done(self, rec, refusal(&e), Some(e)),
         };
-        let mut out = Request::builder().method(parts.method.clone()).uri(target.as_str());
+        let mut out = Request::builder()
+            .method(parts.method.clone())
+            .uri(target.as_str());
         for (k, v) in &parts.headers {
             if hop_by_hop(k.as_str()) || (bodies && k.as_str() == "accept-encoding") {
                 continue;
@@ -630,14 +761,31 @@ impl Shared {
             out = out.header(k, v);
         }
         let default = if scheme == "http" { 80 } else { 443 };
-        let hostport = if port == default { host.clone() } else { format!("{host}:{port}") };
-        let Ok(out) = out.header("host", hostport).header("connection", "close").body(Full::new(reqb)) else {
-            return done(self, rec, StatusCode::BAD_REQUEST, Some("malformed request".into()));
+        let hostport = if port == default {
+            host.clone()
+        } else {
+            format!("{host}:{port}")
+        };
+        let Ok(out) = out
+            .header("host", hostport)
+            .header("connection", "close")
+            .body(Full::new(reqb))
+        else {
+            return done(
+                self,
+                rec,
+                StatusCode::BAD_REQUEST,
+                Some("malformed request".into()),
+            );
         };
         let res = timeout(EXCHANGE_T, async {
-            let tcp = timeout(CONNECT_T, TcpStream::connect(addr)).await.map_err(|_| format!("connect to {host}:{port} timed out"))?.map_err(|e| format!("connect to {host}:{port} failed: {e}"))?;
+            let tcp = timeout(CONNECT_T, TcpStream::connect(addr))
+                .await
+                .map_err(|_| format!("connect to {host}:{port} timed out"))?
+                .map_err(|e| format!("connect to {host}:{port} failed: {e}"))?;
             let resp = if scheme == "https" {
-                let name = ServerName::try_from(host.clone()).map_err(|_| "bad host name".to_string())?;
+                let name =
+                    ServerName::try_from(host.clone()).map_err(|_| "bad host name".to_string())?;
                 let tls = timeout(CONNECT_T, self.connector(&kind)?.connect(name, tcp))
                     .await
                     .map_err(|_| "TLS handshake with the server timed out".to_string())?
@@ -647,19 +795,35 @@ impl Shared {
                 exchange(TokioIo::new(tcp), out).await?
             };
             let (p, b) = resp.into_parts();
-            let b = Limited::new(b, MAX_BODY).collect().await.map_err(|_| "response body over the 8 MiB cap".to_string())?.to_bytes();
+            let b = Limited::new(b, MAX_BODY)
+                .collect()
+                .await
+                .map_err(|_| "response body over the 8 MiB cap".to_string())?
+                .to_bytes();
             Ok::<_, String>((p, b))
         })
         .await;
         let (p, b) = match res {
             Ok(Ok(v)) => v,
             Ok(Err(e)) => return done(self, rec, StatusCode::BAD_GATEWAY, Some(e)),
-            Err(_) => return done(self, rec, StatusCode::GATEWAY_TIMEOUT, Some("the server took over 60 s".into())),
+            Err(_) => {
+                return done(
+                    self,
+                    rec,
+                    StatusCode::GATEWAY_TIMEOUT,
+                    Some("the server took over 60 s".into()),
+                )
+            }
         };
         rec.status = p.status.as_u16();
         rec.bytes_in = b.len() as u64;
         rec.res_headers = masked_headers(&p.headers);
-        rec.res_ct = p.headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").into();
+        rec.res_ct = p
+            .headers
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .into();
         rec.res_body = kept_body(bodies, &p.headers, &b);
         rec.dur_ms = t0.elapsed().as_millis() as u64;
         self.push(rec);
@@ -669,7 +833,8 @@ impl Shared {
                 r = r.header(k, v);
             }
         }
-        r.body(Full::new(b)).unwrap_or_else(|_| text(StatusCode::BAD_GATEWAY, "bad response"))
+        r.body(Full::new(b))
+            .unwrap_or_else(|_| text(StatusCode::BAD_GATEWAY, "bad response"))
     }
 }
 
@@ -685,7 +850,10 @@ fn refusal(e: &str) -> StatusCode {
 fn text(status: StatusCode, msg: &str) -> Response<Full<Bytes>> {
     let mut r = Response::new(Full::new(Bytes::from(msg.to_string())));
     *r.status_mut() = status;
-    r.headers_mut().insert("content-type", HeaderValue::from_static("text/plain; charset=utf-8"));
+    r.headers_mut().insert(
+        "content-type",
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
     r
 }
 
@@ -693,11 +861,15 @@ async fn exchange<IO>(io: IO, req: Request<Full<Bytes>>) -> Result<Response<Inco
 where
     IO: hyper::rt::Read + hyper::rt::Write + Unpin + Send + 'static,
 {
-    let (mut tx, conn) = hyper::client::conn::http1::handshake(io).await.map_err(|e| e.to_string())?;
+    let (mut tx, conn) = hyper::client::conn::http1::handshake(io)
+        .await
+        .map_err(|e| e.to_string())?;
     tokio::spawn(async move {
         let _ = conn.await;
     });
-    tx.send_request(req).await.map_err(|e| format!("upstream: {e}"))
+    tx.send_request(req)
+        .await
+        .map_err(|e| format!("upstream: {e}"))
 }
 
 /// Copy `r` to `w` counting bytes; ends on EOF, idle timeout, error or the byte cap.
@@ -708,7 +880,9 @@ async fn pump<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(mut r: R, mut w: W, n
             Ok(Ok(k)) if k > 0 => k,
             _ => break,
         };
-        if n.fetch_add(k as u64, Ordering::Relaxed) + k as u64 > MAX_TUNNEL || w.write_all(&buf[..k]).await.is_err() {
+        if n.fetch_add(k as u64, Ordering::Relaxed) + k as u64 > MAX_TUNNEL
+            || w.write_all(&buf[..k]).await.is_err()
+        {
             break;
         }
     }
@@ -721,7 +895,9 @@ pub async fn run(listener: TcpListener, sh: Arc<Shared>) {
         sh.port.store(a.port() as u64, Ordering::Relaxed);
     }
     loop {
-        let Ok((stream, peer)) = listener.accept().await else { continue };
+        let Ok((stream, peer)) = listener.accept().await else {
+            continue;
+        };
         if !peer.ip().is_loopback() {
             continue;
         }
@@ -752,15 +928,29 @@ impl<F: std::future::Future> MapInfallible for F {}
 /// Bind and run the daemon's proxy. `PADDOCK_OUTBOUND_PORT`, else 9914, else any free port.
 pub async fn serve(registry: Arc<Mutex<Registry>>, http_port: u16) -> anyhow::Result<()> {
     let ca = LocalCa::load_or_create().ok().map(Arc::new);
-    let resolve = paddock_core::env::var("PADDOCK_OUTBOUND_RESOLVE").map(|s| parse_resolve(&s)).unwrap_or_default();
-    let sh = Shared::new(Cfg { registry: Some(registry), http_port, resolve, ca, up_tls: public_client_config(), max_conns: MAX_CONNS });
-    let preferred = paddock_core::env::var("PADDOCK_OUTBOUND_PORT").and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_PORT);
+    let resolve = paddock_core::env::var("PADDOCK_OUTBOUND_RESOLVE")
+        .map(|s| parse_resolve(&s))
+        .unwrap_or_default();
+    let sh = Shared::new(Cfg {
+        registry: Some(registry),
+        http_port,
+        resolve,
+        ca,
+        up_tls: public_client_config(),
+        max_conns: MAX_CONNS,
+    });
+    let preferred = paddock_core::env::var("PADDOCK_OUTBOUND_PORT")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(DEFAULT_PORT);
     let listener = match TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], preferred))).await {
         Ok(l) => l,
         Err(_) => TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await?,
     };
     let _ = SHARED.set(sh.clone());
-    tracing::info!(port = listener.local_addr()?.port(), "outbound proxy listening");
+    tracing::info!(
+        port = listener.local_addr()?.port(),
+        "outbound proxy listening"
+    );
     run(listener, sh).await;
     Ok(())
 }
@@ -793,7 +983,13 @@ impl Shared {
     }
 
     fn list(&self, after: u64) -> Value {
-        let rows: Vec<Value> = self.st().ring.iter().filter(|r| r.id > after || r.open).map(Rec::summary).collect();
+        let rows: Vec<Value> = self
+            .st()
+            .ring
+            .iter()
+            .filter(|r| r.id > after || r.open)
+            .map(Rec::summary)
+            .collect();
         let mut v = self.status();
         v["recs"] = json!(rows);
         v["known"] = json!(crate::tinker::site_names());
@@ -803,7 +999,13 @@ impl Shared {
     fn ctl(&self, v: &Value) -> Result<Value, String> {
         let on = v["on"].as_bool().unwrap_or(false);
         match v["action"].as_str().unwrap_or("") {
-            "site" => self.set_site(v["site"].as_str().filter(|s| clean_host(s).is_some()).ok_or("site required")?, on)?,
+            "site" => self.set_site(
+                v["site"]
+                    .as_str()
+                    .filter(|s| clean_host(s).is_some())
+                    .ok_or("site required")?,
+                on,
+            )?,
             "inspect" => self.set_inspect(v["host"].as_str().ok_or("host required")?, on)?,
             "bodies" => self.bodies.store(on, Ordering::Relaxed),
             "clear" => self.st().ring.clear(),
@@ -817,13 +1019,21 @@ impl Shared {
         if !paddock_core::mock::valid_name(name) {
             return Err("name must be a-z, 0-9, `-`".into());
         }
-        let rec = self.st().ring.iter().find(|r| r.id == id).cloned().ok_or("that request is gone")?;
+        let rec = self
+            .st()
+            .ring
+            .iter()
+            .find(|r| r.id == id)
+            .cloned()
+            .ok_or("that request is gone")?;
         let route_path = rec.target.split('?').next().unwrap_or("/").to_string();
         let route = mock_route(&rec, &route_path)?;
         let dir = paddock_core::mock::mocks_dir(None).map_err(|e| e.to_string())?;
         let routes = crate::mocks::save_route(&dir, name, route)?;
         crate::mocks::RELOAD.notify_one();
-        Ok(json!({"ok": true, "name": name, "method": rec.method, "path": route_path, "status": rec.status, "routes": routes, "host": format!("{name}.mock.<tld>")}))
+        Ok(
+            json!({"ok": true, "name": name, "method": rec.method, "path": route_path, "status": rec.status, "routes": routes, "host": format!("{name}.mock.<tld>")}),
+        )
     }
 }
 
@@ -837,26 +1047,53 @@ fn mock_route(rec: &Rec, path: &str) -> Result<paddock_core::mock::Route, String
     if rec.res_body.is_empty() && rec.bytes_in > 0 {
         return Err("no response body was captured: turn on \"Capture text bodies\" (and inspect the host for https), then repeat the call".into());
     }
-    let headers: Vec<(String, String)> = rec.res_headers.iter().map(|(k, v)| (k.to_ascii_lowercase(), v.clone())).collect();
-    crate::mocks::recorded_route(&rec.method, path, rec.status, &headers, rec.res_body.as_bytes())
+    let headers: Vec<(String, String)> = rec
+        .res_headers
+        .iter()
+        .map(|(k, v)| (k.to_ascii_lowercase(), v.clone()))
+        .collect();
+    crate::mocks::recorded_route(
+        &rec.method,
+        path,
+        rec.status,
+        &headers,
+        rec.res_body.as_bytes(),
+    )
 }
 
 pub async fn handle(req: Request<Incoming>) -> Response<crate::dumps::DumpsBody> {
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
     let plain = |s: StatusCode, m: &'static str| crate::tinker::reply(s, "text/plain", m);
-    if !crate::tinker::same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    if !crate::tinker::same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return plain(StatusCode::FORBIDDEN, "forbidden");
     }
     let token = crate::tinker::token_ok(hdr("x-paddock-tinker").as_deref());
     let (method, path) = (req.method().clone(), req.uri().path().to_string());
     let q = |k: &str| {
         let pre = format!("{k}=");
-        req.uri().query().and_then(|q| q.split('&').find_map(|p| p.strip_prefix(pre.as_str()))).map(str::to_string)
+        req.uri()
+            .query()
+            .and_then(|q| q.split('&').find_map(|p| p.strip_prefix(pre.as_str())))
+            .map(str::to_string)
     };
     if method == Method::GET && path == "/outbound" {
         return crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", PAGE);
     }
-    let Some(sh) = SHARED.get() else { return plain(StatusCode::SERVICE_UNAVAILABLE, "the outbound proxy isn't running") };
+    let Some(sh) = SHARED.get() else {
+        return plain(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the outbound proxy isn't running",
+        );
+    };
     match (&method, path.as_str()) {
         (&Method::GET, "/outbound.json") => match q("id").and_then(|v| v.parse::<u64>().ok()) {
             Some(id) => match sh.st().ring.iter().find(|r| r.id == id) {
@@ -869,12 +1106,19 @@ pub async fn handle(req: Request<Incoming>) -> Response<crate::dumps::DumpsBody>
             if !token {
                 return plain(StatusCode::FORBIDDEN, "forbidden");
             }
-            let Ok(raw) = Limited::new(req.into_body(), 4096).collect().await.map(|c| c.to_bytes()) else {
+            let Ok(raw) = Limited::new(req.into_body(), 4096)
+                .collect()
+                .await
+                .map(|c| c.to_bytes())
+            else {
                 return plain(StatusCode::BAD_REQUEST, "bad body");
             };
             let v: Value = serde_json::from_slice(&raw).unwrap_or_default();
             let r = if path == "/outbound/mock" {
-                sh.mock(v["id"].as_u64().unwrap_or(0), v["name"].as_str().unwrap_or(""))
+                sh.mock(
+                    v["id"].as_u64().unwrap_or(0),
+                    v["name"].as_str().unwrap_or(""),
+                )
             } else {
                 sh.ctl(&v)
             };
@@ -886,14 +1130,28 @@ pub async fn handle(req: Request<Incoming>) -> Response<crate::dumps::DumpsBody>
 
 /// `paddock outbound`: `status` (url, port, sites), `on`, `off`.
 pub async fn dispatch(state: &DaemonState, action: &str, site: Option<String>) -> Ipc {
-    let msg = |v: Value| Ipc::Message { text: v.to_string() };
+    let msg = |v: Value| Ipc::Message {
+        text: v.to_string(),
+    };
     let err = |m: &str| Ipc::Error { message: m.into() };
-    let Some(sh) = SHARED.get() else { return err("the outbound proxy isn't running") };
+    let Some(sh) = SHARED.get() else {
+        return err("the outbound proxy isn't running");
+    };
     match action {
         "status" => msg(sh.status()),
         "on" | "off" => {
-            let Some(site) = site.map(|s| s.to_lowercase()) else { return err("a site name is required") };
-            if action == "on" && !state.registry.lock().await.site_infos().iter().any(|s| s.name == site) {
+            let Some(site) = site.map(|s| s.to_lowercase()) else {
+                return err("a site name is required");
+            };
+            if action == "on"
+                && !state
+                    .registry
+                    .lock()
+                    .await
+                    .site_infos()
+                    .iter()
+                    .any(|s| s.name == site)
+            {
                 return err(&format!("no site named `{site}` (see `paddock sites`)"));
             }
             match sh.set_site(&site, action == "on") {

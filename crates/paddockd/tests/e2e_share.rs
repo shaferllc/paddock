@@ -230,7 +230,7 @@ fn a_cloudflare_quick_tunnel_is_supervised_restarted_and_stopped() {
 
     // Kill the whole agent group the way a crash would.
     let st = Command::new("/bin/kill")
-        .args(["-KILL", &format!("-{pgid1}")])
+        .args(["-KILL", "--", &format!("-{pgid1}")])
         .status()
         .unwrap();
     assert!(st.success());

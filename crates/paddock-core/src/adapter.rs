@@ -266,7 +266,11 @@ fn expand(s: &str, site: &str, project: &Path, port: u16) -> String {
     if out.contains("{pm") {
         let agent = crate::node::detect_agent(project).agent;
         // npm needs `--` before flags meant for the script; the others do not.
-        let sep = if agent == crate::node::Agent::Npm { "--" } else { "" };
+        let sep = if agent == crate::node::Agent::Npm {
+            "--"
+        } else {
+            ""
+        };
         out = out
             .replace("{pm_run}", &format!("{} run", agent.as_str()))
             .replace("{pm_sep}", sep)
@@ -1065,7 +1069,10 @@ pub fn rails_step(project: &Path, args: &[String]) -> Step {
     let (program, mut a) = if binstub.is_file() {
         ("bin/rails".to_string(), vec![])
     } else {
-        ("bundle".to_string(), vec!["exec".to_string(), "rails".to_string()])
+        (
+            "bundle".to_string(),
+            vec!["exec".to_string(), "rails".to_string()],
+        )
     };
     a.extend(args.iter().cloned());
     Step {
@@ -1221,7 +1228,11 @@ pub fn db_env_vars(
         }
         // Rails' own scheme names (`postgresql://`, `mysql2://`).
         "rails" => {
-            let scheme = if scheme == "mysql" { "mysql2" } else { "postgresql" };
+            let scheme = if scheme == "mysql" {
+                "mysql2"
+            } else {
+                "postgresql"
+            };
             put(
                 "DATABASE_URL",
                 format!("{scheme}://{user}@127.0.0.1:{port}/{database}"),
@@ -1480,8 +1491,11 @@ mod tests {
             None
         );
         assert_eq!(
-            detected(&[("Gemfile", "gem 'rails', '~> 8.0'"), ("config/application.rb", "")])
-                .as_deref(),
+            detected(&[
+                ("Gemfile", "gem 'rails', '~> 8.0'"),
+                ("config/application.rb", "")
+            ])
+            .as_deref(),
             Some("rails")
         );
         assert_eq!(
@@ -1507,36 +1521,150 @@ mod tests {
         };
         vec![
             ("nextjs", vec![("package.json", pkg(r#""next":"15""#))]),
-            ("nuxt", vec![("package.json", pkg(r#""nuxt":"3","vite":"6""#))]),
-            ("sveltekit", vec![("package.json", pkg(r#""@sveltejs/kit":"2","vite":"6""#))]),
-            ("remix", vec![("package.json", pkg(r#""@remix-run/dev":"2","vite":"6""#))]),
-            ("remix", vec![("package.json", pkg(r#""@react-router/dev":"7","vite":"6""#))]),
-            ("astro", vec![("package.json", pkg(r#""astro":"5","vite":"6""#))]),
-            ("vite", vec![("package.json", pkg(r#""vite":"6","react":"19""#))]),
-            ("node-server", vec![("package.json", pkg(r#""express":"4""#))]),
-            ("node-server", vec![("package.json", pkg(r#""fastify":"5""#))]),
+            (
+                "nuxt",
+                vec![("package.json", pkg(r#""nuxt":"3","vite":"6""#))],
+            ),
+            (
+                "sveltekit",
+                vec![("package.json", pkg(r#""@sveltejs/kit":"2","vite":"6""#))],
+            ),
+            (
+                "remix",
+                vec![("package.json", pkg(r#""@remix-run/dev":"2","vite":"6""#))],
+            ),
+            (
+                "remix",
+                vec![("package.json", pkg(r#""@react-router/dev":"7","vite":"6""#))],
+            ),
+            (
+                "astro",
+                vec![("package.json", pkg(r#""astro":"5","vite":"6""#))],
+            ),
+            (
+                "vite",
+                vec![("package.json", pkg(r#""vite":"6","react":"19""#))],
+            ),
+            (
+                "node-server",
+                vec![("package.json", pkg(r#""express":"4""#))],
+            ),
+            (
+                "node-server",
+                vec![("package.json", pkg(r#""fastify":"5""#))],
+            ),
             ("node-server", vec![("package.json", pkg(r#""hono":"4""#))]),
-            ("nestjs", vec![("package.json", pkg(r#""@nestjs/core":"11","express":"4""#))]),
-            ("fastapi", vec![("main.py", ""), ("requirements.txt", "fastapi\nuvicorn")]),
-            ("fastapi", vec![("app/main.py", ""), ("pyproject.toml", "dependencies = [\"fastapi\"]")]),
-            ("flask", vec![("app.py", ""), ("requirements.txt", "Flask==3.0")]),
-            ("django", vec![("manage.py", ""), ("requirements.txt", "django\nflask-cors")]),
-            ("gin", vec![("go.mod", "module x\nrequire github.com/gin-gonic/gin v1.10.0"), ("main.go", "")]),
-            ("echo", vec![("go.mod", "module x\nrequire github.com/labstack/echo/v4 v4.12.0")]),
-            ("fiber", vec![("go.mod", "module x\nrequire github.com/gofiber/fiber/v2 v2.52.0")]),
-            ("chi", vec![("go.mod", "module x\nrequire github.com/go-chi/chi/v5 v5.1.0")]),
-            ("axum", vec![("Cargo.toml", "[dependencies]\naxum = \"0.8\"")]),
-            ("actix", vec![("Cargo.toml", "[dependencies]\nactix-web = \"4\"")]),
-            ("rocket", vec![("Cargo.toml", "[dependencies]\nrocket = \"0.5\"")]),
-            ("phoenix", vec![("mix.exs", "defp deps do [{:phoenix, \"~> 1.7\"}] end")]),
-            ("spring-boot", vec![("pom.xml", "<parent><artifactId>spring-boot-starter-parent</artifactId></parent>")]),
-            ("spring-boot", vec![("build.gradle.kts", "id(\"org.springframework.boot\") // spring-boot")]),
-            ("aspnet", vec![("Web.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\"></Project>")]),
-            ("rails", vec![("Gemfile", "gem \"rails\""), ("config/application.rb", "")]),
-            ("sinatra", vec![("Gemfile", "gem \"sinatra\""), ("app.rb", "")]),
+            (
+                "nestjs",
+                vec![("package.json", pkg(r#""@nestjs/core":"11","express":"4""#))],
+            ),
+            (
+                "fastapi",
+                vec![("main.py", ""), ("requirements.txt", "fastapi\nuvicorn")],
+            ),
+            (
+                "fastapi",
+                vec![
+                    ("app/main.py", ""),
+                    ("pyproject.toml", "dependencies = [\"fastapi\"]"),
+                ],
+            ),
+            (
+                "flask",
+                vec![("app.py", ""), ("requirements.txt", "Flask==3.0")],
+            ),
+            (
+                "django",
+                vec![
+                    ("manage.py", ""),
+                    ("requirements.txt", "django\nflask-cors"),
+                ],
+            ),
+            (
+                "gin",
+                vec![
+                    (
+                        "go.mod",
+                        "module x\nrequire github.com/gin-gonic/gin v1.10.0",
+                    ),
+                    ("main.go", ""),
+                ],
+            ),
+            (
+                "echo",
+                vec![(
+                    "go.mod",
+                    "module x\nrequire github.com/labstack/echo/v4 v4.12.0",
+                )],
+            ),
+            (
+                "fiber",
+                vec![(
+                    "go.mod",
+                    "module x\nrequire github.com/gofiber/fiber/v2 v2.52.0",
+                )],
+            ),
+            (
+                "chi",
+                vec![(
+                    "go.mod",
+                    "module x\nrequire github.com/go-chi/chi/v5 v5.1.0",
+                )],
+            ),
+            (
+                "axum",
+                vec![("Cargo.toml", "[dependencies]\naxum = \"0.8\"")],
+            ),
+            (
+                "actix",
+                vec![("Cargo.toml", "[dependencies]\nactix-web = \"4\"")],
+            ),
+            (
+                "rocket",
+                vec![("Cargo.toml", "[dependencies]\nrocket = \"0.5\"")],
+            ),
+            (
+                "phoenix",
+                vec![("mix.exs", "defp deps do [{:phoenix, \"~> 1.7\"}] end")],
+            ),
+            (
+                "spring-boot",
+                vec![(
+                    "pom.xml",
+                    "<parent><artifactId>spring-boot-starter-parent</artifactId></parent>",
+                )],
+            ),
+            (
+                "spring-boot",
+                vec![(
+                    "build.gradle.kts",
+                    "id(\"org.springframework.boot\") // spring-boot",
+                )],
+            ),
+            (
+                "aspnet",
+                vec![(
+                    "Web.csproj",
+                    "<Project Sdk=\"Microsoft.NET.Sdk.Web\"></Project>",
+                )],
+            ),
+            (
+                "rails",
+                vec![("Gemfile", "gem \"rails\""), ("config/application.rb", "")],
+            ),
+            (
+                "sinatra",
+                vec![("Gemfile", "gem \"sinatra\""), ("app.rb", "")],
+            ),
             ("rack", vec![("Gemfile", "gem \"rack\""), ("config.ru", "")]),
-            ("fresh", vec![("deno.json", r#"{"imports":{"fresh":"jsr:@fresh/core"}}"#)]),
-            ("deno", vec![("deno.json", r#"{"tasks":{"dev":"deno run main.ts"}}"#)]),
+            (
+                "fresh",
+                vec![("deno.json", r#"{"imports":{"fresh":"jsr:@fresh/core"}}"#)],
+            ),
+            (
+                "deno",
+                vec![("deno.json", r#"{"tasks":{"dev":"deno run main.ts"}}"#)],
+            ),
             ("bun", vec![("bun.lock", "")]),
             ("go", vec![("go.mod", "module x"), ("main.go", "")]),
         ]
@@ -1552,10 +1680,19 @@ mod tests {
             let cmd = a.render_command("shop", &dir, 4321);
             let env = a.render_env("shop", &dir, 4321);
             let all = format!("{cmd} {env:?}");
-            assert!(!all.contains("{port}") && !all.contains("{site}") && !all.contains("{path}"), "{want}: placeholder left in {all}");
-            assert!(!all.contains("0.0.0.0"), "{want} binds every interface: {all}");
+            assert!(
+                !all.contains("{port}") && !all.contains("{site}") && !all.contains("{path}"),
+                "{want}: placeholder left in {all}"
+            );
+            assert!(
+                !all.contains("0.0.0.0"),
+                "{want} binds every interface: {all}"
+            );
             if a.port.is_none() {
-                assert!(all.contains("4321"), "{want}: port never reaches the process: {all}");
+                assert!(
+                    all.contains("4321"),
+                    "{want}: port never reaches the process: {all}"
+                );
             }
             let _ = std::fs::remove_dir_all(&dir);
         }
@@ -1572,13 +1709,33 @@ mod tests {
                 "{n}"
             );
         }
-        assert_eq!(b["rails"].render_env("shop", &dir, 1)["RAILS_DEVELOPMENT_HOSTS"], "shop.test");
-        assert!(b["django"].render_env("shop", &dir, 1)["DJANGO_ALLOWED_HOSTS"].contains("shop.test"));
-        assert_eq!(b["phoenix"].render_env("shop", &dir, 1)["PHX_HOST"], "shop.test");
-        assert_eq!(b["rocket"].render_env("shop", &dir, 1)["ROCKET_ADDRESS"], "127.0.0.1");
-        assert_eq!(b["aspnet"].render_env("shop", &dir, 7)["ASPNETCORE_URLS"], "http://127.0.0.1:7");
-        assert_eq!(b["spring-boot"].render_env("shop", &dir, 7)["SERVER_PORT"], "7");
-        assert_eq!(b["spring-boot"].render_env("shop", &dir, 7)["SERVER_ADDRESS"], "127.0.0.1");
+        assert_eq!(
+            b["rails"].render_env("shop", &dir, 1)["RAILS_DEVELOPMENT_HOSTS"],
+            "shop.test"
+        );
+        assert!(
+            b["django"].render_env("shop", &dir, 1)["DJANGO_ALLOWED_HOSTS"].contains("shop.test")
+        );
+        assert_eq!(
+            b["phoenix"].render_env("shop", &dir, 1)["PHX_HOST"],
+            "shop.test"
+        );
+        assert_eq!(
+            b["rocket"].render_env("shop", &dir, 1)["ROCKET_ADDRESS"],
+            "127.0.0.1"
+        );
+        assert_eq!(
+            b["aspnet"].render_env("shop", &dir, 7)["ASPNETCORE_URLS"],
+            "http://127.0.0.1:7"
+        );
+        assert_eq!(
+            b["spring-boot"].render_env("shop", &dir, 7)["SERVER_PORT"],
+            "7"
+        );
+        assert_eq!(
+            b["spring-boot"].render_env("shop", &dir, 7)["SERVER_ADDRESS"],
+            "127.0.0.1"
+        );
     }
 
     #[test]
@@ -1586,12 +1743,20 @@ mod tests {
         let pkg = |d: &str| format!(r#"{{"dependencies":{{{d}}}}}"#);
         // A Vite-based meta-framework is that framework, not plain Vite.
         assert_eq!(
-            detected(&[("package.json", &pkg(r#""astro":"5","vite":"6","express":"4""#))]).as_deref(),
+            detected(&[(
+                "package.json",
+                &pkg(r#""astro":"5","vite":"6","express":"4""#)
+            )])
+            .as_deref(),
             Some("astro")
         );
         // Django wins over a Flask mention (flask-cors) and over FastAPI.
         assert_eq!(
-            detected(&[("manage.py", ""), ("requirements.txt", "flask-cors\nfastapi")]).as_deref(),
+            detected(&[
+                ("manage.py", ""),
+                ("requirements.txt", "flask-cors\nfastapi")
+            ])
+            .as_deref(),
             Some("django")
         );
         // A community Rust framework beats the generic web-framework presets.
@@ -1620,8 +1785,17 @@ mod tests {
 
     #[test]
     fn wildcard_markers_match_one_folder_and_nothing_else() {
-        let dir = project(&[("App.csproj", "Microsoft.NET.Sdk.Web"), ("sub/Other.csproj", "x")]);
-        let m = |file: &str, text: Option<&str>| Marker { file: file.into(), text: text.map(Into::into) }.matches(&dir);
+        let dir = project(&[
+            ("App.csproj", "Microsoft.NET.Sdk.Web"),
+            ("sub/Other.csproj", "x"),
+        ]);
+        let m = |file: &str, text: Option<&str>| {
+            Marker {
+                file: file.into(),
+                text: text.map(Into::into),
+            }
+            .matches(&dir)
+        };
         assert!(m("*.csproj", None));
         assert!(m("*.csproj", Some("sdk.web")));
         assert!(!m("*.csproj", Some("Worker")));
@@ -1637,7 +1811,10 @@ mod tests {
     fn detect_a_site_that_is_a_php_project_is_left_to_php() {
         // Symfony, Laravel Octane and FrankenPHP are PHP: served by FPM or the
         // Octane runtime, never suggested an adapter (see registry::suggest_adapter).
-        let dir = project(&[("composer.json", r#"{"require":{"symfony/framework-bundle":"7"}}"#)]);
+        let dir = project(&[(
+            "composer.json",
+            r#"{"require":{"symfony/framework-bundle":"7"}}"#,
+        )]);
         assert!(detect(&dir, &builtin()).is_none());
     }
 
@@ -1664,7 +1841,10 @@ mod tests {
         assert_eq!(detected(&[("package.json", "{}")]), None);
 
         let b = builtin();
-        let dir = project(&[("package.json", &pkg(r#""vite":"6""#)), ("pnpm-lock.yaml", "")]);
+        let dir = project(&[
+            ("package.json", &pkg(r#""vite":"6""#)),
+            ("pnpm-lock.yaml", ""),
+        ]);
         assert_eq!(
             b["vite"].render_command("web", &dir, 4123),
             "pnpm run dev  --host 127.0.0.1 --port 4123 --strictPort"
@@ -1678,7 +1858,9 @@ mod tests {
             .render_command("web", &npm, 4000)
             .starts_with("npm run dev -- --port 4000"));
         let bun = project(&[("package.json", "{}"), ("bun.lock", "")]);
-        assert!(b["node-server"].render_command("api", &bun, 1).contains("bun run start"));
+        assert!(b["node-server"]
+            .render_command("api", &bun, 1)
+            .contains("bun run start"));
     }
 
     #[test]
@@ -1698,7 +1880,10 @@ mod tests {
         ]);
         assert!(!wants_db_env("rails", &own));
         let v = db_env_vars("rails", "postgres", 5432, "blog");
-        assert_eq!(v["DATABASE_URL"], "postgresql://postgres@127.0.0.1:5432/blog");
+        assert_eq!(
+            v["DATABASE_URL"],
+            "postgresql://postgres@127.0.0.1:5432/blog"
+        );
         let v = db_env_vars("rails", "mysql", 3306, "blog");
         assert_eq!(v["DATABASE_URL"], "mysql2://root@127.0.0.1:3306/blog");
     }
@@ -1707,7 +1892,10 @@ mod tests {
     fn rails_steps_prefer_the_binstub() {
         let with = project(&[("bin/rails", "#!/usr/bin/env ruby\n")]);
         let s = rails_step(&with, &["db:migrate".into()]);
-        assert_eq!((s.program.as_str(), s.args.as_slice()), ("bin/rails", &["db:migrate".to_string()][..]));
+        assert_eq!(
+            (s.program.as_str(), s.args.as_slice()),
+            ("bin/rails", &["db:migrate".to_string()][..])
+        );
         let without = project(&[("Gemfile", "")]);
         let s = rails_step(&without, &["console".into()]);
         assert_eq!(s.program, "bundle");
@@ -1799,8 +1987,14 @@ mod tests {
         let g = builtin()["goravel"].render_env("blog", Path::new("/p"), 4101);
         assert_eq!(g["APP_PORT"], "4101");
         let django = builtin()["django"].render_command("b", Path::new("/p"), 9);
-        assert!(django.ends_with("manage.py runserver 127.0.0.1:9"), "{django}");
-        assert!(django.contains(".venv/bin/python"), "a project venv is preferred: {django}");
+        assert!(
+            django.ends_with("manage.py runserver 127.0.0.1:9"),
+            "{django}"
+        );
+        assert!(
+            django.contains(".venv/bin/python"),
+            "a project venv is preferred: {django}"
+        );
     }
 
     #[test]

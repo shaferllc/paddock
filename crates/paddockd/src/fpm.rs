@@ -981,7 +981,19 @@ fn derive_fpm(php_bin: &Path) -> Option<PathBuf> {
             return Some(c);
         }
     }
-    which("php-fpm")
+    which("php-fpm").or_else(|| versioned_fpm(php_bin))
+}
+
+/// Debian/Ubuntu name it by version: `/usr/bin/php` → (symlink) `php8.4`, whose
+/// FPM is `/usr/sbin/php-fpm8.4`.
+fn versioned_fpm(php_bin: &Path) -> Option<PathBuf> {
+    let real = php_bin.canonicalize().ok()?;
+    let version = real.file_name()?.to_str()?.strip_prefix("php")?;
+    let fpm = real
+        .parent()?
+        .parent()?
+        .join(format!("sbin/php-fpm{version}"));
+    fpm.is_file().then_some(fpm)
 }
 
 /// Windows: `…\php.exe` → the `php-cgi.exe` beside it, else `$PATH`.

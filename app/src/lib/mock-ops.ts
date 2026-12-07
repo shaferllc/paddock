@@ -239,7 +239,7 @@ export async function opsJson(args: string[]): Promise<any | undefined> {
       if (b === "channel") return { channel };
       await sleep(600);
       if (params.get("update") === "offline") return { status: "unavailable", error: "dns error: failed to lookup address information", current: "0.5.3", channel };
-      return { status: "update_available", current: "0.5.3", channel, latest: "v0.6.0", url: "https://github.com/dply-io/paddock/releases/tag/v0.6.0", published_at: "2026-12-01T12:00:00Z", notes: "## What's new\n\n- Reverb, queues and the scheduler\n- Request capture and replay\n- Snapshots before you break things\n", install: [{ platform: "macos", command: "brew upgrade paddock", planned: false }] };
+      return { status: "update_available", current: "0.5.3", channel, latest: "v0.6.0", url: "https://github.com/shaferllc/paddock/releases/tag/v0.6.0", published_at: "2026-12-01T12:00:00Z", notes: "## What's new\n\n- Reverb, queues and the scheduler\n- Request capture and replay\n- Snapshots before you break things\n", install: [{ platform: "macos", command: "brew upgrade paddock", planned: false }] };
     }
     case "changelog": return changelog;
     case "wire": return wirePlan(args[1], args[2] && !args[2].startsWith("-") ? args[2] : "all", args.includes("--apply"));

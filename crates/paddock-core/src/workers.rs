@@ -627,10 +627,20 @@ pub fn wp_tick_command(
     match wp_cli {
         Some(wp) => (
             wp.to_path_buf(),
-            vec!["cron".into(), "event".into(), "run".into(), "--due-now".into(), format!("--path={}", layout.core.display())],
+            vec![
+                "cron".into(),
+                "event".into(),
+                "run".into(),
+                "--due-now".into(),
+                format!("--path={}", layout.core.display()),
+            ],
             layout.core.clone(),
         ),
-        None => (php.to_path_buf(), vec!["wp-cron.php".into()], layout.core.clone()),
+        None => (
+            php.to_path_buf(),
+            vec!["wp-cron.php".into()],
+            layout.core.clone(),
+        ),
     }
 }
 
@@ -887,7 +897,14 @@ mod tests {
         let out = "Deprecated: noise in x.php on line 9\n[{\"hook\":\"wp_version_check\",\"recurrence\":\"12 hours\",\"next_run_relative\":\"3 hours 2 mins\"},{\"hook\":\"my_job\",\"recurrence\":\"Non-repeating\",\"next_run_relative\":\"now\"}]\n";
         let t = parse_wp_cron_events(out);
         assert_eq!(t.len(), 2);
-        assert_eq!((t[0].command.as_str(), t[0].expression.as_str(), t[0].next_due.as_deref()), ("wp_version_check", "12 hours", Some("3 hours 2 mins")));
+        assert_eq!(
+            (
+                t[0].command.as_str(),
+                t[0].expression.as_str(),
+                t[0].next_due.as_deref()
+            ),
+            ("wp_version_check", "12 hours", Some("3 hours 2 mins"))
+        );
         assert!(parse_wp_cron_events("Error: nope").is_empty());
     }
 
@@ -898,8 +915,18 @@ mod tests {
         std::fs::write(d.join("wp-config.php"), "<?php").unwrap();
         let l = crate::wordpress::detect(&d).unwrap();
         let (prog, args, cwd) = wp_tick_command(&l, Path::new("/php"), Some(Path::new("/bin/wp")));
-        assert_eq!((prog, args[..4].join(" "), cwd), (PathBuf::from("/bin/wp"), "cron event run --due-now".to_string(), d.clone()));
+        assert_eq!(
+            (prog, args[..4].join(" "), cwd),
+            (
+                PathBuf::from("/bin/wp"),
+                "cron event run --due-now".to_string(),
+                d.clone()
+            )
+        );
         let (prog, args, _) = wp_tick_command(&l, Path::new("/php"), None);
-        assert_eq!((prog, args), (PathBuf::from("/php"), vec!["wp-cron.php".to_string()]));
+        assert_eq!(
+            (prog, args),
+            (PathBuf::from("/php"), vec!["wp-cron.php".to_string()])
+        );
     }
 }

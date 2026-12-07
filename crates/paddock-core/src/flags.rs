@@ -30,13 +30,29 @@ pub fn path(override_home: Option<&str>) -> Result<PathBuf> {
 
 /// `new-checkout` / `New Checkout` -> `NEW_CHECKOUT`. Letters, digits, `_`, `-`, space only.
 pub fn normalize_name(raw: &str) -> std::result::Result<String, String> {
-    let n: String = raw.trim().chars().map(|c| if c == '-' || c == ' ' { '_' } else { c.to_ascii_uppercase() }).collect();
+    let n: String = raw
+        .trim()
+        .chars()
+        .map(|c| {
+            if c == '-' || c == ' ' {
+                '_'
+            } else {
+                c.to_ascii_uppercase()
+            }
+        })
+        .collect();
     let n = n.strip_prefix(PREFIX).unwrap_or(&n).to_string();
     let ok = !n.is_empty()
         && n.len() <= 64
         && !n.starts_with(|c: char| c.is_ascii_digit())
         && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if ok { Ok(n) } else { Err(format!("invalid flag name `{raw}` (letters, digits, `_`; max 64; no leading digit)")) }
+    if ok {
+        Ok(n)
+    } else {
+        Err(format!(
+            "invalid flag name `{raw}` (letters, digits, `_`; max 64; no leading digit)"
+        ))
+    }
 }
 
 /// `on|off|true|false` -> bool, anything else a string.
@@ -62,18 +78,32 @@ pub fn render(v: &Value) -> String {
 
 impl Flags {
     pub fn load(p: &Path) -> Flags {
-        std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        std::fs::read(p)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
     }
 
     pub fn save(&self, p: &Path) -> Result<()> {
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        crate::config::atomic_write(p, serde_json::to_string_pretty(self).unwrap_or_default().as_bytes())
+        crate::config::atomic_write(
+            p,
+            serde_json::to_string_pretty(self)
+                .unwrap_or_default()
+                .as_bytes(),
+        )
     }
 
     /// Set (`Some`) or remove (`None`) a flag. Returns whether anything changed.
-    pub fn apply(&mut self, site: &str, branch: Option<&str>, name: &str, value: Option<Value>) -> std::result::Result<bool, String> {
+    pub fn apply(
+        &mut self,
+        site: &str,
+        branch: Option<&str>,
+        name: &str,
+        value: Option<Value>,
+    ) -> std::result::Result<bool, String> {
         let (site, scope) = (site.to_lowercase(), branch.unwrap_or("").to_string());
         if scope.len() > 200 || site.is_empty() || site.len() > 200 {
             return Err("bad site or branch".into());
@@ -83,7 +113,12 @@ impl Flags {
                 if !matches!(v, Value::Bool(_) | Value::String(_)) {
                     return Err("a flag is a boolean or a string".into());
                 }
-                let total: usize = self.0.values().flat_map(|s| s.values()).map(|m| m.len()).sum();
+                let total: usize = self
+                    .0
+                    .values()
+                    .flat_map(|s| s.values())
+                    .map(|m| m.len())
+                    .sum();
                 let cur = self.0.entry(site).or_default().entry(scope).or_default();
                 if !cur.contains_key(name) && total >= MAX_FLAGS {
                     return Err(format!("too many flags (max {MAX_FLAGS})"));
@@ -91,8 +126,13 @@ impl Flags {
                 Ok(cur.insert(name.to_string(), v.clone()).as_ref() != Some(&v))
             }
             None => {
-                let Some(scopes) = self.0.get_mut(&site) else { return Ok(false) };
-                let removed = scopes.get_mut(&scope).map(|m| m.remove(name).is_some()).unwrap_or(false);
+                let Some(scopes) = self.0.get_mut(&site) else {
+                    return Ok(false);
+                };
+                let removed = scopes
+                    .get_mut(&scope)
+                    .map(|m| m.remove(name).is_some())
+                    .unwrap_or(false);
                 scopes.retain(|_, m| !m.is_empty());
                 if scopes.is_empty() {
                     self.0.remove(&site);
@@ -117,7 +157,10 @@ impl Flags {
 
     /// `PADDOCK_FLAG_<NAME>` -> value pairs, ready to hand to FastCGI.
     pub fn env(&self, site: &str, branch: Option<&str>) -> Vec<(String, String)> {
-        self.effective(site, branch).iter().map(|(k, v)| (format!("{PREFIX}{k}"), render(v))).collect()
+        self.effective(site, branch)
+            .iter()
+            .map(|(k, v)| (format!("{PREFIX}{k}"), render(v)))
+            .collect()
     }
 }
 
@@ -145,12 +188,21 @@ mod tests {
     #[test]
     fn branch_overrides_site_and_unset_cleans_up() {
         let mut f = Flags::default();
-        f.apply("Shop", None, "A", Some(Value::Bool(false))).unwrap();
+        f.apply("Shop", None, "A", Some(Value::Bool(false)))
+            .unwrap();
         f.apply("shop", None, "B", Some("x".into())).unwrap();
-        assert!(f.apply("shop", Some("feat/a"), "A", Some(Value::Bool(true))).unwrap());
+        assert!(f
+            .apply("shop", Some("feat/a"), "A", Some(Value::Bool(true)))
+            .unwrap());
         assert!(!f.apply("shop", None, "B", Some("x".into())).unwrap());
         let on = f.env("shop", Some("feat/a"));
-        assert_eq!(on, vec![("PADDOCK_FLAG_A".into(), "true".into()), ("PADDOCK_FLAG_B".into(), "x".into())]);
+        assert_eq!(
+            on,
+            vec![
+                ("PADDOCK_FLAG_A".into(), "true".into()),
+                ("PADDOCK_FLAG_B".into(), "x".into())
+            ]
+        );
         assert_eq!(f.env("shop", Some("main"))[0].1, "false");
         assert_eq!(f.env("shop", None)[0].1, "false");
         assert!(f.env("other", None).is_empty());
@@ -165,7 +217,8 @@ mod tests {
     fn roundtrips_on_disk() {
         let p = std::env::temp_dir().join(format!("paddock-flags-{}.json", std::process::id()));
         let mut f = Flags::default();
-        f.apply("s", Some("b"), "N", Some(Value::Bool(true))).unwrap();
+        f.apply("s", Some("b"), "N", Some(Value::Bool(true)))
+            .unwrap();
         f.save(&p).unwrap();
         assert_eq!(Flags::load(&p), f);
         let _ = std::fs::remove_file(&p);

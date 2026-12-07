@@ -141,7 +141,9 @@ impl Env {
     pub fn fresh() -> Env {
         let mut b = [0u8; 32];
         let _ = getrandom::getrandom(&mut b);
-        let roll = |x: &[u8]| u64::from_le_bytes(x.try_into().unwrap_or([0; 8])) as f64 / (u64::MAX as f64 + 1.0);
+        let roll = |x: &[u8]| {
+            u64::from_le_bytes(x.try_into().unwrap_or([0; 8])) as f64 / (u64::MAX as f64 + 1.0)
+        };
         let mut u: [u8; 16] = b[..16].try_into().unwrap_or([0; 16]);
         u[6] = (u[6] & 0x0f) | 0x40;
         u[8] = (u[8] & 0x3f) | 0x80;
@@ -150,7 +152,14 @@ impl Env {
             delay_roll: roll(&b[16..24]),
             fail_roll: roll(&b[24..32]),
             now: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-            uuid: format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]),
+            uuid: format!(
+                "{}-{}-{}-{}-{}",
+                &h[..8],
+                &h[8..12],
+                &h[12..16],
+                &h[16..20],
+                &h[20..]
+            ),
         }
     }
 }
@@ -186,7 +195,7 @@ pub fn render(tpl: &str, lookup: &dyn Fn(&str) -> Option<String>, json: bool) ->
         }
     }
     out.push_str(rest);
-    out.truncate(out.floor_char_boundary(MAX_RENDERED));
+    out.truncate(crate::floor_char_boundary(&out, MAX_RENDERED));
     out
 }
 
@@ -196,7 +205,11 @@ pub fn path_params(pattern: &str, path: &str) -> Vec<(String, String)> {
         .trim_matches('/')
         .split('/')
         .zip(path.trim_matches('/').split('/'))
-        .filter_map(|(p, g)| p.strip_prefix(':').filter(|n| !n.is_empty()).map(|n| (n.to_string(), g.to_string())))
+        .filter_map(|(p, g)| {
+            p.strip_prefix(':')
+                .filter(|n| !n.is_empty())
+                .map(|n| (n.to_string(), g.to_string()))
+        })
         .collect()
 }
 
@@ -206,7 +219,9 @@ pub fn valid_name(name: &str) -> bool {
         && name.len() <= 40
         && !name.starts_with('-')
         && !name.ends_with('-')
-        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 /// `/v1/charges/:id` against `/v1/charges/ch_1`; a trailing `*` takes the rest.
@@ -234,7 +249,10 @@ impl Mock {
     pub fn parse(name: &str, text: &str) -> Result<Mock, String> {
         let mut m: Mock = toml::from_str(text).map_err(|e| e.to_string())?;
         if !m.name.is_empty() && m.name != name {
-            return Err(format!("name `{}` does not match the file name `{name}`", m.name));
+            return Err(format!(
+                "name `{}` does not match the file name `{name}`",
+                m.name
+            ));
         }
         m.name = name.to_string();
         m.validate()?;
@@ -247,7 +265,10 @@ impl Mock {
 
     pub fn validate(&self) -> Result<(), String> {
         if !valid_name(&self.name) {
-            return Err(format!("`{}` is not a valid mock name (a-z, 0-9, `-`)", self.name));
+            return Err(format!(
+                "`{}` is not a valid mock name (a-z, 0-9, `-`)",
+                self.name
+            ));
         }
         if self.routes.len() > MAX_ROUTES {
             return Err(format!("too many routes (max {MAX_ROUTES})"));
@@ -255,7 +276,11 @@ impl Mock {
         if self.fail_pct.is_some_and(|p| p > 100) {
             return Err("fail_pct must be 0-100".into());
         }
-        if self.fail_mode.as_deref().is_some_and(|m| !matches!(m, "status" | "reset" | "timeout")) {
+        if self
+            .fail_mode
+            .as_deref()
+            .is_some_and(|m| !matches!(m, "status" | "reset" | "timeout"))
+        {
             return Err("fail_mode must be `status`, `reset` or `timeout`".into());
         }
         if self.fail_status.is_some_and(|s| !(100..=599).contains(&s)) {
@@ -266,10 +291,16 @@ impl Mock {
                 return Err(format!("route path `{}` must start with `/`", r.path));
             }
             if !(100..=599).contains(&r.status) {
-                return Err(format!("route {} {}: bad status {}", r.method, r.path, r.status));
+                return Err(format!(
+                    "route {} {}: bad status {}",
+                    r.method, r.path, r.status
+                ));
             }
             if r.body_bytes().len() > MAX_BODY {
-                return Err(format!("route {} {}: body over {} bytes", r.method, r.path, MAX_BODY));
+                return Err(format!(
+                    "route {} {}: body over {} bytes",
+                    r.method, r.path, MAX_BODY
+                ));
             }
         }
         Ok(())
@@ -299,9 +330,14 @@ impl Mock {
             (r.method == "*" || r.method.eq_ignore_ascii_case(method))
                 && path_matches(&r.path, path)
                 && r.when.header.iter().all(|(k, v)| {
-                    headers.iter().any(|(hk, hv)| hk.eq_ignore_ascii_case(k) && hv == v)
+                    headers
+                        .iter()
+                        .any(|(hk, hv)| hk.eq_ignore_ascii_case(k) && hv == v)
                 })
-                && r.when.query.iter().all(|(k, v)| query.iter().any(|(qk, qv)| qk == k && qv == v))
+                && r.when
+                    .query
+                    .iter()
+                    .all(|(k, v)| query.iter().any(|(qk, qv)| qk == k && qv == v))
         })
     }
 
@@ -325,7 +361,10 @@ impl Mock {
     ) -> Reply {
         let delay = self.delay_for(env.delay_roll);
         let matched = self.find(method, path, query, headers);
-        if self.fail_pct.is_some_and(|p| env.fail_roll * 100.0 < f64::from(p)) {
+        if self
+            .fail_pct
+            .is_some_and(|p| env.fail_roll * 100.0 < f64::from(p))
+        {
             let fault = match self.fail_mode.as_deref() {
                 Some("reset") => Some(Fault::Reset),
                 Some("timeout") => Some(Fault::Timeout),
@@ -343,14 +382,23 @@ impl Mock {
         match matched {
             Some(i) => {
                 let r = &self.routes[i];
-                let mut h: Vec<(String, String)> =
-                    r.headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+                let mut h: Vec<(String, String)> = r
+                    .headers
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
                 let mut body = r.body_bytes();
                 if r.template {
                     let params = path_params(&r.path, path);
                     let find = |l: &[(String, String)], n: &str, ci: bool| {
                         l.iter()
-                            .find(|(k, _)| if ci { k.eq_ignore_ascii_case(n) } else { k == n })
+                            .find(|(k, _)| {
+                                if ci {
+                                    k.eq_ignore_ascii_case(n)
+                                } else {
+                                    k == n
+                                }
+                            })
                             .map(|x| x.1.clone())
                     };
                     let lookup = |k: &str| -> Option<String> {
@@ -379,17 +427,34 @@ impl Mock {
                         *v = render(v, &lookup, false).replace(['\r', '\n'], "");
                     }
                 }
-                if !h.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
+                if !h
+                    .iter()
+                    .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                {
                     let json = matches!(r.body, Some(Body::Json(_)))
                         || matches!(body.first(), Some(b'{' | b'['));
-                    let ct = if json { "application/json" } else { "text/plain; charset=utf-8" };
+                    let ct = if json {
+                        "application/json"
+                    } else {
+                        "text/plain; charset=utf-8"
+                    };
                     h.push(("content-type".into(), ct.into()));
                 }
-                Reply { status: r.status, headers: h, body, delay, matched, fault: None }
+                Reply {
+                    status: r.status,
+                    headers: h,
+                    body,
+                    delay,
+                    matched,
+                    fault: None,
+                }
             }
             None => {
-                let routes: Vec<String> =
-                    self.routes.iter().map(|r| format!("{} {}", r.method, r.path)).collect();
+                let routes: Vec<String> = self
+                    .routes
+                    .iter()
+                    .map(|r| format!("{} {}", r.method, r.path))
+                    .collect();
                 let body = json!({
                     "error": "no mock route matched",
                     "mock": self.name,
@@ -427,7 +492,9 @@ pub fn mocks_dir(home: Option<&str>) -> crate::error::Result<PathBuf> {
 
 /// Every `*.toml` in `dir`. A broken file is reported, not fatal.
 pub fn load_dir(dir: &Path) -> Vec<Result<Mock, String>> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
     let mut files: Vec<PathBuf> = rd
         .flatten()
         .map(|e| e.path())
@@ -437,7 +504,11 @@ pub fn load_dir(dir: &Path) -> Vec<Result<Mock, String>> {
     files
         .into_iter()
         .map(|p| {
-            let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+            let stem = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string();
             let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
             Mock::parse(&stem, &text).map_err(|e| format!("{}: {e}", p.display()))
         })
@@ -478,7 +549,9 @@ pub fn import_openapi(name: &str, doc: &str) -> Result<Mock, String> {
             let body = match body {
                 Some(v) if status != 204 => {
                     headers.insert("content-type".to_string(), "application/json".to_string());
-                    Some(Body::Text(serde_json::to_string_pretty(&v).unwrap_or_default()))
+                    Some(Body::Text(
+                        serde_json::to_string_pretty(&v).unwrap_or_default(),
+                    ))
                 }
                 _ => None,
             };
@@ -493,7 +566,11 @@ pub fn import_openapi(name: &str, doc: &str) -> Result<Mock, String> {
             });
         }
     }
-    let mock = Mock { name: name.to_string(), routes, ..Default::default() };
+    let mock = Mock {
+        name: name.to_string(),
+        routes,
+        ..Default::default()
+    };
     mock.validate()?;
     Ok(mock)
 }
@@ -501,10 +578,12 @@ pub fn import_openapi(name: &str, doc: &str) -> Result<Mock, String> {
 /// `/pets/{id}` -> `/pets/:id`
 fn openapi_path(p: &str) -> String {
     p.split('/')
-        .map(|s| match s.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
-            Some(n) => format!(":{n}"),
-            None => s.to_string(),
-        })
+        .map(
+            |s| match s.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+                Some(n) => format!(":{n}"),
+                None => s.to_string(),
+            },
+        )
         .collect::<Vec<_>>()
         .join("/")
 }
@@ -514,7 +593,12 @@ fn first_2xx(op: &Value) -> Option<(u16, &Value)> {
         .get("responses")?
         .as_object()?
         .iter()
-        .filter_map(|(k, v)| k.parse::<u16>().ok().filter(|c| (200..300).contains(c)).map(|c| (c, v)))
+        .filter_map(|(k, v)| {
+            k.parse::<u16>()
+                .ok()
+                .filter(|c| (200..300).contains(c))
+                .map(|c| (c, v))
+        })
         .collect();
     found.sort_by_key(|(c, _)| *c);
     found.into_iter().next()
@@ -524,7 +608,11 @@ fn media_example(media: &Value, root: &Value) -> Option<Value> {
     if let Some(e) = media.get("example") {
         return Some(e.clone());
     }
-    if let Some(e) = media.get("examples").and_then(Value::as_object).and_then(|m| m.values().next()) {
+    if let Some(e) = media
+        .get("examples")
+        .and_then(Value::as_object)
+        .and_then(|m| m.values().next())
+    {
         if let Some(v) = e.get("value") {
             return Some(v.clone());
         }
@@ -566,7 +654,11 @@ pub fn example_of(schema: &Value, root: &Value, depth: u8) -> Value {
         return Value::Object(out);
     }
     let ty = schema.get("type").and_then(Value::as_str).unwrap_or(
-        if schema.get("properties").is_some() { "object" } else { "" },
+        if schema.get("properties").is_some() {
+            "object"
+        } else {
+            ""
+        },
     );
     match ty {
         "string" => json!(match schema.get("format").and_then(Value::as_str) {
@@ -601,7 +693,9 @@ mod tests {
     use super::*;
 
     fn q(v: &[(&str, &str)]) -> Vec<(String, String)> {
-        v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+        v.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
     }
 
     const SAMPLE: &str = r#"
@@ -652,8 +746,14 @@ Authorization = "Bearer sk_test"
     fn when_matchers() {
         let m = Mock::parse("stripe", SAMPLE).unwrap();
         assert_eq!(m.find("GET", "/v1/customers", &[], &[]), None);
-        assert_eq!(m.find("GET", "/v1/customers", &q(&[("limit", "1")]), &[]), Some(2));
-        assert_eq!(m.find("GET", "/v1/customers", &q(&[("limit", "2")]), &[]), None);
+        assert_eq!(
+            m.find("GET", "/v1/customers", &q(&[("limit", "1")]), &[]),
+            Some(2)
+        );
+        assert_eq!(
+            m.find("GET", "/v1/customers", &q(&[("limit", "2")]), &[]),
+            None
+        );
         let h = q(&[("authorization", "Bearer sk_test")]);
         assert_eq!(m.find("DELETE", "/files/a", &[], &h), Some(3));
         assert_eq!(m.find("DELETE", "/files/a", &[], &[]), None);
@@ -665,7 +765,10 @@ Authorization = "Bearer sk_test"
         let r = m.respond("GET", "/v1/charges/1", &[], &[]);
         assert_eq!(r.status, 200);
         assert_eq!(r.matched, Some(1));
-        assert!(r.headers.iter().any(|(k, v)| k == "content-type" && v == "application/json"));
+        assert!(r
+            .headers
+            .iter()
+            .any(|(k, v)| k == "content-type" && v == "application/json"));
         let v: Value = serde_json::from_slice(&r.body).unwrap();
         assert_eq!(v["paid"], true);
         let miss = m.respond("GET", "/nope", &[], &[]);
@@ -691,7 +794,10 @@ Authorization = "Bearer sk_test"
         let big = "x".repeat(MAX_BODY + 1);
         let t = format!("[[route]]\npath = \"/\"\nbody = \"{big}\"\n");
         assert!(Mock::parse("a", &t).unwrap_err().contains("body over"));
-        let ok = format!("[[route]]\npath = \"/\"\nbody = \"{}\"\n", "x".repeat(MAX_BODY));
+        let ok = format!(
+            "[[route]]\npath = \"/\"\nbody = \"{}\"\n",
+            "x".repeat(MAX_BODY)
+        );
         assert!(Mock::parse("a", &ok).is_ok());
         assert!(Mock::parse("a", "[[route]]\npath = \"nope\"\n").is_err());
         assert!(Mock::parse("a", "[[route]]\npath = \"/\"\nstatus = 99\n").is_err());
@@ -702,7 +808,12 @@ Authorization = "Bearer sk_test"
     }
 
     fn env(delay_roll: f64, fail_roll: f64) -> Env {
-        Env { delay_roll, fail_roll, now: "2026-01-02T03:04:05Z".into(), uuid: "u-u-i-d".into() }
+        Env {
+            delay_roll,
+            fail_roll,
+            now: "2026-01-02T03:04:05Z".into(),
+            uuid: "u-u-i-d".into(),
+        }
     }
 
     #[test]
@@ -721,15 +832,32 @@ Authorization = "Bearer sk_test"
         m.fail_pct = Some(30);
         let r = m.respond_with("GET", "/v1/charges/1", &[], &[], &env(0.0, 0.29));
         assert_eq!((r.status, r.fault, r.matched), (500, None, Some(1)));
-        assert_eq!(m.respond_with("GET", "/v1/charges/1", &[], &[], &env(0.0, 0.30)).status, 200);
+        assert_eq!(
+            m.respond_with("GET", "/v1/charges/1", &[], &[], &env(0.0, 0.30))
+                .status,
+            200
+        );
         m.fail_status = Some(503);
-        assert_eq!(m.respond_with("GET", "/x", &[], &[], &env(0.0, 0.0)).status, 503);
+        assert_eq!(
+            m.respond_with("GET", "/x", &[], &[], &env(0.0, 0.0)).status,
+            503
+        );
         m.fail_mode = Some("reset".into());
-        assert_eq!(m.respond_with("GET", "/x", &[], &[], &env(0.0, 0.0)).fault, Some(Fault::Reset));
+        assert_eq!(
+            m.respond_with("GET", "/x", &[], &[], &env(0.0, 0.0)).fault,
+            Some(Fault::Reset)
+        );
         m.fail_mode = Some("timeout".into());
-        assert_eq!(m.respond_with("GET", "/x", &[], &[], &env(0.0, 0.0)).fault, Some(Fault::Timeout));
+        assert_eq!(
+            m.respond_with("GET", "/x", &[], &[], &env(0.0, 0.0)).fault,
+            Some(Fault::Timeout)
+        );
         m.fail_pct = Some(0);
-        assert_eq!(m.respond_with("GET", "/v1/charges/1", &[], &[], &env(0.0, 0.0)).status, 200);
+        assert_eq!(
+            m.respond_with("GET", "/v1/charges/1", &[], &[], &env(0.0, 0.0))
+                .status,
+            200
+        );
         m.fail_pct = Some(101);
         assert!(m.validate().is_err());
         m.fail_pct = Some(5);
@@ -757,7 +885,10 @@ Authorization = "Bearer sk_test"
         assert!(render(&"{{evil}}".repeat(1 << 20), &lookup, false).len() <= MAX_RENDERED);
         assert_eq!(
             path_params("/v1/:kind/:id", "/v1/charges/ch_1"),
-            [("kind".to_string(), "charges".to_string()), ("id".to_string(), "ch_1".to_string())]
+            [
+                ("kind".to_string(), "charges".to_string()),
+                ("id".to_string(), "ch_1".to_string())
+            ]
         );
     }
 
@@ -778,12 +909,25 @@ path = "/raw"
 body = "{{path.id}}"
 "#;
         let m = Mock::parse("a", t).unwrap();
-        let r = m.respond_with("GET", "/users/42", &q(&[("x", "he\"y")]), &q(&[("user-agent", "curl")]), &env(0.0, 0.99));
+        let r = m.respond_with(
+            "GET",
+            "/users/42",
+            &q(&[("x", "he\"y")]),
+            &q(&[("user-agent", "curl")]),
+            &env(0.0, 0.99),
+        );
         let v: Value = serde_json::from_slice(&r.body).unwrap();
-        assert_eq!(v, json!({"id":"42","q":"he\"y","ua":"curl","at":"2026-01-02T03:04:05Z","rid":"u-u-i-d"}));
+        assert_eq!(
+            v,
+            json!({"id":"42","q":"he\"y","ua":"curl","at":"2026-01-02T03:04:05Z","rid":"u-u-i-d"})
+        );
         assert!(r.headers.contains(&("x-echo".into(), "42".into())));
         // Not opted in: served verbatim.
-        assert_eq!(m.respond_with("GET", "/raw", &[], &[], &env(0.0, 0.99)).body, b"{{path.id}}");
+        assert_eq!(
+            m.respond_with("GET", "/raw", &[], &[], &env(0.0, 0.99))
+                .body,
+            b"{{path.id}}"
+        );
         // The real environment produces a v4 uuid.
         let e = Env::fresh();
         assert_eq!((e.uuid.len(), &e.uuid[14..15]), (36, "4"));
@@ -825,7 +969,9 @@ body = "{{path.id}}"
         let get = m.routes.iter().find(|r| r.method == "GET").unwrap();
         assert_eq!(get.path, "/pets/:id");
         assert_eq!(get.status, 200);
-        let Some(Body::Text(t)) = &get.body else { panic!() };
+        let Some(Body::Text(t)) = &get.body else {
+            panic!()
+        };
         let v: Value = serde_json::from_str(t).unwrap();
         assert_eq!(v["name"], "string");
         assert_eq!(v["born"], "2024-01-01");

@@ -141,7 +141,7 @@ mod tests {
         assert!(e.iter().any(|e| e.version == "0.5.3"));
         for entry in &e {
             assert!(
-                !entry.sections.is_empty(),
+                entry.is_unreleased() || !entry.sections.is_empty(),
                 "{} has no sections",
                 entry.version
             );

@@ -743,7 +743,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
 
         // Undeclared: berry's lockfile preamble gives it away.
-        let dir = scratch("yarn-lock");
+        let dir = scratch("yarn-berry-lock");
         write(&dir, "package.json", r#"{ "name": "x" }"#);
         write(
             &dir,

@@ -27,7 +27,11 @@ fn feed(sb: &Sandbox, path: &str) -> (u16, Duration) {
     let mut raw = Vec::new();
     let _ = s.read_to_end(&mut raw);
     let text = String::from_utf8_lossy(&raw);
-    let status = text.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+    let status = text
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
     (status, t.elapsed())
 }
 
@@ -48,8 +52,22 @@ fn every_feed_answers_inside_its_budget_with_120_sites() {
     assert!(up < Duration::from_secs(20), "daemon took {up:?} to start");
     let mut slow = Vec::new();
     for f in [
-        "exceptions", "requests", "timeline", "pulse", "database/instances", "redis/instances", "logs/sources",
-        "processes", "frontend", "api", "outbound", "performance", "mocks", "webhooks", "flags", "cron",
+        "exceptions",
+        "requests",
+        "timeline",
+        "pulse",
+        "database/instances",
+        "redis/instances",
+        "logs/sources",
+        "processes",
+        "frontend",
+        "api",
+        "outbound",
+        "performance",
+        "mocks",
+        "webhooks",
+        "flags",
+        "cron",
     ] {
         let path = format!("/{f}.json");
         // Second call: the first may build a cache, which is allowed to cost more.

@@ -7,9 +7,8 @@ use std::cmp::Ordering;
 
 use serde::Deserialize;
 
-/// GitHub `owner/repo` whose Releases the update check reads. Placeholder:
-/// change this one constant when the real repository is settled.
-pub const RELEASES_REPO: &str = "shaferllc/dply-local";
+/// GitHub `owner/repo` whose Releases the update check reads.
+pub const RELEASES_REPO: &str = "shaferllc/paddock";
 
 /// The GitHub API URL listing the repo's releases.
 pub fn releases_api_url() -> String {

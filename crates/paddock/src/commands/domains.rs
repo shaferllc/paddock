@@ -92,7 +92,10 @@ mod tests {
             site: s.map(Into::into),
             name: n.map(Into::into),
         };
-        assert_eq!(format!("{:?}", parse(&["domains"])), format!("{:?}", want("list", None, None)));
+        assert_eq!(
+            format!("{:?}", parse(&["domains"])),
+            format!("{:?}", want("list", None, None))
+        );
         assert_eq!(
             format!("{:?}", parse(&["domains", "list", "blog"])),
             format!("{:?}", want("list", Some("blog"), None))
@@ -118,7 +121,9 @@ mod tests {
             &["domains", "wildcard", "blog", "maybe"],
             &["domains", "rm"],
         ] {
-            assert!(Cli::try_parse_from(std::iter::once("paddock").chain(bad.iter().copied())).is_err());
+            assert!(
+                Cli::try_parse_from(std::iter::once("paddock").chain(bad.iter().copied())).is_err()
+            );
         }
     }
 

@@ -488,14 +488,26 @@ fn pg_schemas(sb: &Sandbox, svc: &str, port: u16) {
         port,
     };
     let p = port.to_string();
-    sb.paddock_ok(&["db", "create", "multi", "--engine", "postgres", "--port", &p]);
+    sb.paddock_ok(&[
+        "db", "create", "multi", "--engine", "postgres", "--port", &p,
+    ]);
     c.write("multi", "CREATE SCHEMA crm");
     c.write("multi", "CREATE TABLE crm.contacts(id serial PRIMARY KEY, email varchar(40), api_key char(12), note text)");
-    c.write("multi", "INSERT INTO crm.contacts(email, api_key, note) VALUES ('zed@x.test', 'KEY-ABC', 'hi')");
+    c.write(
+        "multi",
+        "INSERT INTO crm.contacts(email, api_key, note) VALUES ('zed@x.test', 'KEY-ABC', 'hi')",
+    );
     c.write("multi", "CREATE TABLE public.plain(id int)");
     let _ = c.site("demomulti", "multi");
     let bundle = sb.root.join("multi.paddockdb");
-    let out = sb.paddock_ok(&["db", "export", "demomulti", "--redact", "--file", bundle.to_str().unwrap()]);
+    let out = sb.paddock_ok(&[
+        "db",
+        "export",
+        "demomulti",
+        "--redact",
+        "--file",
+        bundle.to_str().unwrap(),
+    ]);
     assert!(
         out.contains("crm.contacts.email") && out.contains("crm.contacts.api_key"),
         "{out}"
@@ -514,19 +526,34 @@ fn pg_schemas(sb: &Sandbox, svc: &str, port: u16) {
         serde_json::from_slice(&std::fs::read(stage.join("manifest.json")).unwrap()).unwrap();
     let tables = m["tables"].as_array().unwrap();
     assert!(
-        tables.iter().any(|t| t["name"] == "crm.contacts" && t["rows"] == 1),
+        tables
+            .iter()
+            .any(|t| t["name"] == "crm.contacts" && t["rows"] == 1),
         "{tables:?}"
     );
     let dump = std::fs::read_to_string(stage.join("dump.sql")).unwrap();
-    assert!(!dump.contains("zed@x.test") && !dump.contains("KEY-ABC"), "unscrubbed secret in dump");
+    assert!(
+        !dump.contains("zed@x.test") && !dump.contains("KEY-ABC"),
+        "unscrubbed secret in dump"
+    );
 
     // A secret column of a type the plan cannot scrub, in another schema: refuse the export.
     c.write("multi", "CREATE TABLE crm.vault(id int, secret_blob bytea)");
     let bundle2 = sb.root.join("multi2.paddockdb");
-    let denied = sb.paddock(&["db", "export", "demomulti", "--redact", "--file", bundle2.to_str().unwrap()]);
+    let denied = sb.paddock(&[
+        "db",
+        "export",
+        "demomulti",
+        "--redact",
+        "--file",
+        bundle2.to_str().unwrap(),
+    ]);
     assert!(!denied.status.success());
     let err = String::from_utf8_lossy(&denied.stderr);
-    assert!(err.contains("cannot redact") && err.contains("crm.vault.secret_blob"), "{err}");
+    assert!(
+        err.contains("cannot redact") && err.contains("crm.vault.secret_blob"),
+        "{err}"
+    );
     assert!(!bundle2.exists());
 }
 

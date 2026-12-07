@@ -892,7 +892,11 @@ pub fn detect_db(
     let name = link_database
         .map(str::to_string)
         .or_else(|| get("DB_DATABASE"))
-        .or_else(|| url.as_ref().map(|u| u.database.clone()).filter(|d| !d.is_empty()))?;
+        .or_else(|| {
+            url.as_ref()
+                .map(|u| u.database.clone())
+                .filter(|d| !d.is_empty())
+        })?;
     let port = link_port
         .or_else(|| get("DB_PORT").and_then(|p| p.parse().ok()))
         .or_else(|| url.as_ref().and_then(|u| u.port));
@@ -1192,7 +1196,8 @@ pub fn restore(
             let raw = tmp.join("files.restore.tar");
             gunzip_file(&dir.join(&e.file), &raw, m.compressed())?;
             let n = untar_into(&raw, site.project)?;
-            out.messages.push(format!("restored {n} uncommitted file(s)"));
+            out.messages
+                .push(format!("restored {n} uncommitted file(s)"));
         }
         if let Some(e) = env_entry {
             let raw = tmp.join("dotenv.restore");
@@ -1405,11 +1410,7 @@ pub fn clone_into(
                     gunzip_file(&dir.join(&e.file), &raw, m.compressed())?;
                     let text = std::fs::read_to_string(&raw).map_err(|er| io_err(&raw, er))?;
                     let new = crate::worktree::rewrite_env(&text, o.env_edits);
-                    write_in_project(
-                        o.dest_project,
-                        &o.dest_project.join(".env"),
-                        new.as_bytes(),
-                    )?;
+                    write_in_project(o.dest_project, &o.dest_project.join(".env"), new.as_bytes())?;
                     msgs.push("wrote .env (mode 0600)".into());
                 }
                 EntryKind::StorageListing => {}
@@ -1550,7 +1551,10 @@ mod tests {
         );
         std::fs::write(d.join(".env"), "DATABASE_URL=mysql://root@127.0.0.1/blog\n").unwrap();
         let t = detect_db(&d, None, None).unwrap();
-        assert_eq!((t.engine.as_str(), t.name.as_str(), t.port), ("mysql", "blog", None));
+        assert_eq!(
+            (t.engine.as_str(), t.name.as_str(), t.port),
+            ("mysql", "blog", None)
+        );
         // DB_* keys still win over a stray URL.
         std::fs::write(
             d.join(".env"),

@@ -11,9 +11,19 @@ use crate::daemon;
 
 /// The running S3 service to talk to: `--service` (MinIO or RustFS), else the only running MinIO.
 fn pick(home: Option<&str>, service: Option<&str>) -> Result<(ServiceInfo, Client)> {
-    let req = Request::Service { action: "list".into(), name: None, engine: None, version: None, port: None };
-    let Response::ServiceList { services } = daemon::call(req, home)? else { bail!("unexpected daemon response") };
-    let s3 = |s: &&ServiceInfo| s.running && catalog::find(&s.engine).is_some_and(|d| d.conn == Conn::S3);
+    let req = Request::Service {
+        action: "list".into(),
+        name: None,
+        engine: None,
+        version: None,
+        port: None,
+    };
+    let Response::ServiceList { services } = daemon::call(req, home)? else {
+        bail!("unexpected daemon response")
+    };
+    let s3 = |s: &&ServiceInfo| {
+        s.running && catalog::find(&s.engine).is_some_and(|d| d.conn == Conn::S3)
+    };
     let found: Vec<&ServiceInfo> = services
         .iter()
         .filter(s3)
@@ -25,7 +35,13 @@ fn pick(home: Option<&str>, service: Option<&str>) -> Result<(ServiceInfo, Clien
             "no running MinIO{}. Create one: `paddock service create files --engine minio`",
             service.map(|n| format!(" named `{n}`")).unwrap_or_default()
         ),
-        many => bail!("several services match ({}); pick one with --service", many.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")),
+        many => bail!(
+            "several services match ({}); pick one with --service",
+            many.iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     };
     let def = catalog::find(&s.engine).context("unknown engine")?;
     Ok((s.clone(), Client::for_engine(def, s.port)))
@@ -43,10 +59,21 @@ pub fn run(home: Option<&str>, cmd: MinioCmd, json: bool) -> Result<()> {
                 Err(e) => return Err(e),
             };
             if json {
-                println!("{}", serde_json::json!({"service": s.name, "bucket": name, "created": !existed}));
+                println!(
+                    "{}",
+                    serde_json::json!({"service": s.name, "bucket": name, "created": !existed})
+                );
             } else {
-                println!("{} bucket `{name}` on {} (127.0.0.1:{}).", if existed { "Already have" } else { "Created" }, s.name, s.port);
-                println!("Use it with AWS_BUCKET={name} (see `paddock service connection {}`).", s.name);
+                println!(
+                    "{} bucket `{name}` on {} (127.0.0.1:{}).",
+                    if existed { "Already have" } else { "Created" },
+                    s.name,
+                    s.port
+                );
+                println!(
+                    "Use it with AWS_BUCKET={name} (see `paddock service connection {}`).",
+                    s.name
+                );
             }
         }
         BucketCmd::List { service } => {
@@ -57,7 +84,8 @@ pub fn run(home: Option<&str>, cmd: MinioCmd, json: bool) -> Result<()> {
             } else if b.is_empty() {
                 println!("No buckets. Create one: paddock minio bucket create local");
             } else {
-                b.iter().for_each(|b| println!("{:<32} {}", b.name, b.created));
+                b.iter()
+                    .for_each(|b| println!("{:<32} {}", b.name, b.created));
             }
         }
     }

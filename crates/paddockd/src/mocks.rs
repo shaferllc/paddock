@@ -63,7 +63,9 @@ pub fn init() {
 /// Make the running servers match the mock files in `dir`. Returns the routing
 /// table the registry layers over its proxies: `<name>.mock` -> target URL.
 pub fn sync(dir: &Path) -> BTreeMap<String, String> {
-    let Some(handle) = HANDLE.get() else { return BTreeMap::new() };
+    let Some(handle) = HANDLE.get() else {
+        return BTreeMap::new();
+    };
     let mut want: BTreeMap<String, Mock> = BTreeMap::new();
     for m in paddock_core::mock::load_dir(dir) {
         match m {
@@ -103,8 +105,23 @@ pub fn sync(dir: &Path) -> BTreeMap<String, String> {
         let def = Arc::new(RwLock::new(mock));
         let log: Log = Arc::default();
         let stats: Arc<Stats> = Arc::default();
-        let task = handle.spawn(accept(listener, name.clone(), def.clone(), log.clone(), stats.clone()));
-        state.insert(name, Running { port, def, log, stats, task });
+        let task = handle.spawn(accept(
+            listener,
+            name.clone(),
+            def.clone(),
+            log.clone(),
+            stats.clone(),
+        ));
+        state.insert(
+            name,
+            Running {
+                port,
+                def,
+                log,
+                stats,
+                task,
+            },
+        );
     }
     state
         .iter()
@@ -112,19 +129,33 @@ pub fn sync(dir: &Path) -> BTreeMap<String, String> {
         .collect()
 }
 
-async fn accept(listener: tokio::net::TcpListener, name: String, def: Arc<RwLock<Mock>>, log: Log, stats: Arc<Stats>) {
+async fn accept(
+    listener: tokio::net::TcpListener,
+    name: String,
+    def: Arc<RwLock<Mock>>,
+    log: Log,
+    stats: Arc<Stats>,
+) {
     loop {
-        let Ok((stream, _)) = listener.accept().await else { continue };
+        let Ok((stream, _)) = listener.accept().await else {
+            continue;
+        };
         let (name, def, log, stats) = (name.clone(), def.clone(), log.clone(), stats.clone());
         tokio::spawn(async move {
-            let svc = service_fn(move |req| serve(req, name.clone(), def.clone(), log.clone(), stats.clone()));
-            let _ = http1::Builder::new().serve_connection(TokioIo::new(stream), svc).await;
+            let svc = service_fn(move |req| {
+                serve(req, name.clone(), def.clone(), log.clone(), stats.clone())
+            });
+            let _ = http1::Builder::new()
+                .serve_connection(TokioIo::new(stream), svc)
+                .await;
         });
     }
 }
 
 fn decode(s: &str) -> String {
-    percent_encoding::percent_decode_str(&s.replace('+', " ")).decode_utf8_lossy().into_owned()
+    percent_encoding::percent_decode_str(&s.replace('+', " "))
+        .decode_utf8_lossy()
+        .into_owned()
 }
 
 async fn serve(
@@ -153,7 +184,10 @@ async fn serve(
         .iter()
         .filter_map(|(k, v)| Some((k.as_str().to_string(), v.to_str().ok()?.to_string())))
         .collect();
-    let reply = def.read().unwrap().respond(&method, &path, &query, &headers);
+    let reply = def
+        .read()
+        .unwrap()
+        .respond(&method, &path, &query, &headers);
     let (parts, body) = req.into_parts();
     // Keep a bounded preview of the body for the "last request" view.
     let mut preview = Vec::new();
@@ -178,8 +212,16 @@ async fn serve(
     if fault.is_some() {
         stats.faults.fetch_add(1, Ordering::Relaxed);
     }
-    let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-    let full_path = parts.uri.path_and_query().map(|p| p.as_str()).unwrap_or("/").to_string();
+    let at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let full_path = parts
+        .uri
+        .path_and_query()
+        .map(|p| p.as_str())
+        .unwrap_or("/")
+        .to_string();
     *stats.last.lock().unwrap() = Some(json!({
         "at": at, "method": method, "path": full_path, "status": reply.status,
         "headers": headers.iter().map(|(k, v)| (k.clone(), redact(k, v))).collect::<Vec<_>>(),
@@ -202,10 +244,18 @@ async fn serve(
         }));
     }
     match fault {
-        Some(Fault::Reset) => return Err(std::io::Error::new(std::io::ErrorKind::ConnectionReset, "injected reset")),
+        Some(Fault::Reset) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::ConnectionReset,
+                "injected reset",
+            ))
+        }
         Some(Fault::Timeout) => {
             tokio::time::sleep(HANG).await;
-            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "injected timeout"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "injected timeout",
+            ));
         }
         None => {}
     }
@@ -220,8 +270,18 @@ async fn serve(
 
 /// Credentials never reach the viewer.
 fn redact(name: &str, value: &str) -> String {
-    const SECRET: [&str; 5] = ["authorization", "proxy-authorization", "cookie", "x-api-key", "x-auth-token"];
-    if SECRET.iter().any(|s| name.eq_ignore_ascii_case(s)) { "[redacted]".into() } else { value.to_string() }
+    const SECRET: [&str; 5] = [
+        "authorization",
+        "proxy-authorization",
+        "cookie",
+        "x-api-key",
+        "x-auth-token",
+    ];
+    if SECRET.iter().any(|s| name.eq_ignore_ascii_case(s)) {
+        "[redacted]".into()
+    } else {
+        value.to_string()
+    }
 }
 
 /// `[{name, port, routes, count, misses, last, log: [newest first]}]` for the viewer and CLI.
@@ -260,34 +320,58 @@ pub fn json() -> String {
 const RECORD_CAP: usize = paddock_core::mock::MAX_BODY + 64 * 1024;
 const RECORD_TIMEOUT: Duration = Duration::from_secs(25);
 /// Response headers worth keeping; cookies and the like are dropped.
-const KEEP_HEADERS: [&str; 5] = ["content-type", "cache-control", "etag", "link", "content-language"];
+const KEEP_HEADERS: [&str; 5] = [
+    "content-type",
+    "cache-control",
+    "etag",
+    "link",
+    "content-language",
+];
 
 pub fn handles(path: &str) -> bool {
     path == "/mocks/record"
 }
 
 pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
-    if !crate::tinker::same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port())
-        || req.method() != Method::POST
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    if !crate::tinker::same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) || req.method() != Method::POST
         || !crate::tinker::token_ok(hdr("x-paddock-tinker").as_deref())
     {
         return crate::tinker::reply(StatusCode::FORBIDDEN, "text/plain", "forbidden");
     }
     let reply = |v: Value| crate::tinker::reply(StatusCode::OK, "application/json", &v.to_string());
-    let Ok(raw) = Limited::new(req.into_body(), 16 * 1024).collect().await.map(|c| c.to_bytes()) else {
+    let Ok(raw) = Limited::new(req.into_body(), 16 * 1024)
+        .collect()
+        .await
+        .map(|c| c.to_bytes())
+    else {
         return reply(json!({"ok": false, "error": "bad body"}));
     };
     let v: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
     let s = |k: &str| v[k].as_str().map(str::to_string);
     let extra: Vec<String> = v["headers"]
         .as_array()
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default();
-    reply(match record(s("name"), s("url"), s("method"), s("path"), extra).await {
-        Ok(v) => v,
-        Err(e) => json!({"ok": false, "error": e}),
-    })
+    reply(
+        match record(s("name"), s("url"), s("method"), s("path"), extra).await {
+            Ok(v) => v,
+            Err(e) => json!({"ok": false, "error": e}),
+        },
+    )
 }
 
 async fn record(
@@ -297,7 +381,9 @@ async fn record(
     path: Option<String>,
     extra: Vec<String>,
 ) -> Result<Value, String> {
-    let name = name.filter(|n| paddock_core::mock::valid_name(n)).ok_or("name must be a-z, 0-9, `-`")?;
+    let name = name
+        .filter(|n| paddock_core::mock::valid_name(n))
+        .ok_or("name must be a-z, 0-9, `-`")?;
     let url = url.ok_or("missing url")?;
     let uri = check_target(&url)?;
     let method = method.unwrap_or_else(|| "GET".into()).to_ascii_uppercase();
@@ -313,7 +399,11 @@ async fn record(
     let raw = fetch(&method, &url, &extra).await?;
     let (status, headers, body) = parse_response(&raw)?;
     if (300..400).contains(&status) {
-        let to = headers.iter().find(|(k, _)| k == "location").map(|x| x.1.as_str()).unwrap_or("?");
+        let to = headers
+            .iter()
+            .find(|(k, _)| k == "location")
+            .map(|x| x.1.as_str())
+            .unwrap_or("?");
         return Err(format!(
             "the server redirected (HTTP {status}) to {to}; redirects aren't followed, so record that URL instead if you meant it"
         ));
@@ -322,7 +412,9 @@ async fn record(
     let dir = paddock_core::mock::mocks_dir(None).map_err(|e| e.to_string())?;
     let routes = save_route(&dir, &name, route)?;
     RELOAD.notify_one();
-    Ok(json!({"ok": true, "name": name, "method": method, "path": route_path, "status": status, "bytes": body.len(), "routes": routes}))
+    Ok(
+        json!({"ok": true, "name": name, "method": method, "path": route_path, "status": status, "bytes": body.len(), "routes": routes}),
+    )
 }
 
 /// http(s) with a host and no credentials in the URL; nothing but printable ASCII.
@@ -330,7 +422,9 @@ fn check_target(url: &str) -> Result<hyper::Uri, String> {
     if url.len() > 2048 || !url.bytes().all(|b| b.is_ascii_graphic()) {
         return Err("that isn't a usable URL".into());
     }
-    let uri: hyper::Uri = url.parse().map_err(|_| "that isn't a usable URL".to_string())?;
+    let uri: hyper::Uri = url
+        .parse()
+        .map_err(|_| "that isn't a usable URL".to_string())?;
     if !matches!(uri.scheme_str(), Some("http" | "https")) {
         return Err("only http:// and https:// URLs can be recorded".into());
     }
@@ -345,7 +439,8 @@ fn check_headers(h: &[String]) -> Result<(), String> {
         l.split_once(':').is_some_and(|(k, v)| {
             !k.is_empty()
                 && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                && v.bytes().all(|b| b == b' ' || b == b'\t' || b.is_ascii_graphic())
+                && v.bytes()
+                    .all(|b| b == b' ' || b == b'\t' || b.is_ascii_graphic())
         })
     };
     if h.len() > 10 || !h.iter().all(ok) {
@@ -358,7 +453,18 @@ async fn fetch(method: &str, url: &str, headers: &[String]) -> Result<Vec<u8>, S
     use tokio::io::AsyncReadExt;
     let mut cmd = tokio::process::Command::new("curl");
     // `-q` first: ignore any curlrc. `-g`: no URL globbing.
-    cmd.args(["-q", "-sS", "-g", "-i", "--max-time", "20", "--proto", "=http,https", "-X", method]);
+    cmd.args([
+        "-q",
+        "-sS",
+        "-g",
+        "-i",
+        "--max-time",
+        "20",
+        "--proto",
+        "=http,https",
+        "-X",
+        method,
+    ]);
     for h in headers {
         cmd.arg("-H").arg(h);
     }
@@ -368,7 +474,10 @@ async fn fetch(method: &str, url: &str, headers: &[String]) -> Result<Vec<u8>, S
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
     let mut child = cmd.spawn().map_err(|e| format!("couldn't run curl: {e}"))?;
-    let (mut so, mut se) = (child.stdout.take().ok_or("no stdout")?, child.stderr.take().ok_or("no stderr")?);
+    let (mut so, mut se) = (
+        child.stdout.take().ok_or("no stdout")?,
+        child.stderr.take().ok_or("no stderr")?,
+    );
     let run = async {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let (mut so, mut se) = ((&mut so).take(RECORD_CAP as u64 + 1), (&mut se).take(2048));
@@ -381,11 +490,17 @@ async fn fetch(method: &str, url: &str, headers: &[String]) -> Result<Vec<u8>, S
         let st = child.wait().await.map_err(|e| e.to_string())?;
         if !st.success() {
             let e = String::from_utf8_lossy(&err).trim().to_string();
-            return Err(if e.is_empty() { "the request failed".into() } else { e });
+            return Err(if e.is_empty() {
+                "the request failed".into()
+            } else {
+                e
+            });
         }
         Ok(out)
     };
-    tokio::time::timeout(RECORD_TIMEOUT, run).await.unwrap_or_else(|_| Err("timed out".into()))
+    tokio::time::timeout(RECORD_TIMEOUT, run)
+        .await
+        .unwrap_or_else(|_| Err("timed out".into()))
 }
 
 type Parsed = (u16, Vec<(String, String)>, Vec<u8>);
@@ -394,7 +509,10 @@ type Parsed = (u16, Vec<(String, String)>, Vec<u8>);
 fn parse_response(raw: &[u8]) -> Result<Parsed, String> {
     let mut rest = raw;
     loop {
-        let end = rest.windows(4).position(|w| w == b"\r\n\r\n").ok_or("no HTTP response")?;
+        let end = rest
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .ok_or("no HTTP response")?;
         let head = String::from_utf8_lossy(&rest[..end]).into_owned();
         rest = &rest[end + 4..];
         let mut lines = head.lines();
@@ -422,15 +540,23 @@ pub(crate) fn recorded_route(
     body: &[u8],
 ) -> Result<paddock_core::mock::Route, String> {
     use paddock_core::mock::{Body, Route};
-    if headers.iter().any(|(k, v)| k == "content-encoding" && !v.eq_ignore_ascii_case("identity")) {
+    if headers
+        .iter()
+        .any(|(k, v)| k == "content-encoding" && !v.eq_ignore_ascii_case("identity"))
+    {
         return Err("the response is compressed; can't store it".into());
     }
-    let text = std::str::from_utf8(body).map_err(|_| "the response isn't text (binary bodies can't be stored)".to_string())?;
+    let text = std::str::from_utf8(body)
+        .map_err(|_| "the response isn't text (binary bodies can't be stored)".to_string())?;
     Ok(Route {
         method: method.into(),
         path: path.into(),
         status,
-        headers: headers.iter().filter(|(k, _)| KEEP_HEADERS.contains(&k.as_str())).cloned().collect(),
+        headers: headers
+            .iter()
+            .filter(|(k, _)| KEEP_HEADERS.contains(&k.as_str()))
+            .cloned()
+            .collect(),
         body: (!text.is_empty()).then(|| Body::Text(text.to_string())),
         ..Default::default()
     })
@@ -439,19 +565,29 @@ pub(crate) fn recorded_route(
 static SAVE: Mutex<()> = Mutex::new(());
 
 /// Add `route` to mock `name` in `dir` (same method+path replaces). Returns the route count.
-pub(crate) fn save_route(dir: &Path, name: &str, route: paddock_core::mock::Route) -> Result<usize, String> {
+pub(crate) fn save_route(
+    dir: &Path,
+    name: &str,
+    route: paddock_core::mock::Route,
+) -> Result<usize, String> {
     let _g = SAVE.lock().unwrap();
     let file = dir.join(format!("{name}.toml"));
     let mut m = match std::fs::read_to_string(&file) {
         Ok(t) => Mock::parse(name, &t)?,
-        Err(_) => Mock { name: name.into(), ..Default::default() },
+        Err(_) => Mock {
+            name: name.into(),
+            ..Default::default()
+        },
     };
-    m.routes.retain(|r| !(r.method == route.method && r.path == route.path && r.when == route.when));
+    m.routes
+        .retain(|r| !(r.method == route.method && r.path == route.path && r.when == route.when));
     m.routes.push(route);
     m.validate()?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let tmp = dir.join(format!(".{name}.toml.tmp"));
-    std::fs::write(&tmp, m.to_toml()?).and_then(|_| std::fs::rename(&tmp, &file)).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, m.to_toml()?)
+        .and_then(|_| std::fs::rename(&tmp, &file))
+        .map_err(|e| e.to_string())?;
     Ok(m.routes.len())
 }
 
@@ -461,11 +597,16 @@ pub fn create(dir: &Path, mock: &Mock, overwrite: bool) -> Result<(), String> {
     mock.validate()?;
     let file = dir.join(format!("{}.toml", mock.name));
     if file.exists() && !overwrite {
-        return Err(format!("a mock named `{}` already exists; choose another name or overwrite it", mock.name));
+        return Err(format!(
+            "a mock named `{}` already exists; choose another name or overwrite it",
+            mock.name
+        ));
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let tmp = dir.join(format!(".{}.toml.tmp", mock.name));
-    std::fs::write(&tmp, mock.to_toml()?).and_then(|_| std::fs::rename(&tmp, &file)).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, mock.to_toml()?)
+        .and_then(|_| std::fs::rename(&tmp, &file))
+        .map_err(|e| e.to_string())?;
     RELOAD.notify_one();
     Ok(())
 }
@@ -481,7 +622,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pdk-mocks-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let toml = |body: &str| format!("[[route]]\npath = \"/hi/:n\"\nbody = \"{body}\"\n");
-        let sync_dir = |d: std::path::PathBuf| async move { tokio::task::spawn_blocking(move || sync(&d)).await.unwrap() };
+        let sync_dir = |d: std::path::PathBuf| async move {
+            tokio::task::spawn_blocking(move || sync(&d)).await.unwrap()
+        };
         std::fs::write(dir.join("t1.toml"), toml("one")).unwrap();
         let targets = sync_dir(dir.clone()).await;
         let addr = targets["t1.mock"].trim_start_matches("http://").to_string();
@@ -501,7 +644,12 @@ mod tests {
         assert_eq!(again["t1.mock"], targets["t1.mock"]);
         assert!(get(addr, "/hi/5").await.ends_with("two"));
         let rows: Value = serde_json::from_str(&json()).unwrap();
-        let t1 = rows.as_array().unwrap().iter().find(|r| r["name"] == "t1").unwrap();
+        let t1 = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "t1")
+            .unwrap();
         assert_eq!(t1["log"].as_array().unwrap().len(), 3);
         assert_eq!(t1["log"][0]["path"], "/hi/5");
         std::fs::remove_file(dir.join("t1.toml")).unwrap();
@@ -515,8 +663,16 @@ mod tests {
         assert!(check_target("https://api.example.com/v1/x?y=1").is_ok());
         assert!(check_target("http://127.0.0.1:8080/").is_ok());
         for bad in [
-            "file:///etc/passwd", "ftp://x/y", "gopher://x", "https://u:p@x.com/", "https://x.com@evil.com/",
-            "/relative", "https://a b/", "https:///x", "", "https://x.com/\r\nHost: y",
+            "file:///etc/passwd",
+            "ftp://x/y",
+            "gopher://x",
+            "https://u:p@x.com/",
+            "https://x.com@evil.com/",
+            "/relative",
+            "https://a b/",
+            "https:///x",
+            "",
+            "https://x.com/\r\nHost: y",
         ] {
             assert!(check_target(bad).is_err(), "{bad:?}");
         }
@@ -537,8 +693,18 @@ mod tests {
         assert!(r.headers.contains_key("etag"));
         assert!(parse_response(b"garbage").is_err());
         assert!(recorded_route("GET", "/", 200, &[], &[0xff, 0xfe]).is_err());
-        assert!(recorded_route("GET", "/", 200, &[("content-encoding".into(), "gzip".into())], b"x").is_err());
-        assert!(recorded_route("GET", "/", 204, &[], b"").unwrap().body.is_none());
+        assert!(recorded_route(
+            "GET",
+            "/",
+            200,
+            &[("content-encoding".into(), "gzip".into())],
+            b"x"
+        )
+        .is_err());
+        assert!(recorded_route("GET", "/", 204, &[], b"")
+            .unwrap()
+            .body
+            .is_none());
     }
 
     #[test]
@@ -546,7 +712,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pdk-rec-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let rt = |p: &str, b: &str| {
-            recorded_route("GET", p, 200, &[("content-type".into(), "text/plain".into())], b.as_bytes()).unwrap()
+            recorded_route(
+                "GET",
+                p,
+                200,
+                &[("content-type".into(), "text/plain".into())],
+                b.as_bytes(),
+            )
+            .unwrap()
         };
         assert_eq!(save_route(&dir, "up", rt("/a", "one")).unwrap(), 1);
         assert_eq!(save_route(&dir, "up", rt("/b", "x")).unwrap(), 2);
@@ -569,15 +742,25 @@ mod tests {
         .unwrap();
         let d = dir.clone();
         let targets = tokio::task::spawn_blocking(move || sync(&d)).await.unwrap();
-        let addr = targets["flaky.mock"].trim_start_matches("http://").to_string();
+        let addr = targets["flaky.mock"]
+            .trim_start_matches("http://")
+            .to_string();
         let mut s = tokio::net::TcpStream::connect(&addr).await.unwrap();
         s.write_all(b"POST /?a=1 HTTP/1.1\r\nHost: x\r\nAuthorization: secret\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc").await.unwrap();
         let mut out = Vec::new();
         let _ = s.read_to_end(&mut out).await;
         assert!(out.is_empty(), "a reset sends nothing");
         let rows: Value = serde_json::from_str(&json()).unwrap();
-        let row = rows.as_array().unwrap().iter().find(|r| r["name"] == "flaky").unwrap();
-        assert_eq!((row["count"].as_u64(), row["faults"].as_u64()), (Some(1), Some(1)));
+        let row = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "flaky")
+            .unwrap();
+        assert_eq!(
+            (row["count"].as_u64(), row["faults"].as_u64()),
+            (Some(1), Some(1))
+        );
         assert_eq!(row["last"]["body"], "abc");
         assert_eq!(row["last"]["path"], "/?a=1");
         assert!(row["last"]["headers"].to_string().contains("[redacted]"));
@@ -592,11 +775,26 @@ mod tests {
     fn create_refuses_to_clobber_unless_told() {
         let dir = std::env::temp_dir().join(format!("pdk-create-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let m = Mock { name: "spec".into(), routes: vec![paddock_core::mock::Route::default()], ..Default::default() };
+        let m = Mock {
+            name: "spec".into(),
+            routes: vec![paddock_core::mock::Route::default()],
+            ..Default::default()
+        };
         create(&dir, &m, false).unwrap();
-        assert!(create(&dir, &m, false).unwrap_err().contains("already exists"));
+        assert!(create(&dir, &m, false)
+            .unwrap_err()
+            .contains("already exists"));
         create(&dir, &m, true).unwrap();
-        assert_eq!(Mock::parse("spec", &std::fs::read_to_string(dir.join("spec.toml")).unwrap()).unwrap().routes.len(), 1);
+        assert_eq!(
+            Mock::parse(
+                "spec",
+                &std::fs::read_to_string(dir.join("spec.toml")).unwrap()
+            )
+            .unwrap()
+            .routes
+            .len(),
+            1
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

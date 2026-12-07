@@ -20,7 +20,14 @@ fn paddock_with(home: &Path, path_prefix: Option<&Path>, args: &[&str]) -> (Stri
         .env("HOME", home)
         .env("PADDOCK_NO_UPDATE_CHECK", "1");
     if let Some(p) = path_prefix {
-        cmd.env("PATH", format!("{}:{}", p.display(), std::env::var("PATH").unwrap_or_default()));
+        cmd.env(
+            "PATH",
+            format!(
+                "{}:{}",
+                p.display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        );
     }
     let out = cmd.output().unwrap();
     (
@@ -74,7 +81,10 @@ fn studio_prints_the_prisma_command_with_the_site_database() {
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v[0]["tool"], "prisma");
     assert_eq!(v[0]["runnable"], true);
-    assert_eq!(v[0]["commands"][0], serde_json::json!(["npx", "prisma", "studio"]));
+    assert_eq!(
+        v[0]["commands"][0],
+        serde_json::json!(["npx", "prisma", "studio"])
+    );
 }
 
 #[test]
@@ -85,7 +95,10 @@ fn studio_run_starts_the_allow_listed_tool_with_argv_env_and_cwd() {
         "demo-drizzle",
         &[
             ("drizzle.config.ts", ""),
-            (".env", "DB_CONNECTION=pgsql\nDB_DATABASE=demo_drizzle\nDB_PORT=5434\nDB_USERNAME=app\n"),
+            (
+                ".env",
+                "DB_CONNECTION=pgsql\nDB_DATABASE=demo_drizzle\nDB_PORT=5434\nDB_USERNAME=app\n",
+            ),
         ],
     );
     // A fake `npx` that records how it was started.
@@ -102,7 +115,11 @@ fn studio_run_starts_the_allow_listed_tool_with_argv_env_and_cwd() {
 
     let (out, err, ok) = paddock_with(&home, Some(&bin), &["studio", "demo-drizzle", "--run"]);
     assert!(ok, "{out}{err}");
-    let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(String::from).collect();
+    let lines: Vec<String> = std::fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .map(String::from)
+        .collect();
     assert_eq!(
         std::fs::canonicalize(&lines[0]).unwrap(),
         std::fs::canonicalize(&dir).unwrap()
@@ -117,11 +134,17 @@ fn studio_refuses_to_run_migrations_or_guess_between_tools() {
     site(
         &home,
         "demo-rust",
-        &[("Cargo.toml", "[dependencies]\nsqlx = \"0.8\"\n"), (".env", "DATABASE_URL=postgres://u@127.0.0.1:5432/rs\n")],
+        &[
+            ("Cargo.toml", "[dependencies]\nsqlx = \"0.8\"\n"),
+            (".env", "DATABASE_URL=postgres://u@127.0.0.1:5432/rs\n"),
+        ],
     );
     let (out, _, ok) = paddock(&home, &["studio", "demo-rust"]);
     assert!(ok);
-    assert!(out.contains("DATABASE_URL=postgresql://u@127.0.0.1:5432/rs sqlx migrate run"), "{out}");
+    assert!(
+        out.contains("DATABASE_URL=postgresql://u@127.0.0.1:5432/rs sqlx migrate run"),
+        "{out}"
+    );
     assert!(out.contains("print only"), "{out}");
     let (_, err, ok) = paddock(&home, &["studio", "demo-rust", "--run"]);
     assert!(!ok);
@@ -130,7 +153,11 @@ fn studio_refuses_to_run_migrations_or_guess_between_tools() {
     site(
         &home,
         "demo-two",
-        &[("prisma/schema.prisma", ""), ("artisan", ""), (".env", "DB_CONNECTION=mysql\nDB_DATABASE=two\n")],
+        &[
+            ("prisma/schema.prisma", ""),
+            ("artisan", ""),
+            (".env", "DB_CONNECTION=mysql\nDB_DATABASE=two\n"),
+        ],
     );
     let (_, err, ok) = paddock(&home, &["studio", "demo-two", "--run"]);
     assert!(!ok);
@@ -140,7 +167,10 @@ fn studio_refuses_to_run_migrations_or_guess_between_tools() {
     assert!(err.contains("not detected"), "{err}");
     let (out, _, ok) = paddock(&home, &["studio", "demo-two", "--tool", "laravel"]);
     assert!(ok);
-    assert!(out.contains("DB_CONNECTION=mysql") && out.contains("php artisan db"), "{out}");
+    assert!(
+        out.contains("DB_CONNECTION=mysql") && out.contains("php artisan db"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -150,7 +180,11 @@ fn studio_explains_missing_database_and_unknown_projects() {
     let (_, err, ok) = paddock(&home, &["studio", "demo-nodb"]);
     assert!(!ok);
     assert!(err.contains("no database"), "{err}");
-    site(&home, "demo-plain", &[(".env", "DATABASE_URL=mysql://root@127.0.0.1/x\n")]);
+    site(
+        &home,
+        "demo-plain",
+        &[(".env", "DATABASE_URL=mysql://root@127.0.0.1/x\n")],
+    );
     let (_, err, ok) = paddock(&home, &["studio", "demo-plain"]);
     assert!(!ok);
     assert!(err.contains("no known ORM"), "{err}");
@@ -167,18 +201,31 @@ fn share_and_unshare_round_trip_a_database_url_only_sharer() {
             "APP=1\nDATABASE_URL=postgres://owner:p%40ss%3A@127.0.0.1:5433/ownerdb?sslmode=disable\n",
         )],
     );
-    let sharer_env = "# mine\nAPP=2\nDATABASE_URL=\"postgres://me@localhost:5432/mine\"\nOTHER='a b'\n";
+    let sharer_env =
+        "# mine\nAPP=2\nDATABASE_URL=\"postgres://me@localhost:5432/mine\"\nOTHER='a b'\n";
     let dir = site(&home, "demo-sharer", &[(".env", sharer_env)]);
 
-    let (out, err, ok) = paddock(&home, &["db", "share", "demo-owner", "--with", "demo-sharer"]);
+    let (out, err, ok) = paddock(
+        &home,
+        &["db", "share", "demo-owner", "--with", "demo-sharer"],
+    );
     assert!(ok, "{out}{err}");
     let now = std::fs::read_to_string(dir.join(".env")).unwrap();
-    assert!(now.contains("postgres://owner:p%40ss%3A@127.0.0.1:5433/ownerdb?sslmode=disable"), "{now}");
-    assert!(now.starts_with("# mine\nAPP=2\n") && now.ends_with("OTHER='a b'\n"), "{now}");
+    assert!(
+        now.contains("postgres://owner:p%40ss%3A@127.0.0.1:5433/ownerdb?sslmode=disable"),
+        "{now}"
+    );
+    assert!(
+        now.starts_with("# mine\nAPP=2\n") && now.ends_with("OTHER='a b'\n"),
+        "{now}"
+    );
     assert!(!now.contains("DB_HOST"), "no DB_* keys are invented: {now}");
     assert!(!out.contains("p%40ss"), "password is masked: {out}");
 
     let (out, err, ok) = paddock(&home, &["db", "unshare", "demo-sharer"]);
     assert!(ok, "{out}{err}");
-    assert_eq!(std::fs::read_to_string(dir.join(".env")).unwrap(), sharer_env);
+    assert_eq!(
+        std::fs::read_to_string(dir.join(".env")).unwrap(),
+        sharer_env
+    );
 }

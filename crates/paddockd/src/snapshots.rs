@@ -116,7 +116,6 @@ fn tick() {
 // Clone stays in the CLI (it links a new site). Nothing here ever returns file
 // contents, `.env` values or a connection string.
 
-use bytes::Bytes;
 use http_body_util::BodyExt;
 use hyper::{Method, Request, Response, StatusCode};
 use serde_json::json;
@@ -191,7 +190,11 @@ fn act(v: &serde_json::Value) -> Result<serde_json::Value, String> {
     match action {
         "create" => {
             let (path, db) = site_target(&site)?;
-            let s = snapshot::Site { name: &site, project: &path, db };
+            let s = snapshot::Site {
+                name: &site,
+                project: &path,
+                db,
+            };
             let opts = snapshot::CreateOpts {
                 label: None,
                 include_storage: false,
@@ -206,7 +209,11 @@ fn act(v: &serde_json::Value) -> Result<serde_json::Value, String> {
         "restore" => {
             let (path, db) = site_target(&site)?;
             let id = snapshot::resolve_id(&root, &site, want)?;
-            let s = snapshot::Site { name: &site, project: &path, db };
+            let s = snapshot::Site {
+                name: &site,
+                project: &path,
+                db,
+            };
             let o = snapshot::RestoreOpts {
                 restore_db: true,
                 restore_env: true,
@@ -227,9 +234,18 @@ fn act(v: &serde_json::Value) -> Result<serde_json::Value, String> {
 }
 
 pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<DumpsBody> {
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
     let plain = |s: StatusCode, m: &'static str| crate::tinker::reply(s, "text/plain", m);
-    if !crate::tinker::same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    if !crate::tinker::same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return plain(StatusCode::FORBIDDEN, "forbidden");
     }
     let token = crate::tinker::token_ok(hdr("x-paddock-tinker").as_deref());
@@ -239,7 +255,9 @@ pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<DumpsBody> 
             crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", PAGE)
         }
         (&Method::GET, "/snapshots.json") => {
-            let v = tokio::task::spawn_blocking(list_json).await.unwrap_or_default();
+            let v = tokio::task::spawn_blocking(list_json)
+                .await
+                .unwrap_or_default();
             crate::tinker::reply(StatusCode::OK, "application/json", &v.to_string())
         }
         (&Method::POST, "/snapshots/act") => {

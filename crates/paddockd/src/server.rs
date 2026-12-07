@@ -329,7 +329,9 @@ async fn dispatch(
         Request::SetOrg { kind, site, name } => {
             mutate(state, |r| r.set_org(&kind, &site, name.as_deref())).await
         }
-        Request::RenameOrg { kind, from, to } => mutate(state, |r| r.rename_org(&kind, &from, &to)).await,
+        Request::RenameOrg { kind, from, to } => {
+            mutate(state, |r| r.rename_org(&kind, &from, &to)).await
+        }
         Request::DeleteOrg { kind, name } => mutate(state, |r| r.delete_org(&kind, &name)).await,
         Request::SetLinks { site, links } => mutate(state, |r| r.set_links(&site, &links)).await,
         Request::DeleteTag { tag } => mutate(state, |r| r.delete_tag(&tag)).await,

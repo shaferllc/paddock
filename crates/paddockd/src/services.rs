@@ -124,7 +124,10 @@ impl Services {
             .filter(|(_, p)| !ports_taken.contains(p))
             .collect();
         let open: Vec<bool> = std::thread::scope(|s| {
-            let hs: Vec<_> = cands.iter().map(|(_, p)| s.spawn(move || port_open(*p))).collect();
+            let hs: Vec<_> = cands
+                .iter()
+                .map(|(_, p)| s.spawn(move || port_open(*p)))
+                .collect();
             hs.into_iter().map(|h| h.join().unwrap_or(false)).collect()
         });
         for ((e, port), open) in cands.into_iter().zip(open) {
@@ -412,7 +415,14 @@ impl Services {
             "create" => db_create(e, port, name.context("database name required")?),
             "drop" => db_drop(e, port, name.context("database name required")?),
             "backup" => db_backup(e, port, name.context("database name required")?, file),
-            "backup-schema" => db_backup_opts(e, port, name.context("database name required")?, file, None, true),
+            "backup-schema" => db_backup_opts(
+                e,
+                port,
+                name.context("database name required")?,
+                file,
+                None,
+                true,
+            ),
             "restore" => db_restore(
                 e,
                 port,
@@ -443,7 +453,8 @@ impl Services {
         sql: &str,
         write: bool,
     ) -> Result<String> {
-        self.db_exec(engine, port, database, sql, write, None, u64::MAX).map(|(out, _)| out)
+        self.db_exec(engine, port, database, sql, write, None, u64::MAX)
+            .map(|(out, _)| out)
     }
 
     /// `db_query` with a hard `timeout` (the client is killed at the deadline; Postgres also gets
@@ -451,6 +462,7 @@ impl Services {
     /// output read (the client is killed once it is reached). Returns the output and whether it was cut.
     // ponytail: on MySQL the server-side limit only covers SELECT; a killed client can leave an odd
     // statement running until it next writes. The dpl_ro role is read-only, so that is a CPU cost only.
+    #[allow(clippy::too_many_arguments)]
     pub fn db_exec(
         &self,
         engine: &str,
@@ -556,14 +568,23 @@ impl Services {
         }
         let native = e.aux_port(port).context("no native port")?;
         let mut cmd = std::process::Command::new(client(e, "clickhouse")?);
-        cmd.args(ch_args(native, database, sql, timeout, max_bytes)).env("LC_ALL", server_locale());
+        cmd.args(ch_args(native, database, sql, timeout, max_bytes))
+            .env("LC_ALL", server_locale());
         run_bounded(cmd, "", Some(timeout), max_bytes)
     }
 }
 
 /// The argv after the `clickhouse` binary for one read-only query.
-fn ch_args(native: u16, database: &str, sql: &str, timeout: std::time::Duration, max_bytes: u64) -> Vec<String> {
-    let mut a: Vec<String> = ["client", "--host", "127.0.0.1", "--port"].map(String::from).to_vec();
+fn ch_args(
+    native: u16,
+    database: &str,
+    sql: &str,
+    timeout: std::time::Duration,
+    max_bytes: u64,
+) -> Vec<String> {
+    let mut a: Vec<String> = ["client", "--host", "127.0.0.1", "--port"]
+        .map(String::from)
+        .to_vec();
     a.push(native.to_string());
     a.extend(["--user", "default", "--database"].map(String::from));
     a.push(database.to_string());
@@ -597,9 +618,19 @@ pub fn sqlite_exec(
 }
 
 fn sqlite_args(file: &Path, sql: &str) -> Vec<String> {
-    let mut a: Vec<String> = ["-safe", "-readonly", "-batch", "-csv", "-header", "-nullvalue", "NULL", "-init", "/dev/null"]
-        .map(String::from)
-        .to_vec();
+    let mut a: Vec<String> = [
+        "-safe",
+        "-readonly",
+        "-batch",
+        "-csv",
+        "-header",
+        "-nullvalue",
+        "NULL",
+        "-init",
+        "/dev/null",
+    ]
+    .map(String::from)
+    .to_vec();
     a.push(file.to_string_lossy().into_owned());
     a.push(sql.to_string());
     a
@@ -646,7 +677,8 @@ fn run_bounded(
             let _ = (&mut se).take(64 * 1024).read_to_end(&mut buf);
             buf
         });
-        let deadline = timeout.map(|t| std::time::Instant::now() + t + std::time::Duration::from_secs(1));
+        let deadline =
+            timeout.map(|t| std::time::Instant::now() + t + std::time::Duration::from_secs(1));
         let mut out_t = Some(out_t);
         let mut got = (Vec::new(), false);
         let (mut timed_out, mut status) = (false, None);
@@ -674,7 +706,10 @@ fn run_bounded(
         let (buf, more) = got;
         let stderr = err_t.join().unwrap_or_default();
         if timed_out {
-            bail!("the query ran past the {} s limit and was stopped", timeout.map_or(0, |t| t.as_secs()));
+            bail!(
+                "the query ran past the {} s limit and was stopped",
+                timeout.map_or(0, |t| t.as_secs())
+            );
         }
         if !status.success() && !more {
             bail!("{}", String::from_utf8_lossy(&stderr).trim());
@@ -968,7 +1003,11 @@ fn engine_bin_dirs(engine: Engine) -> Vec<PathBuf> {
         }
     }
     // A cask links its binary straight into Homebrew's bin dir (ClickHouse).
-    if engine.sources.iter().any(|s| matches!(s, catalog::Source::BrewCask { .. })) {
+    if engine
+        .sources
+        .iter()
+        .any(|s| matches!(s, catalog::Source::BrewCask { .. }))
+    {
         dirs.extend(CASK_BIN_DIRS.iter().map(PathBuf::from));
     }
 
@@ -1755,7 +1794,15 @@ fn db_backup_opts(
     };
     let mut args = args;
     if schema_only {
-        args.insert(0, if tool == "pg_dump" { "--schema-only" } else { "--no-data" }.into());
+        args.insert(
+            0,
+            if tool == "pg_dump" {
+                "--schema-only"
+            } else {
+                "--no-data"
+            }
+            .into(),
+        );
     }
     let bin = client_in(engine, bin_dir, tool)?;
     // Stream straight to the file: a dump can be far bigger than memory.
@@ -1944,7 +1991,12 @@ pub(crate) fn dump_database(engine: &str, port: Option<u16>, db: &str, file: &st
 }
 
 /// Load a dump into `db` (swap-style on Postgres, in place on MySQL) without the IPC hop.
-pub(crate) fn restore_database(engine: &str, port: Option<u16>, db: &str, file: &str) -> Result<String> {
+pub(crate) fn restore_database(
+    engine: &str,
+    port: Option<u16>,
+    db: &str,
+    file: &str,
+) -> Result<String> {
     let e = engine_by_name(engine).with_context(|| format!("unknown db engine {engine}"))?;
     let port = port.unwrap_or(e.default_port);
     if !port_open(port) {
@@ -2128,14 +2180,25 @@ pub fn pg_branch_drop(port: u16, base: &str, branch: &str) -> Result<String> {
 
 /// Drop every parked `<base>@…` database whose name isn't in `keep` (the
 /// parked names of branches that still exist). Returns the dropped names.
-pub fn pg_branch_prune(port: u16, base: &str, keep: &std::collections::HashSet<String>) -> Result<Vec<String>> {
+pub fn pg_branch_prune(
+    port: u16,
+    base: &str,
+    keep: &std::collections::HashSet<String>,
+) -> Result<Vec<String>> {
     let base = pg_ident(base)?;
-    let pattern = base.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+    let pattern = base
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
     let out = pg_admin(port, &format!(
         "SELECT datname FROM pg_database WHERE datname LIKE '{pattern}@%' ESCAPE '\\' ORDER BY datname"
     ))?;
     let mut dropped = Vec::new();
-    for db in out.lines().map(str::trim).filter(|d| !d.is_empty() && !keep.contains(*d)) {
+    for db in out
+        .lines()
+        .map(str::trim)
+        .filter(|d| !d.is_empty() && !keep.contains(*d))
+    {
         let db = pg_ident(db)?;
         pg_terminate(port, db)?;
         pg_admin(port, &format!("DROP DATABASE \"{db}\""))?;
@@ -2159,15 +2222,15 @@ pub fn pg_branch_prune(port: u16, base: &str, keep: &std::collections::HashSet<S
 fn is_mysql(port: u16) -> bool {
     use std::io::Read;
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(300)) else {
+    let Ok(mut s) =
+        std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(300))
+    else {
         return false;
     };
-    s.set_read_timeout(Some(std::time::Duration::from_millis(300))).ok();
+    s.set_read_timeout(Some(std::time::Duration::from_millis(300)))
+        .ok();
     let mut buf = [0u8; 5];
-    match s.read_exact(&mut buf) {
-        Ok(()) if buf[4] == 10 => true,
-        _ => false,
-    }
+    matches!(s.read_exact(&mut buf), Ok(()) if buf[4] == 10)
 }
 
 fn mysql_def() -> Result<Engine> {
@@ -2185,29 +2248,47 @@ fn my_ident(name: &str) -> Result<&str> {
 fn my_admin(port: u16, sql: &str) -> Result<String> {
     let mysql = client(mysql_def()?, "mysql")?;
     let out = std::process::Command::new(&mysql)
-        .args(["-h", "127.0.0.1", "-P", &port.to_string(), "-uroot", "-N", "-B", "-e", sql])
+        .args([
+            "-h",
+            "127.0.0.1",
+            "-P",
+            &port.to_string(),
+            "-uroot",
+            "-N",
+            "-B",
+            "-e",
+            sql,
+        ])
         .output()
         .with_context(|| format!("running {}", mysql.display()))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     } else {
-        bail!("mysql failed: {}", String::from_utf8_lossy(&out.stderr).trim())
+        bail!(
+            "mysql failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )
     }
 }
 
 fn my_db_exists(port: u16, name: &str) -> Result<bool> {
-    Ok(!my_admin(port, &format!(
-        "SELECT 1 FROM information_schema.schemata WHERE schema_name = '{name}'"
-    ))?.is_empty())
+    Ok(!my_admin(
+        port,
+        &format!("SELECT 1 FROM information_schema.schemata WHERE schema_name = '{name}'"),
+    )?
+    .is_empty())
 }
 
 /// Move every base table from one database to another in a single statement
 /// (foreign keys across the move stay valid when renamed together).
 fn my_move_tables(port: u16, from: &str, to: &str) -> Result<()> {
-    let tables = my_admin(port, &format!(
-        "SELECT table_name FROM information_schema.tables \
+    let tables = my_admin(
+        port,
+        &format!(
+            "SELECT table_name FROM information_schema.tables \
          WHERE table_schema = '{from}' AND table_type = 'BASE TABLE'"
-    ))?;
+        ),
+    )?;
     let pairs: Vec<String> = tables
         .lines()
         .filter(|t| !t.is_empty() && !t.contains('`'))
@@ -2216,7 +2297,14 @@ fn my_move_tables(port: u16, from: &str, to: &str) -> Result<()> {
     if pairs.is_empty() {
         return Ok(());
     }
-    my_admin(port, &format!("SET foreign_key_checks = 0; RENAME TABLE {}", pairs.join(", "))).map(|_| ())
+    my_admin(
+        port,
+        &format!(
+            "SET foreign_key_checks = 0; RENAME TABLE {}",
+            pairs.join(", ")
+        ),
+    )
+    .map(|_| ())
 }
 
 /// Copy a whole database with mysqldump | mysql (first visit to a branch).
@@ -2236,10 +2324,16 @@ fn my_copy_db(port: u16, from: &str, to: &str) -> Result<()> {
         .context("running mysql")?;
     let dumped = dump.wait_with_output()?;
     if !dumped.status.success() {
-        bail!("mysqldump failed: {}", String::from_utf8_lossy(&dumped.stderr).trim());
+        bail!(
+            "mysqldump failed: {}",
+            String::from_utf8_lossy(&dumped.stderr).trim()
+        );
     }
     if !load.status.success() {
-        bail!("loading the copy failed: {}", String::from_utf8_lossy(&load.stderr).trim());
+        bail!(
+            "loading the copy failed: {}",
+            String::from_utf8_lossy(&load.stderr).trim()
+        );
     }
     Ok(())
 }
@@ -2257,7 +2351,10 @@ fn my_branch_switch(port: u16, base: &str, from: &str, to: &str) -> Result<Strin
     if created {
         my_copy_db(port, base, park_to)?;
     }
-    my_admin(port, &format!("DROP DATABASE IF EXISTS `{park_from}`; CREATE DATABASE `{park_from}`"))?;
+    my_admin(
+        port,
+        &format!("DROP DATABASE IF EXISTS `{park_from}`; CREATE DATABASE `{park_from}`"),
+    )?;
     my_move_tables(port, base, park_from)?;
     my_move_tables(port, park_to, base)?;
     my_admin(port, &format!("DROP DATABASE IF EXISTS `{park_to}`"))?;
@@ -2271,15 +2368,19 @@ fn my_branch_switch(port: u16, base: &str, from: &str, to: &str) -> Result<Strin
 /// Parked `<base>@…` databases as `(database, bytes)`.
 fn my_parked(port: u16, base: &str) -> Result<Vec<(String, u64)>> {
     let base = my_ident(base)?;
-    let out = my_admin(port, "SELECT s.schema_name, COALESCE(SUM(t.data_length + t.index_length), 0) \
+    let out = my_admin(
+        port,
+        "SELECT s.schema_name, COALESCE(SUM(t.data_length + t.index_length), 0) \
         FROM information_schema.schemata s LEFT JOIN information_schema.tables t \
-        ON t.table_schema = s.schema_name GROUP BY s.schema_name ORDER BY s.schema_name")?;
+        ON t.table_schema = s.schema_name GROUP BY s.schema_name ORDER BY s.schema_name",
+    )?;
     let prefix = format!("{base}@");
     Ok(out
         .lines()
         .filter_map(|l| {
             let (db, bytes) = l.split_once('\t')?;
-            db.starts_with(&prefix).then(|| (db.to_string(), bytes.parse().unwrap_or(0)))
+            db.starts_with(&prefix)
+                .then(|| (db.to_string(), bytes.parse().unwrap_or(0)))
         })
         .collect())
 }
@@ -2321,7 +2422,13 @@ pub fn bdb_branch_list(port: u16, base: &str) -> Result<Vec<String>> {
     }
     Ok(my_parked(port, base)?
         .into_iter()
-        .filter_map(|(db, bytes)| Some(format!("{}\t{}", paddock_core::branchdb::branch_of_db(base, &db)?, pretty_bytes(bytes))))
+        .filter_map(|(db, bytes)| {
+            Some(format!(
+                "{}\t{}",
+                paddock_core::branchdb::branch_of_db(base, &db)?,
+                pretty_bytes(bytes)
+            ))
+        })
         .collect())
 }
 
@@ -2338,12 +2445,19 @@ pub fn bdb_branch_drop(port: u16, base: &str, branch: &str) -> Result<String> {
     Ok(format!("Dropped parked database for `{branch}`."))
 }
 
-pub fn bdb_branch_prune(port: u16, base: &str, keep: &std::collections::HashSet<String>) -> Result<Vec<String>> {
+pub fn bdb_branch_prune(
+    port: u16,
+    base: &str,
+    keep: &std::collections::HashSet<String>,
+) -> Result<Vec<String>> {
     if !is_mysql(port) {
         return pg_branch_prune(port, base, keep);
     }
     let mut dropped = Vec::new();
-    for (db, _) in my_parked(port, base)?.into_iter().filter(|(d, _)| !keep.contains(d)) {
+    for (db, _) in my_parked(port, base)?
+        .into_iter()
+        .filter(|(d, _)| !keep.contains(d))
+    {
         my_admin(port, &format!("DROP DATABASE `{}`", my_ident(&db)?))?;
         dropped.push(db);
     }
@@ -2482,9 +2596,21 @@ mod instance_tests {
 
     #[test]
     fn clickhouse_argv_is_read_only_and_bounded() {
-        let a = ch_args(9001, "logs", "select 1", std::time::Duration::from_secs(10), 4096);
+        let a = ch_args(
+            9001,
+            "logs",
+            "select 1",
+            std::time::Duration::from_secs(10),
+            4096,
+        );
         assert_eq!(a[0], "client");
-        for want in ["--readonly=1", "--max_execution_time=10", "--max_result_bytes=4096", "--result_overflow_mode=break", "--format=CSVWithNames"] {
+        for want in [
+            "--readonly=1",
+            "--max_execution_time=10",
+            "--max_result_bytes=4096",
+            "--result_overflow_mode=break",
+            "--format=CSVWithNames",
+        ] {
             assert!(a.iter().any(|x| x == want), "{want}");
         }
         assert_eq!(a[a.len() - 2..], ["--query", "select 1"]);
@@ -2507,11 +2633,18 @@ mod instance_tests {
     fn cask_binaries_are_labelled_latest_and_servers_may_live_in_sbin() {
         assert_eq!(version_of_bindir(Path::new("/opt/homebrew/bin")), "latest");
         assert_eq!(version_of_bindir(Path::new("/usr/local/bin")), "latest");
-        assert_eq!(version_of_bindir(Path::new("/opt/homebrew/opt/postgresql@17/bin")), "17");
+        assert_eq!(
+            version_of_bindir(Path::new("/opt/homebrew/opt/postgresql@17/bin")),
+            "17"
+        );
         let ch = engine_by_name("clickhouse").unwrap();
-        assert!(engine_bin_dirs(ch).iter().any(|d| d == Path::new("/opt/homebrew/bin")));
+        assert!(engine_bin_dirs(ch)
+            .iter()
+            .any(|d| d == Path::new("/opt/homebrew/bin")));
         let pg = engine_by_name("postgres").unwrap();
-        assert!(!engine_bin_dirs(pg).iter().any(|d| d == Path::new("/opt/homebrew/bin")));
+        assert!(!engine_bin_dirs(pg)
+            .iter()
+            .any(|d| d == Path::new("/opt/homebrew/bin")));
     }
 
     /// The real `sqlite3` with the real argv: reads work, file-writing functions and ATTACH do not.
@@ -2529,8 +2662,12 @@ mod instance_tests {
             .unwrap();
         assert!(st.success());
         let t = std::time::Duration::from_secs(10);
-        let (out, more) = sqlite_exec(&db, "select id, name from users order by id", t, 1 << 20).unwrap();
-        assert_eq!((out.as_str(), more), ("id,name\r\n1,ada\r\n2,bob\r\n", false));
+        let (out, more) =
+            sqlite_exec(&db, "select id, name from users order by id", t, 1 << 20).unwrap();
+        assert_eq!(
+            (out.as_str(), more),
+            ("id,name\r\n1,ada\r\n2,bob\r\n", false)
+        );
         // The runner's classifier refuses these first; the shell flags are the second lock.
         let target = dir.join("pwned.txt");
         let w = format!("select writefile('{}', 'x')", target.display());
@@ -2744,7 +2881,10 @@ mod branch_db_tests {
     #[test]
     #[ignore]
     fn mysql_branch_round_trip() {
-        let port: u16 = std::env::var("PADDOCK_TEST_MYSQL_PORT").unwrap().parse().unwrap();
+        let port: u16 = std::env::var("PADDOCK_TEST_MYSQL_PORT")
+            .unwrap()
+            .parse()
+            .unwrap();
         let q = |sql: &str| my_admin(port, sql).unwrap();
         q("DROP DATABASE IF EXISTS bt; DROP DATABASE IF EXISTS `bt@feat`; DROP DATABASE IF EXISTS `bt@main`");
         assert!(bdb_ensure_db(port, "bt").unwrap());
@@ -2762,7 +2902,9 @@ mod branch_db_tests {
         bdb_branch_switch(port, "bt", "main", "feat").unwrap();
         assert_eq!(q("SELECT COUNT(*) FROM bt.t"), "2");
         // main is parked now; prune with only feat kept drops it.
-        let keep = [paddock_core::branchdb::branch_db_name("bt", "feat")].into_iter().collect();
+        let keep = [paddock_core::branchdb::branch_db_name("bt", "feat")]
+            .into_iter()
+            .collect();
         assert_eq!(bdb_branch_prune(port, "bt", &keep).unwrap(), ["bt@main"]);
         q("DROP DATABASE bt");
     }

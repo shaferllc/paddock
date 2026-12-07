@@ -273,7 +273,9 @@ impl Registry {
     /// If `host` (already lowercased, port-stripped) ends with a configured
     /// TLD, return the left-most label as the site name.
     pub fn site_for_host(&self, host: &str) -> Option<String> {
-        if let Some(site) = paddock_core::domains::site_for_alias(host, &self.config.aliases, &self.tlds) {
+        if let Some(site) =
+            paddock_core::domains::site_for_alias(host, &self.config.aliases, &self.tlds)
+        {
             return Some(site);
         }
         for tld in &self.tlds {
@@ -616,7 +618,11 @@ impl Registry {
 
     /// The reverse-proxy target for a site name, if one is configured.
     pub fn proxy_target(&self, site_name: &str) -> Option<String> {
-        self.config.proxies.get(site_name).or_else(|| self.mocks.get(site_name)).cloned()
+        self.config
+            .proxies
+            .get(site_name)
+            .or_else(|| self.mocks.get(site_name))
+            .cloned()
     }
 
     /// A site's project root, for reading source around a failing line.
@@ -651,7 +657,10 @@ impl Registry {
                 f.extend(crate::outbound::params(site_name));
                 // WordPress needs far bigger limits than php.ini's 2M upload / 8M post.
                 if route.wp.is_some() {
-                    f.push(("PHP_VALUE".into(), paddock_core::wordpress::PHP_VALUES.into()));
+                    f.push((
+                        "PHP_VALUE".into(),
+                        paddock_core::wordpress::PHP_VALUES.into(),
+                    ));
                 }
                 f
             },
@@ -1892,7 +1901,12 @@ impl Registry {
         self.reconcile();
         let tld = self.config.primary_tld();
         let hosts: Vec<String> = self.mocks.keys().map(|n| format!("{n}.{tld}")).collect();
-        Ok(format!("Serving {} mock(s){}{}", hosts.len(), if hosts.is_empty() { "." } else { ": " }, hosts.join(", ")))
+        Ok(format!(
+            "Serving {} mock(s){}{}",
+            hosts.len(),
+            if hosts.is_empty() { "." } else { ": " },
+            hosts.join(", ")
+        ))
     }
 
     pub fn reload(&mut self) -> Result<String> {
@@ -2038,8 +2052,7 @@ impl Registry {
                 format!("`{site}` now also answers on {a}.")
             }
             "remove" => {
-                let a =
-                    paddock_core::domains::normalize_alias(name).map_err(anyhow::Error::msg)?;
+                let a = paddock_core::domains::normalize_alias(name).map_err(anyhow::Error::msg)?;
                 let list = self.config.aliases.entry(site.clone()).or_default();
                 let before = list.len();
                 list.retain(|x| *x != a);
@@ -2101,7 +2114,10 @@ impl Registry {
     // ---- projects, groups, links (see paddock_core::organize) ----
 
     fn site_names(&self) -> BTreeSet<String> {
-        sites::resolve(&self.config).into_iter().map(|s| s.name).collect()
+        sites::resolve(&self.config)
+            .into_iter()
+            .map(|s| s.name)
+            .collect()
     }
 
     /// Drop project/group/links/tags for sites that stopped resolving since
@@ -2171,7 +2187,10 @@ impl Registry {
             anyhow::bail!("no site is in {kind} `{from}`. See `paddock {kind} list`.");
         }
         self.save()?;
-        Ok(format!("Renamed {kind} `{from}` → `{to}` ({n} site{}).", if n == 1 { "" } else { "s" }))
+        Ok(format!(
+            "Renamed {kind} `{from}` → `{to}` ({n} site{}).",
+            if n == 1 { "" } else { "s" }
+        ))
     }
 
     pub fn delete_org(&mut self, kind: &str, name: &str) -> Result<String> {
@@ -2184,11 +2203,18 @@ impl Registry {
             anyhow::bail!("no site is in {kind} `{name}`. See `paddock {kind} list`.");
         }
         self.save()?;
-        Ok(format!("Deleted {kind} `{name}`; {n} site{} unassigned.", if n == 1 { "" } else { "s" }))
+        Ok(format!(
+            "Deleted {kind} `{name}`; {n} site{} unassigned.",
+            if n == 1 { "" } else { "s" }
+        ))
     }
 
     /// Replace a site's links. Validated here, the one place they enter the config.
-    pub fn set_links(&mut self, site: &str, links: &paddock_core::organize::SiteLinks) -> Result<String> {
+    pub fn set_links(
+        &mut self,
+        site: &str,
+        links: &paddock_core::organize::SiteLinks,
+    ) -> Result<String> {
         let site = site.to_lowercase();
         let links = links.validated().map_err(anyhow::Error::msg)?;
         if !sites::resolve(&self.config).iter().any(|s| s.name == site) {
@@ -2201,7 +2227,11 @@ impl Registry {
             self.config.site_links.insert(site.clone(), links);
         }
         self.save()?;
-        Ok(if empty { format!("`{site}` has no links now.") } else { format!("Saved links for `{site}`.") })
+        Ok(if empty {
+            format!("`{site}` has no links now.")
+        } else {
+            format!("Saved links for `{site}`.")
+        })
     }
 
     /// Rename a tag everywhere it appears.

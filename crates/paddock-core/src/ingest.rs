@@ -16,7 +16,9 @@ pub const LOCAL: &str = "local";
 pub const DEFAULT_PORT: u16 = 9915;
 
 pub fn port() -> u16 {
-    crate::env::var("PADDOCK_INGEST_PORT").and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_PORT)
+    crate::env::var("PADDOCK_INGEST_PORT")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(DEFAULT_PORT)
 }
 
 /// Normalise a user-supplied environment name: `prod` -> `production`,
@@ -28,7 +30,12 @@ pub fn normalize_env(raw: &str) -> String {
         "" | "dev" | "development" | "testing" | "test" | "local" => LOCAL.into(),
         "prod" | "production" => "production".into(),
         "stage" | "staging" => "staging".into(),
-        _ if s.len() <= 32 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) => s,
+        _ if s.len() <= 32
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) =>
+        {
+            s
+        }
         _ => LOCAL.into(),
     }
 }
@@ -67,7 +74,10 @@ fn fresh() -> String {
 
 impl Config {
     pub fn load(p: &Path) -> Config {
-        std::fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        std::fs::read_to_string(p)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
     }
 
     pub fn save(&self, p: &Path) -> anyhow::Result<()> {
@@ -98,12 +108,23 @@ impl Config {
     /// Issue (or, when one exists, keep) the token for `env`.
     pub fn enable(&mut self, env: &str, site: Option<String>) -> anyhow::Result<&Token> {
         let env = normalize_env(env);
-        anyhow::ensure!(valid_remote_env(&env), "pick a non-local environment such as production or staging");
+        anyhow::ensure!(
+            valid_remote_env(&env),
+            "pick a non-local environment such as production or staging"
+        );
         if let Some(site) = &site {
-            anyhow::ensure!(crate::debugbar::valid_site(site), "`{site}` is not a valid site label");
+            anyhow::ensure!(
+                crate::debugbar::valid_site(site),
+                "`{site}` is not a valid site label"
+            );
         }
         if !self.tokens.iter().any(|t| t.env == env) {
-            self.tokens.push(Token { env: env.clone(), token: fresh(), site: None, created: now() });
+            self.tokens.push(Token {
+                env: env.clone(),
+                token: fresh(),
+                site: None,
+                created: now(),
+            });
         }
         let t = self.tokens.iter_mut().find(|t| t.env == env).unwrap();
         if site.is_some() {
@@ -115,7 +136,11 @@ impl Config {
     /// Replace the token for `env`; the old one stops working at once.
     pub fn rotate(&mut self, env: &str) -> anyhow::Result<&Token> {
         let env = normalize_env(env);
-        let t = self.tokens.iter_mut().find(|t| t.env == env).ok_or_else(|| anyhow::anyhow!("remote ingest is not enabled for `{env}`"))?;
+        let t = self
+            .tokens
+            .iter_mut()
+            .find(|t| t.env == env)
+            .ok_or_else(|| anyhow::anyhow!("remote ingest is not enabled for `{env}`"))?;
         t.token = fresh();
         t.created = now();
         Ok(t)
@@ -136,7 +161,10 @@ impl Config {
     pub fn find(&self, presented: &str) -> Option<&Token> {
         let mut hit = None;
         for t in &self.tokens {
-            if bool::from(subtle::ConstantTimeEq::ct_eq(t.token.as_bytes(), presented.as_bytes())) {
+            if bool::from(subtle::ConstantTimeEq::ct_eq(
+                t.token.as_bytes(),
+                presented.as_bytes(),
+            )) {
                 hit = Some(t);
             }
         }
@@ -145,25 +173,42 @@ impl Config {
 }
 
 fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// The bearer token a request presents: `Authorization: Bearer`, `X-Paddock-Token`,
 /// or the `sentry_key` of an `X-Sentry-Auth` header (a Sentry SDK pointed at a DSN).
-pub fn presented_token(authorization: Option<&str>, x_token: Option<&str>, sentry_auth: Option<&str>) -> Option<String> {
-    if let Some(t) = authorization.and_then(|a| a.strip_prefix("Bearer ").or_else(|| a.strip_prefix("bearer "))) {
+pub fn presented_token(
+    authorization: Option<&str>,
+    x_token: Option<&str>,
+    sentry_auth: Option<&str>,
+) -> Option<String> {
+    if let Some(t) = authorization.and_then(|a| {
+        a.strip_prefix("Bearer ")
+            .or_else(|| a.strip_prefix("bearer "))
+    }) {
         return Some(t.trim().to_string());
     }
     if let Some(t) = x_token {
         return Some(t.trim().to_string());
     }
-    sentry_auth.and_then(|a| a.split([',', ' ']).find_map(|p| p.trim().strip_prefix("sentry_key=")).map(str::to_string))
+    sentry_auth.and_then(|a| {
+        a.split([',', ' '])
+            .find_map(|p| p.trim().strip_prefix("sentry_key="))
+            .map(str::to_string)
+    })
 }
 
 /// What a user pastes into their staging/production app. `base` is the public URL of
 /// their tunnel, e.g. `https://paddock.example.com`.
 pub fn dsn(token: &str, base: &str) -> String {
-    let (scheme, host) = base.trim_end_matches('/').split_once("://").unwrap_or(("https", base));
+    let (scheme, host) = base
+        .trim_end_matches('/')
+        .split_once("://")
+        .unwrap_or(("https", base));
     format!("{scheme}://{token}@{host}/1")
 }
 
@@ -173,21 +218,42 @@ mod tests {
 
     #[test]
     fn names_normalise() {
-        for (a, b) in [("", "local"), (" Prod ", "production"), ("STAGE", "staging"), ("dev", "local"), ("qa-2", "qa-2"), ("bad name!", "local")] {
+        for (a, b) in [
+            ("", "local"),
+            (" Prod ", "production"),
+            ("STAGE", "staging"),
+            ("dev", "local"),
+            ("qa-2", "qa-2"),
+            ("bad name!", "local"),
+        ] {
             assert_eq!(normalize_env(a), b, "{a:?}");
         }
-        assert!(valid_remote_env("staging") && !valid_remote_env("local") && !valid_remote_env("Prod"));
+        assert!(
+            valid_remote_env("staging") && !valid_remote_env("local") && !valid_remote_env("Prod")
+        );
     }
 
     #[test]
     fn tokens_are_per_env_rotate_and_match_exactly() {
         let mut c = Config::default();
         let prod = c.enable("prod", None).unwrap().token.clone();
-        let stg = c.enable("staging", Some("shop".into())).unwrap().token.clone();
+        let stg = c
+            .enable("staging", Some("shop".into()))
+            .unwrap()
+            .token
+            .clone();
         assert_ne!(prod, stg);
-        assert_eq!(c.enable("production", None).unwrap().token, prod, "enable is idempotent");
+        assert_eq!(
+            c.enable("production", None).unwrap().token,
+            prod,
+            "enable is idempotent"
+        );
         assert_eq!(c.find(&stg).unwrap().env, "staging");
-        assert!(c.find("").is_none() && c.find(&prod[..prod.len() - 1]).is_none() && c.find("pdk_nope").is_none());
+        assert!(
+            c.find("").is_none()
+                && c.find(&prod[..prod.len() - 1]).is_none()
+                && c.find("pdk_nope").is_none()
+        );
         let new = c.rotate("production").unwrap().token.clone();
         assert!(c.find(&prod).is_none() && c.find(&new).is_some());
         assert_eq!(c.disable(Some("staging")), 1);
@@ -198,9 +264,20 @@ mod tests {
 
     #[test]
     fn token_sources() {
-        assert_eq!(presented_token(Some("Bearer abc"), None, None).as_deref(), Some("abc"));
+        assert_eq!(
+            presented_token(Some("Bearer abc"), None, None).as_deref(),
+            Some("abc")
+        );
         assert_eq!(presented_token(None, Some("x"), None).as_deref(), Some("x"));
-        assert_eq!(presented_token(None, None, Some("Sentry sentry_version=7, sentry_key=k1, sentry_client=a")).as_deref(), Some("k1"));
+        assert_eq!(
+            presented_token(
+                None,
+                None,
+                Some("Sentry sentry_version=7, sentry_key=k1, sentry_client=a")
+            )
+            .as_deref(),
+            Some("k1")
+        );
         assert_eq!(presented_token(None, None, None), None);
     }
 
@@ -214,7 +291,10 @@ mod tests {
         c.enable("production", None).unwrap();
         c.save(&p).unwrap();
         assert_eq!(Config::load(&p), c);
-        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         let _ = std::fs::remove_dir_all(d);
     }
 }

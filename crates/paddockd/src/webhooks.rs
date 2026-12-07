@@ -157,14 +157,21 @@ fn summary(c: &Capture) -> Value {
 /// A sender (a staging app firing its own webhook, a replay script) may label a capture with
 /// `X-Paddock-Env`; everything else is `local`.
 fn env_of(h: &[(String, String)]) -> String {
-    let v = h.iter().find(|(k, _)| k.eq_ignore_ascii_case("x-paddock-env")).map_or("", |(_, v)| v.as_str());
+    let v = h
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("x-paddock-env"))
+        .map_or("", |(_, v)| v.as_str());
     paddock_core::ingest::normalize_env(v)
 }
 
 /// Case-insensitive substring test on bytes; `needle` must already be lowercase.
 fn contains_ci(hay: &[u8], needle: &[u8]) -> bool {
     needle.is_empty()
-        || hay.windows(needle.len()).any(|w| w.iter().zip(needle).all(|(a, b)| a.to_ascii_lowercase() == *b))
+        || hay.windows(needle.len()).any(|w| {
+            w.iter()
+                .zip(needle)
+                .all(|(a, b)| a.to_ascii_lowercase() == *b)
+        })
 }
 
 impl Capture {
@@ -175,7 +182,10 @@ impl Capture {
         [self.hook.as_str(), &self.method, &self.path, &self.query]
             .iter()
             .any(|f| contains_ci(f.as_bytes(), q))
-            || self.headers.iter().any(|(k, v)| contains_ci(k.as_bytes(), q) || contains_ci(v.as_bytes(), q))
+            || self
+                .headers
+                .iter()
+                .any(|(k, v)| contains_ci(k.as_bytes(), q) || contains_ci(v.as_bytes(), q))
             || contains_ci(&self.body, q)
     }
 }
@@ -225,7 +235,9 @@ pub enum Verdict {
 impl Verdict {
     fn json(&self) -> Value {
         match self {
-            Verdict::Valid => json!({"status": "valid", "detail": "The signature matches this body."}),
+            Verdict::Valid => {
+                json!({"status": "valid", "detail": "The signature matches this body."})
+            }
             Verdict::Stale(age) => json!({"status": "stale", "detail": format!(
                 "The signature matches, but its timestamp is {}s {} (Stripe rejects anything over {}s).",
                 age.abs(), if *age >= 0 { "old" } else { "in the future" }, STRIPE_TOLERANCE)}),
@@ -246,7 +258,10 @@ fn from_hex(s: &str) -> Option<Vec<u8>> {
     if s.len() % 2 != 0 || !s.is_ascii() {
         return None;
     }
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
+        .collect()
 }
 
 /// Which provider signed this capture, going by its headers.
@@ -262,12 +277,17 @@ fn detect_scheme(h: &[(String, String)]) -> Option<&'static str> {
 }
 
 fn header<'a>(h: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    h.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+    h.iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.as_str())
 }
 
 /// `sha256=<hex hmac of the body>`, the value of `X-Hub-Signature-256`.
 pub fn sign_github(secret: &[u8], body: &[u8]) -> String {
-    format!("sha256={}", to_hex(ring::hmac::sign(&hmac_key(secret), body).as_ref()))
+    format!(
+        "sha256={}",
+        to_hex(ring::hmac::sign(&hmac_key(secret), body).as_ref())
+    )
 }
 
 pub fn verify_github(secret: &[u8], body: &[u8], header: &str) -> Verdict {
@@ -287,7 +307,10 @@ pub fn verify_github(secret: &[u8], body: &[u8], header: &str) -> Verdict {
 pub fn sign_stripe(secret: &[u8], body: &[u8], t: u64) -> String {
     let mut msg = format!("{t}.").into_bytes();
     msg.extend_from_slice(body);
-    format!("t={t},v1={}", to_hex(ring::hmac::sign(&hmac_key(secret), &msg).as_ref()))
+    format!(
+        "t={t},v1={}",
+        to_hex(ring::hmac::sign(&hmac_key(secret), &msg).as_ref())
+    )
 }
 
 pub fn verify_stripe(secret: &[u8], body: &[u8], header: &str, now: u64) -> Verdict {
@@ -299,22 +322,34 @@ pub fn verify_stripe(secret: &[u8], body: &[u8], header: &str, now: u64) -> Verd
             _ => {}
         }
     }
-    let Some(t) = t else { return Verdict::Invalid("the header has no `t=` timestamp".into()) };
+    let Some(t) = t else {
+        return Verdict::Invalid("the header has no `t=` timestamp".into());
+    };
     if sigs.is_empty() {
         return Verdict::Invalid("the header has no usable `v1=` signature".into());
     }
     let mut msg = format!("{t}.").into_bytes();
     msg.extend_from_slice(body);
     let key = hmac_key(secret);
-    if !sigs.iter().any(|s| ring::hmac::verify(&key, &msg, s).is_ok()) {
+    if !sigs
+        .iter()
+        .any(|s| ring::hmac::verify(&key, &msg, s).is_ok())
+    {
         return Verdict::Invalid("no match: wrong secret, or the body was changed".into());
     }
     let age = now as i64 - t as i64;
-    if age.unsigned_abs() > STRIPE_TOLERANCE { Verdict::Stale(age) } else { Verdict::Valid }
+    if age.unsigned_abs() > STRIPE_TOLERANCE {
+        Verdict::Stale(age)
+    } else {
+        Verdict::Valid
+    }
 }
 
 fn unix_now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// Check capture `c` against `secret`. `scheme` forces a provider; `None` goes by the headers.
@@ -334,7 +369,9 @@ fn verify(c: &Capture, secret: &str, scheme: Option<&str>) -> Value {
         "github" => ("X-Hub-Signature-256", |s, b, h, _| verify_github(s, b, h)),
         _ => return fail("unknown scheme"),
     };
-    let Some(h) = header(&c.headers, name) else { return fail(&format!("no {name} header on this request")) };
+    let Some(h) = header(&c.headers, name) else {
+        return fail(&format!("no {name} header on this request"));
+    };
     let mut v = check(secret.as_bytes(), &c.body, h, unix_now()).json();
     v["ok"] = json!(true);
     v["scheme"] = json!(scheme);
@@ -343,7 +380,12 @@ fn verify(c: &Capture, secret: &str, scheme: Option<&str>) -> Value {
 
 /// Replace the signature header(s) in `h` with a fresh signature of `body`.
 /// Returns the scheme that was re-signed, `None` if the request wasn't signed.
-fn resign(h: &mut [(String, String)], body: &[u8], secret: &[u8], now: u64) -> Option<&'static str> {
+fn resign(
+    h: &mut [(String, String)],
+    body: &[u8],
+    secret: &[u8],
+    now: u64,
+) -> Option<&'static str> {
     let scheme = detect_scheme(h)?;
     for (k, v) in h.iter_mut() {
         if scheme == "stripe" && k.eq_ignore_ascii_case("stripe-signature") {
@@ -361,7 +403,11 @@ fn resign(h: &mut [(String, String)], body: &[u8], secret: &[u8], now: u64) -> O
 fn query_param(q: &str, key: &str) -> Option<String> {
     q.split('&').find_map(|p| {
         let (k, v) = p.split_once('=')?;
-        (k == key).then(|| percent_encoding::percent_decode_str(&v.replace('+', " ")).decode_utf8_lossy().into_owned())
+        (k == key).then(|| {
+            percent_encoding::percent_decode_str(&v.replace('+', " "))
+                .decode_utf8_lossy()
+                .into_owned()
+        })
     })
 }
 
@@ -369,7 +415,8 @@ fn query_param(q: &str, key: &str) -> Option<String> {
 pub fn valid_name(n: &str) -> bool {
     !n.is_empty()
         && n.len() <= MAX_NAME
-        && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && n.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// `/h/<name>[/rest]` -> (name, rest) with `rest` starting with `/`.
@@ -383,7 +430,7 @@ pub fn parse_target(path: &str) -> Option<(&str, &str)> {
 }
 
 fn clamp(s: &str, max: usize) -> String {
-    s[..s.floor_char_boundary(max)].to_string()
+    s[..paddock_core::floor_char_boundary(s, max)].to_string()
 }
 
 /// Build a capture from raw request parts, clamping every field.
@@ -429,8 +476,17 @@ pub fn push_capped(buf: &mut Vec<u8>, chunk: &[u8], cap: usize) -> bool {
 /// we recompute, and our own secret.
 pub(crate) fn replay_headers(h: &[(String, String)]) -> Vec<(String, String)> {
     const DROP: [&str; 11] = [
-        "host", "content-length", "connection", "transfer-encoding", "keep-alive", "upgrade",
-        "te", "trailer", "expect", "accept-encoding", "x-paddock-tinker",
+        "host",
+        "content-length",
+        "connection",
+        "transfer-encoding",
+        "keep-alive",
+        "upgrade",
+        "te",
+        "trailer",
+        "expect",
+        "accept-encoding",
+        "x-paddock-tinker",
     ];
     h.iter()
         .filter(|(k, _)| {
@@ -445,10 +501,26 @@ pub(crate) fn replay_headers(h: &[(String, String)]) -> Vec<(String, String)> {
 /// own session, and hop or proxy detail about the machine that captured it.
 fn drop_remote(k: &str) -> bool {
     const DROP: [&str; 14] = [
-        "cookie", "set-cookie", "authorization", "proxy-authorization", "forwarded", "x-real-ip", "true-client-ip", "via",
-        "x-api-key", "x-auth-token", "x-csrf-token", "x-xsrf-token", "x-amzn-trace-id", "x-request-start",
+        "cookie",
+        "set-cookie",
+        "authorization",
+        "proxy-authorization",
+        "forwarded",
+        "x-real-ip",
+        "true-client-ip",
+        "via",
+        "x-api-key",
+        "x-auth-token",
+        "x-csrf-token",
+        "x-xsrf-token",
+        "x-amzn-trace-id",
+        "x-request-start",
     ];
-    DROP.contains(&k) || k.starts_with("x-forwarded-") || k.starts_with("x-paddock-") || k.starts_with("cf-") || k.starts_with("proxy-")
+    DROP.contains(&k)
+        || k.starts_with("x-forwarded-")
+        || k.starts_with("x-paddock-")
+        || k.starts_with("cf-")
+        || k.starts_with("proxy-")
 }
 
 fn is_signature(k: &str) -> bool {
@@ -456,7 +528,10 @@ fn is_signature(k: &str) -> bool {
 }
 
 /// `replay_headers`, then what a real site must not get: `(kept, names dropped)`.
-pub(crate) fn remote_headers(h: &[(String, String)], keep_signatures: bool) -> (Vec<(String, String)>, Vec<String>) {
+pub(crate) fn remote_headers(
+    h: &[(String, String)],
+    keep_signatures: bool,
+) -> (Vec<(String, String)>, Vec<String>) {
     let (mut kept, mut dropped) = (vec![], vec![]);
     for (k, v) in h {
         let low = k.to_ascii_lowercase();
@@ -482,14 +557,22 @@ impl RemoteOpts {
     /// `Some` when the request names a real target (an environment other than local, or a URL).
     fn from_json(v: &Value) -> Option<RemoteOpts> {
         let env = v["env"].as_str().unwrap_or("").trim().to_lowercase();
-        let url = v["url"].as_str().map(str::trim).filter(|u| !u.is_empty()).map(str::to_string);
+        let url = v["url"]
+            .as_str()
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
+            .map(str::to_string);
         if url.is_none() && (env.is_empty() || env == "local") {
             return None;
         }
         Some(RemoteOpts {
             env,
             url,
-            confirm_host: v["confirm_host"].as_str().unwrap_or("").trim().to_lowercase(),
+            confirm_host: v["confirm_host"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .to_lowercase(),
             keep_signatures: v["keep_signatures"].as_bool() == Some(true),
             preview: v["preview"].as_bool() == Some(true),
         })
@@ -514,7 +597,11 @@ impl Prepared {
         crate::apiclient::Built {
             site: "remote".into(),
             https: t.https,
-            host: if t.port == default { t.host.clone() } else { format!("{}:{}", t.host, t.port) },
+            host: if t.port == default {
+                t.host.clone()
+            } else {
+                format!("{}:{}", t.host, t.port)
+            },
             remote: Some((t.host.clone(), t.port)),
             allow_private: false,
             method: self.method.to_string(),
@@ -541,7 +628,13 @@ impl Prepared {
 }
 
 /// Checks that need no network: target, path, method, headers. The confirmation is checked by the caller.
-fn prepare_remote(c: &Capture, site: &str, path: Option<&str>, edit: Edit, o: &RemoteOpts) -> Result<Prepared, String> {
+fn prepare_remote(
+    c: &Capture,
+    site: &str,
+    path: Option<&str>,
+    edit: Edit,
+    o: &RemoteOpts,
+) -> Result<Prepared, String> {
     let r = crate::envtarget::resolve(site, &o.env, o.url.as_deref())?;
     let target = match path {
         Some(p) if !valid_replay_path(p) => return Err("invalid path".into()),
@@ -553,11 +646,16 @@ fn prepare_remote(c: &Capture, site: &str, path: Option<&str>, edit: Edit, o: &R
     if !valid_replay_path(&target) {
         return Err("invalid path".into());
     }
-    let method_name = edit.method.as_deref().unwrap_or(&c.method).to_ascii_uppercase();
+    let method_name = edit
+        .method
+        .as_deref()
+        .unwrap_or(&c.method)
+        .to_ascii_uppercase();
     if !["GET", "POST", "PUT", "PATCH", "DELETE"].contains(&method_name.as_str()) {
         return Err("method must be GET, POST, PUT, PATCH or DELETE".into());
     }
-    let method = Method::from_bytes(method_name.as_bytes()).map_err(|_| "bad method".to_string())?;
+    let method =
+        Method::from_bytes(method_name.as_bytes()).map_err(|_| "bad method".to_string())?;
     let body = edit.body.unwrap_or_else(|| c.body.clone());
     if body.len() > MAX_BODY {
         return Err("the edited body is over 1 MB".into());
@@ -569,7 +667,14 @@ fn prepare_remote(c: &Capture, site: &str, path: Option<&str>, edit: Edit, o: &R
     }
     // A re-sign secret is an explicit request for a signature.
     let (headers, dropped) = remote_headers(&headers, o.keep_signatures || resigned);
-    Ok(Prepared { r, method, target, headers, dropped, body })
+    Ok(Prepared {
+        r,
+        method,
+        target,
+        headers,
+        dropped,
+        body,
+    })
 }
 
 /// A replay path override: absolute path (+query) on the local site, nothing else.
@@ -578,7 +683,8 @@ pub(crate) fn valid_replay_path(p: &str) -> bool {
         && !p.starts_with("//")
         && p.len() <= MAX_PATH + MAX_QUERY
         && p.bytes().all(|b| b.is_ascii_graphic())
-        && p.parse::<hyper::Uri>().is_ok_and(|u| u.authority().is_none())
+        && p.parse::<hyper::Uri>()
+            .is_ok_and(|u| u.authority().is_none())
 }
 
 // ---- capture listener --------------------------------------------------------------
@@ -595,9 +701,13 @@ pub async fn serve() -> Result<()> {
     tracing::info!(port = port(), "webhook capture listening");
     let slots = Arc::new(Semaphore::new(MAX_CONNS));
     loop {
-        let Ok((stream, _)) = listener.accept().await else { continue };
+        let Ok((stream, _)) = listener.accept().await else {
+            continue;
+        };
         // Over the cap: drop the connection rather than queue it.
-        let Ok(permit) = slots.clone().try_acquire_owned() else { continue };
+        let Ok(permit) = slots.clone().try_acquire_owned() else {
+            continue;
+        };
         tokio::spawn(async move {
             let io = TokioIo::new(stream);
             let conn = http1::Builder::new()
@@ -621,7 +731,12 @@ async fn capture(req: Request<Incoming>) -> Result<Response<DumpsBody>, std::con
         .headers
         .iter()
         .take(MAX_HEADERS)
-        .map(|(k, v)| (k.as_str().to_string(), String::from_utf8_lossy(v.as_bytes()).into_owned()))
+        .map(|(k, v)| {
+            (
+                k.as_str().to_string(),
+                String::from_utf8_lossy(v.as_bytes()).into_owned(),
+            )
+        })
         .collect();
 
     let (mut buf, mut truncated, mut body) = (Vec::new(), false, body);
@@ -667,11 +782,24 @@ fn plain(status: StatusCode, msg: &'static str) -> Response<DumpsBody> {
 // ---- viewer + replay (served on the dumps listener) ---------------------------------
 
 pub fn handles(path: &str) -> bool {
-    matches!(path, "/webhooks" | "/webhooks.json" | "/webhooks/replay" | "/webhooks/verify" | "/webhooks/catalog.json" | "/webhooks/trigger")
+    matches!(
+        path,
+        "/webhooks"
+            | "/webhooks.json"
+            | "/webhooks/replay"
+            | "/webhooks/verify"
+            | "/webhooks/catalog.json"
+            | "/webhooks/trigger"
+    )
 }
 
 pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
     if !crate::tinker::same_origin(
         hdr("host").as_deref(),
         hdr("origin").as_deref(),
@@ -688,7 +816,9 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
             let query = req.uri().query().unwrap_or("");
             let id = query_param(query, "id").and_then(|v| v.parse::<u64>().ok());
             let hook = query_param(query, "hook").filter(|h| !h.is_empty());
-            let q = query_param(query, "q").filter(|q| !q.is_empty()).map(|q| clamp(&q, 200));
+            let q = query_param(query, "q")
+                .filter(|q| !q.is_empty())
+                .map(|q| clamp(&q, 200));
             let full = query_param(query, "full").is_some_and(|v| v == "1");
             let s = store().lock().unwrap();
             let body = match id {
@@ -700,15 +830,20 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
             };
             crate::tinker::reply(StatusCode::OK, "application/json", &body.to_string())
         }
-        (&Method::GET, "/webhooks/catalog.json") => {
-            crate::tinker::reply(StatusCode::OK, "application/json", &crate::webhook_samples::list().to_string())
-        }
+        (&Method::GET, "/webhooks/catalog.json") => crate::tinker::reply(
+            StatusCode::OK,
+            "application/json",
+            &crate::webhook_samples::list().to_string(),
+        ),
         (&Method::POST, "/webhooks/replay" | "/webhooks/verify" | "/webhooks/trigger") => {
             if !crate::tinker::token_ok(hdr("x-paddock-tinker").as_deref()) {
                 return plain(StatusCode::FORBIDDEN, "forbidden");
             }
             // An edited body rides inside JSON, so allow for its escaping.
-            let Ok(raw) = Limited::new(req.into_body(), 4 * MAX_BODY).collect().await.map(|c| c.to_bytes())
+            let Ok(raw) = Limited::new(req.into_body(), 4 * MAX_BODY)
+                .collect()
+                .await
+                .map(|c| c.to_bytes())
             else {
                 return jreply(json!({"ok": false, "error": "bad body"}));
             };
@@ -716,14 +851,29 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
             if path == "/webhooks/trigger" {
                 return jreply(trigger(&v).await);
             }
-            let Some(id) = v["id"].as_u64() else { return jreply(json!({"ok": false, "error": "missing id"})) };
+            let Some(id) = v["id"].as_u64() else {
+                return jreply(json!({"ok": false, "error": "missing id"}));
+            };
             if path == "/webhooks/verify" {
                 let Some(c) = store().lock().unwrap().get(id) else {
                     return jreply(json!({"ok": false, "error": "that capture is gone"}));
                 };
-                return jreply(verify(&c, v["secret"].as_str().unwrap_or(""), v["scheme"].as_str()));
+                return jreply(verify(
+                    &c,
+                    v["secret"].as_str().unwrap_or(""),
+                    v["scheme"].as_str(),
+                ));
             }
-            jreply(replay(id, v["site"].as_str().unwrap_or(""), v["path"].as_str(), Edit::from_json(&v), RemoteOpts::from_json(&v)).await)
+            jreply(
+                replay(
+                    id,
+                    v["site"].as_str().unwrap_or(""),
+                    v["path"].as_str(),
+                    Edit::from_json(&v),
+                    RemoteOpts::from_json(&v),
+                )
+                .await,
+            )
         }
         _ => plain(StatusCode::NOT_FOUND, "not found"),
     }
@@ -740,12 +890,17 @@ async fn trigger(v: &Value) -> Value {
     if secret.len() > MAX_SECRET {
         return fail("that secret is too long");
     }
-    let path = v["path"].as_str().filter(|p| !p.is_empty()).unwrap_or("/webhook");
+    let path = v["path"]
+        .as_str()
+        .filter(|p| !p.is_empty())
+        .unwrap_or("/webhook");
     if !valid_replay_path(path) {
         return fail("invalid path");
     }
     let now = unix_now();
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() as u64);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos() as u64);
     let Some((headers, body)) = crate::webhook_samples::build(
         v["provider"].as_str().unwrap_or(""),
         v["event"].as_str().unwrap_or(""),
@@ -755,7 +910,14 @@ async fn trigger(v: &Value) -> Value {
     ) else {
         return fail("unknown provider or event (see /webhooks/catalog.json)");
     };
-    let mut out = send_local(v["site"].as_str().unwrap_or(""), Method::POST, path, headers, body).await;
+    let mut out = send_local(
+        v["site"].as_str().unwrap_or(""),
+        Method::POST,
+        path,
+        headers,
+        body,
+    )
+    .await;
     out["signed"] = json!(!secret.is_empty());
     out
 }
@@ -777,17 +939,31 @@ impl Edit {
             headers: v["headers"].as_array().map(|a| {
                 a.iter()
                     .take(MAX_HEADERS)
-                    .filter_map(|p| Some((clamp(p[0].as_str()?, MAX_HEADER_NAME), clamp(p[1].as_str()?, MAX_HEADER_VALUE))))
+                    .filter_map(|p| {
+                        Some((
+                            clamp(p[0].as_str()?, MAX_HEADER_NAME),
+                            clamp(p[1].as_str()?, MAX_HEADER_VALUE),
+                        ))
+                    })
                     .collect()
             }),
             body: v["body"].as_str().map(|b| b.as_bytes().to_vec()),
-            resign: v["resign_secret"].as_str().filter(|s| !s.is_empty()).map(str::to_string),
+            resign: v["resign_secret"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
         }
     }
 }
 
 /// Forward capture `id` (with `edit` applied) to the local site `site`; never to any other target.
-async fn replay(id: u64, site: &str, path: Option<&str>, edit: Edit, remote: Option<RemoteOpts>) -> Value {
+async fn replay(
+    id: u64,
+    site: &str,
+    path: Option<&str>,
+    edit: Edit,
+    remote: Option<RemoteOpts>,
+) -> Value {
     let fail = |m: String| json!({"ok": false, "error": m});
     let Some(c) = store().lock().unwrap().get(id) else {
         return fail("that capture is gone".into());
@@ -801,11 +977,20 @@ async fn replay(id: u64, site: &str, path: Option<&str>, edit: Edit, remote: Opt
         None if c.query.is_empty() => c.path.clone(),
         None => format!("{}?{}", c.path, c.query),
     };
-    let method_name = edit.method.as_deref().unwrap_or(&c.method).to_ascii_uppercase();
-    if edit.method.is_some() && !["GET", "POST", "PUT", "PATCH", "DELETE"].contains(&method_name.as_str()) {
+    let method_name = edit
+        .method
+        .as_deref()
+        .unwrap_or(&c.method)
+        .to_ascii_uppercase();
+    if edit.method.is_some()
+        && !["GET", "POST", "PUT", "PATCH", "DELETE"].contains(&method_name.as_str())
+    {
         return fail("method must be GET, POST, PUT, PATCH or DELETE".into());
     }
-    let (Ok(method), true) = (Method::from_bytes(method_name.as_bytes()), valid_replay_path(&target)) else {
+    let (Ok(method), true) = (
+        Method::from_bytes(method_name.as_bytes()),
+        valid_replay_path(&target),
+    ) else {
         return fail("capture has an unreplayable method or path".into());
     };
     let body = edit.body.unwrap_or_else(|| c.body.clone());
@@ -823,7 +1008,13 @@ async fn replay(id: u64, site: &str, path: Option<&str>, edit: Edit, remote: Opt
 }
 
 /// Replay to a real staging or production site. See the module docs for the rules.
-async fn replay_remote(c: &Capture, site: &str, path: Option<&str>, edit: Edit, o: &RemoteOpts) -> Value {
+async fn replay_remote(
+    c: &Capture,
+    site: &str,
+    path: Option<&str>,
+    edit: Edit,
+    o: &RemoteOpts,
+) -> Value {
     let fail = |m: String| json!({"ok": false, "error": m});
     let p = match prepare_remote(c, site, path, edit, o) {
         Ok(p) => p,
@@ -834,17 +1025,35 @@ async fn replay_remote(c: &Capture, site: &str, path: Option<&str>, edit: Edit, 
     }
     let origin = p.r.t.origin();
     if o.confirm_host != p.r.t.host {
-        return fail(format!("to send this to a real site, confirm its host: type {} (--confirm-host {})", p.r.t.host, p.r.t.host));
+        return fail(format!(
+            "to send this to a real site, confirm its host: type {} (--confirm-host {})",
+            p.r.t.host, p.r.t.host
+        ));
     }
     if !REMOTE_WINDOW.allow(REMOTE_PER_MIN, Duration::from_secs(60)) {
-        return fail(format!("at most {REMOTE_PER_MIN} replays to real sites a minute; wait a little"));
+        return fail(format!(
+            "at most {REMOTE_PER_MIN} replays to real sites a minute; wait a little"
+        ));
     }
     let shown_path = p.target.split('?').next().unwrap_or("/").to_string();
     let res = crate::apiclient::exchange(&p.built()).await;
-    let detail = |outcome: &str| format!("capture={} method={} path={shown_path} {outcome} headers_sent={} headers_dropped={}", c.id, p.method, p.headers.len(), p.dropped.len());
+    let detail = |outcome: &str| {
+        format!(
+            "capture={} method={} path={shown_path} {outcome} headers_sent={} headers_dropped={}",
+            c.id,
+            p.method,
+            p.headers.len(),
+            p.dropped.len()
+        )
+    };
     match res {
         Ok(r) => {
-            crate::envtarget::audit("webhook-replay", &p.r.env, &origin, &detail(&format!("status={}", r.status)));
+            crate::envtarget::audit(
+                "webhook-replay",
+                &p.r.env,
+                &origin,
+                &detail(&format!("status={}", r.status)),
+            );
             let mut snippet = Vec::new();
             push_capped(&mut snippet, &r.body, REPLAY_SNIPPET);
             // What a real server answered is not ours to show raw.
@@ -876,14 +1085,23 @@ fn site_host(site: &str) -> Result<String, String> {
 
 /// Send one request to local site `site` through this daemon's own proxy, the
 /// only destination replay and trigger ever use.
-async fn send_local(site: &str, method: Method, target: &str, headers: Vec<(String, String)>, body: Vec<u8>) -> Value {
+async fn send_local(
+    site: &str,
+    method: Method,
+    target: &str,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+) -> Value {
     let fail = |m: String| json!({"ok": false, "error": m});
     let host = match site_host(site) {
         Ok(h) => h,
         Err(e) => return fail(e),
     };
     let target = target.to_string();
-    let mut rb = Request::builder().method(method).uri(&target).header("host", &host);
+    let mut rb = Request::builder()
+        .method(method)
+        .uri(&target)
+        .header("host", &host);
     for (k, v) in headers {
         if let (Ok(k), Ok(v)) = (
             hyper::header::HeaderName::from_bytes(k.as_bytes()),
@@ -917,7 +1135,9 @@ async fn send_local(site: &str, method: Method, target: &str, headers: Vec<(Stri
     match tokio::time::timeout(REPLAY_TIMEOUT, run).await {
         Err(_) => fail("timed out".into()),
         Ok(Err(e)) => fail(format!("{e}")),
-        Ok(Ok((status, body))) => json!({"ok": true, "status": status, "body": body, "to": format!("{host}{target}")}),
+        Ok(Ok((status, body))) => {
+            json!({"ok": true, "status": status, "body": body, "to": format!("{host}{target}")})
+        }
     }
 }
 
@@ -946,7 +1166,17 @@ mod tests {
         assert_eq!(parse_target("/h/stripe"), Some(("stripe", "/")));
         assert_eq!(parse_target("/h/stripe/"), Some(("stripe", "/")));
         assert_eq!(parse_target("/h/stripe/a/b"), Some(("stripe", "/a/b")));
-        for bad in ["/", "/h", "/h/", "/h//x", "/webhooks", "/dumps/stream", "/health", "/hx/y", "/h/a b"] {
+        for bad in [
+            "/",
+            "/h",
+            "/h/",
+            "/h//x",
+            "/webhooks",
+            "/dumps/stream",
+            "/health",
+            "/hx/y",
+            "/h/a b",
+        ] {
             assert_eq!(parse_target(bad), None, "{bad}");
         }
     }
@@ -997,89 +1227,210 @@ mod tests {
     #[test]
     fn fields_are_clamped() {
         let big = "é".repeat(10_000);
-        let c = build("a", "POST", &big, &big, vec![(big.clone(), big.clone()); 500], vec![], false);
+        let c = build(
+            "a",
+            "POST",
+            &big,
+            &big,
+            vec![(big.clone(), big.clone()); 500],
+            vec![],
+            false,
+        );
         assert!(c.path.len() <= MAX_PATH && c.query.len() <= MAX_QUERY);
         assert_eq!(c.headers.len(), MAX_HEADERS);
-        assert!(c.headers[0].0.len() <= MAX_HEADER_NAME && c.headers[0].1.len() <= MAX_HEADER_VALUE);
+        assert!(
+            c.headers[0].0.len() <= MAX_HEADER_NAME && c.headers[0].1.len() <= MAX_HEADER_VALUE
+        );
     }
 
     #[test]
     fn replay_drops_hop_by_hop_and_secret_headers() {
         let h = |k: &str| (k.to_string(), "v".to_string());
         let out = replay_headers(&[
-            h("Host"), h("Content-Length"), h("X-Paddock-Tinker"), h("Proxy-Authorization"),
-            h("Stripe-Signature"), h("content-type"),
+            h("Host"),
+            h("Content-Length"),
+            h("X-Paddock-Tinker"),
+            h("Proxy-Authorization"),
+            h("Stripe-Signature"),
+            h("content-type"),
         ]);
         let names: Vec<&str> = out.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(names, ["Stripe-Signature", "content-type"]);
     }
 
     fn opts(env: &str, url: Option<&str>, confirm: &str) -> RemoteOpts {
-        RemoteOpts { env: env.into(), url: url.map(str::to_string), confirm_host: confirm.into(), keep_signatures: false, preview: false }
+        RemoteOpts {
+            env: env.into(),
+            url: url.map(str::to_string),
+            confirm_host: confirm.into(),
+            keep_signatures: false,
+            preview: false,
+        }
     }
 
     fn hooked() -> Capture {
         let h = |k: &str, v: &str| (k.to_string(), v.to_string());
         build(
-            "stripe", "POST", "/", "",
-            vec![h("Host", "x.test"), h("Content-Type", "application/json"), h("Cookie", "session=SECRETCOOKIE"), h("Authorization", "Bearer SECRETBEARER"),
-                 h("X-Forwarded-For", "1.2.3.4"), h("X-Paddock-Env", "staging"), h("CF-Connecting-IP", "1.2.3.4"), h("Stripe-Signature", "t=1,v1=abcdef0123456789"),
-                 h("X-Custom", "keep me")],
-            br#"{"id":"evt_1"}"#.to_vec(), false,
+            "stripe",
+            "POST",
+            "/",
+            "",
+            vec![
+                h("Host", "x.test"),
+                h("Content-Type", "application/json"),
+                h("Cookie", "session=SECRETCOOKIE"),
+                h("Authorization", "Bearer SECRETBEARER"),
+                h("X-Forwarded-For", "1.2.3.4"),
+                h("X-Paddock-Env", "staging"),
+                h("CF-Connecting-IP", "1.2.3.4"),
+                h("Stripe-Signature", "t=1,v1=abcdef0123456789"),
+                h("X-Custom", "keep me"),
+            ],
+            br#"{"id":"evt_1"}"#.to_vec(),
+            false,
         )
     }
 
     #[test]
     fn a_real_site_never_gets_cookies_credentials_or_forwarding_headers() {
         let c = hooked();
-        let names = |v: &[(String, String)]| v.iter().map(|(k, _)| k.to_ascii_lowercase()).collect::<Vec<_>>();
+        let names = |v: &[(String, String)]| {
+            v.iter()
+                .map(|(k, _)| k.to_ascii_lowercase())
+                .collect::<Vec<_>>()
+        };
         let (kept, dropped) = remote_headers(&replay_headers(&c.headers), false);
-        assert_eq!(names(&kept), ["content-type", "x-custom"], "signatures are off by default: {kept:?}");
-        for d in ["cookie", "authorization", "x-forwarded-for", "x-paddock-env", "cf-connecting-ip", "stripe-signature"] {
+        assert_eq!(
+            names(&kept),
+            ["content-type", "x-custom"],
+            "signatures are off by default: {kept:?}"
+        );
+        for d in [
+            "cookie",
+            "authorization",
+            "x-forwarded-for",
+            "x-paddock-env",
+            "cf-connecting-ip",
+            "stripe-signature",
+        ] {
             assert!(dropped.iter().any(|x| x == d), "{d} in {dropped:?}");
         }
         let (kept, _) = remote_headers(&replay_headers(&c.headers), true);
-        assert_eq!(names(&kept), ["content-type", "stripe-signature", "x-custom"]);
-        for sig in ["X-Hub-Signature-256", "X-Shopify-Hmac-Sha256", "Svix-Signature", "Webhook-Signature"] {
-            assert!(remote_headers(&[(sig.into(), "v".into())], false).0.is_empty(), "{sig}");
+        assert_eq!(
+            names(&kept),
+            ["content-type", "stripe-signature", "x-custom"]
+        );
+        for sig in [
+            "X-Hub-Signature-256",
+            "X-Shopify-Hmac-Sha256",
+            "Svix-Signature",
+            "Webhook-Signature",
+        ] {
+            assert!(
+                remote_headers(&[(sig.into(), "v".into())], false)
+                    .0
+                    .is_empty(),
+                "{sig}"
+            );
         }
     }
 
     #[test]
     fn the_preview_is_the_request_that_would_be_sent() {
         let c = hooked();
-        let mut o = opts("prod", Some("https://Shop.Example.com:8443/hooks/stripe?k=1"), "");
+        let mut o = opts(
+            "prod",
+            Some("https://Shop.Example.com:8443/hooks/stripe?k=1"),
+            "",
+        );
         o.keep_signatures = true;
         let p = prepare_remote(&c, "", None, Edit::default(), &o).unwrap();
         let v = p.preview();
-        assert_eq!((v["env"].as_str(), v["method"].as_str(), v["host"].as_str()), (Some("production"), Some("POST"), Some("shop.example.com")));
+        assert_eq!(
+            (v["env"].as_str(), v["method"].as_str(), v["host"].as_str()),
+            (Some("production"), Some("POST"), Some("shop.example.com"))
+        );
         assert_eq!(v["url"], "https://shop.example.com:8443/hooks/stripe?k=1");
         assert_eq!(v["body"], r#"{"id":"evt_1"}"#);
         assert!(!v.to_string().contains("SECRET"), "{v}");
-        assert!(v["dropped"].as_array().unwrap().iter().any(|d| d == "cookie"));
+        assert!(v["dropped"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d == "cookie"));
         // What the preview lists is what the sender gets.
         let b = p.built();
-        assert!(!b.allow_private && b.remote == Some(("shop.example.com".into(), 8443)) && b.host == "shop.example.com:8443");
+        assert!(
+            !b.allow_private
+                && b.remote == Some(("shop.example.com".into(), 8443))
+                && b.host == "shop.example.com:8443"
+        );
         assert_eq!(b.headers.len(), v["headers"].as_array().unwrap().len());
     }
 
     #[test]
     fn real_site_replay_refusals_need_no_network() {
         let c = hooked();
-        let no = |o: RemoteOpts, path: Option<&str>| prepare_remote(&c, "", path, Edit::default(), &o).err().unwrap();
-        assert!(no(opts("staging", Some("http://127.0.0.1:9/x"), ""), Some("/x")).contains("local"));
+        let no = |o: RemoteOpts, path: Option<&str>| {
+            prepare_remote(&c, "", path, Edit::default(), &o)
+                .err()
+                .unwrap()
+        };
+        assert!(no(
+            opts("staging", Some("http://127.0.0.1:9/x"), ""),
+            Some("/x")
+        )
+        .contains("local"));
         assert!(no(opts("staging", Some("http://demo.test/x"), ""), Some("/x")).contains("local"));
-        assert!(no(opts("local", Some("https://shop.example.com/x"), ""), Some("/x")).contains("environment"));
-        assert!(no(opts("staging", Some("https://u:p@shop.example.com/x"), ""), Some("/x")).contains("user:password"));
-        assert!(no(opts("staging", Some("https://shop.example.com/"), ""), None).contains("--path"), "never the capture's own path by default");
-        assert!(no(opts("staging", Some("https://shop.example.com/"), ""), Some("//evil.example.com")).contains("invalid"));
+        assert!(no(
+            opts("local", Some("https://shop.example.com/x"), ""),
+            Some("/x")
+        )
+        .contains("environment"));
+        assert!(no(
+            opts("staging", Some("https://u:p@shop.example.com/x"), ""),
+            Some("/x")
+        )
+        .contains("user:password"));
+        assert!(
+            no(opts("staging", Some("https://shop.example.com/"), ""), None).contains("--path"),
+            "never the capture's own path by default"
+        );
+        assert!(no(
+            opts("staging", Some("https://shop.example.com/"), ""),
+            Some("//evil.example.com")
+        )
+        .contains("invalid"));
         assert!(no(opts("staging", None, ""), Some("/x")).contains("site"));
-        let ok = prepare_remote(&c, "", Some("/"), Edit::default(), &opts("staging", Some("https://shop.example.com/"), "")).unwrap();
+        let ok = prepare_remote(
+            &c,
+            "",
+            Some("/"),
+            Edit::default(),
+            &opts("staging", Some("https://shop.example.com/"), ""),
+        )
+        .unwrap();
         assert_eq!(ok.target, "/", "an explicit path wins, even /");
-        let e = Edit { method: Some("TRACE".into()), ..Edit::default() };
-        assert!(prepare_remote(&c, "", Some("/x"), e, &opts("staging", Some("https://shop.example.com/"), "")).is_err());
-        assert!(RemoteOpts::from_json(&json!({"env": "local"})).is_none() && RemoteOpts::from_json(&json!({"site": "x"})).is_none());
-        assert!(RemoteOpts::from_json(&json!({"env": "staging"})).is_some() && RemoteOpts::from_json(&json!({"url": "https://a.example.com"})).is_some());
+        let e = Edit {
+            method: Some("TRACE".into()),
+            ..Edit::default()
+        };
+        assert!(prepare_remote(
+            &c,
+            "",
+            Some("/x"),
+            e,
+            &opts("staging", Some("https://shop.example.com/"), "")
+        )
+        .is_err());
+        assert!(
+            RemoteOpts::from_json(&json!({"env": "local"})).is_none()
+                && RemoteOpts::from_json(&json!({"site": "x"})).is_none()
+        );
+        assert!(
+            RemoteOpts::from_json(&json!({"env": "staging"})).is_some()
+                && RemoteOpts::from_json(&json!({"url": "https://a.example.com"})).is_some()
+        );
     }
 
     #[tokio::test]
@@ -1090,19 +1441,36 @@ mod tests {
             let c = c.clone();
             async move { replay_remote(&c, "", Some("/hook"), Edit::default(), &o).await }
         };
-        for wrong in ["", "other.example.com", "https://shop.example.com", "shop.example.com:8443"] {
+        for wrong in [
+            "",
+            "other.example.com",
+            "https://shop.example.com",
+            "shop.example.com:8443",
+        ] {
             let r = go(wrong, "https://shop.example.com/").await;
-            assert!(r["error"].as_str().unwrap().contains("confirm its host"), "{wrong:?}: {r}");
+            assert!(
+                r["error"].as_str().unwrap().contains("confirm its host"),
+                "{wrong:?}: {r}"
+            );
         }
         // Even with the right words, a name that is not a public address is refused before connecting.
         for ip in ["10.0.0.5", "169.254.169.254"] {
             let r = go(ip, &format!("http://{ip}/")).await;
-            assert!(r["error"].as_str().unwrap().contains("private, loopback or link-local"), "{r}");
+            assert!(
+                r["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("private, loopback or link-local"),
+                "{r}"
+            );
         }
         // A preview sends nothing and needs no confirmation.
         let mut o = opts("staging", Some("https://shop.example.com/hook"), "");
         o.preview = true;
-        assert_eq!(replay_remote(&c, "", None, Edit::default(), &o).await["preview"]["confirm"], "shop.example.com");
+        assert_eq!(
+            replay_remote(&c, "", None, Edit::default(), &o).await["preview"]["confirm"],
+            "shop.example.com"
+        );
     }
 
     #[tokio::test]
@@ -1114,10 +1482,21 @@ mod tests {
             let (mut s, _) = l.accept().await.unwrap();
             let mut buf = vec![0u8; 8192];
             let n = s.read(&mut buf).await.unwrap();
-            let _ = s.write_all(b"HTTP/1.1 202 Accepted\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok").await;
+            let _ = s
+                .write_all(
+                    b"HTTP/1.1 202 Accepted\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok",
+                )
+                .await;
             String::from_utf8_lossy(&buf[..n]).to_lowercase()
         });
-        let p = prepare_remote(&hooked(), "", Some("/hook?x=1"), Edit::default(), &opts("staging", Some("http://shop.example.com/"), "")).unwrap();
+        let p = prepare_remote(
+            &hooked(),
+            "",
+            Some("/hook?x=1"),
+            Edit::default(),
+            &opts("staging", Some("http://shop.example.com/"), ""),
+        )
+        .unwrap();
         // The test redirects the connection to its own listener; the Host header and the headers stay as built.
         let mut b = p.built();
         b.remote = Some(("127.0.0.1".into(), port));
@@ -1125,17 +1504,42 @@ mod tests {
         let r = crate::apiclient::exchange(&b).await.unwrap();
         let wire = got.await.unwrap();
         assert_eq!(r.status, 202);
-        assert!(wire.starts_with("post /hook?x=1 http/1.1") && wire.contains("host: shop.example.com\r\n"), "{wire}");
-        for gone in ["cookie", "secretcookie", "authorization", "secretbearer", "x-forwarded-for", "x-paddock", "cf-connecting-ip", "stripe-signature"] {
+        assert!(
+            wire.starts_with("post /hook?x=1 http/1.1")
+                && wire.contains("host: shop.example.com\r\n"),
+            "{wire}"
+        );
+        for gone in [
+            "cookie",
+            "secretcookie",
+            "authorization",
+            "secretbearer",
+            "x-forwarded-for",
+            "x-paddock",
+            "cf-connecting-ip",
+            "stripe-signature",
+        ] {
             assert!(!wire.contains(gone), "{gone} leaked: {wire}");
         }
-        assert!(wire.contains("x-custom: keep me") && wire.contains("content-type: application/json") && wire.contains(r#"{"id":"evt_1"}"#), "{wire}");
+        assert!(
+            wire.contains("x-custom: keep me")
+                && wire.contains("content-type: application/json")
+                && wire.contains(r#"{"id":"evt_1"}"#),
+            "{wire}"
+        );
     }
 
     #[test]
     fn replay_paths_stay_on_the_local_site() {
         assert!(valid_replay_path("/api/stripe?x=1"));
-        for bad in ["http://evil.example/x", "//evil.example/x", "x", "/a b", "/a\r\nHost: x", ""] {
+        for bad in [
+            "http://evil.example/x",
+            "//evil.example/x",
+            "x",
+            "/a b",
+            "/a\r\nHost: x",
+            "",
+        ] {
             assert!(!valid_replay_path(bad), "{bad:?}");
         }
     }
@@ -1154,7 +1558,10 @@ mod tests {
     #[test]
     fn hmac_matches_rfc_4231_case_2() {
         let sig = ring::hmac::sign(&hmac_key(b"Jefe"), b"what do ya want for nothing?");
-        assert_eq!(to_hex(sig.as_ref()), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+        assert_eq!(
+            to_hex(sig.as_ref()),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
     }
 
     // The documented example for X-Hub-Signature-256.
@@ -1166,13 +1573,31 @@ mod tests {
     fn github_signatures() {
         assert_eq!(sign_github(GH_SECRET, GH_BODY), GH_SIG);
         assert_eq!(verify_github(GH_SECRET, GH_BODY, GH_SIG), Verdict::Valid);
-        assert!(matches!(verify_github(b"wrong", GH_BODY, GH_SIG), Verdict::Invalid(_)));
-        assert!(matches!(verify_github(GH_SECRET, b"Hello, World?", GH_SIG), Verdict::Invalid(_)));
-        for bad in ["", "sha256=", "sha256=zz", "sha1=757107ea", GH_SIG.trim_start_matches("sha256=")] {
-            assert!(matches!(verify_github(GH_SECRET, GH_BODY, bad), Verdict::Invalid(_)), "{bad:?}");
+        assert!(matches!(
+            verify_github(b"wrong", GH_BODY, GH_SIG),
+            Verdict::Invalid(_)
+        ));
+        assert!(matches!(
+            verify_github(GH_SECRET, b"Hello, World?", GH_SIG),
+            Verdict::Invalid(_)
+        ));
+        for bad in [
+            "",
+            "sha256=",
+            "sha256=zz",
+            "sha1=757107ea",
+            GH_SIG.trim_start_matches("sha256="),
+        ] {
+            assert!(
+                matches!(verify_github(GH_SECRET, GH_BODY, bad), Verdict::Invalid(_)),
+                "{bad:?}"
+            );
         }
         // A truncated signature must not pass.
-        assert!(matches!(verify_github(GH_SECRET, GH_BODY, &GH_SIG[..GH_SIG.len() - 2]), Verdict::Invalid(_)));
+        assert!(matches!(
+            verify_github(GH_SECRET, GH_BODY, &GH_SIG[..GH_SIG.len() - 2]),
+            Verdict::Invalid(_)
+        ));
     }
 
     // Computed independently:
@@ -1186,29 +1611,74 @@ mod tests {
     fn stripe_signatures() {
         let header = format!("t={ST_T},v1={ST_V1}");
         assert_eq!(sign_stripe(ST_SECRET, ST_BODY, ST_T), header);
-        assert_eq!(verify_stripe(ST_SECRET, ST_BODY, &header, ST_T + 10), Verdict::Valid);
+        assert_eq!(
+            verify_stripe(ST_SECRET, ST_BODY, &header, ST_T + 10),
+            Verdict::Valid
+        );
         // Other schemes are ignored and any v1 may match.
         let multi = format!("t={ST_T},v0=abcd,v1=00,v1={ST_V1}");
-        assert_eq!(verify_stripe(ST_SECRET, ST_BODY, &multi, ST_T), Verdict::Valid);
-        assert_eq!(verify_stripe(ST_SECRET, ST_BODY, &header, ST_T + 301), Verdict::Stale(301));
-        assert_eq!(verify_stripe(ST_SECRET, ST_BODY, &header, ST_T - 400), Verdict::Stale(-400));
-        assert!(matches!(verify_stripe(b"whsec_other", ST_BODY, &header, ST_T), Verdict::Invalid(_)));
-        assert!(matches!(verify_stripe(ST_SECRET, b"{}", &header, ST_T), Verdict::Invalid(_)));
+        assert_eq!(
+            verify_stripe(ST_SECRET, ST_BODY, &multi, ST_T),
+            Verdict::Valid
+        );
+        assert_eq!(
+            verify_stripe(ST_SECRET, ST_BODY, &header, ST_T + 301),
+            Verdict::Stale(301)
+        );
+        assert_eq!(
+            verify_stripe(ST_SECRET, ST_BODY, &header, ST_T - 400),
+            Verdict::Stale(-400)
+        );
+        assert!(matches!(
+            verify_stripe(b"whsec_other", ST_BODY, &header, ST_T),
+            Verdict::Invalid(_)
+        ));
+        assert!(matches!(
+            verify_stripe(ST_SECRET, b"{}", &header, ST_T),
+            Verdict::Invalid(_)
+        ));
         // The timestamp is part of what is signed.
         let moved = format!("t={},v1={ST_V1}", ST_T + 1);
-        assert!(matches!(verify_stripe(ST_SECRET, ST_BODY, &moved, ST_T), Verdict::Invalid(_)));
+        assert!(matches!(
+            verify_stripe(ST_SECRET, ST_BODY, &moved, ST_T),
+            Verdict::Invalid(_)
+        ));
         let only_v1 = format!("v1={ST_V1}");
-        for bad in ["", "v1=00", only_v1.as_str(), "t=abc,v1=00", "t=1700000000", "t=1700000000,v1=xyz"] {
-            assert!(matches!(verify_stripe(ST_SECRET, ST_BODY, bad, ST_T), Verdict::Invalid(_)), "{bad:?}");
+        for bad in [
+            "",
+            "v1=00",
+            only_v1.as_str(),
+            "t=abc,v1=00",
+            "t=1700000000",
+            "t=1700000000,v1=xyz",
+        ] {
+            assert!(
+                matches!(
+                    verify_stripe(ST_SECRET, ST_BODY, bad, ST_T),
+                    Verdict::Invalid(_)
+                ),
+                "{bad:?}"
+            );
         }
     }
 
     #[test]
     fn verify_uses_headers_and_hides_the_secret() {
         let h = |k: &str, v: &str| (k.to_string(), v.to_string());
-        let mut c = build("hook", "POST", "/", "", vec![h("X-Hub-Signature-256", GH_SIG)], GH_BODY.to_vec(), false);
+        let mut c = build(
+            "hook",
+            "POST",
+            "/",
+            "",
+            vec![h("X-Hub-Signature-256", GH_SIG)],
+            GH_BODY.to_vec(),
+            false,
+        );
         let v = verify(&c, "It's a Secret to Everybody", None);
-        assert_eq!((v["ok"].clone(), v["status"].clone(), v["scheme"].clone()), (json!(true), json!("valid"), json!("github")));
+        assert_eq!(
+            (v["ok"].clone(), v["status"].clone(), v["scheme"].clone()),
+            (json!(true), json!("valid"), json!("github"))
+        );
         let bad = verify(&c, "nope", None);
         assert_eq!(bad["status"], "invalid");
         assert!(!bad.to_string().contains("nope"));
@@ -1216,16 +1686,28 @@ mod tests {
         assert_eq!(verify(&c, "x", Some("stripe"))["ok"], false); // no Stripe-Signature header
         c.truncated = true;
         assert_eq!(verify(&c, "x", None)["ok"], false);
-        assert_eq!(detect_scheme(&[h("stripe-signature", "t=1")]), Some("stripe"));
+        assert_eq!(
+            detect_scheme(&[h("stripe-signature", "t=1")]),
+            Some("stripe")
+        );
         assert_eq!(detect_scheme(&[h("content-type", "x")]), None);
     }
 
     #[test]
     fn resigning_follows_an_edited_body() {
         let h = |k: &str, v: &str| (k.to_string(), v.to_string());
-        let mut hs = vec![h("Content-Type", "application/json"), h("Stripe-Signature", "t=1,v1=00")];
-        assert_eq!(resign(&mut hs, b"{\"edited\":1}", ST_SECRET, ST_T), Some("stripe"));
-        assert_eq!(verify_stripe(ST_SECRET, b"{\"edited\":1}", &hs[1].1, ST_T), Verdict::Valid);
+        let mut hs = vec![
+            h("Content-Type", "application/json"),
+            h("Stripe-Signature", "t=1,v1=00"),
+        ];
+        assert_eq!(
+            resign(&mut hs, b"{\"edited\":1}", ST_SECRET, ST_T),
+            Some("stripe")
+        );
+        assert_eq!(
+            verify_stripe(ST_SECRET, b"{\"edited\":1}", &hs[1].1, ST_T),
+            Verdict::Valid
+        );
         let mut gh = vec![h("x-hub-signature-256", "sha256=00")];
         assert_eq!(resign(&mut gh, GH_BODY, GH_SECRET, 0), Some("github"));
         assert_eq!(gh[0].1, GH_SIG);
@@ -1236,8 +1718,26 @@ mod tests {
     fn search_and_filters() {
         let h = |k: &str, v: &str| (k.to_string(), v.to_string());
         let mut s = Store::default();
-        s.insert(build("stripe", "POST", "/a", "x=1", vec![h("X-Thing", "Hello")], br#"{"type":"charge.SUCCEEDED"}"#.to_vec(), false)).unwrap();
-        s.insert(build("other", "POST", "/b", "", vec![], b"push".to_vec(), false)).unwrap();
+        s.insert(build(
+            "stripe",
+            "POST",
+            "/a",
+            "x=1",
+            vec![h("X-Thing", "Hello")],
+            br#"{"type":"charge.SUCCEEDED"}"#.to_vec(),
+            false,
+        ))
+        .unwrap();
+        s.insert(build(
+            "other",
+            "POST",
+            "/b",
+            "",
+            vec![],
+            b"push".to_vec(),
+            false,
+        ))
+        .unwrap();
         assert_eq!(s.list(None, None, false).len(), 2);
         assert_eq!(s.list(Some("other"), None, false).len(), 1);
         assert_eq!(s.list(None, Some("charge.succeeded"), false).len(), 1); // body, any case
@@ -1245,7 +1745,10 @@ mod tests {
         assert_eq!(s.list(None, Some("/b"), false).len(), 1); // path
         assert_eq!(s.list(None, Some("nothing"), false).len(), 0);
         assert!(s.list(Some("stripe"), Some("charge"), true)[0]["body"].is_string());
-        assert_eq!(query_param("a=1&q=he%20llo+x&full=1", "q").as_deref(), Some("he llo x"));
+        assert_eq!(
+            query_param("a=1&q=he%20llo+x&full=1", "q").as_deref(),
+            Some("he llo x")
+        );
         assert_eq!(query_param("a=1", "q"), None);
     }
 }

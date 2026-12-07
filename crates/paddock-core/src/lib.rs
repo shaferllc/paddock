@@ -24,21 +24,20 @@ pub mod catalog;
 pub mod changelog;
 pub mod config;
 pub mod constraint;
-pub mod organize;
 pub mod custom;
 pub mod dbshare;
 pub mod dbtools;
 pub mod dburl;
-pub mod deploy;
-pub mod domains;
-pub mod device;
-pub mod env;
 pub mod debugbar;
-pub mod errorpage;
-pub mod flags;
+pub mod deploy;
+pub mod device;
+pub mod domains;
+pub mod env;
 pub mod envprofile;
 pub mod error;
+pub mod errorpage;
 pub mod events;
+pub mod flags;
 pub mod health;
 pub mod ingest;
 pub mod ipc;
@@ -47,38 +46,39 @@ pub mod mock;
 pub mod models;
 pub mod newproject;
 pub mod node;
+pub mod organize;
 pub mod paths;
 pub mod php;
 pub mod phpext;
 pub mod platform;
 pub mod probe;
-pub mod redis;
 pub mod querydetect;
+pub mod redis;
 pub mod reqlog;
 pub mod reverb;
-pub mod s3;
 pub mod runtimes;
 pub mod runtimes_plans;
+pub mod s3;
 pub mod seams;
 pub mod setup;
 pub mod share;
 pub mod shellinit;
 pub mod shims;
 pub mod sites;
-pub mod sqlitefiles;
 pub mod sms;
-pub mod studio;
 pub mod snapshot;
 pub mod spec;
 pub mod spx;
-pub mod template;
+pub mod sqlitefiles;
+pub mod studio;
 pub mod target;
+pub mod template;
 pub mod tinker;
 pub mod tools;
 pub mod update;
 pub mod wire;
-pub mod workers;
 pub mod wordpress;
+pub mod workers;
 pub mod workflow;
 pub mod worktree;
 pub mod xdebug;
@@ -90,3 +90,11 @@ pub use error::{CoreError, Result};
 /// mismatched client so a stale binary fails loudly instead of silently
 /// misbehaving.
 pub const PROTOCOL_VERSION: u32 = 1;
+
+/// `str::floor_char_boundary`, which needs a newer Rust than our MSRV.
+pub fn floor_char_boundary(s: &str, max: usize) -> usize {
+    (0..=max.min(s.len()))
+        .rev()
+        .find(|&i| s.is_char_boundary(i))
+        .unwrap_or(0)
+}

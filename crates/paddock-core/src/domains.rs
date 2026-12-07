@@ -151,9 +151,7 @@ pub fn normalize_suffix(input: &str) -> Result<String, String> {
             && label.len() <= 63
             && !label.starts_with('-')
             && !label.ends_with('-')
-            && label
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-');
+            && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
         if !ok {
             return Err(format!(
                 "`{input}` isn't a valid suffix: use letters, digits and hyphens, with dots between labels (e.g. test, lan, home.arpa)"
@@ -310,10 +308,7 @@ pub fn site_for_alias(
 /// is a known site with wildcard subdomains on.
 ///
 /// `a.b.blog` -> tries `b.blog` (a worktree / nested site), then `blog`.
-pub fn wildcard_parent<'a>(
-    prefix: &'a str,
-    is_wildcard_site: impl Fn(&str) -> bool,
-) -> Option<&'a str> {
+pub fn wildcard_parent(prefix: &str, is_wildcard_site: impl Fn(&str) -> bool) -> Option<&str> {
     let mut rest = prefix;
     while let Some((_, tail)) = rest.split_once('.') {
         if is_wildcard_site(tail) {
@@ -629,8 +624,14 @@ mod tests {
         let sites: BTreeSet<String> = ["blog".to_string(), "api".to_string()].into();
         let mut al = BTreeMap::new();
         al.insert("api".to_string(), vec!["v1".to_string()]);
-        assert_eq!(vet_alias("blog", " Shop ", &al, &sites, &s).unwrap(), "shop");
-        assert_eq!(vet_alias("blog", "*.Shop.", &al, &sites, &s).unwrap(), "*.shop");
+        assert_eq!(
+            vet_alias("blog", " Shop ", &al, &sites, &s).unwrap(),
+            "shop"
+        );
+        assert_eq!(
+            vet_alias("blog", "*.Shop.", &al, &sites, &s).unwrap(),
+            "*.shop"
+        );
         assert!(vet_alias("blog", "api", &al, &sites, &s).is_err());
         assert!(vet_alias("blog", "api.test", &al, &sites, &s).is_err());
         assert!(vet_alias("blog", "v1", &al, &sites, &s).is_err());

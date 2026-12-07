@@ -49,7 +49,11 @@ struct Hist {
 
 impl Hist {
     fn new() -> Self {
-        Hist { b: vec![0; NB], n: 0, max_us: 0 }
+        Hist {
+            b: vec![0; NB],
+            n: 0,
+            max_us: 0,
+        }
     }
 
     fn add(&mut self, us: u64) {
@@ -99,7 +103,15 @@ struct Run {
 }
 
 impl Run {
-    fn new(id: u64, site: &str, host: &str, path: &str, duration: u64, concurrency: u64, tls: bool) -> Self {
+    fn new(
+        id: u64,
+        site: &str,
+        host: &str,
+        path: &str,
+        duration: u64,
+        concurrency: u64,
+        tls: bool,
+    ) -> Self {
         Run {
             id,
             site: site.into(),
@@ -107,7 +119,9 @@ impl Run {
             path: path.into(),
             duration,
             concurrency,
-            started_ms: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64),
+            started_ms: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64),
             tls,
             t0: Instant::now(),
             elapsed_ms: None,
@@ -142,7 +156,10 @@ impl Run {
     }
 
     fn summary(&self) -> Value {
-        let el = self.elapsed_ms.unwrap_or_else(|| self.t0.elapsed().as_millis() as u64).max(1);
+        let el = self
+            .elapsed_ms
+            .unwrap_or_else(|| self.t0.elapsed().as_millis() as u64)
+            .max(1);
         let series: Vec<Value> = self
             .secs
             .iter()
@@ -175,7 +192,11 @@ pub(crate) fn validate(path: &str, secs: u64, conc: u64) -> Result<String, Strin
         return Err(format!("concurrency must be 1-{MAX_CONC}"));
     }
     let p = if path.is_empty() { "/" } else { path };
-    let p = if p.starts_with('/') { p.to_string() } else { format!("/{p}") };
+    let p = if p.starts_with('/') {
+        p.to_string()
+    } else {
+        format!("/{p}")
+    };
     if p.len() > PATH_MAX || p.starts_with("//") || p.bytes().any(|b| b <= b' ' || b == 0x7f) {
         return Err("path must be a plain absolute path like /api/health?x=1".into());
     }
@@ -190,7 +211,10 @@ pub(crate) struct Target {
     pub(crate) addr: SocketAddr,
     pub(crate) host: String,
     pub(crate) path: String,
-    pub(crate) tls: Option<(tokio_rustls::TlsConnector, rustls::pki_types::ServerName<'static>)>,
+    pub(crate) tls: Option<(
+        tokio_rustls::TlsConnector,
+        rustls::pki_types::ServerName<'static>,
+    )>,
     /// Minimum time between one worker's requests (the rate cap), if any.
     pub(crate) gap: Option<Duration>,
 }
@@ -223,7 +247,11 @@ async fn one(tx: &mut Sender, t: &Target) -> anyhow::Result<(u16, Option<String>
     tx.ready().await?;
     let resp = tx.send_request(req).await?;
     let status = resp.status().as_u16();
-    let loc = resp.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string);
+    let loc = resp
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let mut body = resp.into_body();
     while let Some(f) = body.frame().await {
         f?;
@@ -234,13 +262,16 @@ async fn one(tx: &mut Sender, t: &Target) -> anyhow::Result<(u16, Option<String>
 async fn worker(t: Arc<Target>, run: Arc<Mutex<Run>>, t0: Instant, deadline: Instant) {
     let mut tx: Option<Sender> = None;
     while Instant::now() < deadline {
-        if tx.as_ref().map_or(true, |s| s.is_closed()) {
+        if tx.as_ref().is_none_or(|s| s.is_closed()) {
             match timeout(Duration::from_secs(5), connect(&t)).await {
                 Ok(Ok(s)) => tx = Some(s),
                 _ => {
-                    run.lock().unwrap().record(t0.elapsed().as_millis() as u64, 0, 0);
+                    run.lock()
+                        .unwrap()
+                        .record(t0.elapsed().as_millis() as u64, 0, 0);
                     // A failed connect still counts against the rate cap.
-                    tokio::time::sleep(t.gap.unwrap_or_default().max(Duration::from_millis(50))).await;
+                    tokio::time::sleep(t.gap.unwrap_or_default().max(Duration::from_millis(50)))
+                        .await;
                     continue;
                 }
             }
@@ -256,7 +287,9 @@ async fn worker(t: Arc<Target>, run: Arc<Mutex<Run>>, t0: Instant, deadline: Ins
         let us = start.elapsed().as_micros() as u64;
         // ponytail: one mutex shared by <=64 workers; per-worker histograms merged
         // on read if lock contention ever shows up in the numbers.
-        run.lock().unwrap().record(t0.elapsed().as_millis() as u64, us, status);
+        run.lock()
+            .unwrap()
+            .record(t0.elapsed().as_millis() as u64, us, status);
         if let Some(gap) = t.gap {
             tokio::time::sleep(gap.saturating_sub(start.elapsed())).await;
         }
@@ -271,7 +304,9 @@ pub(crate) fn tls_connector() -> anyhow::Result<tokio_rustls::TlsConnector> {
     for c in rustls_pemfile::certs(&mut pem.as_slice()) {
         roots.add(c?)?;
     }
-    let cfg = rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();
+    let cfg = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     Ok(tokio_rustls::TlsConnector::from(Arc::new(cfg)))
 }
 
@@ -287,7 +322,11 @@ fn done() -> &'static Mutex<VecDeque<Value>> {
 }
 
 fn snapshot() -> Value {
-    let running = CUR.lock().unwrap().as_ref().map(|r| r.lock().unwrap().summary());
+    let running = CUR
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|r| r.lock().unwrap().summary());
     json!({"running": running, "runs": done().lock().unwrap().iter().collect::<Vec<_>>(),
         "max_secs": MAX_SECS, "max_conc": MAX_CONC, "keep": KEEP})
 }
@@ -304,7 +343,10 @@ pub async fn start(site: &str, path: &str, secs: u64, conc: u64) -> Result<u64, 
             .map(|s| s.host())
             .ok_or_else(|| format!("no site named `{site}` (see `paddock sites`)"))?
     };
-    if BUSY.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+    if BUSY
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
         return Err("a load test is already running".into());
     }
     let prepared = prepare(&host, &path).await;
@@ -315,7 +357,15 @@ pub async fn start(site: &str, path: &str, secs: u64, conc: u64) -> Result<u64, 
             return Err(e);
         }
     };
-    let run = Run::new(NEXT.fetch_add(1, Ordering::SeqCst), site, &host, &path, secs, conc, tls);
+    let run = Run::new(
+        NEXT.fetch_add(1, Ordering::SeqCst),
+        site,
+        &host,
+        &path,
+        secs,
+        conc,
+        tls,
+    );
     Ok(launch(run, target, secs, conc))
 }
 
@@ -358,7 +408,13 @@ pub fn remote_warning(origin: &str) -> String {
 
 /// Start a run against an http(s) URL. A `.test` URL is routed to the matching local site;
 /// anything else needs `confirm` (`--i-own-this`), and gets the remote caps and a rate limit.
-pub async fn start_url(url: &str, secs: u64, conc: u64, confirm: bool, rps: Option<u64>) -> Result<(u64, Option<String>), String> {
+pub async fn start_url(
+    url: &str,
+    secs: u64,
+    conc: u64,
+    confirm: bool,
+    rps: Option<u64>,
+) -> Result<(u64, Option<String>), String> {
     let t = paddock_core::target::Target::parse(url)?;
     if t.is_local() {
         let site = t.host.strip_suffix(".test").unwrap_or(&t.host).to_string();
@@ -373,17 +429,26 @@ pub async fn start_url(url: &str, secs: u64, conc: u64, confirm: bool, rps: Opti
         ));
     }
     if !(1..=REMOTE_MAX_SECS).contains(&secs) {
-        return Err(format!("duration against a real site must be 1-{REMOTE_MAX_SECS} seconds"));
+        return Err(format!(
+            "duration against a real site must be 1-{REMOTE_MAX_SECS} seconds"
+        ));
     }
     if !(1..=REMOTE_MAX_CONC).contains(&conc) {
-        return Err(format!("concurrency against a real site must be 1-{REMOTE_MAX_CONC}"));
+        return Err(format!(
+            "concurrency against a real site must be 1-{REMOTE_MAX_CONC}"
+        ));
     }
     let rps = rps.unwrap_or(REMOTE_DEFAULT_RPS);
     if !(1..=REMOTE_MAX_RPS).contains(&rps) {
-        return Err(format!("rate cap must be 1-{REMOTE_MAX_RPS} requests per second"));
+        return Err(format!(
+            "rate cap must be 1-{REMOTE_MAX_RPS} requests per second"
+        ));
     }
     let path = validate(&t.path, secs, conc)?;
-    if BUSY.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+    if BUSY
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
         return Err("a load test is already running".into());
     }
     let target = match remote_target(&t, &path, conc, rps).await {
@@ -395,34 +460,66 @@ pub async fn start_url(url: &str, secs: u64, conc: u64, confirm: bool, rps: Opti
     };
     // The query string may carry tokens: the run record shows the path only.
     let shown = path.split('?').next().unwrap_or("/").to_string();
-    let run = Run::new(NEXT.fetch_add(1, Ordering::SeqCst), "remote", &t.host, &shown, secs, conc, t.https);
+    let run = Run::new(
+        NEXT.fetch_add(1, Ordering::SeqCst),
+        "remote",
+        &t.host,
+        &shown,
+        secs,
+        conc,
+        t.https,
+    );
     tracing::info!(target = %t.origin(), secs, conc, rps, "remote load test started");
-    Ok((launch(run, target, secs, conc), Some(remote_warning(&t.origin()))))
+    Ok((
+        launch(run, target, secs, conc),
+        Some(remote_warning(&t.origin())),
+    ))
 }
 
-pub(crate) async fn remote_target(t: &paddock_core::target::Target, path: &str, conc: u64, rps: u64) -> Result<Target, String> {
+pub(crate) async fn remote_target(
+    t: &paddock_core::target::Target,
+    path: &str,
+    conc: u64,
+    rps: u64,
+) -> Result<Target, String> {
     // Resolve once, require a public address, and connect to exactly that address.
-    let addr = timeout(Duration::from_secs(5), crate::apiclient::checked_addr(&t.host, t.port, false))
-        .await
-        .map_err(|_| format!("DNS lookup for {} timed out", t.host))?
-        .map_err(|e| e.to_string())?;
+    let addr = timeout(
+        Duration::from_secs(5),
+        crate::apiclient::checked_addr(&t.host, t.port, false),
+    )
+    .await
+    .map_err(|_| format!("DNS lookup for {} timed out", t.host))?
+    .map_err(|e| e.to_string())?;
     let tls = if t.https {
-        let name = rustls::pki_types::ServerName::try_from(t.host.clone()).map_err(|e| e.to_string())?;
+        let name =
+            rustls::pki_types::ServerName::try_from(t.host.clone()).map_err(|e| e.to_string())?;
         Some((public_tls_connector(), name))
     } else {
         None
     };
-    let host = if t.port == if t.https { 443 } else { 80 } { t.host.clone() } else { format!("{}:{}", t.host, t.port) };
+    let host = if t.port == if t.https { 443 } else { 80 } {
+        t.host.clone()
+    } else {
+        format!("{}:{}", t.host, t.port)
+    };
     // Each worker waits `conc / rps` between requests, so the total stays at or under `rps`.
     let gap = Some(Duration::from_secs_f64(conc as f64 / rps as f64));
-    Ok(Target { addr, host, path: path.to_string(), tls, gap })
+    Ok(Target {
+        addr,
+        host,
+        path: path.to_string(),
+        tls,
+        gap,
+    })
 }
 
 /// A rustls client that trusts the public web PKI (for real staging and production sites).
 pub(crate) fn public_tls_connector() -> tokio_rustls::TlsConnector {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let cfg = rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();
+    let cfg = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     tokio_rustls::TlsConnector::from(Arc::new(cfg))
 }
 
@@ -446,10 +543,14 @@ pub(crate) async fn prepare(host: &str, path: &str) -> Result<(Target, bool), St
     if status == 307 && loc.as_deref().is_some_and(|l| l.starts_with("https://")) {
         let port = crate::tls::https_port();
         if port == 0 {
-            return Err("the site wants https but the daemon's https listener is not running".into());
+            return Err(
+                "the site wants https but the daemon's https listener is not running".into(),
+            );
         }
-        let connector = tls_connector().map_err(|e| format!("could not trust the local CA: {e}"))?;
-        let name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|e| e.to_string())?;
+        let connector =
+            tls_connector().map_err(|e| format!("could not trust the local CA: {e}"))?;
+        let name =
+            rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|e| e.to_string())?;
         t.addr = SocketAddr::from(([127, 0, 0, 1], port));
         t.tls = Some((connector, name));
         return Ok((t, true));
@@ -460,21 +561,57 @@ pub(crate) async fn prepare(host: &str, path: &str) -> Result<(Target, bool), St
 // ---- IPC (the CLI) ----------------------------------------------------------------------
 
 #[allow(clippy::too_many_arguments)]
-pub async fn dispatch(action: &str, site: Option<String>, path: Option<String>, secs: Option<u64>, conc: Option<u64>, url: Option<String>, confirm: bool, rps: Option<u64>) -> Ipc {
+pub async fn dispatch(
+    action: &str,
+    site: Option<String>,
+    path: Option<String>,
+    secs: Option<u64>,
+    conc: Option<u64>,
+    url: Option<String>,
+    confirm: bool,
+    rps: Option<u64>,
+) -> Ipc {
     match action {
-        "status" => Ipc::Message { text: snapshot().to_string() },
-        "start" if url.is_some() => match start_url(url.as_deref().unwrap_or(""), secs.unwrap_or(10), conc.unwrap_or(8), confirm, rps).await {
-            Ok((id, warning)) => Ipc::Message { text: json!({"id": id, "warning": warning}).to_string() },
+        "status" => Ipc::Message {
+            text: snapshot().to_string(),
+        },
+        "start" if url.is_some() => match start_url(
+            url.as_deref().unwrap_or(""),
+            secs.unwrap_or(10),
+            conc.unwrap_or(8),
+            confirm,
+            rps,
+        )
+        .await
+        {
+            Ok((id, warning)) => Ipc::Message {
+                text: json!({"id": id, "warning": warning}).to_string(),
+            },
             Err(message) => Ipc::Error { message },
         },
         "start" => {
-            let Some(site) = site else { return Ipc::Error { message: "missing site".into() } };
-            match start(&site.to_lowercase(), path.as_deref().unwrap_or("/"), secs.unwrap_or(10), conc.unwrap_or(8)).await {
-                Ok(id) => Ipc::Message { text: json!({"id": id}).to_string() },
+            let Some(site) = site else {
+                return Ipc::Error {
+                    message: "missing site".into(),
+                };
+            };
+            match start(
+                &site.to_lowercase(),
+                path.as_deref().unwrap_or("/"),
+                secs.unwrap_or(10),
+                conc.unwrap_or(8),
+            )
+            .await
+            {
+                Ok(id) => Ipc::Message {
+                    text: json!({"id": id}).to_string(),
+                },
                 Err(message) => Ipc::Error { message },
             }
         }
-        other => Ipc::Error { message: format!("unknown loadtest action `{other}`") },
+        other => Ipc::Error {
+            message: format!("unknown loadtest action `{other}`"),
+        },
     }
 }
 
@@ -488,15 +625,27 @@ pub fn handles(path: &str) -> bool {
 
 pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dumps::DumpsBody> {
     use hyper::{Method, StatusCode};
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
     let plain = |s: StatusCode, m: &'static str| crate::tinker::reply(s, "text/plain", m);
-    if !crate::tinker::same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    if !crate::tinker::same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return plain(StatusCode::FORBIDDEN, "forbidden");
     }
     let token = crate::tinker::token_ok(hdr("x-paddock-tinker").as_deref());
-    let json_reply = |v: Value| crate::tinker::reply(StatusCode::OK, "application/json", &v.to_string());
+    let json_reply =
+        |v: Value| crate::tinker::reply(StatusCode::OK, "application/json", &v.to_string());
     match (req.method().clone(), req.uri().path()) {
-        (Method::GET, "/loadtest") => crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", PAGE),
+        (Method::GET, "/loadtest") => {
+            crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", PAGE)
+        }
         (Method::GET, "/loadtest.json") => {
             let mut v = snapshot();
             v["sites"] = json!(crate::tinker::site_names());
@@ -506,7 +655,11 @@ pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dump
             if !token {
                 return plain(StatusCode::FORBIDDEN, "forbidden");
             }
-            let Ok(raw) = http_body_util::Limited::new(req.into_body(), 4096).collect().await.map(|c| c.to_bytes()) else {
+            let Ok(raw) = http_body_util::Limited::new(req.into_body(), 4096)
+                .collect()
+                .await
+                .map(|c| c.to_bytes())
+            else {
                 return plain(StatusCode::BAD_REQUEST, "bad body");
             };
             let v: Value = serde_json::from_slice(&raw).unwrap_or_default();
@@ -515,17 +668,43 @@ pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dump
             let n = |k: &str| v[k].as_u64().unwrap_or(0);
             if let Some(url) = v["url"].as_str().filter(|u| !u.trim().is_empty()) {
                 let rps = v["rps"].as_u64();
-                return json_reply(match start_url(url, n("duration"), n("concurrency"), v["confirm"].as_bool() == Some(true), rps).await {
-                    Ok((id, warning)) => json!({"ok": true, "id": id, "warning": warning}),
-                    Err(e) => json!({"ok": false, "error": e}),
-                });
+                return json_reply(
+                    match start_url(
+                        url,
+                        n("duration"),
+                        n("concurrency"),
+                        v["confirm"].as_bool() == Some(true),
+                        rps,
+                    )
+                    .await
+                    {
+                        Ok((id, warning)) => json!({"ok": true, "id": id, "warning": warning}),
+                        Err(e) => json!({"ok": false, "error": e}),
+                    },
+                );
             }
-            json_reply(match start(&site, v["path"].as_str().unwrap_or("/"), n("duration"), n("concurrency")).await {
-                Ok(id) => json!({"ok": true, "id": id}),
-                Err(e) => json!({"ok": false, "error": e}),
-            })
+            json_reply(
+                match start(
+                    &site,
+                    v["path"].as_str().unwrap_or("/"),
+                    n("duration"),
+                    n("concurrency"),
+                )
+                .await
+                {
+                    Ok(id) => json!({"ok": true, "id": id}),
+                    Err(e) => json!({"ok": false, "error": e}),
+                },
+            )
         }
         _ => plain(StatusCode::NOT_FOUND, "not found"),
+    }
+}
+
+#[cfg(test)]
+impl Run {
+    fn finish(&mut self, ms: u64) {
+        self.elapsed_ms = Some(ms);
     }
 }
 
@@ -558,14 +737,31 @@ mod tests {
         r.record(1600, 5_000_000, 0); // transport failure: no latency
         r.finish(2000);
         let s = r.summary();
-        assert_eq!((s["requests"].as_u64(), s["errors"].as_u64(), s["transport_errors"].as_u64()), (Some(4), Some(2), Some(1)));
+        assert_eq!(
+            (
+                s["requests"].as_u64(),
+                s["errors"].as_u64(),
+                s["transport_errors"].as_u64()
+            ),
+            (Some(4), Some(2), Some(1))
+        );
         assert_eq!(s["status"]["200"], 2);
         assert_eq!(s["status"]["503"], 1);
         assert_eq!(s["rps"].as_f64(), Some(2.0));
-        assert!(s["max"].as_f64().unwrap() < 31.0, "timeouts must not skew latency");
+        assert!(
+            s["max"].as_f64().unwrap() < 31.0,
+            "timeouts must not skew latency"
+        );
         let series = s["series"].as_array().unwrap();
         assert_eq!(series.len(), 2);
-        assert_eq!((series[0]["rps"].as_u64(), series[1]["rps"].as_u64(), series[1]["errors"].as_u64()), (Some(2), Some(2), Some(1)));
+        assert_eq!(
+            (
+                series[0]["rps"].as_u64(),
+                series[1]["rps"].as_u64(),
+                series[1]["errors"].as_u64()
+            ),
+            (Some(2), Some(2), Some(1))
+        );
     }
 
     #[tokio::test]
@@ -573,12 +769,48 @@ mod tests {
         let refuse = |r: Result<(u64, Option<String>), String>| r.unwrap_err();
         let e = refuse(start_url("https://staging.example.com/", 10, 4, false, None).await);
         assert!(e.contains("--i-own-this") && e.contains("WARNING"), "{e}");
-        assert!(refuse(start_url("https://u:p@staging.example.com/", 10, 4, true, None).await).contains("user:password"));
+        assert!(
+            refuse(start_url("https://u:p@staging.example.com/", 10, 4, true, None).await)
+                .contains("user:password")
+        );
         assert!(refuse(start_url("ftp://x.com/", 10, 4, true, None).await).contains("http"));
-        assert!(refuse(start_url("https://staging.example.com/", REMOTE_MAX_SECS + 1, 4, true, None).await).contains("duration"));
-        assert!(refuse(start_url("https://staging.example.com/", 10, REMOTE_MAX_CONC + 1, true, None).await).contains("concurrency"));
-        assert!(refuse(start_url("https://staging.example.com/", 10, 4, true, Some(REMOTE_MAX_RPS + 1)).await).contains("rate cap"));
-        assert!(!BUSY.load(Ordering::SeqCst), "a refusal must not leave the run slot taken");
+        assert!(refuse(
+            start_url(
+                "https://staging.example.com/",
+                REMOTE_MAX_SECS + 1,
+                4,
+                true,
+                None
+            )
+            .await
+        )
+        .contains("duration"));
+        assert!(refuse(
+            start_url(
+                "https://staging.example.com/",
+                10,
+                REMOTE_MAX_CONC + 1,
+                true,
+                None
+            )
+            .await
+        )
+        .contains("concurrency"));
+        assert!(refuse(
+            start_url(
+                "https://staging.example.com/",
+                10,
+                4,
+                true,
+                Some(REMOTE_MAX_RPS + 1)
+            )
+            .await
+        )
+        .contains("rate cap"));
+        assert!(
+            !BUSY.load(Ordering::SeqCst),
+            "a refusal must not leave the run slot taken"
+        );
     }
 
     #[test]
@@ -589,15 +821,13 @@ mod tests {
         assert!(validate("/", 0, 8).is_err());
         assert!(validate("/", 10, 65).is_err());
         assert!(validate("/", 10, 0).is_err());
-        for bad in ["//evil.test/x", "/a b", "/a\r\nHost: x", &format!("/{}", "a".repeat(PATH_MAX))] {
+        for bad in [
+            "//evil.test/x",
+            "/a b",
+            "/a\r\nHost: x",
+            &format!("/{}", "a".repeat(PATH_MAX)),
+        ] {
             assert!(validate(bad, 10, 8).is_err(), "{bad:?}");
         }
-    }
-}
-
-#[cfg(test)]
-impl Run {
-    fn finish(&mut self, ms: u64) {
-        self.elapsed_ms = Some(ms);
     }
 }

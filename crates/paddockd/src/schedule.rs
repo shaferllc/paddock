@@ -170,14 +170,20 @@ fn timeout_for(project: &Path) -> (Duration, Option<String>) {
 /// The process one tick runs: `php artisan schedule:run`, or for WordPress
 /// (no `artisan`) wp-cli's `cron event run --due-now` / `php wp-cron.php`.
 fn tick_command(php: &Path, project: &Path) -> Command {
-    let wp = if project.join("artisan").is_file() { None } else { paddock_core::wordpress::detect(project) };
+    let wp = if project.join("artisan").is_file() {
+        None
+    } else {
+        paddock_core::wordpress::detect(project)
+    };
     let Some(layout) = wp else {
         let mut cmd = Command::new(php);
-        cmd.args(["artisan", "schedule:run", "--no-ansi"]).current_dir(project);
+        cmd.args(["artisan", "schedule:run", "--no-ansi"])
+            .current_dir(project);
         return cmd;
     };
     let wp_cli = paddock_core::tools::which("wp");
-    let (program, args, cwd) = paddock_core::workers::wp_tick_command(&layout, php, wp_cli.as_deref());
+    let (program, args, cwd) =
+        paddock_core::workers::wp_tick_command(&layout, php, wp_cli.as_deref());
     let mut cmd = Command::new(program);
     cmd.args(args).current_dir(cwd);
     put_php_first(&mut cmd, php);
@@ -188,7 +194,9 @@ fn tick_command(php: &Path, project: &Path) -> Command {
 fn put_php_first(cmd: &mut Command, php: &Path) {
     if let Some(dir) = php.parent().filter(|d| !d.as_os_str().is_empty()) {
         let mut paths = vec![dir.to_path_buf()];
-        paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+        paths.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
         if let Ok(joined) = std::env::join_paths(paths) {
             cmd.env("PATH", joined);
         }
@@ -314,7 +322,15 @@ fn launch(m: &'static Mutex<Manager>, t: &Target, manual: bool) -> Result<bool, 
     let Some((timeout, php, project)) = begin else {
         return Ok(false);
     };
-    tokio::spawn(run_once(m, t.name.clone(), php, project, timeout, dirs, manual));
+    tokio::spawn(run_once(
+        m,
+        t.name.clone(),
+        php,
+        project,
+        timeout,
+        dirs,
+        manual,
+    ));
     Ok(true)
 }
 
@@ -478,8 +494,23 @@ async fn list_wp_tasks(
         .kill_on_drop(true);
     put_php_first(&mut cmd, &t.php_bin);
     match tokio::time::timeout(timeout, cmd.output()).await {
-        Ok(Ok(out)) if out.status.success() => (paddock_core::workers::parse_wp_cron_events(&String::from_utf8_lossy(&out.stdout)), None),
-        Ok(Ok(out)) => (Vec::new(), Some(format!("wp cron event list exited {}: {}", out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stderr).lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("")))),
+        Ok(Ok(out)) if out.status.success() => (
+            paddock_core::workers::parse_wp_cron_events(&String::from_utf8_lossy(&out.stdout)),
+            None,
+        ),
+        Ok(Ok(out)) => (
+            Vec::new(),
+            Some(format!(
+                "wp cron event list exited {}: {}",
+                out.status.code().unwrap_or(-1),
+                String::from_utf8_lossy(&out.stderr)
+                    .lines()
+                    .rev()
+                    .map(str::trim)
+                    .find(|l| !l.is_empty())
+                    .unwrap_or("")
+            )),
+        ),
         Ok(Err(e)) => (Vec::new(), Some(format!("{e}"))),
         Err(_) => (Vec::new(), Some("wp cron event list timed out".into())),
     }
@@ -504,7 +535,9 @@ async fn feed(state: crate::server::DaemonState) {
         crate::cron::publish(infos.clone());
         let mut refresh: Vec<String> = Vec::new();
         for (site, run) in crate::cron::take_requests() {
-            let Some(t) = targets.iter().find(|t| t.name == site) else { continue };
+            let Some(t) = targets.iter().find(|t| t.name == site) else {
+                continue;
+            };
             if run {
                 match launch(global(), t, true) {
                     Ok(_) => crate::cron::note(&site, "run started".into()),
@@ -514,11 +547,17 @@ async fn feed(state: crate::server::DaemonState) {
             refresh.push(site);
         }
         // One slow `schedule:list` per pass, so a big site list never stalls the feed.
-        let stale = |site: &str| listed.get(site).is_none_or(|at| at.elapsed() > Duration::from_secs(600));
-        let due = refresh
-            .into_iter()
-            .next()
-            .or_else(|| infos.iter().find(|i| i.enabled && stale(&i.site)).map(|i| i.site.clone()));
+        let stale = |site: &str| {
+            listed
+                .get(site)
+                .is_none_or(|at| at.elapsed() > Duration::from_secs(600))
+        };
+        let due = refresh.into_iter().next().or_else(|| {
+            infos
+                .iter()
+                .find(|i| i.enabled && stale(&i.site))
+                .map(|i| i.site.clone())
+        });
         if let Some(t) = due.and_then(|s| targets.iter().find(|t| t.name == s)) {
             listed.insert(t.name.clone(), Instant::now());
             let (tasks, err) = list_tasks(t).await;

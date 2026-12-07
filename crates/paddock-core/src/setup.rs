@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::adapter::Adapter;
-use crate::organize::{normalize_name, SiteLinks};
 use crate::config::{LocalConfig, ServiceInstance, ServicesConfig};
+use crate::organize::{normalize_name, SiteLinks};
 use crate::spec::SiteSpec;
 
 pub const FORMAT: u32 = 1;
@@ -684,7 +684,11 @@ pub fn plan(doc: &SetupDoc, here: &LocalState) -> Plan {
         for (site, raw) in map {
             let site = site.to_lowercase();
             let Some(name) = normalize_name(raw) else {
-                p.notes.push(format!("skipped invalid {kind} `{}` for `{}`", shown(raw), shown(&site)));
+                p.notes.push(format!(
+                    "skipped invalid {kind} `{}` for `{}`",
+                    shown(raw),
+                    shown(&site)
+                ));
                 continue;
             };
             if !known(&site) {
@@ -692,15 +696,23 @@ pub fn plan(doc: &SetupDoc, here: &LocalState) -> Plan {
             }
             match local.get(&site) {
                 Some(l) if *l == name => {}
-                Some(l) => p.notes.push(format!("kept `{site}` in {kind} `{l}` (file says `{name}`)")),
-                None => p.actions.push(Action::SetOrg { kind: kind.into(), site, name }),
+                Some(l) => p.notes.push(format!(
+                    "kept `{site}` in {kind} `{l}` (file says `{name}`)"
+                )),
+                None => p.actions.push(Action::SetOrg {
+                    kind: kind.into(),
+                    site,
+                    name,
+                }),
             }
         }
     }
     for (site, raw) in &doc.links {
         let site = site.to_lowercase();
         let clean = raw.sanitized();
-        let count = |l: &SiteLinks| l.urls().len() + l.owner.is_some() as usize + l.notes.is_some() as usize;
+        let count = |l: &SiteLinks| {
+            l.urls().len() + l.owner.is_some() as usize + l.notes.is_some() as usize
+        };
         if count(&clean) < count(raw) {
             p.notes.push(format!(
                 "skipped {} invalid link(s) for `{}`",
@@ -725,12 +737,19 @@ pub fn plan(doc: &SetupDoc, here: &LocalState) -> Plan {
             merged.notes = clean.notes.clone();
         }
         for c in &clean.custom {
-            if !merged.custom.iter().any(|m| m.label.eq_ignore_ascii_case(&c.label)) {
+            if !merged
+                .custom
+                .iter()
+                .any(|m| m.label.eq_ignore_ascii_case(&c.label))
+            {
                 let _ = merged.add_custom(&c.label, &c.url);
             }
         }
         if merged != before {
-            p.actions.push(Action::SetLinks { site, links: merged });
+            p.actions.push(Action::SetLinks {
+                site,
+                links: merged,
+            });
         }
     }
 
@@ -1143,7 +1162,11 @@ mod tests {
     }
 
     fn blog() -> SiteEntry {
-        SiteEntry { name: "blog".into(), path: "~/Code/blog".into(), ..Default::default() }
+        SiteEntry {
+            name: "blog".into(),
+            path: "~/Code/blog".into(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -1167,15 +1190,30 @@ mod tests {
         let doc = from_str(&to_toml(&doc).unwrap(), false).unwrap();
         let doc = from_str(&serde_json::to_string(&doc).unwrap(), true).unwrap();
         assert_eq!(doc.projects["blog"], "acme");
-        assert_eq!(doc.links["blog"].production.as_deref(), Some("https://acme.com"));
+        assert_eq!(
+            doc.links["blog"].production.as_deref(),
+            Some("https://acme.com")
+        );
 
         let mut doc = doc;
         doc.sites = vec![blog()];
         let (_h, mut here) = org_state("rt");
         let p = plan(&doc, &here);
-        let n = |k: &str| p.actions.iter().filter(|a| matches!(a, Action::SetOrg { kind, .. } if kind == k)).count();
+        let n = |k: &str| {
+            p.actions
+                .iter()
+                .filter(|a| matches!(a, Action::SetOrg { kind, .. } if kind == k))
+                .count()
+        };
         assert_eq!((n("project"), n("group")), (1, 1));
-        let sl = p.actions.iter().find_map(|a| match a { Action::SetLinks { links, .. } => Some(links.clone()), _ => None }).unwrap();
+        let sl = p
+            .actions
+            .iter()
+            .find_map(|a| match a {
+                Action::SetLinks { links, .. } => Some(links.clone()),
+                _ => None,
+            })
+            .unwrap();
         assert_eq!(sl.custom.len(), 1);
 
         // Local values win; only gaps are filled.
@@ -1184,15 +1222,32 @@ mod tests {
         mine.set("production", "https://mine.com").unwrap();
         here.config.site_links.insert("blog".into(), mine);
         let p = plan(&doc, &here);
-        assert_eq!(p.actions.iter().filter(|a| matches!(a, Action::SetOrg { kind, .. } if kind == "project")).count(), 0);
-        let sl = p.actions.iter().find_map(|a| match a { Action::SetLinks { links, .. } => Some(links.clone()), _ => None }).unwrap();
+        assert_eq!(
+            p.actions
+                .iter()
+                .filter(|a| matches!(a, Action::SetOrg { kind, .. } if kind == "project"))
+                .count(),
+            0
+        );
+        let sl = p
+            .actions
+            .iter()
+            .find_map(|a| match a {
+                Action::SetLinks { links, .. } => Some(links.clone()),
+                _ => None,
+            })
+            .unwrap();
         assert_eq!(sl.production.as_deref(), Some("https://mine.com"));
         assert_eq!(sl.owner.as_deref(), Some("Ann"));
     }
 
     #[test]
     fn hostile_organisation_is_skipped_not_fatal() {
-        let mut doc = SetupDoc { format: FORMAT, sites: vec![blog()], ..Default::default() };
+        let mut doc = SetupDoc {
+            format: FORMAT,
+            sites: vec![blog()],
+            ..Default::default()
+        };
         doc.projects.insert("blog".into(), "x".repeat(500));
         doc.groups.insert("blog".into(), "   ".into());
         doc.projects.insert("ghost".into(), "acme".into());
@@ -1202,17 +1257,35 @@ mod tests {
         l.repo = Some(format!("https://x.com/{}", "a".repeat(5000)));
         l.notes = Some("n".repeat(100_000));
         l.health = Some("https://ok.example/health".into());
-        l.custom = (0..50).map(|i| crate::organize::CustomLink { label: format!("l{i}"), url: "data:text/html,x".into() }).collect();
+        l.custom = (0..50)
+            .map(|i| crate::organize::CustomLink {
+                label: format!("l{i}"),
+                url: "data:text/html,x".into(),
+            })
+            .collect();
         doc.links.insert("blog".into(), l);
         let (_h, here) = org_state("bad");
         let p = plan(&doc, &here);
         assert!(!p.actions.iter().any(|a| matches!(a, Action::SetOrg { .. })));
-        let sl = p.actions.iter().find_map(|a| match a { Action::SetLinks { links, .. } => Some(links.clone()), _ => None }).unwrap();
+        let sl = p
+            .actions
+            .iter()
+            .find_map(|a| match a {
+                Action::SetLinks { links, .. } => Some(links.clone()),
+                _ => None,
+            })
+            .unwrap();
         assert_eq!(sl.health.as_deref(), Some("https://ok.example/health"));
         assert!(sl.production.is_none() && sl.staging.is_none() && sl.repo.is_none());
         assert!(sl.notes.is_none() && sl.custom.is_empty());
         assert!(p.notes.iter().any(|n| n.contains("invalid link")));
-        assert!(p.notes.iter().filter(|n| n.contains("invalid project") || n.contains("invalid group")).count() == 2);
+        assert!(
+            p.notes
+                .iter()
+                .filter(|n| n.contains("invalid project") || n.contains("invalid group"))
+                .count()
+                == 2
+        );
     }
 
     #[test]
