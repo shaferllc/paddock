@@ -393,6 +393,7 @@ fn script(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Res
         ("PADDOCK_TINKER_CODE", ctx.req.code.clone()),
     ];
     let has = |f: &str| ctx.trusted && ctx.project.join(f).exists();
+    let ruby_env;
     let (argv, runner, extra): (Vec<String>, &str, &[(&str, String)]) = match req.language.as_str() {
         "python" => {
             let venv = ctx.trusted.then(|| crate::runtimes::find_venv(&ctx.project, Some(&ctx.project))).flatten();
@@ -415,7 +416,14 @@ fn script(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Res
             };
             (argv, include_str!("runners/runner.mjs"), &reqenv)
         }
-        "ruby" => (vec![s(&ctx.need("ruby")?), "-".into()], include_str!("runners/runner.rb"), &reqenv),
+        "ruby" => {
+            let mut env = reqenv.to_vec();
+            if has("Gemfile") {
+                env.push(("PADDOCK_TINKER_BUNDLE", "1".into()));
+            }
+            ruby_env = env;
+            (vec![s(&ctx.need("ruby")?), "-".into()], include_str!("runners/runner.rb"), &ruby_env)
+        }
         "perl" => (vec![s(&ctx.need("perl")?), "-".into()], include_str!("runners/runner.pl"), &reqenv),
         "lua" => {
             let lua = ctx.tool("lua").or_else(|| ctx.tool("luajit")).context("`lua` is not installed.")?;
@@ -577,7 +585,7 @@ fn wrap_tail(code: &str, prefix: &str, suffix: &str) -> Option<String> {
 const GO_AUTO: &[(&str, &str)] = &[
     ("fmt", "fmt"), ("strings", "strings"), ("strconv", "strconv"), ("time", "time"), ("os", "os"),
     ("math", "math"), ("sort", "sort"), ("json", "encoding/json"), ("slices", "slices"),
-    ("maps", "maps"), ("errors", "errors"), ("context", "context"), ("http", "net/http"),
+    ("maps", "maps"), ("errors", "errors"), ("context", "context"), ("http", "net/http"), ("runtime", "runtime"),
 ];
 
 /// `(imports, top-level declarations, main body)`. Lines keep their numbers.

@@ -260,6 +260,8 @@ fn base_tool_definitions() -> Vec<Value> {
 // ================================================================== tinker
 
 const TINKER_MAX_CODE: usize = 20_000;
+/// Python and Ruby are refused by their runners unless Django / ActiveRecord can roll back.
+const MCP_LANGUAGES: [&str; 4] = ["php", "sql", "python", "ruby"];
 const TINKER_MAX_MS: usize = 10_000;
 
 /// Names of the tools `tools/list` would show.
@@ -295,6 +297,7 @@ fn tinker_tool_definitions(opts: &McpOpts) -> Vec<Value> {
         "cursor": { "type": "integer", "description": "Byte offset of the cursor in `code`" },
         "site": site,
     });
+    run_props["language"] = json!({ "type": "string", "enum": MCP_LANGUAGES, "description": "Default php. sql is read-only; python needs Django and ruby needs ActiveRecord, in a trusted project." });
     if !opts.tinker_conns.is_empty() {
         let conn = json!({ "type": "string", "enum": opts.tinker_conns, "description": "One of the connections the user allowed for MCP; omit to run locally" });
         run_props["conn"] = conn.clone();
@@ -303,7 +306,7 @@ fn tinker_tool_definitions(opts: &McpOpts) -> Vec<Value> {
     vec![
         tool(
             "tinker_run",
-            "Executes PHP code in the site's application context. Read-only mode is best-effort (database writes are rolled back and obvious write calls refused) and is NOT a sandbox: the code can still read files and make network requests.",
+            "Executes code (PHP by default) in the site's application context. Read-only mode is best-effort (database writes are rolled back and obvious write calls refused) and is NOT a sandbox: the code can still read files and make network requests.",
             run_props,
             &["code"],
             false,
@@ -334,7 +337,7 @@ fn tinker_tool_definitions(opts: &McpOpts) -> Vec<Value> {
 /// unknown property is rejected, never honoured.
 fn tinker_argv(name: &str, args: &Value, opts: &McpOpts) -> Result<(Vec<String>, Option<String>)> {
     let allowed: &[&str] = match name {
-        "tinker_run" => &["code", "site", "timeout_ms", "conn"],
+        "tinker_run" => &["code", "site", "timeout_ms", "conn", "language"],
         "tinker_complete" => &["code", "cursor", "site", "conn"],
         "tinker_history" => &["site", "limit"],
         other => bail!("unknown tinker tool `{other}`"),
@@ -373,6 +376,12 @@ fn tinker_argv(name: &str, args: &Value, opts: &McpOpts) -> Result<(Vec<String>,
             if let Some(s) = site {
                 argv.push(s.into());
             }
+            // Only languages that can honour read-only; never `--write`.
+            let language = str_arg(args, "language").unwrap_or("php");
+            if !MCP_LANGUAGES.contains(&language) {
+                bail!("language `{language}` isn't available over MCP");
+            }
+            argv.extend(["--lang".into(), language.into()]);
             if let Some(c) = conn {
                 argv.extend(["--conn".into(), c.into()]);
             }
@@ -1430,6 +1439,16 @@ mod tests {
         assert!(a.contains(&"--read-only".to_string()));
         let c = a.iter().position(|x| x == "--conn").unwrap();
         assert_eq!(a[c + 1], "staging");
+    }
+
+    #[test]
+    fn mcp_only_offers_languages_that_can_stay_read_only() {
+        let j = |l: &str| tinker_argv("tinker_run", &json!({"code": "1", "language": l}), &on());
+        for l in ["bash", "javascript", "go", "auto", "--write"] {
+            assert!(j(l).is_err(), "{l}");
+        }
+        let (a, _) = j("sql").unwrap();
+        assert!(a.contains(&"--read-only".to_string()) && !a.contains(&"--write".to_string()));
     }
 
     #[test]

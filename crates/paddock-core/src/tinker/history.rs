@@ -25,6 +25,9 @@ pub struct Entry {
     pub conn: Option<String>,
     #[serde(default)]
     pub driver: String,
+    /// Omitted for PHP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
     pub code: String,
     #[serde(default)]
     pub ok: bool,
@@ -140,6 +143,7 @@ mod tests {
             site: site.map(String::from),
             conn: None,
             driver: "laravel".into(),
+            language: None,
             code: code.into(),
             ok: true,
             ms: 1.0,

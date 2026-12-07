@@ -1,5 +1,15 @@
 # Paddock Tinker runner for Ruby. Piped on stdin; request in PADDOCK_TINKER_REQ.
 # Speaks docs/tinker-protocol.md. Kept compatible with Ruby 2.6.
+# The project's gems must be activated before anything loads a default gem
+# (json): otherwise Bundler refuses the Gemfile's version.
+bundle_error = nil
+if ENV.delete("PADDOCK_TINKER_BUNDLE")
+  begin
+    require "bundler/setup"
+  rescue Exception => e
+    bundle_error = e
+  end
+end
 require "json"
 require "date"
 require "stringio"
@@ -137,15 +147,14 @@ Dir.chdir(req["cwd"])
 $LOAD_PATH.unshift(req["cwd"], File.join(req["cwd"], "lib"))
 driver = "plain"
 version = nil
-boot_error = nil
-if req["project"]
+boot_error = bundle_error
+if req["project"] && !boot_error
   begin
     if File.file?("config/environment.rb") && File.file?("config/application.rb")
       driver = "rails"
       require File.expand_path("config/environment")
       version = Rails.version
     else
-      require "bundler/setup" if File.file?("Gemfile")
       app = %w[app.rb main.rb].find { |f| File.file?(f) && File.read(f).include?("sinatra") }
       if app
         driver = "sinatra"

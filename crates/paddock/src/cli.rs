@@ -3097,7 +3097,7 @@ pub enum TinkerCmd {
         #[command(subcommand)]
         command: crate::commands::tinker_conn::ConnCmd,
     },
-    /// Run PHP in a site's application context and print structured results.
+    /// Run code in a site's application context and print structured results.
     Run(TinkerRunArgs),
     /// Print completions for the code before `--cursor`.
     Complete {
@@ -3111,6 +3111,8 @@ pub enum TinkerCmd {
         #[arg(long)]
         cursor: Option<usize>,
     },
+    /// List the languages, which one a site would use, and what is installed.
+    Languages { site: Option<String> },
     /// List drivers and which one each site selects (nothing is booted).
     Drivers { site: Option<String> },
     /// Show run history (`history clear` empties it).
@@ -3125,10 +3127,11 @@ pub enum TinkerCmd {
         #[command(subcommand)]
         cmd: TinkerSnippetCmd,
     },
-    /// Approve a project's paddock-tinker-driver.php (it can then be used with `--driver custom`).
+    /// Trust a project: lets non-PHP runs boot and build it, and approves its
+    /// paddock-tinker-driver.php for `--driver custom`.
     Trust {
         site: Option<String>,
-        /// Accepted for clarity: the driver file is the only thing this trusts.
+        /// Accepted for compatibility.
         #[arg(long)]
         driver_file: bool,
         /// Skip the interactive confirmation.
@@ -3152,9 +3155,16 @@ pub struct TinkerRunArgs {
     /// The code to run (default: stdin).
     #[arg(long)]
     pub code: Option<String>,
-    /// Driver id, or `auto`.
+    /// Driver id, or `auto` (PHP only).
     #[arg(long, default_value = "auto")]
     pub driver: String,
+    /// Language: `auto` (from the project's files), php, python, javascript,
+    /// typescript, ruby, go, rust, java, elixir, swift, lua, perl, bash, sql.
+    #[arg(long, default_value = "auto")]
+    pub lang: String,
+    /// SQL only: allow statements that change data (default: read-only).
+    #[arg(long, conflicts_with = "read_only")]
+    pub write: bool,
     /// Print each event as one JSON line as it happens.
     #[arg(long)]
     pub stream: bool,

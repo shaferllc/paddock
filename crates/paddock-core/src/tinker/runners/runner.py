@@ -8,6 +8,7 @@ NONCE = REQ.get("nonce")
 OUT = sys.__stdout__
 START = time.time()
 QUERIES = 0
+KEEP = []  # context managers entered during boot must outlive it
 
 
 def emit(t, **f):
@@ -168,9 +169,10 @@ def boot(ns):
 
             return run
 
-        hooks = [connections[a].execute_wrapper(wrapper(a)) for a in connections]
-        for h in hooks:
-            h.__enter__()
+        for a in connections:
+            hook = connections[a].execute_wrapper(wrapper(a))
+            hook.__enter__()
+            KEEP.append(hook)
         cleanup = None
         if OPT.get("read_only"):
             aliases = list(connections)

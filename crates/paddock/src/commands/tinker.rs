@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use anyhow::{bail, Context, Result};
 use paddock_core::tinker::{
-    self, drivers, events::render_value, history, snippets, trust, Event, Request, Target,
+    self, drivers, events::render_value, history, lang, snippets, trust, Event, Request, Target,
 };
 use serde_json::{json, Value};
 
@@ -24,6 +24,7 @@ pub fn run(home: Option<&str>, cmd: TinkerCmd, json: bool) -> Result<()> {
             code,
             cursor,
         } => complete(home, site, conn, code, cursor),
+        TinkerCmd::Languages { site } => languages_cmd(home, site, json),
         TinkerCmd::Drivers { site } => drivers_cmd(home, site, json),
         TinkerCmd::History { site, limit } => history_cmd(home, site, limit, json),
         TinkerCmd::Snippet { cmd } => snippet_cmd(home, cmd, json),
@@ -31,11 +32,7 @@ pub fn run(home: Option<&str>, cmd: TinkerCmd, json: bool) -> Result<()> {
         TinkerCmd::Untrust { site } => {
             let t = tinker::locate(home, site.as_deref())?;
             if trust::untrust(home, &t.dir)? {
-                println!(
-                    "No longer trusting {}/{}.",
-                    t.dir.display(),
-                    trust::DRIVER_FILE
-                );
+                println!("No longer trusting {}.", t.dir.display());
             } else {
                 println!("{} was not trusted.", t.dir.display());
             }
@@ -70,6 +67,15 @@ fn run_code(home: Option<&str>, a: TinkerRunArgs, json: bool) -> Result<()> {
             req.driver
         );
     }
+    req.language = match a.lang.as_str() {
+        // Remote connections run PHP.
+        "auto" if a.conn.is_some() => "php".into(),
+        "auto" => lang::detect(&target.dir).into(),
+        other if lang::get(other).is_some() => other.into(),
+        other => bail!("unknown language `{other}`. See `paddock tinker languages`."),
+    };
+    let language = (req.language != "php").then(|| req.language.clone());
+    req.options.allow_write = a.write;
     req.options.trace_queries = !a.no_queries;
     req.options.read_only = a.read_only;
     if let Some(t) = a.timeout {
@@ -119,6 +125,7 @@ fn run_code(home: Option<&str>, a: TinkerRunArgs, json: bool) -> Result<()> {
                 site: target.site.clone(),
                 conn: a.conn.clone(),
                 driver,
+                language,
                 code,
                 ok,
                 ms,
@@ -206,6 +213,27 @@ fn complete(
         let mut o = out.lock();
         let _ = writeln!(o, "{raw}");
     })?;
+    Ok(())
+}
+
+fn languages_cmd(home: Option<&str>, site: Option<String>, json: bool) -> Result<()> {
+    let t = tinker::locate(home, site.as_deref())?;
+    let c = lang::catalogue(home, Some(&t.dir));
+    if json {
+        println!("{}", serde_json::to_string_pretty(&c)?);
+        return Ok(());
+    }
+    for l in c["languages"].as_array().into_iter().flatten() {
+        println!(
+            "{} {:<12} {}",
+            if l["id"] == c["detected"] { "*" } else { " " },
+            l["id"].as_str().unwrap_or(""),
+            if l["available"] == true { "" } else { "(not installed)" }
+        );
+    }
+    if c["trusted"] != true {
+        println!("Project not trusted: non-PHP runs happen outside it (`paddock tinker trust`).");
+    }
     Ok(())
 }
 
@@ -391,23 +419,27 @@ fn snippet_cmd(home: Option<&str>, cmd: TinkerSnippetCmd, json: bool) -> Result<
 fn trust_cmd(home: Option<&str>, site: Option<String>, yes: bool) -> Result<()> {
     let t = tinker::locate(home, site.as_deref())?;
     let file: PathBuf = t.dir.join(trust::DRIVER_FILE);
-    if !file.is_file() {
-        bail!("{} has no {}.", t.dir.display(), trust::DRIVER_FILE);
-    }
+    let driver = file.is_file();
     if !yes {
         if !std::io::stdin().is_terminal() {
             bail!("refusing to trust without confirmation: run this in a terminal, or pass --yes.");
         }
-        let text = std::fs::read_to_string(&file).unwrap_or_default();
         println!(
-            "{} runs PHP from this project whenever you use `--driver custom`.",
-            file.display()
+            "Trusting {} lets Tinker run its code: framework boot, imports, build scripts and its virtualenv.",
+            t.dir.display()
         );
-        println!("First lines:");
-        for l in text.lines().take(15) {
-            println!("  | {l}");
+        if driver {
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            println!(
+                "{} also runs whenever you use `--driver custom`. First lines:",
+                file.display()
+            );
+            for l in text.lines().take(15) {
+                println!("  | {l}");
+            }
+            println!("Editing that file later revokes its approval.");
         }
-        print!("Trust this file as it is now? Editing it later revokes trust. [y/N] ");
+        print!("Trust this project? [y/N] ");
         std::io::stdout().flush()?;
         let mut a = String::new();
         std::io::stdin().read_line(&mut a)?;
@@ -415,7 +447,10 @@ fn trust_cmd(home: Option<&str>, site: Option<String>, yes: bool) -> Result<()> 
             bail!("not trusted.");
         }
     }
-    trust::trust(home, &t.dir)?;
-    println!("Trusted {}.", file.display());
+    trust::trust_project(home, &t.dir)?;
+    if driver {
+        trust::trust(home, &t.dir)?;
+    }
+    println!("Trusted {}.", t.dir.display());
     Ok(())
 }
