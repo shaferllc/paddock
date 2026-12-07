@@ -11,22 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-<<<<<<< HEAD
 - New project templates: `paddock new --stack` and the New site gallery (grouped, searchable) add Symfony, Bedrock, Next.js, Nuxt, SvelteKit, Astro, Vite + React, NestJS, Django, FastAPI, Flask, Phoenix, a Go API, Rust (Axum) and .NET. Each uses the official scaffolder where there is one and Paddock's managed runtimes, then links and starts the site. Plans and `--dry-run` now show every command. See `docs/new-project.md`.
 - `paddock new`: Laravel starter kits work without the global Laravel installer; a project folder Paddock created is removed when creating the project fails; the official `~/.laravel/bin/laravel` on your `PATH` is no longer mistaken for the Composer installer.
 - Open in…: open a site or database in installed editors, terminals, database and git apps, browsers or Finder, from the site list and drawer, the database dialog, the command palette, or `paddock open <site> --in <app>`, with a saved default per category (`docs/open-in.md`).
 - Management API: `/api/v1` on the daemon's loopback port, over sites, projects and groups, services, databases, PHP, extensions, runtimes, mail and health, with long operations as jobs and an OpenAPI document (`docs/openapi.json`). Needs a bearer token (`paddock api token`, `paddock api rotate`); destructive calls need a `confirm` naming the target.
 - Dashboard at `http://127.0.0.1:9912/dashboard` that manages all of it through that API.
+- Repo actions and project start/stop in the management API and dashboard, as jobs behind the same approval token as the CLI. MCP can run only what you already approved.
 - MCP: `api_*` tools over the same API. Reads are always on; writes need `paddock mcp --allow-manage` (`mcp install --with-manage`).
-=======
 - One-click project commands (`paddock repo`, `docs/repo-commands.md`): clone a git URL and run it, set up an existing checkout, start/stop a site or a whole project (services, dev server, queue worker), update (fast-forward only), reset the local database behind a snapshot, and per-site custom actions from `[actions]` in `paddock.toml` (`[run]` overrides setup/update/reset). Repository commands are shown and approved before they first run, and again when they change. `paddock doctor <site>` says why a site will not start. In the app: Clone repo, a start button on site rows, project commands in the site panel, Start all / Stop all in a project overview, live steps with a log and cancel.
->>>>>>> worktree-agent-ad50eeb87a5fd8f94
 - Walkthrough: steps with automatic checks for the error page, exception replay, remote ingest and logs, projects and links, export and import, SQLite, the WordPress screen, remote page speed, Tinker languages, runtimes, PHP extensions, framework site types, queues and storage. A missing optional dependency now shows as skipped, and "Set up + run all" links the demo sites first and probes the step debugger.
 - Tinker: Python, JavaScript/TypeScript, Ruby, Lua, Perl, Bash and SQL now run over SSH, Docker, Sail and Kubernetes connections, with SQL read-only by default. Compiled languages stay local.
 
 ### Changed
 
-- **Security change for MCP:** `start_service`, `stop_service` and `restart_service` are no longer available by default; they need `--allow-manage` or `--allow-actions`.
+- **Security change for MCP:** `start_service`, `stop_service` and `restart_service` are no longer available by default; they need `--allow-manage` or `--allow-actions`. The `api_site_set_runtime`, `api_site_dev_start`, `api_site_dev_restart`, `api_site_queue`, `api_site_schedule` and `api_site_reverb` tools are gone: they start project code without approval (use `api_repo_start`).
 - Tinker: running the same Go, Rust, Java or Swift code again reuses the build (from about 0.6-1 s to 0.04 s; Java about 0.12 s). Project-linked builds are always rebuilt.
 - Tinker: autocomplete for Python, JavaScript/TypeScript and Ruby, from runtime introspection that never evaluates your code; project imports and framework boot only once the project is trusted. `paddock tinker complete --lang`.
 - Tinker: magic comments (`?`, `time`, `!`) for Python, JavaScript/TypeScript and Ruby, Elixir highlighting in the editor, and snippets that remember their language (`paddock tinker snippet save --lang`).

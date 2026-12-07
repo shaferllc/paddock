@@ -92,6 +92,8 @@ pub enum Kind {
     Names,
     /// A JSON object.
     Object,
+    /// A repo approval token (from a dry run). Never offered over MCP.
+    Approval,
 }
 
 #[derive(Debug)]
@@ -176,7 +178,7 @@ const fn no_mcp(mut o: Op) -> Op {
     o
 }
 
-use Kind::{Bool, Enum, Int, Name, Names, Object, Path, Text, Version};
+use Kind::{Approval, Bool, Enum, Int, Name, Names, Object, Path, Text, Version};
 
 const SITE: Param = req("site", Name);
 const RUNTIMES: &[&str] = &[
@@ -186,6 +188,8 @@ const RUNTIMES: &[&str] = &[
     "octane-frankenphp",
 ];
 const ENGINES: &[&str] = &["postgres", "mysql", "mariadb"];
+const APPROVE: Param = opt("approve", Approval);
+const REPO_VERBS: &[&str] = &["setup", "start", "stop", "update", "reset", "action"];
 
 pub const OPS: &[Op] = &[
     no_mcp(op("index", "GET", "/", "List the operations.", &[])),
@@ -253,13 +257,15 @@ pub const OPS: &[Op] = &[
         "Pin a site's PHP version.",
         &[SITE, req("version", Version)],
     ),
-    op(
+    // These start the project's code with no approval gate, so MCP does not get
+    // them; `repo_start` is its way in.
+    no_mcp(op(
         "site_set_runtime",
         "POST",
         "/sites/{site}/runtime",
         "Serve a linked site with php-fpm or an Octane server.",
         &[SITE, req("runtime", Enum(RUNTIMES))],
-    ),
+    )),
     op(
         "site_set_https",
         "POST",
@@ -274,13 +280,13 @@ pub const OPS: &[Op] = &[
         "Tail of a site's log.",
         &[SITE, opt("lines", Int)],
     ))),
-    op(
+    no_mcp(op(
         "site_dev_start",
         "POST",
         "/sites/{site}/dev/start",
         "Supervise a package.json script as the site's dev server.",
         &[SITE, req("script", Name)],
-    ),
+    )),
     op(
         "site_dev_stop",
         "POST",
@@ -288,34 +294,123 @@ pub const OPS: &[Op] = &[
         "Stop the site's dev server.",
         &[SITE],
     ),
-    op(
+    no_mcp(op(
         "site_dev_restart",
         "POST",
         "/sites/{site}/dev/restart",
         "Restart the site's dev server.",
         &[SITE],
-    ),
-    op(
+    )),
+    no_mcp(op(
         "site_queue",
         "POST",
         "/sites/{site}/queue",
         "Start, stop or restart the queue worker.",
         &[SITE, req("action", Enum(&["on", "off", "restart"]))],
-    ),
-    op(
+    )),
+    no_mcp(op(
         "site_schedule",
         "POST",
         "/sites/{site}/schedule",
         "Turn the scheduler on or off, or run it now.",
         &[SITE, req("action", Enum(&["on", "off", "run-now"]))],
-    ),
-    op(
+    )),
+    no_mcp(op(
         "site_reverb",
         "POST",
         "/sites/{site}/reverb",
         "Turn Laravel Reverb on or off.",
         &[SITE, req("on", Bool)],
+    )),
+    // repo actions: anything that runs repository code passes the CLI's approval gate
+    op(
+        "repo_actions",
+        "GET",
+        "/sites/{site}/repo/actions",
+        "The [actions] a site's paddock.toml defines.",
+        &[SITE],
     ),
+    op(
+        "repo_plan",
+        "GET",
+        "/sites/{site}/repo/plan",
+        "Dry run of a repo command: steps, the repository's commands and, if unapproved, the approval token.",
+        &[SITE, req("action", Enum(REPO_VERBS)), opt("name", Name)],
+    ),
+    job(op(
+        "repo_setup",
+        "POST",
+        "/sites/{site}/repo/setup",
+        "Set a checkout up (runtimes, services, .env, dependencies, database). Runs only approved code.",
+        &[SITE, APPROVE],
+    )),
+    job(op(
+        "repo_start",
+        "POST",
+        "/sites/{site}/repo/start",
+        "Start a site's services, dev server and queue worker. Runs only approved code.",
+        &[SITE, APPROVE],
+    )),
+    job(op(
+        "repo_stop",
+        "POST",
+        "/sites/{site}/repo/stop",
+        "Stop a site's dev server and queue worker (with services, its databases too).",
+        &[SITE, opt("services", Bool)],
+    )),
+    job(op(
+        "repo_update",
+        "POST",
+        "/sites/{site}/repo/update",
+        "Fast-forward pull, install, migrate, restart. Runs only approved code.",
+        &[SITE, APPROVE],
+    )),
+    confirm(
+        job(op(
+            "repo_reset",
+            "POST",
+            "/sites/{site}/repo/reset",
+            "Snapshot, then wipe and reseed the site's database. Runs only approved code.",
+            &[SITE, APPROVE],
+        )),
+        "{site}",
+    ),
+    job(op(
+        "repo_action",
+        "POST",
+        "/sites/{site}/repo/actions/{name}",
+        "Run one of the site's [actions]. Runs only approved code.",
+        &[SITE, req("name", Name), APPROVE],
+    )),
+    // A clone in a parked folder is served at once, so MCP does not get it.
+    no_mcp(job(op(
+        "repo_clone",
+        "POST",
+        "/repo/clone",
+        "Clone an https or ssh URL into a parked folder; setup then waits for approval.",
+        &[req("url", Text), opt("name", Name), opt("dir", Path)],
+    ))),
+    op(
+        "project_plan",
+        "GET",
+        "/projects/{name}/plan",
+        "Dry run of starting or stopping every site in a project.",
+        &[req("name", Text), req("action", Enum(&["start", "stop"]))],
+    ),
+    job(op(
+        "project_start",
+        "POST",
+        "/projects/{name}/start",
+        "Start every site in a project. Runs only approved code.",
+        &[req("name", Text), APPROVE],
+    )),
+    job(op(
+        "project_stop",
+        "POST",
+        "/projects/{name}/stop",
+        "Stop every site in a project.",
+        &[req("name", Text), opt("services", Bool)],
+    )),
     // organisation
     op(
         "organization",
@@ -649,8 +744,8 @@ pub const OPS: &[Op] = &[
         "doctor",
         "GET",
         "/doctor",
-        "`paddock doctor`: what is wrong with this install.",
-        &[],
+        "`paddock doctor`: what is wrong with this install, or why one site won't start.",
+        &[opt("site", Name)],
     ),
     op(
         "health",
@@ -839,6 +934,10 @@ fn coerce(p: &Param, v: Value) -> Result<Value, ApiError> {
             }
             v
         }
+        Approval => s
+            .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(wrong)?
+            .into(),
         Object => {
             if !v.is_object() {
                 return Err(wrong());
@@ -936,6 +1035,16 @@ pub enum Action {
         argv: Vec<String>,
         json: bool,
     },
+    /// `paddock repo ... --json`, one JSON event per line. The daemon appends
+    /// `--`, `positional` and then `site`'s folder (never a bare name, which
+    /// the CLI would also read as a relative path).
+    Repo {
+        flags: Vec<String>,
+        positional: Vec<String>,
+        site: Option<String>,
+        /// A clone: the requested destination, checked by [`clone_dir`].
+        clone_into: Option<Option<String>>,
+    },
     Index,
     OpenApi,
     SiteGet(String),
@@ -1010,7 +1119,71 @@ pub fn plan(c: &Call) -> Result<Action, ApiError> {
         let refs: Vec<&str> = flags.iter().map(String::as_str).collect();
         cli(&refs, false, vec![n("name")])
     };
+    let repo = |verb: &str, extra: Vec<String>, positional: Vec<String>| {
+        let mut flags = vec!["repo".to_string(), verb.into(), "--json".into()];
+        flags.extend(extra);
+        Ok(Action::Repo {
+            flags,
+            positional,
+            site: s("site"),
+            clone_into: None,
+        })
+    };
+    // The flags a run takes; `--approve` only when the caller sent a token.
+    let run_flags = |verb: &str| {
+        let mut f: Vec<String> = s("approve")
+            .map(|a| format!("--approve={a}"))
+            .into_iter()
+            .collect();
+        match verb {
+            "setup" => f.push("--no-open".into()),
+            // `check` has already matched `confirm` against the site.
+            "reset" => f.push("--yes".into()),
+            "stop" if flag("services") => f.push("--services".into()),
+            _ => {}
+        }
+        f
+    };
     match c.op.id {
+        "repo_actions" => repo("actions", vec![], vec![]),
+        "repo_plan" => {
+            let verb = n("action");
+            let positional = match (verb.as_str(), s("name")) {
+                ("action", Some(name)) => vec![name],
+                ("action", None) => return Err(bad("`name` is required for an action")),
+                _ => vec![],
+            };
+            repo(&verb, vec!["--dry-run".into()], positional)
+        }
+        "repo_setup" | "repo_start" | "repo_stop" | "repo_update" | "repo_reset" => {
+            let verb = c.op.id.trim_start_matches("repo_");
+            repo(verb, run_flags(verb), vec![])
+        }
+        "repo_action" => repo("action", run_flags("action"), vec![n("name")]),
+        "repo_clone" => {
+            let url = n("url");
+            crate::repo::validate_url(&url).map_err(bad)?;
+            let mut flags: Vec<String> = ["repo", "clone", "--json", "--no-open"]
+                .map(String::from)
+                .into();
+            flags.extend(s("name").map(|n| format!("--name={n}")));
+            Ok(Action::Repo {
+                flags,
+                positional: vec![url],
+                site: None,
+                clone_into: Some(s("dir")),
+            })
+        }
+        "project_plan" => {
+            let flags = vec!["--dry-run".into(), format!("--project={}", n("name"))];
+            repo(&n("action"), flags, vec![])
+        }
+        "project_start" | "project_stop" => {
+            let verb = c.op.id.trim_start_matches("project_");
+            let mut flags = run_flags(verb);
+            flags.push(format!("--project={}", n("name")));
+            repo(verb, flags, vec![])
+        }
         "index" => Ok(Action::Index),
         "openapi" => Ok(Action::OpenApi),
         "status" => ipc(Request::Status),
@@ -1147,7 +1320,7 @@ pub fn plan(c: &Call) -> Result<Action, ApiError> {
         "mail_get" => Ok(Action::MailGet(n("id"))),
         "mail_delete" => Ok(Action::MailDelete(n("id"))),
         "mail_clear" => Ok(Action::MailClear(n("mailbox"))),
-        "doctor" => cli(&["doctor"], true, vec![]),
+        "doctor" => cli(&["doctor"], true, s("site").into_iter().collect()),
         "health" => cli(&["health"], true, s("site").into_iter().collect()),
         "backends_reload" => ipc(Request::Reload),
         "backends_repair" => ipc(Request::RepairBackends),
@@ -1155,6 +1328,20 @@ pub fn plan(c: &Call) -> Result<Action, ApiError> {
         "job_get" => Ok(Action::Job(n("id"))),
         _ => Err(ApiError::new(404, "not found")),
     }
+}
+
+/// Where the API may clone: a parked folder itself (the first one by default),
+/// compared after resolving links and `..`.
+pub fn clone_dir(parked: &[PathBuf], dir: Option<&str>) -> Result<PathBuf, ApiError> {
+    let mut parked = parked.iter().filter_map(|p| p.canonicalize().ok());
+    let found = match dir {
+        None => parked.next(),
+        Some(d) => {
+            let d = std::path::Path::new(d).canonicalize().ok();
+            parked.find(|p| Some(p) == d.as_ref())
+        }
+    };
+    found.ok_or_else(|| bad("the API only clones into a parked folder (`paddock park <dir>`)"))
 }
 
 // ------------------------------------------------------------- redaction
@@ -1233,6 +1420,9 @@ pub fn input_schema(o: &Op, params: impl Fn(&Param) -> bool) -> (Value, Vec<&'st
             Enum(v) => json!({ "type": "string", "enum": v }),
             Names => json!({ "type": "array", "items": { "type": "string" } }),
             Object => json!({ "type": "object" }),
+            Approval => {
+                json!({ "type": "string", "description": "The `approve` token from a dry run" })
+            }
         };
         props.insert(p.name.into(), s);
         if p.required {
@@ -1323,6 +1513,8 @@ mod tests {
         let mut args = Map::new();
         for p in o.params {
             let v = match p.kind {
+                Text if p.name == "url" => json!("https://example.com/a/b.git"),
+                Approval => json!("a".repeat(64)),
                 Name | Text => json!("redis"),
                 Version => json!("8.3"),
                 Path => json!("/tmp"),
@@ -1389,6 +1581,16 @@ mod tests {
                     assert!(!argv.iter().any(|a| a == "--fix" || a == "--yes"));
                 }
                 Action::MailDelete(_) | Action::MailClear(_) => panic!("{} deletes", o.id),
+                Action::Repo { flags, .. } => {
+                    assert!(
+                        o.id == "repo_actions" || flags.iter().any(|f| f == "--dry-run"),
+                        "{}: {flags:?}",
+                        o.id
+                    );
+                    assert!(!flags
+                        .iter()
+                        .any(|f| f.starts_with("--approve") || f == "--yes"));
+                }
                 _ => {}
             }
             assert!(o.confirm.is_none() && !o.job, "{}", o.id);
@@ -1457,6 +1659,97 @@ mod tests {
             route("POST", "/api/v1/php/default").unwrap().0.id,
             "php_set_default"
         );
+    }
+
+    fn flags(method: &str, path: &str, body: &str) -> Result<Vec<String>, ApiError> {
+        match plan(&call(method, path, body)?)? {
+            Action::Repo { flags, .. } => Ok(flags),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn repo_runs_carry_only_the_callers_approval() {
+        for path in [
+            "/api/v1/sites/shop/repo/setup",
+            "/api/v1/sites/shop/repo/start",
+            "/api/v1/sites/shop/repo/update",
+            "/api/v1/sites/shop/repo/actions/test",
+            "/api/v1/projects/store/start",
+        ] {
+            let f = flags("POST", path, "").unwrap();
+            assert!(
+                !f.iter().any(|f| f.starts_with("--approve") || f == "--yes"),
+                "{f:?}"
+            );
+            let token = "b".repeat(64);
+            let with = flags("POST", path, &format!(r#"{{"approve":"{token}"}}"#)).unwrap();
+            assert!(with.contains(&format!("--approve={token}")), "{with:?}");
+        }
+        for body in [
+            r#"{"approve":"yes"}"#,
+            r#"{"approve":true}"#,
+            r#"{"yes":true}"#,
+        ] {
+            let e = flags("POST", "/api/v1/sites/shop/repo/setup", body).unwrap_err();
+            assert_eq!(e.status, 400, "{body}");
+        }
+    }
+
+    #[test]
+    fn reset_needs_the_site_named() {
+        let url = "/api/v1/sites/shop/repo/reset";
+        for body in ["", r#"{"confirm":"other"}"#, r#"{"confirm":true}"#] {
+            assert_eq!(flags("POST", url, body).unwrap_err().status, 400, "{body}");
+        }
+        let f = flags("POST", url, r#"{"confirm":"shop"}"#).unwrap();
+        assert!(f.contains(&"--yes".to_string()), "{f:?}");
+    }
+
+    #[test]
+    fn clone_takes_only_https_or_ssh_into_a_parked_folder() {
+        let go = |url: &str| {
+            let body = json!({ "url": url }).to_string();
+            flags("POST", "/api/v1/repo/clone", &body)
+        };
+        for url in [
+            "ext::sh -c id",
+            "file:///etc",
+            "/tmp/repo",
+            "../repo",
+            "--upload-pack=x",
+            "http://example.com/a.git",
+            "git://example.com/a.git",
+        ] {
+            assert_eq!(go(url).unwrap_err().status, 400, "{url}");
+        }
+        assert!(go("https://example.com/a/b.git").is_ok());
+        assert!(go("git@example.com:a/b.git").is_ok());
+
+        let root = std::env::temp_dir().join(format!("paddock-api-clone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for d in ["parked/inner", "other"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        let parked = vec![root.join("parked")];
+        let at = |d: &str| clone_dir(&parked, Some(root.join(d).to_str().unwrap()));
+        assert_eq!(clone_dir(&parked, None).unwrap(), at("parked").unwrap());
+        for d in [
+            "other",
+            "parked/..",
+            "parked/../other",
+            "parked/inner",
+            "nope",
+        ] {
+            assert!(at(d).is_err(), "{d}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("other"), root.join("parked/out")).unwrap();
+            assert!(at("parked/out").is_err());
+        }
+        assert!(clone_dir(&[], None).is_err());
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

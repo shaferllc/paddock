@@ -3,12 +3,17 @@
 //! the audit log happen in one place. Writes exist only with `--allow-manage`.
 
 use anyhow::{bail, Context, Result};
-use paddock_core::api::{self, Op};
+use paddock_core::api::{self, Kind, Op, Param};
 use serde_json::{json, Map, Value};
 
 use super::mcp_debug::Api;
 
 const PREFIX: &str = "api_";
+
+/// A model can plan and run approved code, never approve it.
+fn offered(p: &Param) -> bool {
+    p.kind != Kind::Approval
+}
 
 pub fn op_for(tool: &str) -> Option<&'static Op> {
     api::find(tool.strip_prefix(PREFIX)?).filter(|o| o.mcp)
@@ -19,7 +24,7 @@ pub fn tools(allow_manage: bool) -> Vec<Value> {
         .iter()
         .filter(|o| o.mcp && (allow_manage || !o.is_write()))
         .map(|o| {
-            let (mut props, mut required) = api::input_schema(o, |_| true);
+            let (mut props, mut required) = api::input_schema(o, offered);
             let mut description = o.summary.to_string();
             if let Some(c) = api::confirm_property(o) {
                 props["confirm"] = c;
@@ -28,6 +33,11 @@ pub fn tools(allow_manage: bool) -> Vec<Value> {
             }
             if o.job {
                 description.push_str(" Returns a job id; poll api_job_get.");
+            }
+            if o.params.iter().any(|p| !offered(p)) {
+                description.push_str(
+                    " Cannot approve: if it needs approval, ask the user to do it in the dashboard.",
+                );
             }
             super::mcp::tool(
                 &format!("{PREFIX}{}", o.id),
@@ -57,7 +67,8 @@ fn encode(s: &str) -> String {
 fn request(o: &Op, args: &Value) -> Result<(String, Option<Value>)> {
     let mut rest: Map<String, Value> = args.as_object().cloned().unwrap_or_default();
     if let Some(bad) = rest.keys().find(|k| {
-        !(o.params.iter().any(|p| p.name == *k) || *k == "confirm" && o.confirm.is_some())
+        !(o.params.iter().any(|p| offered(p) && p.name == *k)
+            || *k == "confirm" && o.confirm.is_some())
     }) {
         bail!("unsupported argument `{bad}`");
     }
@@ -174,6 +185,59 @@ mod tests {
             body.unwrap(),
             json!({ "engine": "mysql", "confirm": "shop" })
         );
+    }
+
+    #[test]
+    fn mcp_can_never_approve() {
+        let tools = tool_definitions(&McpOpts {
+            allow_manage: true,
+            allow_actions: true,
+            ..Default::default()
+        });
+        for t in &tools {
+            assert!(
+                t["inputSchema"]["properties"].get("approve").is_none(),
+                "{t}"
+            );
+        }
+        assert!(!tools.iter().any(|t| t["name"] == "api_repo_clone"));
+        let gated: Vec<_> = api::OPS
+            .iter()
+            .filter(|o| o.params.iter().any(|p| p.kind == Kind::Approval))
+            .collect();
+        assert!(gated.len() >= 5);
+        let args = json!({ "site": "a", "name": "a", "approve": "a".repeat(64) });
+        for o in gated {
+            let e = request(o, &args).unwrap_err().to_string();
+            assert!(e.contains("unsupported argument"), "{}: {e}", o.id);
+        }
+    }
+
+    #[test]
+    fn mcp_cannot_run_project_code_around_the_gate() {
+        let opts = McpOpts {
+            allow_manage: true,
+            allow_actions: true,
+            ..Default::default()
+        };
+        let tools = tool_definitions(&opts);
+        let http = Api {
+            port: 1,
+            token_path: None,
+        };
+        for id in [
+            "site_set_runtime",
+            "site_dev_start",
+            "site_dev_restart",
+            "site_queue",
+            "site_schedule",
+            "site_reverb",
+        ] {
+            let name = format!("api_{id}");
+            assert!(!tools.iter().any(|t| t["name"] == name.as_str()), "{id}");
+            let e = call(&http, None, &name, &json!({}), true).unwrap_err();
+            assert!(e.to_string().contains("unknown tool"), "{id}: {e}");
+        }
     }
 
     #[test]
