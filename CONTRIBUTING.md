@@ -1,7 +1,8 @@
 # Contributing to paddock
 
 Thanks for your interest. `paddock` is a local PHP/Node dev environment: the
-`paddock` CLI, the `paddockd` daemon, a privileged helper, and a macOS app in `gui/`.
+`paddock` CLI, the `paddockd` daemon, a privileged helper, and a desktop app in `app/`
+(`gui/` holds the retired SwiftUI app).
 
 ## Getting started
 
