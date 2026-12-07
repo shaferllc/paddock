@@ -1,0 +1,61 @@
+// Paddock Tinker runtime for Rust (compiled next to the user's code).
+// Rust has no reflection: scalars become typed nodes, everything else is its `{:#?}` text.
+use std::fmt::Debug;
+
+pub fn q(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            c if (c as u32) < 32 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+pub fn emit(t: &str, body: &str) {
+    let n = std::env::var("PADDOCK_TINKER_NONCE").unwrap_or_default();
+    println!("{{\"t\":\"{t}\",{body},\"n\":{}}}", q(&n));
+}
+
+fn node<T: Debug + ?Sized>(v: &T) -> String {
+    let ty = std::any::type_name::<T>();
+    let base = ty.trim_start_matches('&');
+    let s = format!("{v:#?}");
+    match base {
+        "bool" => return format!("{{\"k\":\"bool\",\"v\":{s}}}"),
+        "i8" | "i16" | "i32" | "i64" | "isize" | "u8" | "u16" | "u32" | "u64" | "usize" => {
+            return format!("{{\"k\":\"int\",\"v\":{s}}}")
+        }
+        "f32" | "f64" if s.parse::<f64>().is_ok_and(|f| f.is_finite()) => {
+            return format!("{{\"k\":\"float\",\"v\":{s}}}")
+        }
+        _ => {}
+    }
+    let text = if base == "str" || base == "alloc::string::String" {
+        format!("{v:?}")
+    } else {
+        s
+    };
+    let len = text.chars().count();
+    let cut: String = text.chars().take(20000).collect();
+    format!(
+        "{{\"k\":\"string\",\"v\":{},\"len\":{len},\"truncated\":{},\"class\":{}}}",
+        q(&cut),
+        len > 20000,
+        q(ty)
+    )
+}
+
+pub fn result<T: Debug>(line: u32, v: &T) {
+    if std::any::type_name::<T>() != "()" {
+        emit("result", &format!("\"line\":{line},\"value\":{}", node(v)));
+    }
+}
+
+pub fn dump<T: Debug + ?Sized>(line: u32, v: &T) {
+    emit("dump", &format!("\"line\":{line},\"value\":{}", node(v)));
+}

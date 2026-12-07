@@ -23,6 +23,8 @@ pub struct Options {
     /// Additive: set by the host (never by callers) only when the project's
     /// `paddock-tinker-driver.php` is in the trust store with a matching hash.
     pub custom_driver_trusted: bool,
+    /// SQL only: allow statements that change data (never set by MCP).
+    pub allow_write: bool,
 }
 
 impl Default for Options {
@@ -37,6 +39,7 @@ impl Default for Options {
             xdebug: false,
             read_only: false,
             custom_driver_trusted: false,
+            allow_write: false,
         }
     }
 }
@@ -51,12 +54,22 @@ pub struct Request {
     pub cursor: Option<usize>,
     pub cwd: String,
     pub driver: String,
+    /// A [`super::lang::LANGUAGES`] id; requests without one are PHP.
+    #[serde(default = "php")]
+    pub language: String,
+    /// Non-PHP only, set by the host: the project is trusted, so boot it.
+    #[serde(default)]
+    pub project: bool,
     pub options: Options,
     /// Additive: a per-run secret the runner stamps on every event as `"n"`.
     /// Lines on stdout without it (user code writing to STDOUT directly) are
     /// treated as output, never as events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nonce: Option<String>,
+}
+
+fn php() -> String {
+    "php".into()
 }
 
 impl Request {
@@ -68,6 +81,8 @@ impl Request {
             cursor: None,
             cwd: cwd.into(),
             driver: "auto".into(),
+            language: php(),
+            project: false,
             options: Options::default(),
             nonce: None,
         }
@@ -189,6 +204,14 @@ mod tests {
         assert!(enc
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "+/=".contains(c)));
+    }
+
+    #[test]
+    fn requests_without_a_language_are_php() {
+        let r: Request =
+            serde_json::from_str(r#"{"v":1,"code":"","cwd":"/","driver":"auto","options":{}}"#)
+                .unwrap();
+        assert_eq!(r.language, "php");
     }
 
     #[test]

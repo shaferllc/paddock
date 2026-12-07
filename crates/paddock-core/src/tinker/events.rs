@@ -46,7 +46,10 @@ pub struct DriverInfo {
 #[serde(tag = "t", rename_all = "lowercase")]
 pub enum Event {
     Start {
+        #[serde(default)]
         driver: String,
+        /// PHP version; empty for other languages (see `runtime`).
+        #[serde(default)]
         php: String,
         #[serde(default)]
         sapi: String,
@@ -54,6 +57,11 @@ pub enum Event {
         cwd: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         framework_version: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        language: Option<String>,
+        /// e.g. `Python 3.12.1`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        runtime: Option<String>,
     },
     Stdout {
         #[serde(default)]

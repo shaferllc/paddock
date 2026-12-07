@@ -95,13 +95,31 @@ pub fn trust_in(store: &Path, project: &Path) -> Result<()> {
     save(store, &m)
 }
 
+/// Whether Tinker may run this project's code in languages other than PHP
+/// (framework boot, imports, build scripts). Set only by `paddock tinker trust`.
+pub fn project_trusted(home: Option<&str>, project: &Path) -> bool {
+    store_path(home).is_ok_and(|s| load(&s).contains_key(&project_key(project)))
+}
+
+fn project_key(project: &Path) -> String {
+    format!("project:{}", key(project))
+}
+
+pub fn trust_project(home: Option<&str>, project: &Path) -> Result<()> {
+    let store = store_path(home)?;
+    let mut m = load(&store);
+    m.insert(project_key(project), "trusted".into());
+    save(&store, &m)
+}
+
 pub fn untrust(home: Option<&str>, project: &Path) -> Result<bool> {
     untrust_in(&store_path(home)?, project)
 }
 
 pub fn untrust_in(store: &Path, project: &Path) -> Result<bool> {
     let mut m = load(store);
-    let had = m.remove(&key(project)).is_some();
+    let driver = m.remove(&key(project)).is_some();
+    let had = m.remove(&project_key(project)).is_some() || driver;
     if had {
         save(store, &m)?;
     }

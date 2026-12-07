@@ -1,0 +1,851 @@
+//! Tinker languages other than PHP. Every one speaks the PHP runner's NDJSON
+//! protocol, so no UI needs per-language rendering.
+//!
+//! Three shapes: *scripts* (a runner piped on stdin), *compiled* (a temp program
+//! built outside the project, then run) and *host* (bash, sql: this process
+//! synthesises the events).
+//!
+//! Project code (framework boot, imports, build scripts, a project venv) only
+//! runs once the project is trusted (`paddock tinker trust`); until then the run
+//! happens in an empty scratch directory.
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::time::Instant;
+
+use anyhow::{bail, Context, Result};
+use serde::Serialize;
+
+use super::events::{Event, Frame};
+use super::transport::{Spawn, REQ_ENV};
+use super::{execute, request, sql, trust, ExecOptions, Outcome, Request, Target};
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Language {
+    pub id: &'static str,
+    pub label: &'static str,
+    /// The program that must be on the site's PATH.
+    pub tool: &'static str,
+    pub starter: &'static str,
+}
+
+macro_rules! lang {
+    ($id:literal, $label:literal, $tool:literal, $starter:expr) => {
+        Language { id: $id, label: $label, tool: $tool, starter: $starter }
+    };
+}
+
+pub const LANGUAGES: &[Language] = &[
+    lang!("php", "PHP", "php", "PHP_VERSION"),
+    lang!("python", "Python", "python3", "import sys\nsys.version"),
+    lang!("javascript", "JavaScript", "node", "const os = await import('node:os')\n({ platform: os.platform(), cpus: os.cpus().length })"),
+    lang!("typescript", "TypeScript", "node", "type User = { id: number; name: string }\nconst users: User[] = [{ id: 1, name: 'Ada' }]\nusers"),
+    lang!("ruby", "Ruby", "ruby", "[RUBY_VERSION, (1..5).map { |n| n * n }]"),
+    lang!("go", "Go", "go", "words := strings.Fields(\"hello from go\")\nwords"),
+    lang!("rust", "Rust", "cargo", "let squares: Vec<u32> = (1..=5).map(|n| n * n).collect();\nsquares"),
+    lang!("java", "Java", "javac", "var list = List.of(\"hello\", \"from\", \"java\");\nlist"),
+    lang!("elixir", "Elixir", "elixir", "Enum.map(1..5, &(&1 * &1))"),
+    lang!("swift", "Swift", "swiftc", "let squares = (1...5).map { $0 * $0 }\nsquares"),
+    lang!("lua", "Lua", "lua", "local t = {}\nfor i = 1, 5 do t[i] = i * i end\nt"),
+    lang!("perl", "Perl", "perl", "my %h = (name => 'perl', n => [1, 2, 3]);\n\\%h"),
+    lang!("bash", "Bash", "bash", "echo \"$SHELL\"\npwd"),
+    lang!("sql", "SQL", "", "select 1 as one, 'two' as two;"),
+];
+
+pub fn get(id: &str) -> Option<&'static Language> {
+    LANGUAGES.iter().find(|l| l.id == id)
+}
+
+/// The language a project directory is written in, from marker files only
+/// (nothing is executed). PHP wins ties: a Laravel app also has package.json.
+pub fn detect(dir: &Path) -> &'static str {
+    let has = |f: &str| dir.join(f).exists();
+    let any = |fs: &[&str]| fs.iter().any(|f| has(f));
+    if any(&["composer.json", "artisan", "wp-load.php", "wp-config.php", "index.php", "public/index.php"]) {
+        "php"
+    } else if has("Gemfile") {
+        "ruby"
+    } else if any(&["manage.py", "pyproject.toml", "requirements.txt", "Pipfile", "setup.py"]) {
+        "python"
+    } else if has("mix.exs") {
+        "elixir"
+    } else if has("go.mod") {
+        "go"
+    } else if has("Cargo.toml") {
+        "rust"
+    } else if any(&["pom.xml", "build.gradle", "build.gradle.kts"]) {
+        "java"
+    } else if has("Package.swift") {
+        "swift"
+    } else if any(&["tsconfig.json", "deno.json", "deno.jsonc"]) {
+        "typescript"
+    } else if has("package.json") {
+        "javascript"
+    } else {
+        "php"
+    }
+}
+
+/// Removes the directory when dropped, so a failed, killed or cancelled build
+/// never leaves files behind.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> Result<TempDir> {
+        let p = std::env::temp_dir().join(format!("paddock-run-{}", request::new_nonce()));
+        fs::create_dir_all(&p).with_context(|| format!("creating {}", p.display()))?;
+        Ok(TempDir(p))
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Everything one run needs.
+pub(super) struct Ctx<'a> {
+    pub home: Option<&'a str>,
+    /// Where the code runs: the project when trusted, else an empty directory.
+    pub cwd: PathBuf,
+    /// The project directory, trusted or not (only for reading config).
+    pub project: PathBuf,
+    pub trusted: bool,
+    pub env: Vec<(String, String)>,
+    pub env_remove: Vec<String>,
+    pub path: Vec<PathBuf>,
+    pub nonce: String,
+    pub cancel: Option<Arc<AtomicBool>>,
+    pub started: Instant,
+    pub req: Request,
+}
+
+impl Ctx<'_> {
+    pub fn tool(&self, name: &str) -> Option<PathBuf> {
+        self.path.iter().map(|d| d.join(name)).find(|p| p.is_file())
+    }
+
+    fn need(&self, name: &str) -> Result<PathBuf> {
+        self.tool(name).with_context(|| {
+            format!("`{name}` is not installed (or not on this site's PATH). Install it, or see `paddock runtime`.")
+        })
+    }
+
+    /// Milliseconds left of the run's time limit (0 = no limit).
+    fn remaining(&self) -> u64 {
+        let t = self.req.options.timeout_ms;
+        if t == 0 {
+            return 0;
+        }
+        (t + 3_000).saturating_sub(self.started.elapsed().as_millis() as u64).max(1)
+    }
+
+    pub fn spawn(&self, argv: Vec<String>, cwd: &Path, extra: &[(&str, String)]) -> Spawn {
+        let mut env = self.env.clone();
+        env.extend(extra.iter().map(|(k, v)| (k.to_string(), v.clone())));
+        Spawn { argv, env, cwd: Some(cwd.to_path_buf()), stdin_script: false }
+    }
+
+    pub fn exec(
+        &self,
+        spawn: &Spawn,
+        script: Option<String>,
+        raw: bool,
+        on_event: &mut dyn FnMut(Event, String),
+    ) -> Result<Outcome> {
+        execute(
+            spawn,
+            &ExecOptions {
+                wall_timeout_ms: self.remaining(),
+                cancel: self.cancel.clone(),
+                nonce: Some(self.nonce.clone()),
+                script,
+                env_remove: self.env_remove.clone(),
+                raw,
+            },
+            on_event,
+        )
+    }
+}
+
+pub(super) fn emit(on_event: &mut dyn FnMut(Event, String), ev: Event) {
+    let raw = serde_json::to_string(&ev).unwrap_or_default();
+    on_event(ev, raw);
+}
+
+pub(super) fn start(on_event: &mut dyn FnMut(Event, String), language: &str, driver: &str, runtime: &str, cwd: &Path) {
+    emit(
+        on_event,
+        Event::Start {
+            driver: driver.into(),
+            php: String::new(),
+            sapi: String::new(),
+            cwd: cwd.to_string_lossy().into_owned(),
+            framework_version: None,
+            language: Some(language.into()),
+            runtime: Some(runtime.into()),
+        },
+    );
+}
+
+pub(super) fn error(on_event: &mut dyn FnMut(Event, String), class: &str, message: &str, line: u32) {
+    emit(
+        on_event,
+        Event::Error {
+            class: class.into(),
+            message: message.trim().into(),
+            file: if line > 0 { "tinker".into() } else { String::new() },
+            line,
+            trace: Vec::<Frame>::new(),
+        },
+    );
+}
+
+pub(super) fn finish(on_event: &mut dyn FnMut(Event, String), started: Instant, queries: u64, ok: bool) {
+    emit(
+        on_event,
+        Event::End { ms: started.elapsed().as_secs_f64() * 1000.0, memory_peak: 0, queries, ok },
+    );
+}
+
+fn warn(on_event: &mut dyn FnMut(Event, String), message: String) {
+    emit(
+        on_event,
+        Event::Warning { severity: "Paddock".into(), message, file: String::new(), line: 0 },
+    );
+}
+
+/// Run a non-PHP request locally.
+pub(super) fn run(
+    home: Option<&str>,
+    target: &Target,
+    mut req: Request,
+    cancel: Option<Arc<AtomicBool>>,
+    on_event: &mut dyn FnMut(Event, String),
+) -> Result<Outcome> {
+    let lang = get(&req.language).with_context(|| {
+        let ids: Vec<&str> = LANGUAGES.iter().map(|l| l.id).collect();
+        format!("unknown language `{}`. Known: {}.", req.language, ids.join(", "))
+    })?;
+    if req.mode.as_deref() == Some("complete") {
+        emit(on_event, Event::Completions { items: vec![], prefix: String::new() });
+        finish(on_event, Instant::now(), 0, true);
+        return Ok(Outcome { ok: true, exit_code: Some(0), ..Default::default() });
+    }
+    let scratch = TempDir::new()?;
+    // Go compares paths textually, and macOS temp dirs are symlinks.
+    let scratch_dir = fs::canonicalize(&scratch.0).unwrap_or_else(|_| scratch.0.clone());
+    // SQL never executes project code: it only reads the connection settings.
+    let trusted = lang.id == "sql" || trust::project_trusted(home, &target.dir);
+    let cwd = if trusted { target.dir.clone() } else { scratch.0.clone() };
+    req.cwd = cwd.to_string_lossy().into_owned();
+    req.project = trusted;
+
+    // The site's pinned runtimes (read from files, nothing executed).
+    let base = std::env::var_os("PATH");
+    let site = crate::runtimes::site_env(home, &target.dir, Some(&target.dir), base.as_deref());
+    let mut path: Vec<PathBuf> = std::env::split_paths(
+        &site.path.clone().map(Into::into).or(base).unwrap_or_default(),
+    )
+    .collect();
+    // The daemon's launchd PATH is minimal.
+    let user_home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    path.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(PathBuf::from));
+    path.extend([".cargo/bin", ".bun/bin", ".deno/bin"].map(|d| user_home.join(d)));
+    let mut env = site.set.clone();
+    let mut env_remove = site.remove.clone();
+    if !trusted {
+        // A venv is a project-supplied interpreter.
+        path.retain(|p| !p.starts_with(&target.dir));
+        env.retain(|(k, _)| k != "VIRTUAL_ENV");
+        env_remove.push("VIRTUAL_ENV".into());
+    }
+    if let Ok(joined) = std::env::join_paths(&path) {
+        env.push(("PATH".into(), joined.to_string_lossy().into_owned()));
+    }
+
+    let ctx = Ctx {
+        home,
+        cwd,
+        project: target.dir.clone(),
+        trusted,
+        env,
+        env_remove,
+        path,
+        nonce: request::new_nonce(),
+        cancel,
+        started: Instant::now(),
+        req,
+    };
+    if !trusted && detect(&target.dir) != "php" {
+        let name = target.site.clone().unwrap_or_else(|| target.dir.display().to_string());
+        warn(on_event, format!(
+            "This project is not trusted, so the code ran outside it (no framework boot, no project imports). Run `paddock tinker trust {name}` to allow it."
+        ));
+    }
+    match lang.id {
+        "sql" => sql::run(&ctx, on_event),
+        "bash" => bash(&ctx, on_event),
+        "go" => go(&ctx, &scratch_dir, on_event),
+        "rust" => rust(&ctx, &scratch.0, on_event),
+        "java" => java(&ctx, &scratch.0, on_event),
+        "swift" => swift(&ctx, &scratch.0, on_event),
+        _ => script(&ctx, &scratch.0, on_event),
+    }
+}
+
+fn s(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+fn script(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Result<Outcome> {
+    let mut req = ctx.req.clone();
+    req.nonce = Some(ctx.nonce.clone());
+    let reqenv = [(REQ_ENV, req.to_base64())];
+    let plain = [
+        ("PADDOCK_TINKER_NONCE", ctx.nonce.clone()),
+        ("PADDOCK_TINKER_CODE", ctx.req.code.clone()),
+    ];
+    let has = |f: &str| ctx.trusted && ctx.project.join(f).exists();
+    let (argv, runner, extra): (Vec<String>, &str, &[(&str, String)]) = match req.language.as_str() {
+        "python" => {
+            let venv = ctx.trusted.then(|| crate::runtimes::find_venv(&ctx.project, Some(&ctx.project))).flatten();
+            let py = match venv {
+                Some(v) => v.join("bin/python"),
+                None => ctx.tool("python3").or_else(|| ctx.tool("python")).context("`python3` is not installed.")?,
+            };
+            // -P: the scratch cwd is not an import source (the runner adds the project itself).
+            (vec![s(&py), "-".into()], include_str!("runners/runner.py"), &reqenv)
+        }
+        "javascript" | "typescript" => {
+            let deno = (has("deno.json") || has("deno.jsonc") || has("deno.lock")).then(|| ctx.tool("deno")).flatten();
+            let bun = (has("bun.lock") || has("bun.lockb") || has("bunfig.toml")).then(|| ctx.tool("bun")).flatten();
+            let argv = if let Some(d) = deno {
+                vec![s(&d), "run".into(), "-A".into(), "-".into()]
+            } else if let Some(b) = bun {
+                vec![s(&b), "run".into(), "-".into()]
+            } else {
+                vec![s(&ctx.need("node")?), "--no-warnings".into(), "--input-type=module".into()]
+            };
+            (argv, include_str!("runners/runner.mjs"), &reqenv)
+        }
+        "ruby" => (vec![s(&ctx.need("ruby")?), "-".into()], include_str!("runners/runner.rb"), &reqenv),
+        "perl" => (vec![s(&ctx.need("perl")?), "-".into()], include_str!("runners/runner.pl"), &reqenv),
+        "lua" => {
+            let lua = ctx.tool("lua").or_else(|| ctx.tool("luajit")).context("`lua` is not installed.")?;
+            (vec![s(&lua), "-".into()], include_str!("runners/runner.lua"), &plain)
+        }
+        "elixir" => {
+            let file = tmp.join("runner.exs");
+            fs::write(&file, include_str!("runners/runner.exs"))?;
+            let argv = if has("mix.exs") {
+                vec![s(&ctx.need("mix")?), "run".into(), s(&file)]
+            } else {
+                vec![s(&ctx.need("elixir")?), s(&file)]
+            };
+            (argv, "", &plain)
+        }
+        other => bail!("no runner for `{other}`"),
+    };
+    if ctx.req.options.read_only && !matches!(req.language.as_str(), "python" | "ruby" | "javascript" | "typescript") {
+        bail!("read-only runs are not supported for {}", req.language);
+    }
+    let spawn = ctx.spawn(argv, &ctx.cwd, extra);
+    ctx.exec(&spawn, Some(runner.to_string()), false, on_event)
+}
+
+fn no_read_only(ctx: &Ctx) -> Result<()> {
+    if ctx.req.options.read_only {
+        bail!("read-only runs are not supported for {}", ctx.req.language);
+    }
+    Ok(())
+}
+
+fn first_number_after(text: &str, marker: &str) -> Option<u32> {
+    text.split(marker).skip(1).find_map(|rest| {
+        let n: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        n.parse().ok()
+    })
+}
+
+fn bash(ctx: &Ctx, on_event: &mut dyn FnMut(Event, String)) -> Result<Outcome> {
+    no_read_only(ctx)?;
+    let spawn = ctx.spawn(vec![s(&ctx.need("bash")?), "-s".into()], &ctx.cwd, &[]);
+    start(on_event, "bash", "plain", "Bash", &ctx.cwd);
+    let out = ctx.exec(&spawn, Some(ctx.req.code.clone()), true, on_event)?;
+    let ok = out.exit_code == Some(0) && !out.timed_out && !out.cancelled;
+    let line = first_number_after(&out.stderr, "line ").unwrap_or(0);
+    if !ok {
+        stopped(ctx, &out, on_event, || {
+            let mut m = out.stderr.trim().to_string();
+            if m.is_empty() {
+                m = format!("exited with status {}", out.exit_code.unwrap_or(-1));
+            }
+            ("ExitStatus", m, line)
+        });
+    } else if !out.stderr.trim().is_empty() {
+        emit(on_event, Event::Log { level: "stderr".into(), message: out.stderr.trim().into(), context: None });
+    }
+    finish(on_event, ctx.started, 0, ok);
+    Ok(Outcome { ok, ..out })
+}
+
+/// The error event for a raw process that did not succeed.
+fn stopped(
+    ctx: &Ctx,
+    out: &Outcome,
+    on_event: &mut dyn FnMut(Event, String),
+    other: impl FnOnce() -> (&'static str, String, u32),
+) {
+    if out.cancelled {
+        error(on_event, "Cancelled", "The run was cancelled.", 0);
+    } else if out.timed_out {
+        let m = format!("The run exceeded {} ms and was killed.", ctx.req.options.timeout_ms);
+        error(on_event, "Timeout", &m, 0);
+    } else {
+        let (class, message, line) = other();
+        error(on_event, class, &message, line);
+    }
+}
+
+/// Run a compiler. `Ok(None)` on success, otherwise its output and outcome.
+fn build(ctx: &Ctx, spawn: &Spawn) -> Result<Option<(String, Outcome)>> {
+    let mut text = String::new();
+    let out = ctx.exec(spawn, None, true, &mut |ev, _| {
+        if let Event::Stdout { text: t, .. } = ev {
+            text.push_str(&t);
+        }
+    })?;
+    if out.exit_code == Some(0) && !out.timed_out && !out.cancelled {
+        return Ok(None);
+    }
+    text.push_str(&out.stderr);
+    Ok(Some((text, out)))
+}
+
+fn build_failed(
+    ctx: &Ctx,
+    language: &str,
+    text: &str,
+    out: Outcome,
+    line: u32,
+    on_event: &mut dyn FnMut(Event, String),
+) -> Outcome {
+    start(on_event, language, "plain", language, &ctx.cwd);
+    stopped(ctx, &out, on_event, || ("CompileError", text.chars().take(8000).collect(), line));
+    finish(on_event, ctx.started, 0, false);
+    Outcome { ok: false, ..out }
+}
+
+/// The trailing expression of a block of statements: `(1-based first line,
+/// byte offset, expression without a trailing `;`)`. A guess; the compiler has
+/// the final say (the caller falls back to the code as written).
+pub(super) fn tail_expr(code: &str) -> Option<(u32, usize, String)> {
+    let lines: Vec<&str> = code.split_inclusive('\n').collect();
+    let skip = |l: &str| l.trim().is_empty() || l.trim_start().starts_with("//");
+    let end = lines.iter().rposition(|l| !skip(l))? + 1;
+    let balance = |t: &str| {
+        t.chars().fold(0i32, |n, c| match c {
+            '(' | '[' | '{' => n + 1,
+            ')' | ']' | '}' => n - 1,
+            _ => n,
+        })
+    };
+    let mut start = end - 1;
+    while start > 0 && (balance(&lines[start..end].concat()) < 0 || lines[start].trim_start().starts_with('.')) {
+        start -= 1;
+    }
+    let mut offset: usize = lines[..start].iter().map(|l| l.len()).sum();
+    let mut text = lines[start..end].concat();
+    // `a := 1; a` on one line: only the part after the last statement break.
+    if end - start == 1 {
+        if let Some(i) = text.trim_end().trim_end_matches(';').rfind("; ") {
+            if balance(&text[..i]) == 0 && !text.trim_start().starts_with("for") {
+                offset += i + 2;
+                text = text[i + 2..].to_string();
+            }
+        }
+    }
+    let expr = text.trim().trim_end_matches(';').trim_end().to_string();
+    let word: String = expr.chars().take_while(|c| c.is_alphanumeric() || "_.!".contains(*c)).collect();
+    const STATEMENTS: &[&str] = &[
+        "if", "for", "while", "return", "let", "var", "func", "fn", "struct", "type", "import", "use",
+        "class", "enum", "switch", "defer", "go", "const", "println!", "print!", "eprintln!", "print",
+        "fmt.Println", "fmt.Printf", "fmt.Print", "System.out.println", "System.out.print",
+        "System.out.printf", "dump", "dump!",
+    ];
+    if expr.is_empty() || expr.starts_with('}') || STATEMENTS.contains(&word.as_str()) {
+        return None;
+    }
+    Some((start as u32 + 1, offset, expr))
+}
+
+/// `code` with its trailing expression wrapped as `{prefix}{line}, expr{suffix}`.
+fn wrap_tail(code: &str, prefix: &str, suffix: &str) -> Option<String> {
+    let (line, offset, expr) = tail_expr(code)?;
+    Some(format!("{}{prefix}{line}, {expr}{suffix}", &code[..offset]))
+}
+
+// ---------------------------------------------------------------- Go
+
+const GO_AUTO: &[(&str, &str)] = &[
+    ("fmt", "fmt"), ("strings", "strings"), ("strconv", "strconv"), ("time", "time"), ("os", "os"),
+    ("math", "math"), ("sort", "sort"), ("json", "encoding/json"), ("slices", "slices"),
+    ("maps", "maps"), ("errors", "errors"), ("context", "context"), ("http", "net/http"),
+];
+
+/// `(imports, top-level declarations, main body)`. Lines keep their numbers.
+fn go_split(code: &str) -> (Vec<String>, String, String) {
+    let (mut imports, mut decls, mut body) = (Vec::new(), String::new(), String::new());
+    let (mut in_import, mut depth) = (false, 0i32);
+    for (i, line) in code.lines().enumerate() {
+        let braces = line.matches('{').count() as i32 - line.matches('}').count() as i32;
+        if in_import {
+            if line.trim() == ")" {
+                in_import = false;
+            } else if !line.trim().is_empty() {
+                imports.push(line.trim().to_string());
+            }
+            body.push('\n');
+        } else if depth > 0 {
+            depth += braces;
+            decls.push_str(line);
+            decls.push('\n');
+            body.push('\n');
+        } else if line.starts_with("import (") {
+            in_import = true;
+            body.push('\n');
+        } else if let Some(r) = line.strip_prefix("import ") {
+            imports.push(r.trim().to_string());
+            body.push('\n');
+        } else if line.starts_with("func ") || line.starts_with("type ") {
+            depth = braces.max(0);
+            decls.push_str(&format!("//line tinker:{}:1\n{line}\n", i + 1));
+            body.push('\n');
+        } else {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    (imports, decls, body)
+}
+
+fn go_source(code: &str, blanks: &[String]) -> String {
+    let (mut imports, decls, body) = go_split(code);
+    for (name, path) in GO_AUTO {
+        let used = code.match_indices(&format!("{name}.")).any(|(i, _)| {
+            !code[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.')
+        });
+        let quoted = format!("\"{path}\"");
+        if used && !imports.iter().any(|i| i.ends_with(&quoted)) {
+            imports.push(quoted);
+        }
+    }
+    let imports: String = imports.iter().map(|i| format!("\t{i}\n")).collect();
+    let blanks: String = blanks.iter().map(|v| format!("_ = {v}\n")).collect();
+    format!(
+        "package main\n\nimport (\n{imports})\n\n{decls}\n//line paddock_gen:1:1\nfunc main() {{\n\tpdBegin()\n\tdefer pdFinish()\n//line tinker:1:1\n{body}{blanks}}}\n"
+    )
+}
+
+fn go(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Result<Outcome> {
+    no_read_only(ctx)?;
+    let go = s(&ctx.need("go")?);
+    let gomod = fs::read_to_string(ctx.project.join("go.mod")).ok().filter(|_| ctx.trusted);
+    let version = gomod
+        .as_deref()
+        .and_then(|t| t.lines().find_map(|l| l.strip_prefix("go ")))
+        .map(str::trim)
+        .filter(|v| crate::runtimes::version_key(v).0 >= vec![1, 22])
+        .unwrap_or("1.22")
+        .to_string();
+    fs::write(tmp.join("go.mod"), format!("module paddocktinker\n\ngo {version}\n"))?;
+    // A workspace in the temp dir lets the code import the project without writing to it.
+    let gowork = if gomod.is_some() {
+        let project = fs::canonicalize(&ctx.project)?;
+        let dir = serde_json::to_string(&s(&project))?;
+        fs::write(tmp.join("go.work"), format!("go {version}\n\nuse (\n\t.\n\t{dir}\n)\n"))?;
+        s(&tmp.join("go.work"))
+    } else {
+        "off".into()
+    };
+    fs::write(tmp.join("rt.go"), include_str!("runners/rt.go"))?;
+    let bin = tmp.join("paddock-bin");
+    let env = [("GOWORK", gowork), ("GOFLAGS", "-buildvcs=false".to_string())];
+    let compile = ctx.spawn(vec![go, "build".into(), "-o".into(), s(&bin), ".".into()], tmp, &env);
+
+    let mut attempts: Vec<String> = Vec::new();
+    attempts.extend(wrap_tail(&ctx.req.code, "pdResult(", ")"));
+    attempts.push(ctx.req.code.clone());
+    let mut failure = None;
+    'attempts: for code in &attempts {
+        let mut blanks: Vec<String> = Vec::new();
+        for _ in 0..6 {
+            fs::write(tmp.join("main.go"), go_source(code, &blanks))?;
+            let Some((text, out)) = build(ctx, &compile)? else {
+                failure = None;
+                break 'attempts;
+            };
+            // A scratchpad should not insist that every variable is used.
+            let unused: HashSet<String> = text
+                .lines()
+                .filter_map(|l| l.split("declared and not used: ").nth(1))
+                .map(|v| v.trim().to_string())
+                .filter(|v| !blanks.contains(v))
+                .collect();
+            let stop = out.timed_out || out.cancelled;
+            failure = Some((text, out));
+            if stop {
+                break 'attempts;
+            }
+            if unused.is_empty() {
+                break;
+            }
+            blanks.extend(unused);
+        }
+    }
+    if let Some((text, out)) = failure {
+        let line = first_number_after(&text, "tinker:").unwrap_or(0);
+        return Ok(build_failed(ctx, "go", &text, out, line, on_event));
+    }
+    let driver = if gomod.is_some() { "go module" } else { "plain" };
+    let spawn = ctx.spawn(
+        vec![s(&bin)],
+        &ctx.cwd,
+        &[("PADDOCK_TINKER_NONCE", ctx.nonce.clone()), ("PADDOCK_TINKER_DRIVER", driver.into())],
+    );
+    ctx.exec(&spawn, None, false, on_event)
+}
+
+// ---------------------------------------------------------------- Rust
+
+/// `(package name, library crate name)` when the project has a library target.
+fn rust_lib(project: &Path) -> Option<(String, String)> {
+    let manifest: toml::Value = toml::from_str(&fs::read_to_string(project.join("Cargo.toml")).ok()?).ok()?;
+    let package = manifest.get("package")?.get("name")?.as_str()?.to_string();
+    let lib = manifest.get("lib");
+    if lib.is_none() && !project.join("src/lib.rs").is_file() {
+        return None;
+    }
+    let name = lib
+        .and_then(|l| l.get("name"))
+        .and_then(|n| n.as_str())
+        .map(String::from)
+        .unwrap_or_else(|| package.replace('-', "_"));
+    Some((package, name))
+}
+
+fn rust(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Result<Outcome> {
+    no_read_only(ctx)?;
+    let cargo = s(&ctx.need("cargo")?);
+    let lib = ctx.trusted.then(|| rust_lib(&ctx.project)).flatten();
+    let mut manifest = String::from(
+        "[package]\nname = \"paddock_tinker\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n\n[dependencies]\n",
+    );
+    let mut uses = String::new();
+    if let Some((package, name)) = &lib {
+        manifest.push_str(&format!(
+            "{package} = {{ path = {} }}\n",
+            toml::Value::String(s(&ctx.project))
+        ));
+        uses = format!("use {name}::*;\n");
+        // Same versions as the project, without touching its lock file.
+        let _ = fs::copy(ctx.project.join("Cargo.lock"), tmp.join("Cargo.lock"));
+    }
+    fs::create_dir_all(tmp.join("src"))?;
+    fs::write(tmp.join("Cargo.toml"), manifest)?;
+    fs::write(tmp.join("src/pd.rs"), include_str!("runners/rt.rs.txt"))?;
+    // A persistent target dir keeps dependency builds between runs.
+    // ponytail: two simultaneous runs of one project share the binary; per-run
+    // target dirs if that ever bites (at the cost of rebuilding dependencies).
+    let key = crate::snapshot::sha256_hex(s(&ctx.cwd.clone()).as_bytes());
+    let key = if ctx.trusted { &key[..16] } else { "scratch" };
+    let target = super::dir(ctx.home)?.join("build").join(format!("rust-{key}"));
+    let driver = lib.as_ref().map_or("plain", |_| "cargo lib");
+    let head = format!(
+        "#![allow(unused, clippy::all)]\nmod pd;\n{uses}macro_rules! dump {{ ($v:expr) => {{ pd::dump(line!() - OFFSET, &$v) }}; }}\nfn main() {{\nlet t0 = std::time::Instant::now();\npd::emit(\"start\", \"\\\"driver\\\":\\\"{driver}\\\",\\\"language\\\":\\\"rust\\\",\\\"runtime\\\":\\\"Rust\\\"\");\nstd::panic::set_hook(Box::new(|p| {{\nlet line = p.location().filter(|l| l.file().ends_with(\"main.rs\")).map_or(0, |l| l.line().saturating_sub(OFFSET));\nlet msg = p.payload().downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.payload().downcast_ref::<String>().cloned()).unwrap_or_default();\npd::emit(\"error\", &format!(\"\\\"class\\\":\\\"panic\\\",\\\"message\\\":{{}},\\\"file\\\":\\\"tinker\\\",\\\"line\\\":{{line}},\\\"trace\\\":[]\", pd::q(&msg)));\npd::emit(\"end\", \"\\\"ms\\\":0,\\\"memory_peak\\\":0,\\\"queries\\\":0,\\\"ok\\\":false\");\nstd::process::exit(0);\n}}));\n"
+    );
+    // `const OFFSET` is appended after main, so this is every line above the user's.
+    let offset = head.matches('\n').count() as u32;
+    let source = |code: &str| {
+        format!(
+            "{head}{code}\n;pd::emit(\"end\", &format!(\"\\\"ms\\\":{{}},\\\"memory_peak\\\":0,\\\"queries\\\":0,\\\"ok\\\":true\", t0.elapsed().as_millis()));\n}}\nconst OFFSET: u32 = {offset};\n"
+        )
+    };
+    let compile = ctx.spawn(
+        vec![cargo, "build".into(), "--quiet".into(), "--message-format=short".into()],
+        tmp,
+        &[("CARGO_TARGET_DIR", s(&target))],
+    );
+    let mut attempts: Vec<String> = Vec::new();
+    // result(line, &(expr)): borrow, so showing a value never moves it.
+    if let Some((line, at, expr)) = tail_expr(&ctx.req.code) {
+        attempts.push(format!("{}pd::result({line}, &({expr}));", &ctx.req.code[..at]));
+    }
+    attempts.push(ctx.req.code.clone());
+    let mut failure = None;
+    for code in &attempts {
+        fs::write(tmp.join("src/main.rs"), source(code))?;
+        failure = build(ctx, &compile)?;
+        match &failure {
+            Some((_, out)) if !out.timed_out && !out.cancelled => {}
+            _ => break,
+        }
+    }
+    if let Some((text, out)) = failure {
+        let line = first_number_after(&text, "src/main.rs:").map_or(0, |l| l.saturating_sub(offset));
+        return Ok(build_failed(ctx, "rust", &text, out, line, on_event));
+    }
+    let spawn = ctx.spawn(
+        vec![s(&target.join("debug/paddock_tinker"))],
+        &ctx.cwd,
+        &[("PADDOCK_TINKER_NONCE", ctx.nonce.clone())],
+    );
+    ctx.exec(&spawn, None, false, on_event)
+}
+
+// ---------------------------------------------------------------- Java
+
+fn java_classpath(project: &Path) -> Vec<String> {
+    let mut cp: Vec<String> = ["target/classes", "build/classes/java/main", "build/classes/kotlin/main"]
+        .iter()
+        .map(|d| project.join(d))
+        .filter(|d| d.is_dir())
+        .map(|d| s(&d))
+        .collect();
+    for d in ["lib", "target/dependency", "build/libs"] {
+        if project.join(d).is_dir() {
+            cp.push(format!("{}/*", s(&project.join(d))));
+        }
+    }
+    cp
+}
+
+fn java(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Result<Outcome> {
+    no_read_only(ctx)?;
+    let (javac, java) = (s(&ctx.need("javac")?), s(&ctx.need("java")?));
+    let project_cp = if ctx.trusted { java_classpath(&ctx.project) } else { vec![] };
+    let mut cp = vec![s(tmp)];
+    cp.extend(project_cp.clone());
+    let cp = cp.join(if cfg!(windows) { ";" } else { ":" });
+    fs::write(tmp.join("PaddockRt.java"), include_str!("runners/PaddockRt.java"))?;
+    // `import` lines must sit above the class; blank them where they were.
+    let (mut imports, mut body) = (String::new(), String::new());
+    for line in ctx.req.code.lines() {
+        if line.trim_start().starts_with("import ") {
+            imports.push_str(line.trim());
+            body.push('\n');
+        } else {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    let head = format!(
+        "import java.util.*;\nimport java.util.stream.*;\nimport java.time.*;\n{imports}\npublic class Main {{\nstatic void dump(Object o) {{ PaddockRt.dump(o); }}\npublic static void main(String[] args) {{\nPaddockRt.begin();\ntry {{ run(); PaddockRt.end(true); }} catch (Throwable e) {{ PaddockRt.fail(e); PaddockRt.end(false); }}\n}}\nstatic void run() throws Throwable {{\n"
+    );
+    let offset = head.matches('\n').count() as u32;
+    let compile = ctx.spawn(
+        vec![javac, "-d".into(), s(tmp), "-cp".into(), cp.clone(), "Main.java".into(), "PaddockRt.java".into()],
+        tmp,
+        &[],
+    );
+    let mut attempts: Vec<String> = Vec::new();
+    attempts.extend(wrap_tail(&body, "PaddockRt.result(", ");"));
+    attempts.push(body.clone());
+    let mut failure = None;
+    for code in &attempts {
+        fs::write(tmp.join("Main.java"), format!("{head}{code}\n}}\n}}\n"))?;
+        failure = build(ctx, &compile)?;
+        match &failure {
+            Some((_, out)) if !out.timed_out && !out.cancelled => {}
+            _ => break,
+        }
+    }
+    if let Some((text, out)) = failure {
+        let line = first_number_after(&text, "Main.java:").map_or(0, |l| l.saturating_sub(offset));
+        return Ok(build_failed(ctx, "java", &text, out, line, on_event));
+    }
+    let driver = if project_cp.is_empty() { "plain" } else { "classpath" };
+    let spawn = ctx.spawn(
+        vec![java, "-cp".into(), cp, "Main".into()],
+        &ctx.cwd,
+        &[
+            ("PADDOCK_TINKER_NONCE", ctx.nonce.clone()),
+            ("PADDOCK_TINKER_DRIVER", driver.into()),
+            ("PADDOCK_TINKER_OFFSET", offset.to_string()),
+        ],
+    );
+    ctx.exec(&spawn, None, false, on_event)
+}
+
+// ---------------------------------------------------------------- Swift
+
+fn swift(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Result<Outcome> {
+    no_read_only(ctx)?;
+    let swiftc = s(&ctx.need("swiftc")?);
+    fs::write(tmp.join("rt.swift"), include_str!("runners/rt.swift"))?;
+    let bin = tmp.join("paddock-bin");
+    let compile = ctx.spawn(
+        vec![swiftc, "rt.swift".into(), "main.swift".into(), "-o".into(), s(&bin)],
+        tmp,
+        &[],
+    );
+    let mut attempts: Vec<String> = Vec::new();
+    attempts.extend(wrap_tail(&ctx.req.code, "pdResult(", ")"));
+    attempts.push(ctx.req.code.clone());
+    let mut failure = None;
+    for code in &attempts {
+        fs::write(
+            tmp.join("main.swift"),
+            format!("import Foundation\npdBegin()\n#sourceLocation(file: \"tinker\", line: 1)\n{code}\n#sourceLocation()\npdEnd()\n"),
+        )?;
+        failure = build(ctx, &compile)?;
+        match &failure {
+            Some((_, out)) if !out.timed_out && !out.cancelled => {}
+            _ => break,
+        }
+    }
+    if let Some((text, out)) = failure {
+        let line = first_number_after(&text, "tinker:").unwrap_or(0);
+        return Ok(build_failed(ctx, "swift", &text, out, line, on_event));
+    }
+    let spawn = ctx.spawn(vec![s(&bin)], &ctx.cwd, &[("PADDOCK_TINKER_NONCE", ctx.nonce.clone())]);
+    ctx.exec(&spawn, None, false, on_event)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tail_expression_guess() {
+        assert_eq!(tail_expr("a := 1\na + 1\n").unwrap().2, "a + 1");
+        assert_eq!(tail_expr("foo(\n 1,\n 2)\n").unwrap().0, 1);
+        assert_eq!(tail_expr("let a = 1; a").unwrap().2, "a");
+        assert_eq!(tail_expr("x\n  .map(f)\n  .sum();").unwrap().0, 1);
+        assert!(tail_expr("if x {\n y\n}").is_none());
+        assert!(tail_expr("println!(\"hi\");").is_none());
+        assert!(tail_expr("// only a comment").is_none());
+    }
+
+    #[test]
+    fn go_declarations_are_hoisted_and_imports_added() {
+        let src = go_source("import \"io\"\nfunc f() int {\n return 1\n}\nfmt.Println(f())", &["x".into()]);
+        assert!(src.contains("\"io\"") && src.contains("\"fmt\""));
+        assert!(src.find("func f()").unwrap() < src.find("func main()").unwrap());
+        assert!(src.contains("_ = x"));
+    }
+
+    #[test]
+    fn php_wins_over_a_front_end_package_json() {
+        let d = TempDir::new().unwrap();
+        fs::write(d.0.join("package.json"), "{}").unwrap();
+        assert_eq!(detect(&d.0), "javascript");
+        fs::write(d.0.join("composer.json"), "{}").unwrap();
+        assert_eq!(detect(&d.0), "php");
+    }
+}

@@ -5,8 +5,10 @@ pub mod conn;
 pub mod drivers;
 pub mod events;
 pub mod history;
+pub mod lang;
 pub mod request;
 pub mod snippets;
+mod sql;
 pub mod transport;
 pub mod trust;
 
@@ -25,6 +27,9 @@ pub use transport::{Local, Spawn, Transport};
 
 /// The runner script, piped to php on stdin.
 pub const RUNNER: &str = include_str!("runner.php");
+
+/// Most output one run may stream before it is killed.
+const MAX_STREAM_BYTES: usize = 8 * 1024 * 1024;
 
 /// `~/.paddock/tinker`.
 pub fn dir(home: Option<&str>) -> crate::Result<PathBuf> {
@@ -117,6 +122,12 @@ pub struct ExecOptions {
     pub cancel: Option<Arc<AtomicBool>>,
     /// Per-run secret; only events stamped with it are accepted.
     pub nonce: Option<String>,
+    /// What to write to stdin when the spawn plan does not ask for the PHP runner.
+    pub script: Option<String>,
+    pub env_remove: Vec<String>,
+    /// A plain program (compiler, shell, database client): every line is output
+    /// and no `error`/`end` is synthesised.
+    pub raw: bool,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -192,6 +203,9 @@ pub fn execute(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    for k in &opts.env_remove {
+        cmd.env_remove(k);
+    }
     if let Some(d) = &spawn.cwd {
         cmd.current_dir(d);
     }
@@ -204,7 +218,11 @@ pub fn execute(
     let pid = child.id();
 
     let mut stdin = child.stdin.take().context("stdin")?;
-    let script = if spawn.stdin_script { RUNNER } else { "" };
+    let script = if spawn.stdin_script {
+        RUNNER.to_string()
+    } else {
+        opts.script.clone().unwrap_or_default()
+    };
     let writer = std::thread::spawn(move || {
         let _ = stdin.write_all(script.as_bytes());
     });
@@ -248,17 +266,46 @@ pub fn execute(
     let stdout = child.stdout.take().context("stdout")?;
     let mut reader = BufReader::new(stdout);
     let mut buf = Vec::new();
+    let mut total = 0usize;
+    let mut flooded = false;
     loop {
         buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
+        match (&mut reader)
+            .take(MAX_STREAM_BYTES as u64)
+            .read_until(b'\n', &mut buf)
+        {
             Ok(0) | Err(_) => break,
-            Ok(_) => {}
+            Ok(n) => total += n,
+        }
+        if total >= MAX_STREAM_BYTES {
+            flooded = true;
+            kill_group(pid);
+            break;
         }
         if ended {
             continue; // anything after `end` (destructors) is not part of the run
         }
         let text = String::from_utf8_lossy(&buf).into_owned();
-        match parse_line(&text, opts.nonce.as_deref()) {
+        // `print` without a newline glues its text in front of the next event.
+        let text = match opts.nonce.as_deref().filter(|_| !opts.raw) {
+            Some(n) if text.contains(n) => match text
+                .match_indices("{\"")
+                .map(|(i, _)| i)
+                .find(|&i| matches!(parse_line(&text[i..], Some(n)), Line::Event(..)))
+            {
+                Some(i) if i > 0 => {
+                    let head = text[..i].to_string();
+                    let raw = raw_stdout(&head);
+                    on_event(Event::Stdout { line: None, text: head }, raw);
+                    text[i..].to_string()
+                }
+                _ => text,
+            },
+            _ => text,
+        };
+        // A raw program's lines are never events: no line can carry this nonce.
+        let nonce = if opts.raw { Some("\0raw") } else { opts.nonce.as_deref() };
+        match parse_line(&text, nonce) {
             Line::Event(ev, raw) => {
                 if let Event::End { ok: o, .. } = &ev {
                     ended = true;
@@ -291,8 +338,10 @@ pub fn execute(
         exit_code: status.and_then(|s| s.code()),
         stderr: stderr_text,
     };
-    if !ended {
-        let (class, message) = if outcome.cancelled {
+    if !ended && !opts.raw {
+        let (class, message) = if flooded {
+            ("OutputLimit", "The run printed too much and was killed.".to_string())
+        } else if outcome.cancelled {
             ("Cancelled", "The run was cancelled.".to_string())
         } else if outcome.timed_out {
             (
@@ -308,7 +357,7 @@ pub fn execute(
                 "RunnerError",
                 if e.is_empty() {
                     format!(
-                        "php exited with status {:?} without finishing the run.",
+                        "{prog} exited with status {:?} without finishing the run.",
                         outcome.exit_code
                     )
                 } else {
@@ -349,6 +398,15 @@ pub fn run(
     cancel: Option<Arc<AtomicBool>>,
     on_event: &mut dyn FnMut(Event, String),
 ) -> Result<Outcome> {
+    if req.language != "php" {
+        if conn.is_some() {
+            anyhow::bail!(
+                "remote connections run PHP only; run {} code on this machine.",
+                req.language
+            );
+        }
+        return lang::run(home, target, req, cancel, on_event);
+    }
     let transport: Box<dyn Transport> = match conn {
         None => Box::new(Local {
             php: target.php.clone(),
@@ -380,6 +438,7 @@ pub fn run(
             wall_timeout_ms: wall,
             cancel,
             nonce: Some(nonce),
+            ..Default::default()
         },
         on_event,
     )
