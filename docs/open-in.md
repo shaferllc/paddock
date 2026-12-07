@@ -41,11 +41,15 @@ The terminal opens in the project folder. Paddock does not inject a `PATH`: run
 | `ghostty` | `open -na … --args --working-directory=` | vendor docs |
 | `kitty` | bundled `kitty --directory` | vendor docs |
 | `tableplus`, `sequel-ace`, `postico` | `open -a <app> <connection URL>` (TablePlus also takes a SQLite file) | vendor docs |
-| `dbeaver` | `-con "driver=…\|host=…"` | vendor docs |
+| `dbeaver` | bundled `dbeaver -con "driver=…\|host=…"` | vendor docs (they do not say how a running DBeaver treats `-con`) |
 | `compass` | bundled binary with the connection string | vendor docs |
 | `redis-insight` | `redisinsight://databases/connect?redisUrl=` | vendor source only |
 | `github-desktop` | `--args --cli-open=<dir>` | vendor source only |
-| `nova`, `xcode`, `terminal`, `iterm`, `fork`, `sourcetree`, browsers, `finder` | `open -a <app> <folder or URL>` | macOS document opening; no vendor page for this exact form |
+| `terminal`, `iterm` | `open -a <app> <folder>` | the app declares that it opens folders; no vendor page |
+| browsers, `finder` | `open -a <browser> <URL>`, `open <folder>` | standard macOS |
+| `xcode` | `open -a Xcode <folder>` | partial: Apple documents `xed` for files |
+| `nova` | `open -a Nova <folder>` | unverified: Panic documents its `nova` command instead |
+| `fork`, `sourcetree` | `open -a <app> <folder>` | unverified: no vendor page |
 | `datagrip`, `medis`, `dbngin` | app is opened only | no documented way to pass a connection |
 
 Postman, Bruno and Insomnia are not offered: none documents a way to open a local folder or a site address.

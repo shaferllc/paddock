@@ -474,7 +474,8 @@ pub fn plan(app: &App, bundle: &Path, target: &Target) -> Result<Vec<String>, St
                 }
             }
             spec.push_str("|connect=true");
-            v(&["open", "-na", &b, "--args", "-con", &spec])
+            // The bundled binary: `open --args` is ignored by a running DBeaver.
+            v(&[&format!("{b}/Contents/MacOS/dbeaver"), "-con", &spec])
         }
     })
 }
@@ -582,6 +583,7 @@ mod tests {
         );
         let remote = argv("dbeaver", &Target::Db(pg("db.example.com")));
         assert!(!remote.join(" ").contains("password"));
+        assert_eq!(remote[0], "/A/X.app/Contents/MacOS/dbeaver");
         let mut piped = pg("localhost");
         piped.database = "x|password=1".into();
         assert!(plan(

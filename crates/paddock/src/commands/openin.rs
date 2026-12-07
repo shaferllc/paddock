@@ -31,6 +31,9 @@ pub fn launch(app: &App, argv: &[String]) -> Result<()> {
             bail!(failed());
         }
     } else {
+        // Its own process group, so it outlives whatever stops the CLI.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         cmd.spawn().with_context(failed)?;
     }
     Ok(())
