@@ -103,7 +103,9 @@ export async function tinkerStream(args: string[], on: (e: Row) => void, opts: O
     const code = opts.stdin ?? "";
     const cur = Number(args[args.indexOf("--cursor") + 1] ?? code.length);
     const before = code.slice(0, cur);
-    const items = /User::\w*$/.test(before)
+    const lang = args.includes("--lang") ? args[args.indexOf("--lang") + 1] : "php";
+    const items = lang === "python" ? [{ label: "getcwd", kind: "method", detail: "()" }]
+      : /User::\w*$/.test(before)
       ? [{ label: "where", kind: "method", detail: "Builder::where", insert: "where(" }, { label: "find", kind: "method", detail: "Model::find" }, { label: "count", kind: "method" }]
       : [{ label: "UserFactory", kind: "class", detail: "Database\\Factories" }];
     on({ items });

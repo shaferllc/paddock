@@ -52,7 +52,7 @@ async function tinkerScreen(): Promise<Node> {
         autoTimer = window.setTimeout(() => { if (active === tabId && settings.autoEval && autoAllowed()) run(); }, settings.autoEvalMs);
       }
     },
-    complete: async (code, cursor) => (remote() || code.length > 20000 ? [] : be.complete(cur().site, cur().conn, code, cursor)),
+    complete: async (code, cursor) => (remote() || code.length > 20000 ? [] : be.complete(cur().site, cur().conn, code, cursor, langOf())),
     onIdleForGhost: (doc, pos) => ghost(doc, pos),
   });
 

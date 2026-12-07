@@ -3119,9 +3119,12 @@ pub enum TinkerCmd {
         /// The code (default: stdin, so it never shows up in the process list).
         #[arg(long)]
         code: Option<String>,
-        /// Byte offset of the cursor (default: end of code).
+        /// Cursor offset (default: end of code). Bytes for PHP, UTF-16 units otherwise.
         #[arg(long)]
         cursor: Option<usize>,
+        /// A language id, or `auto` to detect it from the project.
+        #[arg(long, default_value = "auto")]
+        lang: String,
     },
     /// List the languages, which one a site would use, and what is installed.
     Languages { site: Option<String> },

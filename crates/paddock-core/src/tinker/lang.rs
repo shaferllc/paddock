@@ -21,7 +21,7 @@ use serde::Serialize;
 
 use super::events::{Event, Frame};
 use super::transport::{Spawn, REQ_ENV};
-use super::{execute, request, sql, trust, ExecOptions, Outcome, Request, Target};
+use super::{complete, execute, request, sql, trust, ExecOptions, Outcome, Request, Target};
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Language {
@@ -439,7 +439,8 @@ pub(super) fn run(
             ids.join(", ")
         )
     })?;
-    if req.mode.as_deref() == Some("complete") {
+    let completing = req.mode.as_deref() == Some("complete");
+    if completing && complete::script(lang.id).is_none() {
         emit(
             on_event,
             Event::Completions {
@@ -485,6 +486,9 @@ pub(super) fn run(
         started: Instant::now(),
         req,
     };
+    if completing {
+        return complete::run(ctx, &scratch.0, on_event);
+    }
     // The protocol promises `start` first, so the notice follows it.
     let mut notice = (!trusted && !sql && detect(&target.dir) != "php").then(|| {
         let name = target
@@ -527,7 +531,11 @@ fn s(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
-fn script(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Result<Outcome> {
+pub(super) fn script(
+    ctx: &Ctx,
+    tmp: &Path,
+    on_event: &mut dyn FnMut(Event, String),
+) -> Result<Outcome> {
     let mut req = ctx.req.clone();
     req.nonce = Some(ctx.nonce.clone());
     let reqenv = [(REQ_ENV, req.to_base64())];
@@ -626,8 +634,12 @@ fn script(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Res
     {
         bail!("read-only runs are not supported for {}", req.language);
     }
+    let completion = (ctx.req.mode.as_deref() == Some("complete"))
+        .then(|| complete::script(&ctx.req.language))
+        .flatten();
     let spawn = ctx.spawn(argv, &ctx.cwd, extra);
-    ctx.exec(&spawn, Some(runner.to_string()), false, on_event)
+    let source = completion.unwrap_or_else(|| runner.to_string());
+    ctx.exec(&spawn, Some(source), false, on_event)
 }
 
 fn no_read_only(ctx: &Ctx) -> Result<()> {

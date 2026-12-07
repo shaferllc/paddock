@@ -404,6 +404,8 @@ fn tinker_argv(name: &str, args: &Value, opts: &McpOpts) -> Result<(Vec<String>,
                 .and_then(Value::as_u64)
                 .context("`cursor` is required")?;
             argv.push("complete".into());
+            // Completion in other languages stays out of MCP (§9, §12).
+            argv.extend(["--lang".into(), "php".into()]);
             if let Some(s) = site {
                 argv.push(s.into());
             }

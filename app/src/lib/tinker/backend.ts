@@ -55,12 +55,12 @@ export async function runCode(o: RunOpts, onEvent: (e: Ev) => void, onFailure: (
   return code;
 }
 
-export async function complete(site: string, conn: string, code: string, cursor: number): Promise<Completion[]> {
+export async function complete(site: string, conn: string, code: string, cursor: number, lang = "php"): Promise<Completion[]> {
   // The code goes on stdin, never argv (argv is visible in the process list).
   const a = ["tinker", "complete"];
   if (site) a.push(site);
   if (conn) a.push("--conn", conn);
-  a.push("--cursor", String(cursor), "--json");
+  a.push("--cursor", String(cursor), "--lang", lang, "--json");
   const out: Row[] = [];
   await stream(a, (e) => out.push(e), { stdin: code });
   return out.flatMap((e) => (Array.isArray((e as any).items) ? (e as any).items : [e])).filter((c: any) => c && typeof c.label === "string");

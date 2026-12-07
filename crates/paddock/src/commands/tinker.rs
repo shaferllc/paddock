@@ -23,7 +23,8 @@ pub fn run(home: Option<&str>, cmd: TinkerCmd, json: bool) -> Result<()> {
             conn,
             code,
             cursor,
-        } => complete(home, site, conn, code, cursor),
+            lang,
+        } => complete(home, site, conn, code, cursor, &lang),
         TinkerCmd::Languages { site } => languages_cmd(home, site, json),
         TinkerCmd::Drivers { site } => drivers_cmd(home, site, json),
         TinkerCmd::History { site, limit } => history_cmd(home, site, limit, json),
@@ -56,6 +57,16 @@ fn read_code(code: Option<String>, file: Option<String>) -> Result<String> {
     Ok(s)
 }
 
+fn language_for(lang_id: &str, remote: bool, target: &Target) -> Result<String> {
+    Ok(match lang_id {
+        // Remote connections run PHP.
+        "auto" if remote => "php".into(),
+        "auto" => lang::detect(&target.dir).into(),
+        other if lang::get(other).is_some() => other.into(),
+        other => bail!("unknown language `{other}`. See `paddock tinker languages`."),
+    })
+}
+
 fn run_code(home: Option<&str>, a: TinkerRunArgs, json: bool) -> Result<()> {
     let code = read_code(a.code, a.file)?;
     let target = tinker::locate(home, a.site.as_deref())?;
@@ -67,13 +78,7 @@ fn run_code(home: Option<&str>, a: TinkerRunArgs, json: bool) -> Result<()> {
             req.driver
         );
     }
-    req.language = match a.lang.as_str() {
-        // Remote connections run PHP.
-        "auto" if a.conn.is_some() => "php".into(),
-        "auto" => lang::detect(&target.dir).into(),
-        other if lang::get(other).is_some() => other.into(),
-        other => bail!("unknown language `{other}`. See `paddock tinker languages`."),
-    };
+    req.language = language_for(&a.lang, a.conn.is_some(), &target)?;
     let language = (req.language != "php").then(|| req.language.clone());
     req.options.allow_write = a.write;
     req.options.trace_queries = !a.no_queries;
@@ -203,11 +208,13 @@ fn complete(
     conn: Option<String>,
     code: Option<String>,
     cursor: Option<usize>,
+    lang_id: &str,
 ) -> Result<()> {
     let code = read_code(code, None)?;
     let target = tinker::locate(home, site.as_deref())?;
     let cursor = cursor.unwrap_or(code.len());
-    let req = Request::complete(code, cursor, target.dir.to_string_lossy());
+    let mut req = Request::complete(code, cursor, target.dir.to_string_lossy());
+    req.language = language_for(lang_id, conn.is_some(), &target)?;
     let out = std::io::stdout();
     tinker::run(home, &target, conn.as_deref(), req, None, &mut |_, raw| {
         let mut o = out.lock();

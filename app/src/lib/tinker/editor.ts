@@ -20,6 +20,7 @@ import { perl } from "@codemirror/legacy-modes/mode/perl";
 import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { standardSQL } from "@codemirror/legacy-modes/mode/sql";
 import { tags as t } from "@lezer/highlight";
+import { elixir } from "./elixir";
 import type { Completion, Settings } from "./types";
 
 /* ---- themes ------------------------------------------------------------------ */
@@ -124,8 +125,10 @@ const STATIC: CMCompletion[] = [
 ];
 const KIND: Record<string, string> = { method: "method", property: "property", class: "class", function: "function", const: "constant" };
 
-const MODES = { python, ruby, go, rust, java, swift, lua, perl, bash: shell, sql: standardSQL };
-/** Highlighting for a Tinker language id; unknown ones (elixir) stay plain. */
+const MODES = { python, ruby, go, rust, java, swift, lua, perl, elixir, bash: shell, sql: standardSQL };
+/** Languages whose runtime can complete, and what opens a member list. */
+const MEMBER_OP: Record<string, RegExp> = { php: /(?:->|\?->|::)\w*/, python: /\.\w*/, javascript: /\.[\w$]*/, typescript: /\.[\w$]*/, ruby: /(?:\.|::)\w*[?!]?/ };
+/** Highlighting for a Tinker language id; unknown ones stay plain. */
 function langExt(id: string): Extension {
   if (id === "php") return php({ plain: true });
   if (id === "javascript" || id === "typescript") return javascript({ typescript: id === "typescript" });
@@ -158,8 +161,9 @@ export function createEditor(parent: HTMLElement, doc: string, s: Settings, hook
   const themeC = new Compartment(), fontC = new Compartment(), langC = new Compartment();
   let language = "php";
   const source = async (ctx: CompletionContext) => {
-    if (language !== "php") return null; // completions come from the PHP runner
-    const op = ctx.matchBefore(/(?:->|\?->|::)\w*/);
+    const member = MEMBER_OP[language];
+    if (!member) return null;
+    const op = ctx.matchBefore(member);
     const word = ctx.matchBefore(/[$\w\\]+/);
     if (!op && !word && !ctx.explicit) return null;
     const from = op ? op.from + op.text.search(/\w*$/) : word ? word.from : ctx.pos;
@@ -177,7 +181,8 @@ export function createEditor(parent: HTMLElement, doc: string, s: Settings, hook
       if (ctx.aborted) return null;
     }
     const seen = new Set(remote.map((r) => r.label));
-    return { from, options: [...remote, ...(op ? [] : STATIC.filter((x) => !seen.has(x.label)))], validFor: /^[$\w\\]*$/ };
+    const extra = op || language !== "php" ? [] : STATIC.filter((x) => !seen.has(x.label));
+    return { from, options: [...remote, ...extra], validFor: /^[$\w\\]*$/ };
   };
   let idle = 0;
   const state = EditorState.create({
