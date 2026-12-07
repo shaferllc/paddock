@@ -15,6 +15,10 @@
   .tk .other{border:1px dashed var(--line-2);border-radius:var(--r-md);padding:10px 14px;color:var(--text-2);font-size:var(--fs-sm);width:100%;text-align:left}
   .tk .other a{color:var(--accent)}
   #site{min-width:150px}
+  .stack{position:relative;flex:1;min-width:0;display:flex}
+  #hl{position:absolute;inset:0;margin:0;padding:12px 14px;font:13px/1.55 var(--font-mono);white-space:pre;overflow:hidden;pointer-events:none;tab-size:4;border:0;background:transparent}
+  #hl span{font-weight:inherit}
+  #code{color:transparent;caret-color:var(--text);position:relative}
   .col{display:flex;flex-direction:column;min-height:0;min-width:0}
   .pane.col{overflow:hidden}
   .phead{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--line);background:var(--bg);flex:none}
@@ -31,15 +35,18 @@
 <div class="topbar">
   <span class="tool-ico" aria-hidden="true">T</span><h1>Web Tinker</h1>
   <select id="site" aria-label="Site"></select>
+  <select id="lang" aria-label="Language"></select>
+  <label id="wr" class="dimmer" hidden><input type="checkbox" id="write"> allow writes</label>
   <select id="exc" aria-label="Recent exceptions" hidden></select>
   <span class="grow"></span>
-  <span class="dimmer">runs <code>artisan tinker --execute</code> as you</span>
+  <span class="dimmer" id="trust" hidden>project not trusted: code runs outside it</span>
+  <span class="dimmer">runs code on this machine as you</span>
   <button class="btn primary" id="run" title="Run (Cmd/Ctrl+Enter)">Run <kbd>⌘↵</kbd></button>
 </div>
 <div class="split">
   <div class="pane col">
     <div class="phead"><span class="sec">Code</span><span id="lb"></span><span class="grow"></span><button class="btn ghost sm" id="clr">Clear</button></div>
-    <div class="ed"><pre id="gut" aria-hidden="true">1</pre><textarea id="code" spellcheck="false" aria-label="PHP code" placeholder="User::count()"></textarea></div>
+    <div class="ed"><pre id="gut" aria-hidden="true">1</pre><div class="stack"><pre id="hl" aria-hidden="true"></pre><textarea id="code" spellcheck="false" aria-label="Code"></textarea></div></div>
   </div>
   <div class="pane col">
     <div class="phead"><span class="sec">Output</span><span id="res"></span><span class="grow"></span><button class="btn ghost sm" id="cp" hidden>Copy</button></div>
@@ -56,16 +63,43 @@ try { hist = JSON.parse(localStorage.getItem('tinker-hist') || '[]'); } catch {}
 const save = k => { try { localStorage.setItem(k[0], k[1]); } catch {} };
 const cmd = t => el('code', 'cmd', t);
 
-function blank(msg) {
+let languages = [{ id: 'php', label: 'PHP', starter: 'PHP_VERSION', available: true }];
+const current = () => languages.find(l => l.id === $('lang').value) || languages[0];
+function blank() {
   const e = el('div', 'empty');
-  e.append(el('b', null, msg || 'Run some PHP'), el('p', null, 'Code runs inside the chosen site as an Artisan tinker session. Press Cmd/Ctrl+Enter, or the Run button. Try:'), cmd('User::count()'), cmd('app()->environment()'));
+  e.append(el('b', null, 'Run some ' + current().label), el('p', null, 'Code runs for the chosen site, with its pinned runtime. The last expression is the result. Press Cmd/Ctrl+Enter, or the Run button. Try:'), cmd(current().starter));
   $('blank').replaceChildren(e);
+}
+function paintCode() { $('hl').replaceChildren(hlCode($('code').value + '\n', current().id)); $('hl').scrollTop = $('code').scrollTop; $('hl').scrollLeft = $('code').scrollLeft; }
+function setLang(id) {
+  const untouched = !$('code').value.trim() || languages.some(l => l.starter === $('code').value);
+  $('lang').value = languages.some(l => l.id === id) ? id : 'php';
+  if (untouched) $('code').value = current().starter;
+  $('wr').hidden = current().id !== 'sql'; $('write').checked = false;
+  $('exc').hidden = current().id !== 'php' || !excList.length;
+  $('lb').replaceChildren(langBadge(current().id) || document.createTextNode(current().label));
+  gutter(); pos();
+  if ($('out').hidden && authed()) blank();
+}
+async function loadLanguages(want) {
+  const site = $('site').value;
+  try {
+    const r = await api('/tinker/languages?site=' + encodeURIComponent(site));
+    if (!r.ok || site !== $('site').value) return;
+    const c = await r.json();
+    languages = c.languages;
+    $('lang').replaceChildren(...languages.map(l => new Option(l.label + (l.available ? '' : ' (not installed)'), l.id)));
+    let saved = null; try { saved = localStorage.getItem('tinker-lang:' + site); } catch {}
+    $('trust').hidden = !!c.trusted || c.detected === 'php';
+    $('trust').title = 'Run `paddock tinker trust ' + site + '` to boot the app and import its code.';
+    setLang(want || saved || c.detected);
+  } catch {}
 }
 function needToken() {
   const w = el('div', 'tk'), c = el('div', 'cmdline'), b = el('button', 'btn sm', 'Copy', { type: 'button' }), st = el('div', 'steps'), o = el('div', 'other');
   c.append(el('code', null, 'paddock tinker --web'), b); b.onclick = () => copy('paddock tinker --web');
-  st.append(el('div', null, 'Run the command in a terminal'), el('div', null, 'It opens this page with a one-time access token in the URL'), el('div', null, 'Pick a site and press Cmd/Ctrl+Enter'));
-  o.append(document.createTextNode('Tinker runs PHP through Artisan, so it is PHP only. For Go, Rust, Node, Python or Ruby, send values to '), el('a', null, 'Dumps', { href: '/dumps-view' }), document.createTextNode(' from your code.'));
+  st.append(el('div', null, 'Run the command in a terminal'), el('div', null, 'It opens this page with a one-time access token in the URL'), el('div', null, 'Pick a site and a language, then press Cmd/Ctrl+Enter'));
+  o.append(document.createTextNode('Tinker runs PHP, Python, JavaScript, TypeScript, Ruby, Go, Rust, Java, Swift, SQL and more. To inspect a running app instead, send values to '), el('a', null, 'Dumps', { href: '/dumps-view' }), document.createTextNode(' from your code.'));
   const ic = el('div', 'empty-ico', '>_', { 'aria-hidden': 'true' });
   w.append(ic, el('h2', null, 'Access token needed'), el('p', null, 'This page runs code as you, so it only works when opened with its token.'), c, st, o);
   $('blank').replaceChildren(w);
@@ -74,6 +108,7 @@ function showOut(text, bad) { $('out').hidden = false; $('blank').replaceChildre
 function gutter() {
   const n = $('code').value.split('\n').length; $('gut').textContent = Array.from({ length: n }, (_, i) => i + 1).join('\n');
   $('gut').scrollTop = $('code').scrollTop;
+  paintCode();
 }
 function pos() {
   const c = $('code'), up = c.value.slice(0, c.selectionStart).split('\n'); $('pos').textContent = 'Ln ' + up.length + ', Col ' + (up[up.length - 1].length + 1);
@@ -86,8 +121,8 @@ function drawHist() {
   const l = el('div', 'list');
   for (const e of hist) {
     const r = el('div', 'row', null, { tabindex: '0', title: e.code });
-    r.append(el('span', 'dot' + (e.ok ? '' : ' bad')), el('span', 'p', e.code.split('\n').find(s => s.trim()) || '(empty)'), el('span', 'badge', e.site), el('span', 't', ago(e.at)));
-    r.onclick = () => { $('code').value = e.code; if ([...$('site').options].some(o => o.value === e.site)) $('site').value = e.site; gutter(); pos(); $('code').focus(); };
+    r.append(el('span', 'dot' + (e.ok ? '' : ' bad')), el('span', 'p', e.code.split('\n').find(s => s.trim()) || '(empty)'), el('span', 'badge', e.site), el('span', 'badge', e.language || 'php'), el('span', 't', ago(e.at)));
+    r.onclick = async () => { if ([...$('site').options].some(o => o.value === e.site) && $('site').value !== e.site) { $('site').value = e.site; $('site-s').textContent = e.site; await loadLanguages(); } setLang(e.language || 'php'); $('code').value = e.code; gutter(); pos(); $('code').focus(); };
     r.onkeydown = ev => { if (ev.key === 'Enter') r.click(); };
     l.append(r);
   }
@@ -97,19 +132,19 @@ const persist = () => save(['tinker-hist', JSON.stringify(hist)]);
 
 async function run() {
   if (running) return;
-  const code = $('code').value, site = $('site').value;
+  const code = $('code').value, site = $('site').value, language = current().id, write = $('write').checked;
   if (!code.trim()) return toast('Nothing to run');
   save(['tinker-code', code]); save(['tinker-site', site]);
   running = true; $('run').disabled = true; $('res').replaceChildren(el('span', 'badge info', 'running…'));
   const t0 = performance.now(); let ok = false;
   try {
-    const r = await api('/tinker/run', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ site, code }) });
+    const r = await api('/tinker/run', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ site, code, language, write }) });
     const j = await r.json(); ok = !!j.ok;
     showOut(j.output || j.error || '(no output)', !ok);
   } catch (e) { showOut(String(e), true); }
   const ms = performance.now() - t0;
   $('res').replaceChildren(el('span', 'badge ' + (ok ? 'ok' : 'bad'), ok ? 'ok' : 'error'), el('span', 'dimmer', ' ' + fmtMs(ms)));
-  hist = [{ code, site, ok, at: Date.now() }, ...hist.filter(h => h.code !== code)].slice(0, KEEP); persist(); drawHist();
+  hist = [{ code, site, language, ok, at: Date.now() }, ...hist.filter(h => h.code !== code)].slice(0, KEEP); persist(); drawHist();
   running = false; $('run').disabled = !authed();
 }
 
@@ -121,11 +156,12 @@ $('code').addEventListener('keydown', e => {
 });
 $('code').addEventListener('input', () => { gutter(); pos(); });
 $('code').addEventListener('keyup', pos); $('code').addEventListener('click', pos);
-$('code').addEventListener('scroll', () => { $('gut').scrollTop = $('code').scrollTop; });
-$('site').onchange = () => { $('site-s').textContent = $('site').value; loadExc(); };
+$('code').addEventListener('scroll', () => { $('gut').scrollTop = $('code').scrollTop; $('hl').scrollTop = $('code').scrollTop; $('hl').scrollLeft = $('code').scrollLeft; });
+$('site').onchange = () => { $('site-s').textContent = $('site').value; loadLanguages(); loadExc(); };
+$('lang').onchange = () => { save(['tinker-lang:' + $('site').value, $('lang').value]); setLang($('lang').value); };
 // Recent exceptions of the chosen site -> a scratch snippet (built and masked by the daemon). Never runs it.
 let excList = [];
-function setSnippet(x, msg) { $('code').value = x.snippet; save(['tinker-code', x.snippet]); gutter(); pos(); $('code').focus(); toast(msg); }
+function setSnippet(x, msg) { setLang('php'); $('code').value = x.snippet; save(['tinker-code', x.snippet]); gutter(); pos(); $('code').focus(); toast(msg); }
 async function loadExc(want) {
   const sel = $('exc'); excList = []; sel.hidden = true; sel.replaceChildren();
   try {
@@ -135,7 +171,7 @@ async function loadExc(want) {
   if (!excList.length) return;
   sel.append(new Option('Recent exceptions (' + excList.length + ')', ''));
   for (const x of excList) sel.append(new Option(x.class.split('\\').pop() + ': ' + x.message.slice(0, 60), x.id));
-  sel.hidden = false;
+  sel.hidden = current().id !== 'php';
   const hit = want && excList.find(x => x.id === want);
   if (hit) { sel.value = hit.id; setSnippet(hit, 'Exception snippet loaded. Press Run when ready.'); }
   else if (want) toast('That exception is no longer in the log.');
@@ -148,7 +184,7 @@ document.addEventListener('keydown', e => {
 
 try { $('code').value = localStorage.getItem('tinker-code') || ''; } catch {}
 gutter(); pos(); blank(); drawHist(); $('run').disabled = true;
-$('lb').append(langBadge('php'));
+$('lang').replaceChildren(new Option('PHP', 'php')); $('lb').append(langBadge('php'));
 if (!authed()) needToken();
 else api('/tinker/sites').then(r => r.ok ? r.json() : Promise.reject('Access token refused. Re-run `paddock tinker --web`.')).then(s => {
   $('site').replaceChildren(...s.map(n => new Option(n)));
@@ -156,7 +192,7 @@ else api('/tinker/sites').then(r => r.ok ? r.json() : Promise.reject('Access tok
   if (last && s.includes(last)) $('site').value = last;
   const qs = new URLSearchParams(location.search), qsite = qs.get('site'), qexc = qs.get('exc');
   if (qsite && qsite.length <= 128 && s.includes(qsite)) $('site').value = qsite;
-  loadExc(qexc && /^[0-9a-f]{16}$/.test(qexc) ? qexc : '');
+  loadLanguages().then(() => loadExc(qexc && /^[0-9a-f]{16}$/.test(qexc) ? qexc : ''));
   $('site-s').textContent = $('site').value; $('run').disabled = !s.length;
   if (!s.length) showOut('No sites are linked yet.', true);
 }).catch(e => showOut(String(e), true));

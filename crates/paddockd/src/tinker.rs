@@ -1,4 +1,4 @@
-//! Web Tinker — run PHP in a Laravel site from the browser, served on the
+//! Web Tinker — run code in a local site from the browser, served on the
 //! dumps listener (`http://127.0.0.1:9912/tinker`).
 //!
 //! This is remote code execution as the login user by design, so the browser
@@ -93,13 +93,29 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
             let names = site_names();
             json_reply(StatusCode::OK, json!(names))
         }
+        (&Method::GET, "/tinker/languages") => {
+            let site = req
+                .uri()
+                .query()
+                .and_then(|q| q.split('&').find_map(|p| p.strip_prefix("site=")))
+                .unwrap_or("")
+                .to_string();
+            // Site names are hostname labels, so no percent-decoding is needed.
+            if !site_names().contains(&site) {
+                return json_reply(StatusCode::NOT_FOUND, json!({"error": "no such site"}));
+            }
+            let dir = paddock_core::tinker::locate(None, Some(&site)).ok().map(|t| t.dir);
+            json_reply(StatusCode::OK, paddock_core::tinker::lang::catalogue(None, dir.as_deref()))
+        }
         (&Method::POST, "/tinker/run") => {
             let Ok(body) = req.into_body().collect().await.map(|c| c.to_bytes()) else {
                 return json_reply(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "bad body"}));
             };
             let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
             let (site, code) = (v["site"].as_str().unwrap_or(""), v["code"].as_str().unwrap_or(""));
-            json_reply(StatusCode::OK, run(site, code).await)
+            let language = v["language"].as_str().unwrap_or("php");
+            let write = v["write"].as_bool().unwrap_or(false);
+            json_reply(StatusCode::OK, run_in(site, code, language, write).await)
         }
         _ => reply(StatusCode::NOT_FOUND, "text/plain", "not found"),
     }
@@ -112,9 +128,14 @@ pub(crate) fn site_names() -> Vec<String> {
     paddock_core::sites::resolve(&cfg).into_iter().map(|s| s.name).collect()
 }
 
+/// PHP, for the other daemon pages that read an application through Tinker.
+pub(crate) async fn run(site: &str, code: &str) -> Value {
+    run_in(site, code, "php", false).await
+}
+
 /// Run `code` through the Paddock Tinker engine (drivers, project trust gate),
 /// the same path `paddock tinker run` takes, rendered as plain text.
-pub(crate) async fn run(site: &str, code: &str) -> Value {
+async fn run_in(site: &str, code: &str, language: &str, write: bool) -> Value {
     use paddock_core::tinker::{self, events::render_value, Event, Request};
     let fail = |m: String| json!({"ok": false, "error": m});
     if code.trim().is_empty() {
@@ -123,13 +144,20 @@ pub(crate) async fn run(site: &str, code: &str) -> Value {
     if !site_names().iter().any(|n| n == site) {
         return fail(format!("no site named `{site}`"));
     }
-    let (site, code) = (site.to_string(), code.to_string());
+    let (site, code, language) = (site.to_string(), code.to_string(), language.to_string());
     let job = tokio::task::spawn_blocking(move || -> anyhow::Result<(bool, String)> {
         let target = tinker::locate(None, Some(&site))?;
-        let req = Request::run(code, target.dir.to_string_lossy());
+        let mut req = Request::run(code, target.dir.to_string_lossy());
+        req.language = language;
+        req.options.allow_write = write;
+        // PHP's query list stays out of the text, as before: other pages parse it.
+        let show_queries = req.language != "php";
         let (mut text, mut ok) = (String::new(), false);
         let node = |v: &paddock_core::tinker::events::Node| render_value(&serde_json::to_value(v).unwrap_or(Value::Null), 0);
         tinker::run(None, &target, None, req, None, &mut |ev, _| match ev {
+            // Stop collecting once the reply is full; the engine kills floods.
+            _ if text.len() > MAX_OUTPUT && !matches!(ev, Event::End { .. }) => {}
+            Event::Query { sql, ms, .. } if show_queries => text.push_str(&format!("query ({ms} ms): {sql}\n")),
             Event::Stdout { text: t, .. } => text.push_str(&t),
             Event::Result { value, .. } => text.push_str(&format!("=> {}\n", node(&value))),
             Event::Dump { value, .. } => text.push_str(&format!("dump: {}\n", node(&value))),

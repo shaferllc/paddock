@@ -52,6 +52,20 @@ function hlSql(sql) {
   }
   return f;
 }
+const CODE_KW = new Set('abstract and as async await begin break case catch class const continue def defer del do done elif else elsif end enum esac except export extends false fi final finally fn for foreach from func function go if impl import in interface is lambda let local loop match module mut my new nil not null nullptr or package pass pub public private raise require rescue return select self static struct super switch then this throw throws true try type undef unless until use var void when where while with yield None True False echo print puts println'.split(' '));
+// Same classes as hlSql, for the other scratchpad languages (comments, strings, numbers, keywords).
+function hlCode(code, lang) {
+  if (lang === 'sql') return hlSql(code);
+  const cmt = /^(python|ruby|bash|perl|elixir)$/.test(lang) ? '#[^\n]*' : lang === 'lua' ? '--[^\n]*' : '\\/\\/[^\n]*|\\/\\*[\\s\\S]*?\\*\\/';
+  const re = new RegExp('(' + cmt + ')|("(?:[^"\\\\\n]|\\\\.)*"|\'(?:[^\'\\\\\n]|\\\\.)*\'|`[^`]*`)|(\\b\\d+(?:\\.\\d+)?\\b)|([A-Za-z_]\\w*)|([\\s\\S])', 'g');
+  const f = document.createDocumentFragment();
+  let m; while ((m = re.exec(String(code))) !== null) {
+    const [t, c, s, n, w] = m;
+    const cls = c ? 'hl-c' : s ? 'hl-s' : n ? 'hl-n' : w && CODE_KW.has(w) ? 'hl-k' : '';
+    f.append(cls ? el('span', cls, t) : document.createTextNode(t));
+  }
+  return f;
+}
 // A stack frame line: dimmed directory, bold file, accent line number, muted function. frame = {file, line, fn, vendor}
 function frameLine(fr) {
   const row = el('div', 'frame' + (fr.vendor ? ' vendor' : '')), file = String(fr.file || '?'), i = file.lastIndexOf('/');
