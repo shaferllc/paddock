@@ -28,7 +28,10 @@ jobs:
       # The end-to-end tests serve real sites, which needs a php-fpm.
       - name: PHP-FPM (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y php-fpm zip
+        # The runner already has a PHP; the FPM has to be for that same version.
+        run: |
+          v=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')
+          sudo apt-get update && sudo apt-get install -y "php$v-fpm" zip
       - name: PHP-FPM (macOS)
         if: runner.os == 'macOS'
         run: brew install php
