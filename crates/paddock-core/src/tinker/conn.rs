@@ -550,12 +550,12 @@ impl Transport for Ssh {
 
     fn spawn_plan(&self, req_b64: &str, php_args: &[String]) -> Result<Spawn> {
         let mut argv = self.client()?;
-        argv.push(remote_command(
+        argv.push(tagged(&remote_command(
             self.dir.as_deref(),
             req_b64,
             &self.php,
             php_args,
-        )?);
+        )?));
         Ok(Spawn {
             argv,
             env: vec![],
@@ -566,7 +566,7 @@ impl Transport for Ssh {
 
     fn program(&self, env: &[(&str, String)], program: &[String]) -> Result<Spawn> {
         let mut argv = self.client()?;
-        argv.push(program_command(self.dir.as_deref(), env, program)?);
+        argv.push(tagged(&program_command(self.dir.as_deref(), env, program)?));
         Ok(piped(argv, vec![], None))
     }
 }
@@ -648,9 +648,24 @@ fn mark(argv: &mut Vec<String>) {
     argv.push(format!("{RUN_ENV}{}", super::request::new_nonce()));
 }
 
-/// Killing `docker exec` leaves its process running in the container. This is
-/// the command that kills what a `docker`/Sail run started there.
+/// Names one ssh run on the remote command line. The shell stays alive as the
+/// parent (`exit $?`), so the name stays findable while the program runs.
+const SSH_TAG: &str = "paddock-run-";
+
+fn tagged(command: &str) -> String {
+    format!(
+        "sh -c {} {SSH_TAG}{}",
+        shell_quote(&format!("{command}; exit $?")),
+        super::request::new_nonce()
+    )
+}
+
+/// Killing the local `ssh` or `docker exec` leaves the program running on the
+/// other side. This is the command that kills what one run started there.
 pub(super) fn reap(argv: &[String]) -> Option<Vec<String>> {
+    if argv.first().map(String::as_str) == Some("ssh") {
+        return reap_ssh(argv);
+    }
     const KILL: &str = r#"for e in /proc/[0-9]*/environ; do grep -qa "$1" "$e" 2>/dev/null && { p=${e%/environ}; kill -9 "${p#/proc/}" 2>/dev/null; }; done; true"#;
     if argv.first().map(String::as_str) != Some("docker") {
         return None;
@@ -659,6 +674,27 @@ pub(super) fn reap(argv: &[String]) -> Option<Vec<String>> {
     let mut out = argv[..i.checked_sub(1)?].to_vec();
     out.push(argv.get(i + 1)?.clone());
     out.extend(["sh", "-c", KILL, "sh", &argv[i]].map(String::from));
+    Some(out)
+}
+
+/// Kill the process group of the tagged shell. `/proc` covers hosts without
+/// `pgrep`; `ps` covers ones without `/proc`.
+const SSH_KILL: &str = r#"for p in $(pgrep -f "$1" 2>/dev/null || grep -l "$1" /proc/[0-9]*/cmdline 2>/dev/null | cut -d/ -f3); do g=$(ps -o pgid= -p "$p" 2>/dev/null || cut -d" " -f5 "/proc/$p/stat" 2>/dev/null); g=$(echo $g); [ -n "$g" ] && kill -9 "-$g" 2>/dev/null; kill -9 "$p" 2>/dev/null; done; true"#;
+
+fn reap_ssh(argv: &[String]) -> Option<Vec<String>> {
+    let (command, client) = argv.split_last()?;
+    let (_, nonce) = command.rsplit_once(SSH_TAG)?;
+    if nonce.is_empty() || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    // `abc[d]` matches the run's `abcd` but not this command's own text.
+    let (head, last) = nonce.split_at(nonce.len() - 1);
+    let mut out = client.to_vec();
+    out.push(format!(
+        "sh -c {} sh {}",
+        shell_quote(SSH_KILL),
+        shell_quote(&format!("{SSH_TAG}{head}[{last}]"))
+    ));
     Some(out)
 }
 

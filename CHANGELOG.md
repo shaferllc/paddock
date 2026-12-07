@@ -45,7 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `paddock new --stack rails` installs and uses rails in the managed Ruby's own gems instead of whatever `rails` is on `PATH`.
 - `paddock repo` runs installs with the project's pinned managed runtimes.
 - A database left running by the previous daemon is restarted under the new one, instead of showing as stopped with its port in use.
-- A timed-out or cancelled Tinker run over Docker or Sail no longer leaves its process running in the container.
+- A timed-out or cancelled Tinker run over SSH, Docker or Sail no longer leaves its process running on the other side.
 - The step debugger no longer receives Paddock's own php-fpm warm-up request.
 
 ## [0.6.0] - 2026-12-07

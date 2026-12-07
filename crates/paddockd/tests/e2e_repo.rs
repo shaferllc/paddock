@@ -370,3 +370,32 @@ fn a_restarted_daemon_takes_its_database_back() {
         TcpStream::connect(("127.0.0.1", port)).is_err()
     });
 }
+
+/// With a managed Ruby, Rails comes from that Ruby's own gems, whatever other
+/// `rails` is on `PATH`.
+#[test]
+fn rails_comes_from_the_managed_ruby() {
+    use std::os::unix::fs::PermissionsExt;
+    let sb = Sandbox::new("rails");
+    let bin = sb.paddock_dir().join("runtimes/ruby/9.9.9/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("ruby"), "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(bin.join("ruby"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    sb.paddock_ok(&["runtime", "default", "ruby", "9.9.9"]);
+    let sites = sb.root.join("sites");
+    std::fs::create_dir_all(&sites).unwrap();
+    let out = sb.paddock_ok(&[
+        "new",
+        "blog",
+        "--stack",
+        "rails",
+        "--db",
+        "sqlite",
+        "--dir",
+        sites.to_str().unwrap(),
+        "--dry-run",
+        "--json",
+    ]);
+    let plan: serde_json::Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
+    assert_eq!(plan["steps"][0]["label"], "Install the rails gem", "{plan}");
+}
