@@ -138,6 +138,18 @@ const SAFE_KEYS: &[&str] = &[
     "RACK_ENV",
 ];
 
+/// Where a quoted value ends on this line. Double quotes can be escaped.
+fn closing_quote(s: &str, q: char) -> Option<usize> {
+    let mut escaped = false;
+    for (i, c) in s.char_indices() {
+        if c == q && !escaped {
+            return Some(i);
+        }
+        escaped = q == '"' && c == '\\' && !escaped;
+    }
+    None
+}
+
 /// The box's `.env`: every key survives so the app boots the same way, but only
 /// [`SAFE_KEYS`] and the keys the user named keep their value. Comments go too.
 /// Returns the text and the keys that were blanked.
@@ -145,16 +157,20 @@ pub fn scrub_env(text: &str, pass: &[String], set: &[(String, String)]) -> (Stri
     let mut out = String::new();
     let mut blanked = Vec::new();
     let mut done: Vec<&str> = Vec::new();
-    // Inside a multi-line quoted value: (quote, keep it).
-    let mut open: Option<(char, bool)> = None;
+    // Inside a multi-line quoted value: (quote, key, lines so far if the user passed it).
+    let mut open: Option<(char, String, Option<String>)> = None;
     for line in text.lines() {
-        if let Some((q, keep)) = open {
-            if keep {
-                out.push_str(line);
-                out.push('\n');
+        if let Some((q, key, mut block)) = open.take() {
+            let end = closing_quote(line, q);
+            if let Some(b) = block.as_mut() {
+                b.push('\n');
+                // Only up to the quote: what follows it is not part of the value.
+                b.push_str(&line[..end.map_or(line.len(), |i| i + 1)]);
             }
-            if line.trim_end().ends_with(q) {
-                open = None;
+            match (end, block) {
+                (None, block) => open = Some((q, key, block)),
+                (Some(_), Some(b)) => out.push_str(&format!("{key}={b}\n")),
+                (Some(_), None) => {}
             }
             continue;
         }
@@ -174,8 +190,17 @@ pub fn scrub_env(text: &str, pass: &[String], set: &[(String, String)]) -> (Stri
         let over = set.iter().find(|(k, _)| k == key);
         let keep = over.is_none() && (pass.iter().any(|p| p == key) || SAFE_KEYS.contains(&key));
         if let Some(q) = value.chars().next().filter(|c| *c == '"' || *c == '\'') {
-            if value.len() == 1 || !value.ends_with(q) {
-                open = Some((q, keep));
+            if closing_quote(&value[1..], q).is_none() {
+                // Runs onto more lines. Only a key the user named keeps such a value.
+                let passed = over.is_none() && pass.iter().any(|p| p == key);
+                if let Some((k, _)) = over {
+                    done.push(k);
+                } else if !passed {
+                    out.push_str(&format!("{key}=\n"));
+                    blanked.push(key.to_string());
+                }
+                open = Some((q, key.to_string(), passed.then(|| value.to_string())));
+                continue;
             }
         }
         match over {
@@ -189,6 +214,10 @@ pub fn scrub_env(text: &str, pass: &[String], set: &[(String, String)]) -> (Stri
                 }
             }
         }
+    }
+    if let Some((_, key, Some(_))) = open {
+        out.push_str(&format!("{key}=\n"));
+        blanked.push(key);
     }
     for (k, v) in set {
         out.push_str(&format!("{k}={v}\n"));
@@ -577,3 +606,25 @@ pub fn discard(home: Option<&str>, be: &dyn Backend, m: &Meta) -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod env_quotes {
+    #[test]
+    fn nothing_after_a_quoted_value_leaks() {
+        for text in [
+            "APP_NAME=\"Shop\" # c\nSECRET=hunter2\n",
+            "APP_NAME='Shop' # c\nSECRET=hunter2\n",
+            "APP_NAME=\"open\nSECRET=hunter2\n",
+            "APP_NAME=\"a\\\"\nSECRET=hunter2\"\n",
+        ] {
+            let (out, _) = super::scrub_env(text, &[], &[]);
+            assert!(!out.contains("hunter2"), "{text:?} -> {out:?}");
+        }
+        let (out, _) =
+            super::scrub_env("KEY=\"l1\nl2\" # x\nSECRET=hunter2\n", &["KEY".into()], &[]);
+        assert!(
+            out.contains("KEY=\"l1\nl2\"\n") && !out.contains("hunter2"),
+            "{out:?}"
+        );
+    }
+}
