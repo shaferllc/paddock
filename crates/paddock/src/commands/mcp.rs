@@ -1474,7 +1474,10 @@ mod tests {
             &on(),
         )
         .unwrap();
-        assert_eq!(a, ["tinker", "complete", "--cursor", "6", "--json"]);
+        assert_eq!(
+            a,
+            ["tinker", "complete", "--lang", "php", "--cursor", "6", "--json"]
+        );
         assert_eq!(s.as_deref(), Some("User::"));
         let (a, s) = tinker_argv(
             "tinker_history",
