@@ -7,6 +7,7 @@ import { DplError, type Row } from "./api";
 import { mailJson, mailRun } from "./mock-mail";
 import { deployJson, deployRun } from "./mock-deploy";
 import { smsJson, smsRun } from "./mock-sms";
+import { boxJson, boxRun } from "./mock-boxes";
 import { wpStatus, wpImportStream, ensureWp } from "./mock-wp";
 import { phpExtJson, phpExtRun } from "./mock-phpext";
 import { runtimeJson, runtimeRun, RUNTIME_VERBS } from "./mock-runtimes";
@@ -295,6 +296,7 @@ export async function mockJson(args: string[]): Promise<any> {
       if (b === "show") { const { preview, has_html, attachments_n, ...full } = mails.find((m) => m.id === args[2]) ?? mails[0]; return full; }
       return mails.map(({ id, mailbox, subject, from, to, date, size, preview, has_html, attachments }) => ({ id, mailbox, subject, from, to, date, size, preview, has_html, attachments: attachments.length }));
     case "sms": return smsJson(args);
+    case "box": return boxJson(args);
     case "runtime": return runtimeJson(args, site);
     case "wp": { const s = site(args[2]); if (b !== "status" || !s) throw new DplError(`no site named \`${args[2]}\` (see \`paddock sites\`)`); return wpStatus(s); }
     case "doctor": return b ? siteDoctor(b) : doctor();
@@ -396,6 +398,7 @@ export async function mockRun(args: string[]): Promise<string> {
     case "logs": return Array.from({ length: Number(args[args.indexOf("-n") + 1]) || 50 }, (_, i) => logLine(i)).join("\n");
     case "mcp": { const cl = mcpClients.find((x) => x.client === args[args.indexOf("--client") + 1]); if (cl) cl.installed = b === "install"; else mcpClients.forEach((x) => (x.installed = b === "install")); return "ok"; }
     case "sms": return smsRun(args) ?? "ok";
+    case "box": return boxRun(args);
     case "mail": { const r = await mailRun(args, mails); if (r !== undefined) return r; } if (b === "clear") mails.length = 0; return "ok";
     case "db": {
       if (b === "list") return dbs.join("\n");
