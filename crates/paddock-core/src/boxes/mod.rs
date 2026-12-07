@@ -244,6 +244,10 @@ pub struct Meta {
     /// What the user gave this box beyond what the API could have (see [`Meta::beyond_api`]).
     #[serde(default)]
     pub grants: Vec<String>,
+    /// An API or MCP caller ran something here. It may have left processes or
+    /// files behind, so no secret is ever handed to this box afterwards.
+    #[serde(default)]
+    pub api_touched: bool,
 }
 
 impl Meta {
@@ -387,13 +391,47 @@ pub fn env_overrides(m: &Meta, url: &str) -> Vec<(String, String)> {
     v.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
 }
 
-/// Record a grant before it takes effect.
-pub fn grant(home: Option<&str>, m: &mut Meta, what: String) -> Result<()> {
-    if !m.grants.contains(&what) {
-        m.grants.push(what);
-        save(home, m)?;
+/// Someone is about to run something in a box.
+pub enum Use {
+    /// An `exec` over the API or MCP.
+    Api,
+    /// The user's own `exec`, `agent` or `attach`. `secrets` when it can carry
+    /// credentials in (`--pass`, or a terminal where one can sign in).
+    Terminal { what: String, secrets: bool },
+}
+
+/// Record the use *before* it happens, one caller at a time: the API loses a box
+/// once the user has been in it, and secrets never follow the API into one. A
+/// restart would not be enough, because planted shell files and `PATH` wrappers
+/// survive it.
+pub fn claim(home: Option<&str>, name: &str, by: Use) -> Result<Meta> {
+    let lock = std::fs::File::create(dir(home, name)?.with_extension("lock"));
+    #[cfg(unix)]
+    if let Ok(f) = &lock {
+        // SAFETY: flock on a descriptor we own; released when `lock` drops.
+        unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(f), libc::LOCK_EX) };
     }
-    Ok(())
+    let mut m = load(home, name)?;
+    match by {
+        Use::Api => {
+            check_api_caller(&m)?;
+            m.api_touched = true;
+        }
+        Use::Terminal { what, secrets } => {
+            if secrets && m.api_touched {
+                bail!(
+                    "an API or MCP caller has run commands in `{name}`, and could be waiting there \
+                     for your credentials. Keep its work (`paddock box keep {name}`) if you want \
+                     it, then make a fresh box for the agent"
+                );
+            }
+            if !m.grants.contains(&what) {
+                m.grants.push(what);
+            }
+        }
+    }
+    save(home, &m)?;
+    Ok(m)
 }
 
 /// The check every API/MCP operation on an existing box goes through.
@@ -522,7 +560,9 @@ pub fn collect(home: Option<&str>, be: &dyn Backend, m: &Meta) -> Result<Vec<Str
 
 pub fn discard(home: Option<&str>, be: &dyn Backend, m: &Meta) -> Result<()> {
     be.remove(m)?;
-    std::fs::remove_dir_all(dir(home, &m.name)?)?;
+    let d = dir(home, &m.name)?;
+    std::fs::remove_dir_all(&d)?;
+    let _ = std::fs::remove_file(d.with_extension("lock"));
     Ok(())
 }
 

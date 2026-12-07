@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{bail, Context, Result};
-use paddock_core::boxes::{self, Backend, Db, Meta, Net};
+use paddock_core::boxes::{self, Backend, Db, Meta, Net, Use};
 use paddock_core::config::LocalConfig;
 use paddock_core::dbshare as d;
 use paddock_core::ipc::{Request, Response};
@@ -26,10 +26,17 @@ pub fn run(home: Option<&str>, cmd: BoxCmd, as_json: bool, restricted: bool) -> 
         BoxCmd::Create(a) => create(home, a, as_json),
         BoxCmd::List => list(home, as_json),
         BoxCmd::Exec { name, pass, cmd } => {
-            let (m, be) = open(home, &name)?;
             check_pass(&pass)?;
-            let mut m = m;
-            record_pass(home, &mut m, &pass)?;
+            let by = if restricted {
+                Use::Api
+            } else {
+                terminal(&pass, false)
+            };
+            let m = boxes::claim(home, &name, by)?;
+            if !restricted && m.api_touched {
+                eprintln!("note: an API or MCP caller has run commands in this box; type no secrets into it.");
+            }
+            let be = boxes::backend(&m.backend)?;
             exit_with(be.exec_argv(&m, &cmd, &pass, false))
         }
         BoxCmd::Agent {
@@ -100,11 +107,19 @@ fn allowed_over_api(home: Option<&str>, cmd: &BoxCmd) -> Result<()> {
     }
 }
 
-fn record_pass(home: Option<&str>, m: &mut Meta, pass: &[String]) -> Result<()> {
-    for name in pass {
-        boxes::grant(home, m, format!("your ${name}"))?;
+/// What a command from the user's own shell brings into the box.
+fn terminal(pass: &[String], interactive: bool) -> Use {
+    let what = if !pass.is_empty() {
+        format!("your ${}", pass.join(", $"))
+    } else if interactive {
+        "an interactive terminal (possible sign-in)".into()
+    } else {
+        "commands from your terminal".into()
+    };
+    Use::Terminal {
+        what,
+        secrets: interactive || !pass.is_empty(),
     }
-    Ok(())
 }
 
 fn open(home: Option<&str>, name: &str) -> Result<(Meta, Box<dyn Backend>)> {
@@ -418,6 +433,7 @@ fn create(home: Option<&str>, a: BoxCreate, as_json: bool) -> Result<()> {
         created: snapshot::now_unix().max(0) as u64,
         port: None,
         grants: a.pass_env_key.iter().map(|k| format!(".env {k}")).collect(),
+        api_touched: false,
     };
     let url = format!("http://{name}.{}", config.primary_tld());
     let token = match &capture {
@@ -572,9 +588,10 @@ fn agent(
     pass: &[String],
     cmd: &[String],
 ) -> Result<()> {
-    let (mut m, be) = open(home, name)?;
     check_pass(pass)?;
-    record_pass(home, &mut m, pass)?;
+    // An agent can be signed in from its terminal, so it counts as carrying secrets.
+    let m = boxes::claim(home, name, terminal(pass, true))?;
+    let be = boxes::backend(&m.backend)?;
     let running = sessions(be.as_ref(), &m);
     let session = match session {
         Some(s) => s,
@@ -626,13 +643,8 @@ fn agent(
 }
 
 fn attach(home: Option<&str>, name: &str, session: Option<String>) -> Result<()> {
-    let (mut m, be) = open(home, name)?;
-    // You may sign an agent in from here, which Paddock can't see: assume so.
-    boxes::grant(
-        home,
-        &mut m,
-        "an interactive terminal (possible sign-in)".into(),
-    )?;
+    let m = boxes::claim(home, name, terminal(&[], true))?;
+    let be = boxes::backend(&m.backend)?;
     let session = match session {
         Some(s) => Some(s),
         None => sessions(be.as_ref(), &m).into_iter().next(),
@@ -835,7 +847,7 @@ mod tests {
     fn the_api_cannot_use_a_box_its_owner_gave_more_to() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().to_str().unwrap();
-        let mut m: Meta = serde_json::from_value(json!({
+        let m: Meta = serde_json::from_value(json!({
             "name": "shop--fix", "scope": "t", "root": "/x", "backend": "docker", "net": "allow",
             "allow": [], "model_port": null, "runtime": "php", "version": "8.4", "serve": null,
             "db": null, "capture": null, "agents": [], "cpus": "1", "memory": "1g",
@@ -864,7 +876,8 @@ mod tests {
         for op in ops() {
             assert!(allowed_over_api(Some(home), &op).is_ok());
         }
-        record_pass(Some(home), &mut m, &["ANTHROPIC_API_KEY".into()]).unwrap();
+        let pass = ["ANTHROPIC_API_KEY".to_string()];
+        boxes::claim(Some(home), "shop--fix", terminal(&pass, false)).unwrap();
         for op in ops() {
             let e = allowed_over_api(Some(home), &op).unwrap_err().to_string();
             assert!(e.contains("ANTHROPIC_API_KEY"), "{e}");

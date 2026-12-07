@@ -1,0 +1,93 @@
+# Boxes
+
+A box is a disposable, isolated copy of a site where a coding agent (Claude Code, Codex, or any command) can work: the code, its runtime and a copy of the database, served at `<site>--<task>.test`. When it is done you read the diff and keep it as a branch, or throw it away.
+
+Boxes need Docker Engine 28 or newer (OrbStack or Docker Desktop).
+
+## Using one
+
+```sh
+paddock box create shop fix-checkout --agent claude     # or a folder instead of `shop`
+paddock box agent shop--fix-checkout --pass ANTHROPIC_API_KEY -- claude
+paddock box attach shop--fix-checkout                   # detach with Ctrl-b d
+paddock box logs shop--fix-checkout --gateway           # what it tried to reach
+paddock box diff shop--fix-checkout
+paddock box keep shop--fix-checkout                     # branch box/shop--fix-checkout
+paddock box discard shop--fix-checkout
+```
+
+Also: `list`, `exec`, `start`, `stop` (alias `kill`; `--all`), `db-reset`. The app has the same under **Boxes**.
+
+Run several agents in one box (`agent` again) or several boxes side by side.
+
+### What goes in
+
+- **Code.** The files git tracks plus untracked files that aren't ignored, including your uncommitted changes. No history, no remotes, no `.git` of yours. For PHP, `vendor/` too (without symlinks, nested `.git` folders or credential files). `node_modules` is not copied; install it in the box.
+- **Secret files** are left out: `.env*` (except examples), `auth.json`, `.npmrc`, `.netrc`, `*.pem`, `*.key`, `*.p12`, SSH keys. A package that ships such a file needs `composer install` in the box.
+- **`.env`** is rebuilt. Every key is there, but only plain settings (`APP_ENV`, `CACHE_STORE`, ...) keep their value; the rest are blank. `--pass-env-key NAME` keeps one. `APP_KEY` is new; database and mail point inside the box. A secret written into a tracked file (say `config/services.php`) is copied like any code: Paddock doesn't scan contents.
+- **Database.** `--db copy` (default) takes a copy with secret-looking columns (passwords, tokens, secrets, API keys, emails) replaced, using the same rules as `paddock db export --redact`. Names, addresses and other personal data are **not** redacted. `--db raw` copies everything; `--db none` copies nothing. SQLite is a file in the box (needs `sqlite3`); Postgres, MySQL and MariaDB get their own server in the box (`postgres:17`, `mysql:8.4`, `mariadb:11`, which may differ from your version) and need Paddock running for the export. `db-reset` goes back to the starting copy.
+
+### Network
+
+| `--net` | The box can reach |
+|---|---|
+| `off` | its own database, and Paddock's capture |
+| `allow` (default) | the above, plus HTTP and HTTPS to package registries and model APIs (`DEFAULT_ALLOW` in `crates/paddock-core/src/boxes/mod.rs`) and any `--allow-host` |
+| `open` | the above, plus HTTP and HTTPS to any public host |
+
+Only ports 80 and 443, only by host name, only IPv4. There is no SSH, no direct TCP and no external DNS in any mode. Tools must honour `HTTP_PROXY`/`HTTPS_PROXY`.
+
+A **local model** is opt-in: `--model-port 11434` lets the box reach that one port on your machine as `paddock-gw:11434` (`OLLAMA_HOST` is set). Whatever listens there is exposed to the box, including an API that can pull or delete models.
+
+### Watching and stopping
+
+- `paddock box logs` is the app's output; `--gateway` shows every allowed and refused connection.
+- Dumps, queries, errors and logs sent by a Paddock client or dumps package show in Paddock's Debug screens, filed under the box's name and a `box-…` environment. This uses remote ingest (`paddock ingest status` lists the token); `--no-capture` turns it off. Paddock must be running.
+- Mail the app sends over SMTP appears as a dump labelled `mail: <subject>`. It does **not** show in the Mail screen.
+- Limits: `--cpus` (2), `--memory` (4g), 1024 processes. Disk is not limited.
+- `paddock box stop` kills the box, its database and its network path at once.
+
+### Finishing
+
+`diff` and `keep` read the box's files; nothing of the box's is run or written to your disk as a file. `keep` creates `box/<name>` (or `--branch`) and never merges, checks out, pushes or overwrites a branch. Its first commit is the uncommitted work you had when the box was made. Symlinks the box added or changed, special files, files over 20 MB and secret file names are left out, with a warning.
+
+`diff` lists changed files that can run code on your machine (`composer.json`, `package.json`, Makefiles, editor and agent settings, hooks, CI files, `paddock.toml`, scripts, ...). The list can't be complete: **a kept branch is untrusted code**. Read it before you check it out and run it.
+
+## API and MCP
+
+`GET /api/v1/boxes`, `.../{box}/diff`, `POST /api/v1/boxes`, `.../exec`, `.../stop`, `.../keep`, `DELETE .../{box}` (`confirm`). In MCP the two reads are always there; the rest need `--allow-manage`.
+
+The API can only make `allow` or `off` boxes with a redacted or empty database. It cannot pass credentials or `.env` keys. And it cannot run in, diff or keep a box you gave more to (open network, raw data, extra hosts, a model port, `.env` keys) or have used yourself: any `exec`, `agent` or `attach` from your terminal. It can still stop or discard it.
+
+The reverse also holds. Once the API or MCP has run a command in a box, `--pass`, `agent` and `attach` are **refused** there: it could have left a process, shell file or `PATH` wrapper waiting for your credentials, and a restart would not remove the files. Keep the work if you want it and make a fresh box. A plain `exec` still works, with a warning.
+
+## Backends
+
+- **docker** (default): Docker Engine 28+.
+- **apple** (Apple `container`, a VM per box): **refused in every mode**. Its `--internal` network is documented as host-only, so a guest could still reach this Mac, and Paddock won't claim an isolation it can't enforce. Not tested against a real install.
+
+## Threat model
+
+Assume everything inside a box is hostile: the agent, its dependencies, the app.
+
+### How it is contained
+
+- The box is on a per-box Docker network that is `--internal` with an isolated gateway: no default route, no external DNS, no host-side address. Unsetting the proxy variables leaves it with nothing.
+- Its neighbours are its database and a **gateway** container (`gateway.py`) that the box cannot change. The gateway allows only listed host names on 80/443, resolves the name itself, refuses unless every address is public, and connects to the address it checked (so DNS rebinding doesn't help).
+- Capture goes through the gateway, which forwards only the ingest paths to Paddock's token-gated ingest port and adds the token itself. The box never has the token and cannot reach Paddock's API, dashboard or any viewer route, so it cannot control Paddock or create boxes.
+- No mounts of any kind: not your home folder, the Docker socket, SSH keys or the checkout. No capabilities, `no-new-privileges`, non-root, with CPU, memory and process limits.
+- Credentials passed with `--pass` go to that one process, by name, through `docker exec`; they are not in the image, the container config or Paddock's files.
+- Coming back, the box's tar is never extracted: it is streamed into `git fast-import` in a private repository, with your git config and hooks off.
+
+`scripts/test-boxes.sh` checks these against a real engine.
+
+### What it does not protect against
+
+- **A container is not a VM.** A kernel or engine escape defeats all of this. On macOS the engine's own Linux VM stands between a box and your Mac.
+- **Exfiltration through allowed hosts.** Anything the box can read (code, database copy, passed credentials) can be sent to an allowed host: publishing a package, calling a model API or GitHub API with the attacker's key. The gateway sees host names, not what is sent, and can't stop domain fronting inside one CDN. Use `--net off` when that matters.
+- **Passed credentials** are readable by everything in the box and could be written into the work. Use a key you can revoke, with a spend limit.
+- **The app in your browser.** `<site>--<task>.test` runs the box's code in your browser like any web page: don't type real passwords into it.
+- **Captured data is the box's word.** It can send fake or noisy dumps and errors (rate limited).
+- **The kept branch** is code written by something you don't trust (see Finishing).
+- **Disk.** A box can fill the engine's disk.
+- A public address that belongs to your own network (a routable IP on your router or machine) counts as public in `allow`/`open`.

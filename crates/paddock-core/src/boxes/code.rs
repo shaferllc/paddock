@@ -199,7 +199,11 @@ fn command(repo: &Path, args: &[&str]) -> Command {
     c
 }
 
-fn run(mut c: Command, stdin: Option<&[u8]>) -> Result<Vec<u8>> {
+fn run(c: Command, stdin: Option<&[u8]>) -> Result<Vec<u8>> {
+    run_ok(c, stdin, &[0])
+}
+
+fn run_ok(mut c: Command, stdin: Option<&[u8]>, ok: &[i32]) -> Result<Vec<u8>> {
     c.stdin(if stdin.is_some() {
         Stdio::piped()
     } else {
@@ -217,8 +221,7 @@ fn run(mut c: Command, stdin: Option<&[u8]>) -> Result<Vec<u8>> {
     if let Some(w) = writer {
         let _ = w.join();
     }
-    // `check-ignore` exits 1 for "nothing is ignored".
-    if !out.status.success() && !(out.status.code() == Some(1) && out.stderr.is_empty()) {
+    if !out.status.code().is_some_and(|code| ok.contains(&code)) {
         bail!("git: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
     Ok(out.stdout)
@@ -397,7 +400,8 @@ fn ignored(repo: &Path, paths: &[String]) -> Result<BTreeSet<String>> {
         .args(["check-ignore", "--no-index", "-z", "--stdin"])
         .current_dir(&scratch);
     let input: Vec<u8> = paths.iter().flat_map(|p| p.bytes().chain([0])).collect();
-    let out = run(c, Some(&input));
+    // `check-ignore` exits 1 for "nothing is ignored".
+    let out = run_ok(c, Some(&input), &[0, 1]);
     let _ = std::fs::remove_dir_all(&scratch);
     Ok(nul_list(&out?).into_iter().collect())
 }
@@ -432,6 +436,11 @@ pub fn import(repo: &Path, tar: impl Read, prefix: &str) -> Result<Vec<String>> 
         }
         // The box's own repository is expected; nothing in it is ever read.
         if rel == ".git" || rel.starts_with(".git/") {
+            continue;
+        }
+        // Installed dependencies are not the work; skip them before they count against the caps.
+        if !base.contains_key(&rel) && rel.split('/').any(|c| c == "node_modules" || c == "vendor")
+        {
             continue;
         }
         if !safe_path(&rel) {

@@ -112,6 +112,7 @@ fn meta(root: &Path, scope: &str) -> Meta {
         created: 0,
         port: None,
         grants: vec![],
+        api_touched: false,
     }
 }
 
@@ -187,6 +188,7 @@ fn create_diff_keep_discard_against_a_hostile_box() {
         ("work/new.php", T::Regular, "new\n"),
         ("work/.gitignore", T::Regular, "ignored/\n.env\n"),
         ("work/ignored/junk", T::Regular, "junk\n"),
+        ("work/node_modules/x/index.js", T::Regular, "dep\n"),
         ("work/.env", T::Regular, "STOLEN=1\n"),
         ("work/.git/hooks/post-checkout", T::Regular, "#!/bin/sh\n"),
         ("work/.GIT/config", T::Regular, "[core]\n"),
@@ -218,7 +220,8 @@ fn create_diff_keep_discard_against_a_hostile_box() {
         "TRACKED-SECRET\n"
     );
     assert!(code::keep(&repo, &root, "box/shop--fix").is_err());
-    assert!(code::keep(&repo, &root, "bad..name").is_err());
+    let e = code::keep(&repo, &root, "bad..name").unwrap_err();
+    assert!(e.to_string().contains("not a valid branch name"), "{e}");
 
     // An export with nothing in it is a broken box, not "delete the project".
     *fake.export.borrow_mut() = tar_of(&[]);
@@ -367,6 +370,31 @@ fn api_callers_are_refused_boxes_with_more_than_they_could_ask_for() {
         redacted: false,
     })));
     assert!(!with(|m| m.net = Net::Off));
+}
+
+#[test]
+fn the_api_and_the_users_secrets_never_share_a_box() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = Some(tmp.path().to_str().unwrap());
+    let human = |secrets| Use::Terminal {
+        what: "used from a terminal".into(),
+        secrets,
+    };
+    let fresh = || save(home, &meta(Path::new("/x"), "t")).unwrap();
+
+    // API first: the user can look around, but no secret goes in.
+    fresh();
+    assert!(claim(home, "shop--fix", Use::Api).unwrap().api_touched);
+    let e = claim(home, "shop--fix", human(true))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("fresh box"), "{e}");
+    assert!(claim(home, "shop--fix", human(false)).is_ok());
+
+    // User first, even without --pass: the API is out.
+    fresh();
+    claim(home, "shop--fix", human(false)).unwrap();
+    assert!(claim(home, "shop--fix", Use::Api).is_err());
 }
 
 #[test]
