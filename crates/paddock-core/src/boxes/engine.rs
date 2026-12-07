@@ -1,6 +1,6 @@
 //! The engines a box can run on.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -9,6 +9,7 @@ use anyhow::{bail, Context, Result};
 use super::{box_env, Meta, Net};
 
 const GATEWAY: &str = include_str!("gateway.py");
+const MAX_EXPORT: u64 = 4 << 30;
 const GATEWAY_IMAGE: &str = "python:3.13-alpine";
 
 pub trait Backend {
@@ -209,8 +210,8 @@ impl Docker {
         Ok(tag)
     }
 
-    /// `tar -C dir what | docker cp - container:/work`, owned by the box user.
-    fn copy_in(&self, container: &str, dir: &Path, what: &str) -> Result<()> {
+    /// `tar -C dir . | docker cp - container:/work`, owned by the box user.
+    fn copy_in(&self, container: &str, dir: &Path) -> Result<()> {
         let bsd = Command::new("tar")
             .arg("--version")
             .output()
@@ -232,7 +233,7 @@ impl Docker {
             .args(owner)
             .arg("-C")
             .arg(dir)
-            .args(["-cf", "-", what])
+            .args(["-cf", "-", "."])
             .env("COPYFILE_DISABLE", "1")
             .stdout(Stdio::piped())
             .spawn()
@@ -419,9 +420,15 @@ impl Backend for Docker {
             .run(&s(&["version", "-f", "{{.Server.Version}}"]))
             .context("Docker is not running (`open -g -a OrbStack`, or start Docker Desktop)")?;
         // Older engines silently ignore the isolated-gateway option, leaving a path to the host.
-        let major: u32 = v.split('.').next().and_then(|n| n.parse().ok()).unwrap_or(0);
+        let major: u32 = v
+            .split('.')
+            .next()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0);
         if major < 28 {
-            bail!("Docker Engine {v} can't isolate a box from this machine; boxes need 28 or newer");
+            bail!(
+                "Docker Engine {v} can't isolate a box from this machine; boxes need 28 or newer"
+            );
         }
         Ok(())
     }
@@ -446,12 +453,7 @@ impl Backend for Docker {
             self.db_up(m, &dir.join(db.seed_name()))?;
         }
         self.run(&self.box_args(m, &image))?;
-        self.copy_in(&m.id(), &dir.join("stage"), ".")?;
-        // Installed PHP packages are portable; node_modules (native binaries) are not.
-        let vendor = m.root.join("vendor");
-        if m.runtime == "php" && vendor.is_dir() && !vendor.is_symlink() {
-            self.copy_in(&m.id(), &m.root, "vendor")?;
-        }
+        self.copy_in(&m.id(), &dir.join("stage"))?;
         self.run(&s(&["start", &m.id()]))?;
         self.gateway_up(m, ingest)?;
         self.port(m)
@@ -519,13 +521,23 @@ impl Backend for Docker {
     }
 
     fn export(&self, m: &Meta, dest: &Path) -> Result<()> {
-        let file = std::fs::File::create(dest)?;
-        let status = self
+        let mut file = std::fs::File::create(dest)?;
+        let mut child = self
             .cmd()
             .args(["cp", &format!("{}:/work", m.id()), "-"])
-            .stdout(file)
-            .status()?;
-        if !status.success() {
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut out = child.stdout.take().context("no stdout")?;
+        let copied = std::io::copy(&mut (&mut out).take(MAX_EXPORT + 1), &mut file)?;
+        if copied > MAX_EXPORT {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!(
+                "the box's files are over {} GB; remove build output first",
+                MAX_EXPORT >> 30
+            );
+        }
+        if !child.wait()?.success() {
             bail!("reading the box's files failed");
         }
         Ok(())

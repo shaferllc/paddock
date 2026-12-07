@@ -312,10 +312,7 @@ pub fn box_env(m: &Meta) -> Vec<(String, String)> {
     if m.capture.is_some() {
         e.push(("DUMPS_HOST", "paddock-gw".into()));
         e.push(("DUMPS_PORT", "9912".into()));
-        e.push((
-            "PADDOCK_INGEST_URL",
-            "http://paddock-gw:9915/ingest".into(),
-        ));
+        e.push(("PADDOCK_INGEST_URL", "http://paddock-gw:9915/ingest".into()));
         // A placeholder: the gateway holds the real token.
         e.push(("PADDOCK_INGEST_TOKEN", "box".into()));
         e.push(("PADDOCK_SITE", m.name.clone()));
@@ -425,6 +422,10 @@ pub fn create(home: Option<&str>, be: &dyn Backend, req: Create) -> Result<Creat
                 std::fs::create_dir_all(dest.parent().context("no parent")?)?;
                 std::fs::copy(&kept, dest)?;
             }
+        }
+        // Installed PHP packages are portable; node_modules (native binaries) are not.
+        if m.runtime == "php" {
+            code::copy_dependencies(&m.root.join("vendor"), &stage.join("vendor"))?;
         }
         save(home, &m)?;
         m.port = Some(be.up(&m, &d, req.ingest.as_ref())?);

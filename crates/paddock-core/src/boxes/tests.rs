@@ -152,7 +152,11 @@ fn create_diff_keep_discard_against_a_hostile_box() {
     git(&root, &["add", "-A", "-f", "."]);
     git(&root, &["commit", "-qm", "init"]);
     std::fs::write(root.join("a.php"), "uncommitted\n").unwrap();
-    std::fs::write(root.join(".env"), "APP_NAME=Shop\nSTRIPE_SECRET=sk_live_x\n").unwrap();
+    std::fs::write(
+        root.join(".env"),
+        "APP_NAME=Shop\nSTRIPE_SECRET=sk_live_x\n",
+    )
+    .unwrap();
     let head = git(&root, &["rev-parse", "HEAD"]);
 
     let fake = Fake::default();
@@ -192,7 +196,10 @@ fn create_diff_keep_discard_against_a_hostile_box() {
     ]);
     let m = load(Some(home), "shop--fix").unwrap();
     let warnings = collect(Some(home), &fake, &m).unwrap();
-    assert!(warnings.iter().any(|w| w.contains("symlink link")), "{warnings:?}");
+    assert!(
+        warnings.iter().any(|w| w.contains("symlink link")),
+        "{warnings:?}"
+    );
     let repo = dir(Some(home), "shop--fix").unwrap().join("repo.git");
     let names = code::diff(&repo, &["--name-status"]).unwrap();
     assert_eq!(names, "M\ta.php\nD\tgone.php\nA\tnew.php\n");
@@ -201,8 +208,14 @@ fn create_diff_keep_discard_against_a_hostile_box() {
     assert_eq!(git(&root, &["show", "box/shop--fix:a.php"]), "agent\n");
     // A branch, nothing else: HEAD, the work tree and the secret file are untouched.
     assert_eq!(git(&root, &["rev-parse", "HEAD"]), head);
-    assert_eq!(std::fs::read_to_string(root.join("a.php")).unwrap(), "uncommitted\n");
-    assert_eq!(git(&root, &["show", "box/shop--fix:server.key"]), "TRACKED-SECRET\n");
+    assert_eq!(
+        std::fs::read_to_string(root.join("a.php")).unwrap(),
+        "uncommitted\n"
+    );
+    assert_eq!(
+        git(&root, &["show", "box/shop--fix:server.key"]),
+        "TRACKED-SECRET\n"
+    );
     assert!(code::keep(&repo, &root, "box/shop--fix").is_err());
     assert!(code::keep(&repo, &root, "bad..name").is_err());
 
@@ -212,6 +225,126 @@ fn create_diff_keep_discard_against_a_hostile_box() {
 
     discard(Some(home), &fake, &m).unwrap();
     assert!(list(Some(home)).is_empty());
+}
+
+#[test]
+fn files_that_run_on_the_host_are_flagged_however_they_are_spelled() {
+    for p in [
+        "Makefile",
+        "gnumakefile",
+        "PACKAGE.JSON",
+        ".MCP.json",
+        ".devcontainer/devcontainer.json",
+        ".VSCode/tasks.json",
+        ".idea/x.xml",
+        ".cursor/rules",
+        "mise.toml",
+        "lefthook.yml",
+        ".pre-commit-config.yaml",
+        ".envrc",
+        "composer.lock",
+        "sub/dir/.husky/pre-commit",
+        "vite.config.ts",
+        "tools/ünïcode \"quoted\".sh",
+    ] {
+        assert!(code::runs_on_host(p), "{p}");
+    }
+    assert!(!code::runs_on_host("app/Models/User.php"));
+}
+
+#[test]
+fn quoted_names_reach_the_review_list_unquoted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("shop");
+    std::fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "-q"]);
+    std::fs::write(root.join("a"), "a").unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-qm", "init"]);
+    let repo = tmp.path().join("repo.git");
+    code::snapshot(&root, &repo, &tmp.path().join("stage")).unwrap();
+    let tar = tar_of(&[
+        ("work/a", tar::EntryType::Regular, "a"),
+        ("work/h\u{e9}.sh", tar::EntryType::Regular, "x"),
+    ]);
+    code::import(&repo, tar.as_slice(), "work").unwrap();
+    let files = code::changed_files(&repo).unwrap();
+    assert_eq!(files, ["h\u{e9}.sh"]);
+    assert!(code::runs_on_host(&files[0]));
+}
+
+#[test]
+fn oversized_pax_and_sparse_entries_never_get_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("shop");
+    std::fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["commit", "-qm", "init", "--allow-empty"]);
+    let repo = tmp.path().join("repo.git");
+    code::snapshot(&root, &repo, &tmp.path().join("stage")).unwrap();
+
+    let big = vec![b'x'; (20 << 20) + 1];
+    let mut b = tar::Builder::new(Vec::new());
+    // The header claims 1 byte; the PAX record says what is really there.
+    let size = big.len().to_string();
+    b.append_pax_extensions([("size", size.as_bytes())])
+        .unwrap();
+    let mut h = tar::Header::new_ustar();
+    h.set_path("work/big").unwrap();
+    h.set_mode(0o644);
+    h.set_size(1);
+    h.set_cksum();
+    b.append(&h, big.as_slice()).unwrap();
+    let mut s = tar::Header::new_gnu();
+    s.set_path("work/sparse").unwrap();
+    s.set_entry_type(tar::EntryType::Continuous);
+    s.set_mode(0o644);
+    s.set_size(0);
+    s.set_cksum();
+    b.append(&s, &b""[..]).unwrap();
+    let mut ok = tar::Header::new_gnu();
+    ok.set_path("work/ok").unwrap();
+    ok.set_mode(0o644);
+    ok.set_size(2);
+    ok.set_cksum();
+    b.append(&ok, &b"ok"[..]).unwrap();
+
+    let warnings = code::import(&repo, b.into_inner().unwrap().as_slice(), "work").unwrap();
+    assert!(
+        warnings.iter().any(|w| w.contains("skipped big")),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.iter().any(|w| w.contains("sparse")),
+        "{warnings:?}"
+    );
+    assert_eq!(code::changed_files(&repo).unwrap(), ["ok"]);
+}
+
+#[test]
+fn dependencies_are_copied_without_secrets_repositories_or_links() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, dest) = (tmp.path().join("vendor"), tmp.path().join("out"));
+    for f in [
+        "a/code.php",
+        "a/auth.json",
+        "a/.env",
+        "a/id_rsa",
+        "a/.git/config",
+        "a/x.key",
+    ] {
+        let p = src.join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, "x").unwrap();
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/etc", src.join("a/link")).unwrap();
+    code::copy_dependencies(&src, &dest).unwrap();
+    let left: Vec<_> = std::fs::read_dir(dest.join("a"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["code.php"]);
 }
 
 #[test]
@@ -245,7 +378,10 @@ fn env_is_deny_by_default() {
                 PEM=\"-----BEGIN\nMIIEsecret==\n-----END\"\nPASSED=ok\nDB_HOST=10.0.0.1\n";
     let set = [("DB_HOST".to_string(), "db".to_string())];
     let (out, blanked) = scrub_env(text, &["PASSED".to_string()], &set);
-    assert_eq!(out, "APP_ENV=local\nAPI_KEY=\nTOKEN=\nPEM=\nPASSED=ok\nDB_HOST=db\n");
+    assert_eq!(
+        out,
+        "APP_ENV=local\nAPI_KEY=\nTOKEN=\nPEM=\nPASSED=ok\nDB_HOST=db\n"
+    );
     assert_eq!(blanked, ["API_KEY", "TOKEN", "PEM"]);
 }
 
@@ -257,10 +393,25 @@ fn names_hosts_paths_and_ports() {
         assert!(!valid_name(bad), "{bad}");
     }
     assert!(valid_host("api.anthropic.com") && valid_host(".example.com"));
-    for bad in ["localhost", "127.0.0.1", "169.254.169.254", "2130706433", "a b.com", "A.com"] {
+    for bad in [
+        "localhost",
+        "127.0.0.1",
+        "169.254.169.254",
+        "2130706433",
+        "a b.com",
+        "A.com",
+    ] {
         assert!(!valid_host(bad), "{bad}");
     }
-    for bad in ["", "/etc/x", "a/../b", ".git/config", "a/.Git/x", "a/.g\u{200c}it/x", "git~1/x"] {
+    for bad in [
+        "",
+        "/etc/x",
+        "a/../b",
+        ".git/config",
+        "a/.Git/x",
+        "a/.g\u{200c}it/x",
+        "git~1/x",
+    ] {
         assert!(!code::safe_path(bad), "{bad:?}");
     }
     assert!(code::safe_path(".github/workflows/ci.yml"));
@@ -288,7 +439,14 @@ fn the_box_is_run_without_mounts_capabilities_or_secrets() {
     ] {
         assert!(args.contains(want), "{want}");
     }
-    for never in ["-v ", "--mount", "--privileged", "docker.sock", "--network host", "-p "] {
+    for never in [
+        "-v ",
+        "--mount",
+        "--privileged",
+        "docker.sock",
+        "--network host",
+        "-p ",
+    ] {
         assert!(!args.contains(never), "{never}");
     }
     let exec = docker.exec_argv(&m, &["claude".into()], &["ANTHROPIC_API_KEY".into()], false);

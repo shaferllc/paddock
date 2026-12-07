@@ -52,24 +52,140 @@ pub fn is_secret_file(path: &str) -> bool {
         || name.starts_with("id_ed25519")
 }
 
-/// Changes to these can run code on the host once the branch is checked out.
+/// Changes to these can run code on the host once the branch is checked out,
+/// opened in an editor or installed. Errs towards flagging; compared without
+/// case because macOS file names are.
 pub fn runs_on_host(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    matches!(
-        name,
-        "paddock.toml"
-            | "composer.json"
-            | "package.json"
-            | "Makefile"
-            | "Gemfile"
-            | "Rakefile"
-            | "build.rs"
-            | ".gitattributes"
-            | ".gitmodules"
-    ) || path.starts_with(".husky/")
-        || path.starts_with(".claude/")
-        || path.starts_with(".vscode/")
-        || path.starts_with(".github/")
+    let path = path.to_lowercase();
+    // Tool folders, at any depth.
+    const DIRS: &[&str] = &[
+        ".husky",
+        ".claude",
+        ".codex",
+        ".cursor",
+        ".vscode",
+        ".idea",
+        ".devcontainer",
+        ".github",
+        ".githooks",
+        ".mise",
+        ".config",
+        ".cargo",
+        ".bundle",
+        ".yarn",
+        ".mvn",
+        "bin",
+        "scripts",
+    ];
+    let mut parts: Vec<&str> = path.split('/').collect();
+    let name = parts.pop().unwrap_or("");
+    if parts.iter().any(|d| DIRS.contains(d)) {
+        return true;
+    }
+    const NAMES: &[&str] = &[
+        "paddock.toml",
+        "composer.json",
+        "composer.lock",
+        "package.json",
+        "package-lock.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "bun.lockb",
+        "bun.lock",
+        ".npmrc",
+        ".yarnrc",
+        ".yarnrc.yml",
+        ".pnpmfile.cjs",
+        "makefile",
+        "gnumakefile",
+        "justfile",
+        "taskfile.yml",
+        "taskfile.yaml",
+        "gemfile",
+        "gemfile.lock",
+        "rakefile",
+        "build.rs",
+        "cargo.toml",
+        "pyproject.toml",
+        "setup.py",
+        "setup.cfg",
+        "conftest.py",
+        "go.mod",
+        "dockerfile",
+        "procfile",
+        "artisan",
+        ".envrc",
+        ".mcp.json",
+        "mcp.json",
+        "claude.md",
+        "agents.md",
+        ".gitattributes",
+        ".gitmodules",
+        ".tool-versions",
+        "mise.toml",
+        ".mise.toml",
+        "lefthook.yml",
+        "lefthook.yaml",
+        ".lefthook.yml",
+        ".pre-commit-config.yaml",
+        ".pre-commit-config.yml",
+        ".phpstorm.meta.php",
+        ".php-cs-fixer.php",
+        ".php-cs-fixer.dist.php",
+    ];
+    NAMES.contains(&name)
+        || name.starts_with("docker-compose")
+        || name.starts_with("compose.")
+        || name.contains(".config.")
+        || name.ends_with(".sh")
+        || name.ends_with(".gemspec")
+}
+
+/// The paths `base..result` touches, exactly as they are (never git's quoted form).
+pub fn changed_files(repo: &Path) -> Result<Vec<String>> {
+    let out = run(
+        command(
+            repo,
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-renames",
+                "--name-only",
+                "-z",
+                "base",
+                "result",
+                "--",
+            ],
+        ),
+        None,
+    )?;
+    Ok(nul_list(&out))
+}
+
+/// Dependency folders are copied from the host unfiltered by git, so filter
+/// them here: no credentials, no nested repositories, no symlinks.
+pub fn copy_dependencies(src: &Path, dest: &Path) -> Result<()> {
+    if !src.symlink_metadata().is_ok_and(|m| m.is_dir()) || dest.is_symlink() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dest)?;
+    for e in std::fs::read_dir(src)? {
+        let e = e?;
+        let name = e.file_name();
+        let text = name.to_string_lossy();
+        let kind = e.file_type()?;
+        if kind.is_symlink() || text.eq_ignore_ascii_case(".git") || is_secret_file(&text) {
+            continue;
+        }
+        let to = dest.join(&name);
+        if kind.is_dir() {
+            copy_dependencies(&e.path(), &to)?;
+        } else if kind.is_file() && !to.is_symlink() {
+            std::fs::copy(e.path(), to)?;
+        }
+    }
+    Ok(())
 }
 
 fn command(repo: &Path, args: &[&str]) -> Command {
@@ -157,7 +273,10 @@ fn commit(repo: &Path, branch: &str, parent: &str, msg: &str, changes: &[Change]
 /// Returns the paths that were withheld because they hold secrets.
 pub fn snapshot(root: &Path, repo: &Path, stage: &Path) -> Result<Vec<String>> {
     if !root.join(".git").exists() {
-        bail!("{} is not a git checkout; a box needs git to show what changed", root.display());
+        bail!(
+            "{} is not a git checkout; a box needs git to show what changed",
+            root.display()
+        );
     }
     let head = user_git(root, &["rev-parse", "--verify", "HEAD"])
         .context("the checkout has no commits yet")?;
@@ -171,7 +290,13 @@ pub fn snapshot(root: &Path, repo: &Path, stage: &Path) -> Result<Vec<String>> {
 
     let list = nul_list(&user_git(
         root,
-        &["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        &[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
     )?);
     let mut changes = Vec::new();
     let mut withheld = Vec::new();
@@ -206,13 +331,22 @@ pub fn snapshot(root: &Path, repo: &Path, stage: &Path) -> Result<Vec<String>> {
             let target = std::fs::read_link(&src)?;
             #[cfg(unix)]
             std::os::unix::fs::symlink(&target, &dest)?;
-            changes.push((rel, Some(("120000", target.to_string_lossy().into_owned().into_bytes()))));
+            changes.push((
+                rel,
+                Some(("120000", target.to_string_lossy().into_owned().into_bytes())),
+            ));
         } else if meta.is_file() {
             std::fs::copy(&src, &dest)?;
             changes.push((rel, Some((mode_of(&meta), std::fs::read(&src)?))));
         }
     }
-    commit(repo, "base", &head, "box baseline (HEAD plus uncommitted changes)", &changes)?;
+    commit(
+        repo,
+        "base",
+        &head,
+        "box baseline (HEAD plus uncommitted changes)",
+        &changes,
+    )?;
     Ok(withheld)
 }
 
@@ -227,7 +361,10 @@ fn mode_of(meta: &std::fs::Metadata) -> &'static str {
 
 /// `path -> (mode, object id)` of a commit's tree.
 fn tree(repo: &Path, rev: &str) -> Result<BTreeMap<String, (String, String)>> {
-    let out = run(command(repo, &["ls-tree", "-r", "-z", "--full-tree", rev]), None)?;
+    let out = run(
+        command(repo, &["ls-tree", "-r", "-z", "--full-tree", rev]),
+        None,
+    )?;
     Ok(nul_list(&out)
         .into_iter()
         .filter_map(|l| {
@@ -246,7 +383,10 @@ fn ignored(repo: &Path, paths: &[String]) -> Result<BTreeSet<String>> {
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(&scratch)?;
     for (path, (mode, oid)) in tree(repo, "base")? {
-        if mode.starts_with("100") && (path == ".gitignore" || path.ends_with("/.gitignore")) && safe_path(&path) {
+        if mode.starts_with("100")
+            && (path == ".gitignore" || path.ends_with("/.gitignore"))
+            && safe_path(&path)
+        {
             let dest = scratch.join(&path);
             std::fs::create_dir_all(dest.parent().context("no parent")?)?;
             std::fs::write(dest, run(command(repo, &["cat-file", "blob", &oid]), None)?)?;
@@ -295,7 +435,10 @@ pub fn import(repo: &Path, tar: impl Read, prefix: &str) -> Result<Vec<String>> 
             continue;
         }
         if !safe_path(&rel) {
-            warnings.push(format!("skipped unsafe path {}", crate::repo::printable(&rel)));
+            warnings.push(format!(
+                "skipped unsafe path {}",
+                crate::repo::printable(&rel)
+            ));
             continue;
         }
         if is_secret_file(&rel) {
@@ -304,7 +447,10 @@ pub fn import(repo: &Path, tar: impl Read, prefix: &str) -> Result<Vec<String>> 
         seen.insert(rel.clone());
         if kind.is_symlink() {
             // Only symlinks the project already had: a new one could point anywhere.
-            let target = entry.link_name_bytes().map(|b| b.into_owned()).unwrap_or_default();
+            let target = entry
+                .link_name_bytes()
+                .map(|b| b.into_owned())
+                .unwrap_or_default();
             let same = match base.get(&rel) {
                 Some((mode, oid)) if mode == "120000" => {
                     run(command(repo, &["cat-file", "blob", oid]), None)? == target
@@ -316,30 +462,41 @@ pub fn import(repo: &Path, tar: impl Read, prefix: &str) -> Result<Vec<String>> 
             }
             continue;
         }
+        // Sparse entries land here too: their real size is not the stored one.
         if !kind.is_file() {
             warnings.push(format!("skipped special file {rel}"));
             continue;
         }
-        let size = entry.header().size()?;
-        if size > MAX_FILE {
-            // Dependency folders are ignored anyway; only report real losses.
+        let mode = if entry.header().mode()? & 0o111 != 0 {
+            "100755"
+        } else {
+            "100644"
+        };
+        // `size()` honours PAX overrides; the header field alone does not. The
+        // read is capped as well, so neither can be used to get past the limit.
+        let mut data = Vec::new();
+        if entry.size() <= MAX_FILE {
+            (&mut entry).take(MAX_FILE + 1).read_to_end(&mut data)?;
+        }
+        if entry.size() > MAX_FILE || data.len() as u64 > MAX_FILE {
             warnings.push(format!("skipped {rel}: larger than {} MB", MAX_FILE >> 20));
             continue;
         }
-        total += size;
+        total += data.len() as u64;
         if total > MAX_TOTAL {
             // ponytail: files are held in memory; stream into fast-import if boxes get this big.
             bail!("the box holds more than {} MB of files", MAX_TOTAL >> 20);
         }
-        let mode = if entry.header().mode()? & 0o111 != 0 { "100755" } else { "100644" };
-        let mut data = Vec::with_capacity(size as usize);
-        entry.read_to_end(&mut data)?;
         files.insert(rel, (mode, data));
     }
     if seen.is_empty() {
         bail!("the box returned no files; refusing to record that as deleting everything");
     }
-    let new: Vec<String> = files.keys().filter(|p| !base.contains_key(*p)).cloned().collect();
+    let new: Vec<String> = files
+        .keys()
+        .filter(|p| !base.contains_key(*p))
+        .cloned()
+        .collect();
     let skip = ignored(repo, &new)?;
     let mut changes: Vec<Change> = files
         .into_iter()
