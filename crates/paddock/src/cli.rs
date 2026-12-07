@@ -3380,6 +3380,9 @@ pub struct BoxCreate {
     pub site: String,
     /// What the box is for; it answers on `<site>--<task>.test`.
     pub task: String,
+    /// Only accept a site name, never a folder (what the API passes).
+    #[arg(long, hide = true)]
+    pub site_only: bool,
     /// off, allow (registries and model APIs) or open (any public host).
     #[arg(long, default_value = "allow")]
     pub net: String,

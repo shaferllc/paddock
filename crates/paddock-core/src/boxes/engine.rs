@@ -96,10 +96,29 @@ pub struct Docker {
 impl Default for Docker {
     fn default() -> Self {
         Docker {
-            bin: crate::env::var("PADDOCK_DOCKER").unwrap_or_else(|| "docker".into()),
+            bin: crate::env::var("PADDOCK_DOCKER").unwrap_or_else(find_docker),
             label: crate::env::var("PADDOCK_BOX_LABEL"),
         }
     }
+}
+
+/// The daemon and the app run with a short PATH; look where Docker installs itself.
+fn find_docker() -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let on_path = std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("docker").is_file()));
+    if !on_path {
+        for p in [
+            "/usr/local/bin/docker".to_string(),
+            "/opt/homebrew/bin/docker".to_string(),
+            format!("{home}/.orbstack/bin/docker"),
+        ] {
+            if Path::new(&p).is_file() {
+                return p;
+            }
+        }
+    }
+    "docker".into()
 }
 
 fn s(v: &[&str]) -> Vec<String> {

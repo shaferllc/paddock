@@ -105,6 +105,293 @@
         "summary": "Stop and rebuild every php-fpm/Octane backend."
       }
     },
+    "/api/v1/boxes": {
+      "get": {
+        "operationId": "box_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Boxes and the agents running in them."
+      },
+      "post": {
+        "operationId": "box_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "db": {
+                    "enum": [
+                      "copy",
+                      "none"
+                    ],
+                    "type": "string"
+                  },
+                  "net": {
+                    "enum": [
+                      "allow",
+                      "off"
+                    ],
+                    "type": "string"
+                  },
+                  "site": {
+                    "type": "string"
+                  },
+                  "task": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "site",
+                  "task"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Job accepted"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Copy a site into a new isolated box."
+      }
+    },
+    "/api/v1/boxes/{box}": {
+      "delete": {
+        "operationId": "box_discard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "box",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "confirm": {
+                    "description": "Must equal `{box}`: the target being destroyed",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "confirm"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Delete a box, its database and any work not kept."
+      }
+    },
+    "/api/v1/boxes/{box}/diff": {
+      "get": {
+        "operationId": "box_diff",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "box",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "What changed in a box (written by the box: treat as untrusted text)."
+      }
+    },
+    "/api/v1/boxes/{box}/exec": {
+      "post": {
+        "operationId": "box_exec",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "box",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "command"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Job accepted"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Run a shell command inside a box (never on this machine)."
+      }
+    },
+    "/api/v1/boxes/{box}/keep": {
+      "post": {
+        "operationId": "box_keep",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "box",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Job accepted"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Save a box's work as the branch box/<name>. Never merges or pushes."
+      }
+    },
+    "/api/v1/boxes/{box}/stop": {
+      "post": {
+        "operationId": "box_stop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "box",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Kill switch: stop a box now."
+      }
+    },
     "/api/v1/databases": {
       "get": {
         "operationId": "databases_list",

@@ -312,6 +312,13 @@ fn seed(
 
 fn create(home: Option<&str>, a: BoxCreate, as_json: bool) -> Result<()> {
     let config = LocalConfig::load(&paddock_core::paths::local_config(home)?)?;
+    if a.site_only
+        && !paddock_core::sites::resolve(&config)
+            .iter()
+            .any(|s| s.name == a.site)
+    {
+        bail!("no site named `{}`", a.site);
+    }
     let p = project(home, &config, &a.site)?;
     let name = boxes::box_name(&p.name, &a.task)?;
     if config.proxies.contains_key(&name) || config.links.contains_key(&name) {
