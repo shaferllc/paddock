@@ -27,7 +27,7 @@ Commands:
   secure        Serve a linked site over HTTPS (trust lands in Phase 4)
   unsecure      Stop serving a linked site over HTTPS
   new           Create a new project and serve it: one command from nothing to a working https://name.test
-  open          Open a local site in the browser
+  open          Open a local site in the browser, or with `--in` in an editor, terminal, database app, git client, browser or Finder
   proxy         Proxy a `.test` host to another local service (Docker, Vite, a port…)
   unproxy       Remove a reverse proxy
   proxies       List reverse proxies
@@ -398,7 +398,7 @@ Options:
 ### `paddock open`
 
 ```text
-Open a local site in the browser
+Open a local site in the browser, or with `--in` in an editor, terminal, database app, git client, browser or Finder
 
 Usage: paddock open [OPTIONS] [NAME]
 
@@ -407,8 +407,12 @@ Arguments:
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --in <APP>                 An app id (`vscode`, `iterm`, `tableplus`...) or a category (`editor`, `terminal`, `db`, `git`, `browser`, `files`)
+      --dir <DIR>                Open this folder instead of a site's
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --list                     List the installed apps (for the site, if one is named) and the defaults
+      --set-default <APP>        Make an app the default for its category
   -h, --help                     Print help
 ```
 
@@ -6448,7 +6452,7 @@ Options:
       --port <PORT>              Port for create (default: first free above the engine default)
       --db <DB>                  Database for dump/load, or the one `open`/`connection` should point at
       --file <FILE>              Dump file for dump (out) / load (in: .sql, .sql.gz or a Postgres custom-format .dump)
-      --with <WITH_APP>          App for `open`: tableplus | sequel-ace | dbeaver | postico (default: the first installed that fits)
+      --with <WITH_APP>          App for `open` (`paddock open --list`; default: your default, else the first installed that fits)
   -h, --help                     Print help
 ```
 

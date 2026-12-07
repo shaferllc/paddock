@@ -103,7 +103,26 @@ fn run() -> Result<()> {
             json: args.json,
             config_dir: home.clone(),
         }),
-        Command::Open { name } => commands::local::open(home.as_deref(), name),
+        Command::Open {
+            name,
+            in_app,
+            dir,
+            list,
+            set_default,
+        } => {
+            let home = home.as_deref();
+            if list {
+                commands::openin::list(home, name, args.json)
+            } else if let Some(id) = set_default {
+                commands::openin::set_default(home, &id)
+            } else if let Some(want) = in_app {
+                commands::openin::open_in(home, name, dir, &want)
+            } else if dir.is_some() {
+                anyhow::bail!("--dir needs --in <app>")
+            } else {
+                commands::local::open(home, name)
+            }
+        }
         Command::Proxy {
             name,
             target,

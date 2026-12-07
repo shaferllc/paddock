@@ -159,7 +159,7 @@ registerCommands((): Cmd[] => databasesCache().flatMap((s) => {
       : { id: `db-start-${s.name}`, label: `Start ${s.name}`, group: "Databases", icon: "play", hint, keywords: kw, run: () => setRunning(s.name, true) }]),
     { id: `db-env-${s.name}`, label: `Copy .env settings for ${s.name}`, group: "Databases", icon: "copy", hint, keywords: `${kw} DB_HOST DB_PORT DB_USERNAME`, run: () => copyFor(s.name, "env") },
     { id: `db-url-${s.name}`, label: `Copy connection string for ${s.name}`, group: "Databases", icon: "link", hint, keywords: `${kw} url dsn`, run: () => copyFor(s.name, "url") },
-    ...(s.running ? [{ id: `db-gui-${s.name}`, label: `Open ${s.name} in a database app`, group: "Databases", icon: "external", hint, keywords: `${kw} tableplus sequel ace dbeaver postico gui`, run: () => openWith(s.name) }] : []),
+    ...(s.running ? [{ id: `db-gui-${s.name}`, label: `Open ${s.name} in a database app`, group: "Databases", icon: "external", hint, keywords: `${kw} tableplus sequel ace dbeaver postico compass redis insight gui`, run: () => openWith(s.name) }] : []),
     ...(sql && s.running ? [{ id: `db-backup-${s.name}`, label: `Back up ${s.name} now`, group: "Databases", icon: "download", hint, keywords: `${kw} snapshot dump`, run: () => backupNow(s.name) }] : []),
   ];
 }));

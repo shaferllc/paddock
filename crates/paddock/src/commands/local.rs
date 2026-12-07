@@ -243,6 +243,13 @@ pub fn secure(home: Option<&str>, name: Option<String>, secure: bool) -> Result<
 /// Open a site in the default browser, resolving its URL from the daemon so the
 /// port is correct even when the proxy fell back to :8080.
 pub fn open(home: Option<&str>, name: Option<String>) -> Result<()> {
+    let url = site_url(home, name)?;
+    println!("Opening {url}");
+    open_in_browser(&url)
+}
+
+/// A site's browser URL as the daemon serves it.
+pub(crate) fn site_url(home: Option<&str>, name: Option<String>) -> Result<String> {
     let name = resolve_name(name)?;
     let Response::Sites {
         sites, http_port, ..
@@ -254,9 +261,7 @@ pub fn open(home: Option<&str>, name: Option<String>) -> Result<()> {
         .iter()
         .find(|s| s.name == name)
         .with_context(|| format!("no local site named `{name}` (try `paddock link .`)"))?;
-    let url = browser_url(site, http_port);
-    println!("Opening {url}");
-    open_in_browser(&url)
+    Ok(browser_url(site, http_port))
 }
 
 pub fn php_list_home(home: Option<&str>, json: bool) -> Result<()> {

@@ -142,10 +142,24 @@ pub enum Command {
         #[arg(long)]
         from: Option<String>,
     },
-    /// Open a local site in the browser.
+    /// Open a local site in the browser, or with `--in` in an editor, terminal,
+    /// database app, git client, browser or Finder.
     Open {
         /// Site name (default: current directory's name).
         name: Option<String>,
+        /// An app id (`vscode`, `iterm`, `tableplus`...) or a category
+        /// (`editor`, `terminal`, `db`, `git`, `browser`, `files`).
+        #[arg(long = "in", value_name = "APP")]
+        in_app: Option<String>,
+        /// Open this folder instead of a site's.
+        #[arg(long, conflicts_with = "name")]
+        dir: Option<std::path::PathBuf>,
+        /// List the installed apps (for the site, if one is named) and the defaults.
+        #[arg(long, conflicts_with = "in_app")]
+        list: bool,
+        /// Make an app the default for its category.
+        #[arg(long, value_name = "APP", conflicts_with_all = ["in_app", "list"])]
+        set_default: Option<String>,
     },
     /// Proxy a `.test` host to another local service (Docker, Vite, a port…).
     Proxy {
@@ -737,7 +751,7 @@ pub enum Command {
         /// Dump file for dump (out) / load (in: .sql, .sql.gz or a Postgres custom-format .dump).
         #[arg(long)]
         file: Option<String>,
-        /// App for `open`: tableplus | sequel-ace | dbeaver | postico (default: the first installed that fits).
+        /// App for `open` (`paddock open --list`; default: your default, else the first installed that fits).
         #[arg(long = "with")]
         with_app: Option<String>,
     },

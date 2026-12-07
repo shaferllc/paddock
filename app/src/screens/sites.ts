@@ -12,6 +12,7 @@ import { serverTab, debugTab, backupsTab, healthBlock, envBlock } from "./siteta
 import { sharingScreen } from "./sharing";
 import { isWordPress } from "./wordpress";
 import { envBadges, groupedList, projectChips, viewPref, setViewPref, linksSection, type View } from "./organize";
+import { openInButton } from "./openin";
 
 let cache: Row[] = [];
 export const sitesCache = () => cache;
@@ -80,6 +81,7 @@ async function sitesScreen(): Promise<Node> {
     trailing: [
       isWordPress(s) ? btn("WordPress", () => app.go("wordpress"), { small: true, kind: "soft", icon: "pen", title: "Manage this site in the WordPress screen" }) : null,
       ...envBadges(s),
+      openInButton(s.name, true),
       unhealthy(s) ? btn("Fix", () => quickFix(s.name), { small: true, kind: "soft", icon: "wrench", title: "Apply the safe fixes. If there are none, opens the details." }) : null,
       isPhp(s) && versions.length ? select({ aria: `PHP version for ${s.name}`, value: s.php, options: versions.map((v) => ({ value: v, label: `PHP ${v}` })), onchange: (v) => act(() => run(["use", v, s.name]), `${s.name} now uses PHP ${v}`, { reload: false }) }) : null,
       h("label", { class: "mini" }, "HTTPS", toggle(!!s.secure, `Secure ${s.name} with HTTPS`, (on) => act(() => run([on ? "secure" : "unsecure", s.name]), on ? "HTTPS is on" : "HTTPS is off", { reload: false }).then((ok) => { if (!ok) throw new Error("x"); }))),
@@ -158,7 +160,7 @@ async function overview(s: Row, dact: DAct): Promise<Node[]> {
   const addTag = () => { const t = tagInput.value.trim(); if (t) dact(() => run(["tags", "add", s.name, t]), `Tagged ${t}`); };
   const typeVal = s.site_type ?? "";
   return [
-    h("div", { class: "toolbar", style: "margin:0" }, btn("Open in browser", () => act(() => run(["open", s.name]), undefined, { reload: false }), { icon: "external", kind: "primary", big: true })),
+    h("div", { class: "toolbar", style: "margin:0" }, btn("Open in browser", () => act(() => run(["open", s.name]), undefined, { reload: false }), { icon: "external", kind: "primary", big: true }), openInButton(s.name)),
     listCard(
       listRow({ icon: s.serving ? "check" : "stop", tone: s.serving ? "ok" : undefined, title: s.serving ? "Running" : "Paused", desc: s.serving ? "Opens instantly at the address above." : "Turned off right now.", trailing: [s.site_type_label ? pill(s.site_type_label, "accent") : s.framework ? pill(s.framework, "dim") : null] }),
       listRow({ icon: "lock", title: "Secure with HTTPS", desc: s.secure ? "Opens with a padlock, no browser warnings." : "Opens over plain http.", trailing: [toggle(!!s.secure, `HTTPS for ${s.name}`, (on) => dact(() => run([on ? "secure" : "unsecure", s.name]), on ? "HTTPS is on" : "HTTPS is off"))] }),

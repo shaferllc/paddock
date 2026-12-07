@@ -124,85 +124,7 @@ pub fn env_snippet(env: &BTreeMap<String, String>) -> String {
 }
 
 // ------------------------------------------------------------- GUI clients
-
-/// A database GUI we can hand a connection to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Client {
-    TablePlus,
-    SequelAce,
-    DBeaver,
-    Postico,
-}
-
-impl Client {
-    pub const ALL: [Client; 4] = [
-        Client::TablePlus,
-        Client::SequelAce,
-        Client::DBeaver,
-        Client::Postico,
-    ];
-
-    /// The id used on the command line and in JSON.
-    pub fn id(self) -> &'static str {
-        match self {
-            Client::TablePlus => "tableplus",
-            Client::SequelAce => "sequel-ace",
-            Client::DBeaver => "dbeaver",
-            Client::Postico => "postico",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Client::TablePlus => "TablePlus",
-            Client::SequelAce => "Sequel Ace",
-            Client::DBeaver => "DBeaver",
-            Client::Postico => "Postico",
-        }
-    }
-
-    /// Application names, as `open -a` takes them, newest first.
-    pub fn app_names(self) -> &'static [&'static str] {
-        match self {
-            Client::TablePlus => &["TablePlus"],
-            Client::SequelAce => &["Sequel Ace"],
-            Client::DBeaver => &["DBeaver"],
-            Client::Postico => &["Postico 2", "Postico"],
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Client> {
-        let n: String = s
-            .to_lowercase()
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .collect();
-        Client::ALL
-            .into_iter()
-            .find(|c| c.id().replace('-', "") == n)
-    }
-
-    /// Can this client talk to the engine?
-    pub fn supports(self, def: &ServiceDef) -> bool {
-        match self {
-            Client::TablePlus => matches!(
-                def.conn,
-                Conn::Pgsql | Conn::Mysql(_) | Conn::Redis | Conn::Mongo
-            ),
-            Client::SequelAce => matches!(def.conn, Conn::Mysql(_)),
-            Client::DBeaver => matches!(def.conn, Conn::Pgsql | Conn::Mysql(_)),
-            Client::Postico => matches!(def.conn, Conn::Pgsql),
-        }
-    }
-
-    /// The first of this client's apps found under `roots` (e.g. `/Applications`).
-    pub fn installed_app(self, roots: &[PathBuf]) -> Option<&'static str> {
-        self.app_names()
-            .iter()
-            .copied()
-            .find(|name| roots.iter().any(|r| r.join(format!("{name}.app")).is_dir()))
-    }
-}
+// The allow-list and launch argv live in `crate::openin`.
 
 /// Where macOS keeps apps: the system folder, the user's, and Setapp's.
 pub fn app_roots(home: &Path) -> Vec<PathBuf> {
@@ -211,12 +133,6 @@ pub fn app_roots(home: &Path) -> Vec<PathBuf> {
         PathBuf::from("/Applications/Setapp"),
         home.join("Applications"),
     ]
-}
-
-/// The argv for `open` that hands `url` to `app`. The URL is one argument, so
-/// nothing in it can reach a shell.
-pub fn open_argv(app: &str, url: &str) -> Vec<String> {
-    vec!["-a".into(), app.into(), url.into()]
 }
 
 // ----------------------------------------------------------------- dumps
@@ -417,8 +333,6 @@ mod tests {
             Some("http://127.0.0.1:8086")
         );
         assert!(connection(def("postgres"), 5432, None).ui.is_none());
-        // No new engine is a GUI-client target except through the Postgres/Redis wire.
-        assert!(!Client::DBeaver.supports(def("clickhouse")));
     }
 
     #[test]
@@ -440,51 +354,6 @@ mod tests {
         assert!(s.contains("DB_USERNAME=root"));
         assert!(s.contains("DB_PASSWORD="));
         assert!(!s.ends_with('\n'));
-    }
-
-    #[test]
-    fn client_matrix() {
-        let supports = |c: Client, e: &str| c.supports(def(e));
-        assert!(supports(Client::SequelAce, "mysql"));
-        assert!(supports(Client::SequelAce, "mariadb"));
-        assert!(!supports(Client::SequelAce, "postgres"));
-        assert!(supports(Client::Postico, "postgres"));
-        assert!(!supports(Client::Postico, "mysql"));
-        assert!(supports(Client::DBeaver, "postgres"));
-        assert!(supports(Client::DBeaver, "mariadb"));
-        assert!(!supports(Client::DBeaver, "valkey"));
-        assert!(supports(Client::TablePlus, "valkey"));
-        assert!(supports(Client::TablePlus, "mongodb"));
-        assert!(!supports(Client::TablePlus, "meilisearch"));
-    }
-
-    #[test]
-    fn client_parse_is_forgiving() {
-        assert_eq!(Client::parse("TablePlus"), Some(Client::TablePlus));
-        assert_eq!(Client::parse("sequel-ace"), Some(Client::SequelAce));
-        assert_eq!(Client::parse("Sequel Ace"), Some(Client::SequelAce));
-        assert_eq!(Client::parse("dbeaver"), Some(Client::DBeaver));
-        assert_eq!(Client::parse("nope"), None);
-    }
-
-    #[test]
-    fn installed_detection_reads_the_given_roots_only() {
-        let t = tempdir();
-        std::fs::create_dir_all(t.join("Postico 2.app")).unwrap();
-        std::fs::create_dir_all(t.join("DBeaver.app")).unwrap();
-        let roots = vec![t.clone()];
-        assert_eq!(Client::Postico.installed_app(&roots), Some("Postico 2"));
-        assert_eq!(Client::DBeaver.installed_app(&roots), Some("DBeaver"));
-        assert_eq!(Client::TablePlus.installed_app(&roots), None);
-        assert_eq!(Client::SequelAce.installed_app(&roots), None);
-        std::fs::remove_dir_all(&t).ok();
-    }
-
-    #[test]
-    fn open_argv_keeps_the_url_as_one_argument() {
-        let a = open_argv("Sequel Ace", "mysql://root@127.0.0.1:3306/a b; rm -rf ~");
-        assert_eq!(a.len(), 3);
-        assert_eq!(a[1], "Sequel Ace");
     }
 
     #[test]
