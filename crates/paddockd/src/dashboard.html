@@ -1,0 +1,255 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Manage Paddock</title>
+<!--paddock-ui-->
+<style>
+  #out{flex:1;padding:14px 16px}.toolbar .seg{flex-wrap:wrap}
+  .tbl td{vertical-align:middle}.tbl td.act{white-space:nowrap;text-align:right}.tbl td.act>*+*{margin-left:4px}
+  .form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+  .card{margin:0 0 14px;overflow:auto}.card h2{font-size:var(--fs-md);font-weight:600;margin:0 0 8px}
+  .err{margin:0 0 12px;padding:8px 12px;border:1px solid color-mix(in srgb,var(--bad) 40%,transparent);border-radius:var(--r-sm);background:var(--bad-soft);color:var(--bad);white-space:pre-wrap}
+  dialog{border:1px solid var(--line-2);border-radius:var(--r-md);background:var(--surface);color:var(--text);max-width:420px;padding:18px}dialog::backdrop{background:rgba(0,0,0,.5)}
+  dialog p{margin:0 0 10px}dialog input{width:100%}dialog .form{justify-content:flex-end;margin:12px 0 0}
+  #login{max-width:440px;margin:40px auto}#login input{flex:1;min-width:200px}
+  textarea{width:100%;font-family:var(--font-mono);font-size:12px}
+</style>
+<div class="topbar">
+  <span class="tool-ico" aria-hidden="true">&#9874;</span><h1>Manage</h1><span class="grow"></span>
+  <button class="btn sm ghost" id="forget" type="button" hidden>Forget token</button>
+</div>
+<div class="toolbar"><div class="seg" id="tabs" role="group" aria-label="Section"></div></div>
+<div class="pane" id="out"></div>
+<div class="statusbar"><span id="stat">Local only. Everything here goes through /api/v1.</span></div>
+<dialog id="ask" aria-labelledby="ask-msg">
+  <form method="dialog">
+    <p id="ask-msg"></p>
+    <input id="ask-in" type="text" autocomplete="off" aria-label="Type the name to confirm">
+    <div class="form"><button class="btn" value="no" type="submit">Cancel</button><button class="btn danger" id="ask-ok" value="yes" type="submit">Confirm</button></div>
+  </form>
+</dialog>
+<script>
+const KEY = 'paddock.api-token';
+let token = '';
+try { token = sessionStorage.getItem(KEY) || ''; } catch {}
+let tab = 'Sites', openSite = null;
+const enc = encodeURIComponent;
+
+async function call(method, path, body) {
+  const opts = { method, headers: { authorization: 'Bearer ' + token } };
+  if (body) { opts.headers['content-type'] = 'application/json'; opts.body = JSON.stringify(body); }
+  const r = await fetch('/api/v1' + path, opts);
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { if (token) login(); throw new Error(j.error || 'token needed'); }
+  if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+  return j;
+}
+function fail(e) { $('out').querySelector('.err')?.remove(); $('out').prepend(el('div', 'err', String(e.message || e), { role: 'alert' })); }
+// A change: call, wait for its job if it started one, then redraw.
+async function act(method, path, body) {
+  try {
+    let j = await call(method, path, body);
+    if (j.job) {
+      toast('Working…', 4000);
+      const id = j.job;
+      do { await new Promise(r => setTimeout(r, 1000)); j = await call('GET', '/jobs/' + id); } while (j.state === 'running');
+      if (j.state === 'failed') throw new Error(j.error);
+      j = j.result || {};
+    }
+    toast(j.text || j.output || j.message || 'Done', 4000);
+    await show();
+  } catch (e) { await show(); fail(e); }
+}
+// Destructive: the user types the target's name, which is sent as `confirm`.
+function destroy(message, target, path, { method = 'DELETE', data } = {}) {
+  const d = $('ask'), i = $('ask-in'), ok = $('ask-ok');
+  $('ask-msg').textContent = `${message} Type "${target}" to confirm.`;
+  i.value = ''; ok.disabled = true; i.oninput = () => { ok.disabled = i.value !== target; };
+  d.returnValue = 'no';
+  d.onclose = () => { if (d.returnValue === 'yes' && i.value === target) act(method, path, { ...data, confirm: target }); };
+  d.showModal(); i.focus();
+}
+
+const btn = (label, onclick, cls = '') => { const b = el('button', 'btn sm ' + cls, label, { type: 'button' }); b.onclick = onclick; return b; };
+const input = (placeholder, value = '') => { const i = el('input', null, null, { type: 'text', placeholder, 'aria-label': placeholder }); i.value = value; return i; };
+function select(label, options, value, onchange) {
+  const s = el('select', null, null, { 'aria-label': label });
+  for (const o of options) s.append(el('option', null, o, { value: o }));
+  if (value !== undefined) s.value = value;
+  if (onchange) s.onchange = () => onchange(s.value);
+  return s;
+}
+const form = (...kids) => { const f = el('div', 'form'); f.append(...kids); return f; };
+function card(title, ...kids) { const c = el('section', 'card'); c.append(el('h2', null, title), ...kids); return c; }
+function table(heads, rows, empty = 'Nothing here yet.') {
+  if (!rows.length) return el('p', 'dimmer', empty);
+  const t = el('table', 'tbl'), h = el('tr');
+  for (const x of heads) h.append(el('th', null, x));
+  t.append(h);
+  for (const r of rows) {
+    const tr = el('tr');
+    r.forEach((c, i) => { const td = el('td', i === heads.length - 1 && !heads[i] ? 'act' : ''); td.append(...[].concat(c ?? '').map(x => x instanceof Node ? x : document.createTextNode(String(x)))); tr.append(td); });
+    t.append(tr);
+  }
+  return t;
+}
+const state = on => el('span', 'badge ' + (on ? 'ok' : ''), on ? 'running' : 'stopped');
+
+async function sites() {
+  const [{ sites }, php] = await Promise.all([call('GET', '/sites'), call('GET', '/php').catch(() => [])]);
+  const versions = php.map(p => p.version);
+  const path = input('/absolute/path/to/project'), name = input('name (optional)');
+  const out = [card('Add a site', form(path, name,
+    btn('Link', () => act('POST', '/sites', { path: path.value, name: name.value || null }), 'primary'),
+    btn('Park folder', () => act('POST', '/parked', { path: path.value }))))];
+  out.push(card('Sites', table(['Site', 'PHP', 'Runtime', 'HTTPS', 'Project', ''], sites.map(s => {
+    const base = '/sites/' + enc(s.name);
+    return [
+      el('a', null, s.name, { href: s.url, target: '_blank', rel: 'noreferrer' }),
+      select('PHP for ' + s.name, ['', ...versions], s.php || '', v => v && act('POST', base + '/php', { version: v })),
+      select('Runtime for ' + s.name, ['fpm', 'octane-swoole', 'octane-roadrunner', 'octane-frankenphp'], s.runtime || 'fpm', v => act('POST', base + '/runtime', { runtime: v })),
+      btn(s.secure ? 'On' : 'Off', () => act('POST', base + '/https', { secure: !s.secure })),
+      s.project || '',
+      [btn('Details', () => { openSite = s.name; show(); }), btn('Unlink', () => destroy(`Unlink ${s.name}? Its files stay.`, s.name, base), 'danger')],
+    ];
+  }), 'No sites. Link a project above.')));
+  const s = sites.find(x => x.name === openSite);
+  if (s) out.push(...await siteDetail(s));
+  return out;
+}
+
+async function siteDetail(s) {
+  const base = '/sites/' + enc(s.name), l = s.links || {};
+  const script = input('package.json script', s.dev || 'dev'), project = input('project', s.project || ''), group = input('group', s.group || ''), tags = input('tags, comma separated', (s.tags || []).join(', '));
+  const links = el('textarea', null, null, { rows: 5, 'aria-label': 'Links as JSON' }); links.value = JSON.stringify(l, null, 2);
+  const logs = el('pre', 'code', 'Loading…');
+  call('GET', base + '/logs?lines=200').then(r => { logs.textContent = r.output || '(empty)'; }, e => { logs.textContent = e.message; });
+  const on = (path, body) => () => act('POST', base + path, body);
+  return [
+    card(s.name + ': processes',
+      form(script, btn('Start dev server', () => act('POST', base + '/dev/start', { script: script.value })), btn('Stop', on('/dev/stop')), btn('Restart', on('/dev/restart'))),
+      form(el('span', null, 'Queue'), btn('On', on('/queue', { action: 'on' })), btn('Off', on('/queue', { action: 'off' })), btn('Restart', on('/queue', { action: 'restart' }))),
+      form(el('span', null, 'Scheduler'), btn('On', on('/schedule', { action: 'on' })), btn('Off', on('/schedule', { action: 'off' }))),
+      form(el('span', null, 'Reverb'), btn('On', on('/reverb', { on: true })), btn('Off', on('/reverb', { on: false })))),
+    card(s.name + ': organisation',
+      form(project, btn('Set project', () => act('POST', base + '/project', { name: project.value || null }))),
+      form(group, btn('Set group', () => act('POST', base + '/group', { name: group.value || null }))),
+      form(tags, btn('Set tags', () => act('POST', base + '/tags', { tags: tags.value.split(',').map(t => t.trim()).filter(Boolean) }))),
+      links, form(btn('Save links', () => { let v; try { v = JSON.parse(links.value); } catch (e) { return fail(e); } act('PUT', base + '/links', { links: v }); }))),
+    card(s.name + ': log', logs),
+  ];
+}
+
+async function projects() {
+  const o = await call('GET', '/organization');
+  return [['projects', 'Projects'], ['groups', 'Groups']].map(([kind, title]) => card(title, table(['Name', 'Sites', ''], Object.entries(o[kind]).map(([name, list]) => {
+    const base = `/${kind}/${enc(name)}`, to = input('new name for ' + name);
+    return [name, list.join(', '), [to, btn('Rename', () => act('POST', base + '/rename', { to: to.value })), btn('Dissolve', () => destroy(`Dissolve ${name}? Sites stay.`, name, base), 'danger')]];
+  }), `No ${kind} yet. Set one from a site's details.`)));
+}
+
+async function services() {
+  const [{ services }, v] = await Promise.all([call('GET', '/services'), call('GET', '/services/versions').catch(() => ({ versions: [] }))]);
+  const name = input('instance name'), engine = select('Engine', [...new Set(['postgres', 'mysql', 'mariadb', 'redis', ...v.versions.map(x => x.engine)])]);
+  const dbEngine = select('Database engine', ['postgres', 'mysql', 'mariadb'], dbs.engine, e => { dbs.engine = e; show(); }), dbName = input('database name');
+  let list = [], dbError = null;
+  try { list = (await call('GET', '/databases?engine=' + dbs.engine)).lines || []; } catch (e) { dbError = e.message; }
+  return [
+    card('Services', form(name, engine, btn('Create', () => act('POST', '/services', { name: name.value, engine: engine.value }), 'primary')),
+      table(['Name', 'Engine', 'Port', 'State', ''], services.map(s => {
+        const base = '/services/' + enc(s.name);
+        return [s.name, `${s.engine} ${s.version || ''}`, s.port, state(s.running), s.external ? 'managed elsewhere' : [
+          btn(s.running ? 'Stop' : 'Start', () => act('POST', base + (s.running ? '/stop' : '/start'))), btn('Restart', () => act('POST', base + '/restart')), btn('Back up', () => act('POST', base + '/backups')),
+          btn('Restore', () => destroy(`Overwrite ${s.name} with its latest backup?`, s.name, base + '/restore', { method: 'POST' }), 'danger'),
+          btn('Delete', () => destroy(`Delete instance ${s.name}? Data is kept.`, s.name, base), 'danger'),
+          btn('Purge', () => destroy(`Delete ${s.name} AND all its data?`, s.name, base + '/data'), 'danger')]];
+      }))),
+    card('Databases', form(dbEngine, dbName, btn('Create database', () => act('POST', '/databases', { engine: dbs.engine, name: dbName.value }))),
+      dbError ? el('p', 'dimmer', dbError) : table(['Database', ''], list.map(d => [d, btn('Drop', () => destroy(`Drop database ${d}?`, d, '/databases/' + enc(d), { data: { engine: dbs.engine } }), 'danger')]))),
+  ];
+}
+const dbs = { engine: 'postgres' };
+
+const ext = { php: '' };
+async function php() {
+  const [installed, available, exts] = await Promise.all([call('GET', '/php'), call('GET', '/php/available'), call('GET', '/php/extensions' + (ext.php ? '?php=' + enc(ext.php) : '')).catch(e => ({ extensions: [], error: e.message }))]);
+  return [
+    card('PHP versions', table(['Version', 'Status', ''], available.map(a => {
+      const have = installed.find(p => p.version === a.version), base = '/php/' + enc(a.version);
+      return [a.version, have ? (have.default ? 'default' : 'installed') : 'not installed', have
+        ? [btn('Make default', () => act('POST', '/php/default', { version: a.version })), btn('Upgrade', () => act('POST', base + '/upgrade')), btn('Uninstall', () => destroy(`Uninstall PHP ${a.version}?`, a.version, base), 'danger')]
+        : btn('Install', () => act('POST', base + '/install'))];
+    }))),
+    card('Extensions', form(select('Extensions for PHP', ['', ...installed.map(p => p.version)], ext.php, v => { ext.php = v; show(); })),
+      exts.error ? el('p', 'dimmer', exts.error) : table(['Extension', 'Status', ''], exts.extensions.map(x => {
+        const base = '/php/extensions/' + enc(x.name), body = exts.php ? { php: exts.php } : {};
+        return [x.name, x.status + (x.global ? ` (global ${x.global})` : ''), x.status === 'installable'
+          ? btn('Install', () => act('POST', base + '/install', body))
+          : [btn('Enable', () => act('POST', base + '/enable', body)), btn('Disable', () => act('POST', base + '/disable', body))]];
+      }))),
+  ];
+}
+
+async function runtimes() {
+  const langs = await call('GET', '/runtimes');
+  const lang = select('Language', langs.map(l => l.lang)), version = input('version (blank = latest)');
+  return [
+    card('Install a runtime', form(lang, version, btn('Install', () => act('POST', `/runtimes/${enc(lang.value)}/install`, version.value ? { version: version.value } : {}), 'primary'))),
+    card('Installed', table(['Language', 'Version', ''], langs.flatMap(l => l.installed.map(i => [l.label, i.version + (i.default ? ' (default)' : ''), [
+      btn('Make default', () => act('POST', `/runtimes/${enc(l.lang)}/default`, { version: i.version })),
+      btn('Remove', () => destroy(`Remove ${l.label} ${i.version}?`, `${l.lang}/${i.version}`, `/runtimes/${enc(l.lang)}/${enc(i.version)}`), 'danger')]])))),
+  ];
+}
+
+async function mail() {
+  const { rows } = await call('GET', '/mail'), view = el('pre', 'code', 'Open a message to read it.');
+  const open = (id, reveal) => call('GET', '/mail/' + enc(id) + (reveal ? '?reveal=true' : '')).then(m => { view.textContent = m.text || JSON.stringify(m, null, 2); }, fail);
+  return [
+    card('Mail', form(btn('Clear all', () => destroy('Delete every captured message?', 'mail', '/mail'), 'danger')),
+      table(['From', 'To', 'Subject', ''], rows.map(m => [String(m.from), String(m.to), m.subject, [
+        btn('Read', () => open(m.id)), btn('Unmasked', () => open(m.id, true)), btn('Delete', () => destroy('Delete this message?', m.id, '/mail/' + enc(m.id)), 'danger')]]), 'No captured mail.')),
+    card('Message', view),
+  ];
+}
+
+async function health() {
+  const [status, doctor, jobs] = await Promise.all([call('GET', '/status'), call('GET', '/doctor'), call('GET', '/jobs')]);
+  const st = status.status || {};
+  return [
+    statStrip([{ label: 'Daemon', value: st.version || '?' }, { label: 'Sites', value: String(st.site_count ?? '?') }, { label: 'Doctor', value: doctor.ok ? 'OK' : 'Problems', tone: doctor.ok ? 'ok' : 'bad' }]),
+    card('Backends', form(btn('Reload', () => act('POST', '/backends/reload')), btn('Repair', () => destroy('Stop and rebuild every PHP backend?', 'backends', '/backends/repair', { method: 'POST' }), 'danger'))),
+    card('Doctor', table(['Check', 'Status', 'Detail'], (doctor.checks || []).filter(c => c.status !== 'pass').map(c => [c.title, c.status, c.detail]), 'Every check passed.')),
+    card('Recent jobs', table(['Job', 'Operation', 'State', 'Error'], jobs.jobs.map(j => [j.id, j.op, j.state, j.error || '']), 'No jobs yet.')),
+  ];
+}
+
+const TABS = { Sites: sites, Projects: projects, Services: services, PHP: php, Runtimes: runtimes, Mail: mail, Health: health };
+let draws = 0;
+async function show() {
+  if (!token) return login();
+  const mine = ++draws;
+  for (const b of $('tabs').children) b.setAttribute('aria-pressed', String(b.textContent === tab));
+  $('forget').hidden = false;
+  try {
+    const nodes = await TABS[tab]();
+    if (mine === draws) $('out').replaceChildren(...nodes);
+  } catch (e) { if (mine === draws && token) { $('out').replaceChildren(); fail(e); } }
+}
+// `rejected`: the token we were holding was refused.
+function login() {
+  const rejected = !!token; token = ''; draws++;
+  try { sessionStorage.removeItem(KEY); } catch {}
+  $('forget').hidden = true;
+  const i = el('input', null, null, { type: 'password', placeholder: 'API token', 'aria-label': 'API token', autocomplete: 'off' });
+  const f = el('form', 'form'), box = el('div', 'card'); box.id = 'login';
+  f.append(i, el('button', 'btn primary', 'Unlock', { type: 'submit' }));
+  f.onsubmit = e => { e.preventDefault(); token = i.value.trim(); try { sessionStorage.setItem(KEY, token); } catch {} $('out').replaceChildren(); show(); };
+  box.append(el('h2', null, 'Enter the API token'), el('p', 'dim', 'Run this in a terminal and paste the result:'), el('pre', 'code', 'paddock api token'), f);
+  $('out').replaceChildren(box);
+  if (rejected) box.append(el('p', 'bad', 'That token was not accepted.', { role: 'alert' }));
+  i.focus();
+}
+for (const name of Object.keys(TABS)) { const b = el('button', null, name, { type: 'button' }); b.onclick = () => { tab = name; show(); }; $('tabs').append(b); }
+$('forget').onclick = () => { token = ''; login(); };
+show();
+</script>

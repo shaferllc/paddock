@@ -1,0 +1,2829 @@
+{
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "Paddock management API",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1": {
+      "get": {
+        "operationId": "index",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "List the operations."
+      }
+    },
+    "/api/v1/backends/reload": {
+      "post": {
+        "operationId": "backends_reload",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Re-read config and reconcile backends."
+      }
+    },
+    "/api/v1/backends/repair": {
+      "post": {
+        "operationId": "backends_repair",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "confirm": {
+                    "description": "Must equal `backends`: the target being destroyed",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "confirm"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Stop and rebuild every php-fpm/Octane backend."
+      }
+    },
+    "/api/v1/databases": {
+      "get": {
+        "operationId": "databases_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "engine",
+            "required": true,
+            "schema": {
+              "enum": [
+                "postgres",
+                "mysql",
+                "mariadb"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "port",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Databases of one engine."
+      },
+      "post": {
+        "operationId": "database_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "engine": {
+                    "enum": [
+                      "postgres",
+                      "mysql",
+                      "mariadb"
+                    ],
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "port": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "engine",
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Create a database."
+      }
+    },
+    "/api/v1/databases/{name}": {
+      "delete": {
+        "operationId": "database_drop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "confirm": {
+                    "description": "Must equal `{name}`: the target being destroyed",
+                    "type": "string"
+                  },
+                  "engine": {
+                    "enum": [
+                      "postgres",
+                      "mysql",
+                      "mariadb"
+                    ],
+                    "type": "string"
+                  },
+                  "port": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "engine",
+                  "confirm"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Drop a database."
+      }
+    },
+    "/api/v1/doctor": {
+      "get": {
+        "operationId": "doctor",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "`paddock doctor`: what is wrong with this install."
+      }
+    },
+    "/api/v1/groups/{name}": {
+      "delete": {
+        "operationId": "group_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "confirm": {
+                    "description": "Must equal `{name}`: the target being destroyed",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "confirm"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Dissolve a group (sites stay)."
+      }
+    },
+    "/api/v1/groups/{name}/rename": {
+      "post": {
+        "operationId": "group_rename",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "to": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "to"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Rename a group."
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "operationId": "health",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "site",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Per-site health findings."
+      }
+    },
+    "/api/v1/jobs": {
+      "get": {
+        "operationId": "jobs_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Recent jobs."
+      }
+    },
+    "/api/v1/jobs/{id}": {
+      "get": {
+        "operationId": "job_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "One job's state and output."
+      }
+    },
+    "/api/v1/mail": {
+      "delete": {
+        "operationId": "mail_clear",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "confirm": {
+                    "description": "Must equal `mail`: the target being destroyed",
+                    "type": "string"
+                  },
+                  "mailbox": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "confirm"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Delete all captured mail (or one mailbox)."
+      },
+      "get": {
+        "operationId": "mail_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mailbox",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reveal",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Captured mail, newest first."
+      }
+    },
+    "/api/v1/mail/{id}": {
+      "delete": {
+        "operationId": "mail_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "confirm": {
+                    "description": "Must equal `{id}`: the target being destroyed",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "confirm"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Delete one captured message."
+      },
+      "get": {
+        "operationId": "mail_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reveal",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "One captured message."
+      }
+    },
+    "/api/v1/openapi.json": {
+      "get": {
+        "operationId": "openapi",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "This API as OpenAPI 3.1."
+      }
+    },
+    "/api/v1/organization": {
+      "get": {
+        "operationId": "organization",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Projects, groups and tags with their sites."
+      }
+    },
+    "/api/v1/parked": {
+      "delete": {
+        "operationId": "parked_remove",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "confirm": {
+                    "description": "Must equal `{path}`: the target being destroyed",
+                    "type": "string"
+                  },
+                  "path": {
+                    "description": "Absolute path",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "confirm"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Unpark a directory."
+      },
+      "post": {
+        "operationId": "parked_add",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "path": {
+                    "description": "Absolute path",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Park a directory: each subdirectory becomes a site."
+      }
+    },
+    "/api/v1/php": {
+      "get": {
+        "operationId": "php_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Installed PHP versions."
+      }
+    },
+    "/api/v1/php/available": {
+      "get": {
+        "operationId": "php_available",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "PHP versions that can be installed."
+      }
+    },
+    "/api/v1/php/default": {
+      "post": {
+        "operationId": "php_set_default",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "version"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Set the default PHP version."
+      }
+    },
+    "/api/v1/php/extensions": {
+      "get": {
+        "operationId": "ext_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "php",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "site",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "PHP extensions: loaded, installed, installable."
+      }
+    },
+    "/api/v1/php/extensions/{name}/disable": {
+      "post": {
+        "operationId": "ext_disable",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "php": {
+                    "type": "string"
+                  },
+                  "site": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "202": {
+            "description": "Job accepted"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Stop loading an extension, globally or for one site."
+      }
+    },
+    "/api/v1/php/extensions/{name}/enable": {
+      "post": {
+        "operationId": "ext_enable",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "php": {
+                    "type": "string"
+                  },
+                  "site": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "202": {
+            "description": "Job accepted"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Load an extension, globally or for one site."
+      }
+    },
+    "/api/v1/php/extensions/{name}/install": {
+      "post": {
+        "operationId": "ext_install",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "php": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "202": {
+            "description": "Job accepted"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Install an allow-listed extension (Homebrew)."
+      }
+    },
+    "/api/v1/php/{version}": {
+      "delete": {
+        "operationId": "php_uninstall",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "confirm": {
+                    "description": "Must equal `{version}`: the target being destroyed",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "confirm"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Job accepted"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Uninstall a PHP version."
+      }
+    },
+    "/api/v1/php/{version}/install": {
+      "post": {
+        "operationId": "php_install",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Job accepted"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Install a PHP version (Homebrew)."
+      }
+    },
+    "/api/v1/php/{version}/upgrade": {
+      "post": {
+        "operationId": "php_upgrade",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Job accepted"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Upgrade a PHP version (Homebrew)."
+      }
+    },
+    "/api/v1/projects/{name}": {
+      "delete": {
+        "operationId": "project_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "confirm": {
+                    "description": "Must equal `{name}`: the target being destroyed",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "confirm"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Dissolve a project (sites stay)."
+      }
+    },
+    "/api/v1/projects/{name}/rename": {
+      "post": {
+        "operationId": "project_rename",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "to": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "to"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Rename a project."
+      }
+    },
+    "/api/v1/runtimes": {
+      "get": {
+        "operationId": "runtimes_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Installed language runtimes."
+      }
+    },
+    "/api/v1/runtimes/{lang}/default": {
+      "post": {
+        "operationId": "runtime_default",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lang",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "version"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Set a language's default version."
+      }
+    },
+    "/api/v1/runtimes/{lang}/install": {
+      "post": {
+        "operationId": "runtime_install",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lang",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "202": {
+            "description": "Job accepted"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Download and install a runtime version."
+      }
+    },
+    "/api/v1/runtimes/{lang}/{version}": {
+      "delete": {
+        "operationId": "runtime_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lang",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "confirm": {
+                    "description": "Must equal `{lang}/{version}`: the target being destroyed",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "confirm"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Job accepted"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Delete an installed runtime version."
+      }
+    },
+    "/api/v1/services": {
+      "get": {
+        "operationId": "services_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Database and cache services."
+      },
+      "post": {
+        "operationId": "service_create",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "engine": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "port": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "engine"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Job accepted"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Create a service instance."
+      }
+    },
+    "/api/v1/services/versions": {
+      "get": {
+        "operationId": "service_versions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "engine",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Engine versions a new instance can use."
+      }
+    },
+    "/api/v1/services/{name}": {
+      "delete": {
+        "operationId": "service_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "confirm": {
+                    "description": "Must equal `{name}`: the target being destroyed",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "confirm"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Delete an instance (its data is kept)."
+      }
+    },
+    "/api/v1/services/{name}/backups": {
+      "post": {
+        "operationId": "service_backup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "202": {
+            "description": "Job accepted"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Back an instance up."
+      }
+    },
+    "/api/v1/services/{name}/data": {
+      "delete": {
+        "operationId": "service_purge",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "confirm": {
+                    "description": "Must equal `{name}`: the target being destroyed",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "confirm"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Delete an instance AND its data."
+      }
+    },
+    "/api/v1/services/{name}/restart": {
+      "post": {
+        "operationId": "service_restart",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Restart a service."
+      }
+    },
+    "/api/v1/services/{name}/restore": {
+      "post": {
+        "operationId": "service_restore",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "backup": {
+                    "type": "string"
+                  },
+                  "confirm": {
+                    "description": "Must equal `{name}`: the target being destroyed",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "confirm"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Job accepted"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Restore an instance from a backup, overwriting it."
+      }
+    },
+    "/api/v1/services/{name}/start": {
+      "post": {
+        "operationId": "service_start",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Start a service."
+      }
+    },
+    "/api/v1/services/{name}/stop": {
+      "post": {
+        "operationId": "service_stop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Stop a service."
+      }
+    },
+    "/api/v1/sites": {
+      "get": {
+        "operationId": "sites_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Every site with PHP, runtime, HTTPS, project, group and links."
+      },
+      "post": {
+        "operationId": "site_link",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "description": "Absolute path",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Link a project directory as a site."
+      }
+    },
+    "/api/v1/sites/{site}": {
+      "delete": {
+        "operationId": "site_unlink",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "confirm": {
+                    "description": "Must equal `{site}`: the target being destroyed",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "confirm"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Unlink a site (files stay)."
+      },
+      "get": {
+        "operationId": "site_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "One site."
+      }
+    },
+    "/api/v1/sites/{site}/dev/restart": {
+      "post": {
+        "operationId": "site_dev_restart",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Restart the site's dev server."
+      }
+    },
+    "/api/v1/sites/{site}/dev/start": {
+      "post": {
+        "operationId": "site_dev_start",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "script": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "script"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Supervise a package.json script as the site's dev server."
+      }
+    },
+    "/api/v1/sites/{site}/dev/stop": {
+      "post": {
+        "operationId": "site_dev_stop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Stop the site's dev server."
+      }
+    },
+    "/api/v1/sites/{site}/group": {
+      "post": {
+        "operationId": "site_set_group",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "File a site under a group (omit name to remove it)."
+      }
+    },
+    "/api/v1/sites/{site}/https": {
+      "post": {
+        "operationId": "site_set_https",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "secure": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "secure"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Turn HTTPS on or off."
+      }
+    },
+    "/api/v1/sites/{site}/links": {
+      "put": {
+        "operationId": "site_set_links",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "links": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "links"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Replace a site's links and notes."
+      }
+    },
+    "/api/v1/sites/{site}/logs": {
+      "get": {
+        "operationId": "site_logs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lines",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reveal",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Tail of a site's log."
+      }
+    },
+    "/api/v1/sites/{site}/php": {
+      "post": {
+        "operationId": "site_set_php",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "version"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Pin a site's PHP version."
+      }
+    },
+    "/api/v1/sites/{site}/project": {
+      "post": {
+        "operationId": "site_set_project",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Put a site in a project (omit name to remove it)."
+      }
+    },
+    "/api/v1/sites/{site}/queue": {
+      "post": {
+        "operationId": "site_queue",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "on",
+                      "off",
+                      "restart"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "action"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Start, stop or restart the queue worker."
+      }
+    },
+    "/api/v1/sites/{site}/reverb": {
+      "post": {
+        "operationId": "site_reverb",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "on": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "on"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Turn Laravel Reverb on or off."
+      }
+    },
+    "/api/v1/sites/{site}/runtime": {
+      "post": {
+        "operationId": "site_set_runtime",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "runtime": {
+                    "enum": [
+                      "fpm",
+                      "octane-swoole",
+                      "octane-roadrunner",
+                      "octane-frankenphp"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "runtime"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Serve a linked site with php-fpm or an Octane server."
+      }
+    },
+    "/api/v1/sites/{site}/schedule": {
+      "post": {
+        "operationId": "site_schedule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "on",
+                      "off",
+                      "run-now"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "action"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Turn the scheduler on or off, or run it now."
+      }
+    },
+    "/api/v1/sites/{site}/tags": {
+      "post": {
+        "operationId": "site_set_tags",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "tags": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "tags"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Replace a site's tags."
+      }
+    },
+    "/api/v1/status": {
+      "get": {
+        "operationId": "status",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Daemon version, uptime and site count."
+      }
+    }
+  },
+  "security": [
+    {
+      "bearer": []
+    }
+  ],
+  "servers": [
+    {
+      "url": "http://127.0.0.1:9912"
+    }
+  ]
+}

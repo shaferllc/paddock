@@ -61,6 +61,7 @@ const GROUPS = [
     ['/mail', '@', 'Mail', 'Mail your sites send to the local SMTP sink: HTML preview, headers, attachments, checks.', 'mail'],
   ]],
   ['Workers and data', [
+    ['/dashboard', '⚒', 'Manage', 'Sites, services, databases, PHP, runtimes, mail and health, through the /api/v1 API. Needs the API token (`paddock api token`).'],
     ['/queues', '☰', 'Queues', 'Laravel, Sidekiq and BullMQ jobs per site: counts, failed-job detail. Retry and flush need the token.'],
     ['/snapshots', '◷', 'Snapshots', 'Per-site database and uncommitted-file snapshots. Restore and delete need the access token.'],
     ['/flags', '⚑', 'Feature flags', 'Per-site, per-branch toggles injected as `PADDOCK_FLAG_*` env vars into PHP requests.'],

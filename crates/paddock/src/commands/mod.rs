@@ -36,6 +36,7 @@ pub mod mail_smtp;
 pub mod mail_spam;
 pub mod mcp;
 pub mod mcp_debug;
+pub mod mcp_manage;
 pub mod migrate;
 pub mod minio;
 pub mod mock;

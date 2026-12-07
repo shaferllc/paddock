@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Management API: `/api/v1` on the daemon's loopback port, over sites, projects and groups, services, databases, PHP, extensions, runtimes, mail and health, with long operations as jobs and an OpenAPI document (`docs/openapi.json`). Needs a bearer token (`paddock api token`, `paddock api rotate`); destructive calls need a `confirm` naming the target.
+- Dashboard at `http://127.0.0.1:9912/dashboard` that manages all of it through that API.
+- MCP: `api_*` tools over the same API. Reads are always on; writes need `paddock mcp --allow-manage` (`mcp install --with-manage`).
+- **Security change for MCP:** `start_service`, `stop_service` and `restart_service` are no longer available by default; they need `--allow-manage` or `--allow-actions`.
 - Walkthrough: steps with automatic checks for the error page, exception replay, remote ingest and logs, projects and links, export and import, SQLite, the WordPress screen, remote page speed, Tinker languages, runtimes, PHP extensions, framework site types, queues and storage. A missing optional dependency now shows as skipped, and "Set up + run all" links the demo sites first and probes the step debugger.
 - Tinker: Python, JavaScript/TypeScript, Ruby, Lua, Perl, Bash and SQL now run over SSH, Docker, Sail and Kubernetes connections, with SQL read-only by default. Compiled languages stay local.
 

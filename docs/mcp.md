@@ -17,11 +17,12 @@ Flags (both opt-in, both can be baked into the client entry at install time):
 
 | Flag | Install | What it adds |
 |---|---|---|
-| (none) | `paddock mcp install` | read-only tools, plus start/stop/restart of local services |
+| (none) | `paddock mcp install` | read-only tools |
+| `--allow-manage` | `paddock mcp install --with-manage` (asks you to type `yes`) | **manages this machine's Paddock**: sites, PHP, runtimes, services, databases (including deleting them), and service start/stop |
 | `--allow-actions` | `paddock mcp install --with-actions` (asks you to type `yes`) | tools that **change local state**: they send requests to your sites, write mocks/flags/snapshots and generate load |
 | `--allow-tinker` | `paddock mcp install --with-tinker` (asks) | Tinker tools that **execute code** in your sites (see [tinker-protocol.md](tinker-protocol.md)); `--tinker-conn <id>` allows named remote connections |
 
-To change flags, run `paddock mcp install --with-actions` again; it rewrites the entry.
+To change flags, run `paddock mcp install` again with the ones you want; it rewrites the entry.
 
 ## Tools
 
@@ -53,7 +54,13 @@ All read tools return compact JSON or text, capped well under 60 KB: long string
 | `get_frontend` | dev-server errors; with `site`, the production bundle report |
 | `list_log_sources`, `read_log_source` | tail dev-server, queue, scheduler and framework logs |
 | `get_storage` | local S3 instances, buckets, objects (never object contents) |
-| `start_service`, `stop_service`, `restart_service` | control a database/cache service |
+| `api_status`, `api_site_get`, `api_organization`, `api_service_versions`, `api_databases_list`, `api_php_available`, `api_ext_list`, `api_runtimes_list`, `api_doctor`, `api_health`, `api_jobs_list`, `api_job_get` | the [management API](api.md#management-api-apiv1)'s reads |
+
+### Only with `--allow-manage`
+
+`start_service`, `stop_service`, `restart_service` (also granted by `--allow-actions`), and: `api_backends_reload`, `api_backends_repair` (confirm), `api_database_create`, `api_database_drop` (confirm), `api_group_delete` (confirm), `api_group_rename`, `api_mail_clear` (confirm), `api_mail_delete` (confirm), `api_parked_remove` (confirm), `api_parked_add`, `api_php_set_default`, `api_ext_disable`, `api_ext_enable`, `api_ext_install`, `api_php_uninstall` (confirm), `api_php_install`, `api_php_upgrade`, `api_project_delete` (confirm), `api_project_rename`, `api_runtime_default`, `api_runtime_install`, `api_runtime_remove` (confirm), `api_service_create`, `api_service_delete` (confirm), `api_service_backup`, `api_service_purge` (confirm), `api_service_restore` (confirm), `api_site_link`, `api_site_unlink` (confirm), `api_site_dev_restart`, `api_site_dev_start`, `api_site_dev_stop`, `api_site_set_group`, `api_site_set_https`, `api_site_set_links`, `api_site_set_php`, `api_site_set_project`, `api_site_queue`, `api_site_reverb`, `api_site_set_runtime`, `api_site_schedule`, `api_site_set_tags`.
+
+Tools marked (confirm) need a `confirm` argument naming the target; the daemon checks it. Jobs return an id to poll with `api_job_get`. `--allow-actions` does not grant these, and `--allow-manage` does not grant the debug actions.
 
 ### Only with `--allow-actions`
 
@@ -88,8 +95,10 @@ Absent from `tools/list` otherwise, and refused if called by name.
 
 - **Loopback only.** The server speaks to `127.0.0.1:9912` (`PADDOCK_DUMPS_PORT`) with a loopback `Host`. It never opens a listening port; its stdio is the client.
 - **Reads need no credentials** and see what the debug tool pages show. Nothing a read tool returns contains the daemon token. Header and field values that look secret (authorization, cookie, token, secret, key, password) are masked, and the daemon already masks request, outbound and log secrets at capture time.
-- **Acting tools use the daemon token.** The server reads `~/.paddock/run/tinker-token` (mode 0600, rewritten every daemon start) per call and sends it as `x-paddock-tinker`. The token is never printed, put in tool output or error text; if the daemon echoes it, it is replaced with `[redacted]`. Without `--allow-actions` the acting tools do not exist, so the token file is never read.
-- **The model cannot widen access.** The flags are set when the client launches the server. Acting tools forward only their documented fields; there is no raw-request or restore/delete tool, load tests are clamped (30 s, 32 connections), and webhooks and loads go only to your registry sites through the daemon's own proxy.
+- **Acting tools use the daemon token.** The server reads `~/.paddock/run/tinker-token` (mode 0600, rewritten every daemon start) per call and sends it as `x-paddock-tinker`. The token is never printed, put in tool output or error text; if the daemon echoes it, it is replaced with `[redacted]`. Without `--allow-actions` the acting tools do not exist, so the Tinker token file is never read.
+- **The `api_*` tools use the API token** (`~/.paddock/api-token`), in read-only mode too, and go through the daemon's [management API](api.md#management-api-apiv1), so validation, confirm, masking and the audit log apply. They cannot ask for `reveal`.
+- **`confirm` is not a human check.** An assistant with `--allow-manage` can fill it in itself; your client's tool-approval prompt is the human gate.
+- **The model cannot widen access.** The flags are set when the client launches the server. Acting tools forward only their documented fields; there is no raw-request tool, the debug actions never restore or delete, load tests are clamped (30 s, 32 connections), and webhooks and loads go only to your registry sites through the daemon's own proxy.
 - **Acting is still real.** `--allow-actions` lets the assistant run your site's webhook handlers, write mocks/flags/snapshots and generate load. Leave it off unless you want that; read-only is the default. `--allow-tinker` is a stronger grant (code execution) and is separate.
 - stdout carries protocol messages only; diagnostics go to stderr.
 

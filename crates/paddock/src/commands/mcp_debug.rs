@@ -54,6 +54,17 @@ impl Api {
         Ok(t)
     }
 
+    /// One management-API request with the bearer token: (status, body).
+    pub(super) fn bearer(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+        token: &str,
+    ) -> Result<(u16, String)> {
+        self.send(method, path, body, Some(&format!("Bearer {token}")), false)
+    }
+
     /// One request. `stream`: a never-ending NDJSON body, read for a moment then dropped.
     fn send(
         &self,
@@ -73,7 +84,13 @@ impl Api {
             self.port
         );
         if let Some(t) = token {
-            req.push_str(&format!("x-paddock-tinker: {t}\r\n"));
+            // `/api/v1` takes `Bearer <api token>`; the debug tools their own header.
+            let name = if t.starts_with("Bearer ") {
+                "Authorization"
+            } else {
+                "x-paddock-tinker"
+            };
+            req.push_str(&format!("{name}: {t}\r\n"));
         }
         if body.is_some() {
             req.push_str(&format!(
@@ -85,7 +102,8 @@ impl Api {
         req.push_str(&payload);
         s.write_all(req.as_bytes())?;
 
-        let wait = Duration::from_secs(if method == "GET" { 20 } else { 90 });
+        let slow = method != "GET" || path.starts_with(paddock_core::api::PREFIX);
+        let wait = Duration::from_secs(if slow { 90 } else { 20 });
         let deadline = Instant::now()
             + if stream {
                 Duration::from_millis(800)

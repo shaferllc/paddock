@@ -53,6 +53,7 @@ mod loadtest;
 mod logs;
 mod mail;
 mod mailview;
+mod manage;
 mod mocks;
 mod notify;
 mod openapi;
@@ -360,6 +361,7 @@ fn main() -> anyhow::Result<()> {
             services,
             http_port,
         };
+        manage::init(state.clone());
 
         // Auto-switch branch databases when an attached site's git HEAD moves.
         let branchdb_task = {

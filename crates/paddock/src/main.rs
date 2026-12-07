@@ -370,6 +370,7 @@ fn run() -> Result<()> {
             command,
             allow_tinker,
             allow_actions,
+            allow_manage,
             tinker_conn,
         } => {
             use cli::McpCmd;
@@ -380,6 +381,7 @@ fn run() -> Result<()> {
                     commands::mcp::McpOpts {
                         allow_tinker,
                         allow_actions,
+                        allow_manage,
                         tinker_conns: if allow_tinker { tinker_conn } else { vec![] },
                     },
                 ),
@@ -388,10 +390,31 @@ fn run() -> Result<()> {
                     command,
                     with_tinker,
                     with_actions,
-                }) => commands::mcp::install(home, client, command, with_tinker, with_actions),
+                    with_manage,
+                }) => commands::mcp::install(
+                    home,
+                    client,
+                    command,
+                    with_tinker,
+                    with_actions,
+                    with_manage,
+                ),
                 Some(McpCmd::Uninstall { client }) => commands::mcp::uninstall(home, client),
                 Some(McpCmd::Status { client }) => commands::mcp::status(home, client, args.json),
             }
+        }
+        Command::Api { command } => {
+            let token = match command {
+                cli::ApiCmd::Token => paddock_core::api::ensure_token(home.as_deref())?,
+                cli::ApiCmd::Rotate => {
+                    let t = paddock_core::api::rotate_token(home.as_deref())?;
+                    eprintln!("Rotated. The old token no longer works.");
+                    t
+                }
+            };
+            println!("{token}");
+            eprintln!("Dashboard: http://127.0.0.1:9912/dashboard");
+            Ok(())
         }
         Command::Snapshot { command } => {
             commands::backup::snapshot(home.as_deref(), command, args.json)

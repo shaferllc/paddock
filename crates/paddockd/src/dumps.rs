@@ -272,6 +272,7 @@ fn is_viewer_path(path: &str, method: &Method) -> bool {
             && matches!(
                 path,
                 "/" | "/queries"
+                    | "/dashboard"
                     | "/exceptions"
                     | "/exceptions.json"
                     | "/performance"
@@ -289,6 +290,11 @@ async fn handle(
     let method = req.method().clone();
     let path = req.uri().path().to_string();
     let query = req.uri().query().unwrap_or("").to_string();
+
+    // The management API has its own, stricter gate (token on every route).
+    if crate::manage::handles(&path) {
+        return Ok(crate::manage::handle(req).await);
+    }
 
     // A web page must never reach this listener (DNS rebinding or a cross-origin
     // fetch would let it read captured dumps or inject fake ones).
@@ -424,6 +430,18 @@ async fn handle(
                     StatusCode::OK,
                     "text/html; charset=utf-8",
                     include_str!("queries.html"),
+                )
+            } else {
+                text(StatusCode::FORBIDDEN, "forbidden")
+            }
+        }
+        (&Method::GET, "/dashboard") => {
+            let host = req.headers().get("host").and_then(|v| v.to_str().ok());
+            if crate::tinker::same_origin(host, None, port()) {
+                crate::tinker::reply(
+                    StatusCode::OK,
+                    "text/html; charset=utf-8",
+                    crate::manage::PAGE,
                 )
             } else {
                 text(StatusCode::FORBIDDEN, "forbidden")

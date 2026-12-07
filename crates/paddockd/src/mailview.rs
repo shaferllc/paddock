@@ -205,7 +205,7 @@ fn matches(m: &mail_parser::Message<'_>, mailbox: &str, q: &str) -> bool {
 
 /// The list. A search opens up to [`SEARCH_SCAN`] newest messages (first 1 MB each);
 /// a plain listing reads only each head.
-fn list_json(q: &str, mailbox: &str) -> Value {
+pub(crate) fn list_json(q: &str, mailbox: &str) -> Value {
     let Some(dir) = dir() else {
         return json!({"rows": [], "mailboxes": {}, "total": 0});
     };
@@ -331,7 +331,7 @@ fn html_checks(html: Option<&str>, text: Option<&str>) -> Vec<String> {
     out
 }
 
-fn detail_json(id: &str) -> Value {
+pub(crate) fn detail_json(id: &str) -> Value {
     let Some(p) = path_of(id) else {
         return json!({"error": "bad id"});
     };
@@ -553,7 +553,11 @@ async fn check_links(id: &str) -> Value {
     json!({"links": out})
 }
 
-fn clear(mailbox: &str) -> usize {
+pub(crate) fn delete(id: &str) -> bool {
+    path_of(id).is_some_and(|p| std::fs::remove_file(p).is_ok())
+}
+
+pub(crate) fn clear(mailbox: &str) -> usize {
     let Some(dir) = dir() else { return 0 };
     let mut n = 0;
     for id in ids(&dir) {
@@ -659,10 +663,7 @@ pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<DumpsBody> 
             let v: Value = serde_json::from_slice(&raw).unwrap_or_default();
             let (id, mb) = (v["id"].as_str().unwrap_or("").to_string(), v["mailbox"].as_str().unwrap_or("").to_string());
             jreply(match path.as_str() {
-                "/mail/delete" => match path_of(&id) {
-                    Some(p) => json!({"ok": std::fs::remove_file(p).is_ok()}),
-                    None => json!({"ok": false}),
-                },
+                "/mail/delete" => json!({"ok": delete(&id)}),
                 "/mail/clear" => json!({"ok": true, "deleted": tokio::task::spawn_blocking(move || clear(&mb)).await.unwrap_or(0)}),
                 _ => check_links(&id).await,
             })

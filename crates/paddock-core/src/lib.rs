@@ -19,6 +19,7 @@
     clippy::map_entry
 )]
 pub mod adapter;
+pub mod api;
 pub mod branchdb;
 pub mod catalog;
 pub mod changelog;
