@@ -423,6 +423,12 @@ pub enum Action {
     WriteFiles { files: Vec<(PathBuf, String)> },
     /// Write these files, replacing what the scaffolder just generated.
     Replace { files: Vec<(PathBuf, String)> },
+    /// Add `text` right after `after`, which must appear exactly once.
+    Insert {
+        path: PathBuf,
+        after: &'static str,
+        text: String,
+    },
     /// Add `text` to the end of a generated file.
     Append { path: PathBuf, text: String },
     /// Ask the proxy for `host` until the app behind it answers.
@@ -479,6 +485,7 @@ impl Step {
             ),
             Action::WriteFiles { files } => format!("write {}", names(files)),
             Action::Replace { files } => format!("rewrite {}", names(files)),
+            Action::Insert { path, .. } => format!("add a setting to {}", path.display()),
             Action::Append { path, .. } => format!("append to {}", path.display()),
             Action::Start { host, port } => format!("GET http://{host}/ via 127.0.0.1:{port}"),
         }
@@ -1402,6 +1409,18 @@ fn scaffold(stack: Stack, name: &str, db: Db, parent: &Path, target: &Path) -> V
             },
         )
     };
+    // One setting added to the scaffolder's own config, the rest left as it is.
+    let allow_host = |path: &str, after: &'static str, setting: &str| {
+        Step::action(
+            "configure",
+            "Allow the .test host",
+            Action::Insert {
+                path: target.join(path),
+                after,
+                text: format!("\n  {}", setting.replace("{name}", name)),
+            },
+        )
+    };
     let venv = || {
         Step::run("venv", "Create the project's virtualenv", "python3")
             .args(["-m", "venv", &target.join(".venv").to_string_lossy()])
@@ -1438,7 +1457,11 @@ fn scaffold(stack: Stack, name: &str, db: Db, parent: &Path, target: &Path) -> V
                     "--yes",
                 ],
             ),
-            replace("next.config.ts", NEXT_CONFIG),
+            allow_host(
+                "next.config.ts",
+                "const nextConfig: NextConfig = {",
+                "allowedDevOrigins: [\"{name}.test\"],",
+            ),
         ],
         Stack::Nuxt => vec![
             run(
@@ -1456,7 +1479,11 @@ fn scaffold(stack: Stack, name: &str, db: Db, parent: &Path, target: &Path) -> V
                     "--no-modules",
                 ],
             ),
-            replace("nuxt.config.ts", NUXT_CONFIG),
+            allow_host(
+                "nuxt.config.ts",
+                "defineNuxtConfig({",
+                "vite: { server: { allowedHosts: ['.test'] } },",
+            ),
         ],
         Stack::Sveltekit => vec![run(
             "npx",
@@ -1579,25 +1606,6 @@ fn scaffold(stack: Stack, name: &str, db: Db, parent: &Path, target: &Path) -> V
         _ => vec![],
     }
 }
-
-const NEXT_CONFIG: &str = r#"import type { NextConfig } from "next";
-
-const nextConfig: NextConfig = {
-  // Next's dev server only trusts localhost unless told otherwise.
-  allowedDevOrigins: ["{name}.test"],
-};
-
-export default nextConfig;
-"#;
-
-const NUXT_CONFIG: &str = r#"// https://nuxt.com/docs/api/configuration/nuxt-config
-export default defineNuxtConfig({
-  compatibilityDate: '2025-07-15',
-  devtools: { enabled: true },
-  // `nuxt dev` refuses hosts it doesn't know, {name}.test included.
-  vite: { server: { allowedHosts: ['.test'] } },
-})
-"#;
 
 const FLASK_APP: &str = r#"from flask import Flask
 

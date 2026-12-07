@@ -32,6 +32,6 @@ Steps run with Paddock's managed runtimes first on `PATH` (`paddock runtime`).
 
 Sites that run their own process get a "start" step that waits until `name.test` answers, then HTTPS is turned on.
 
-Next.js, Nuxt and Django need `name.test` allowed by their dev server; Paddock writes that into `next.config.ts`, `nuxt.config.ts` (both replaced) and `config/settings.py`.
+Next.js, Nuxt and Django need `name.test` allowed by their dev server; Paddock writes that into `next.config.ts`, `nuxt.config.ts` (one line added to each) and `config/settings.py`.
 
 If creating the project fails, a folder Paddock made is removed. A later failure keeps your files; resume with `--from <step>`. A folder that already has files is never written to.

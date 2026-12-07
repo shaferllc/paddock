@@ -14,48 +14,40 @@
   "machine": {
     "cargo": true,
     "composer": true,
+    "dotnet": false,
     "git": true,
     "go": true,
     "laravel_cli": null,
     "laravel_installer": true,
+    "mix": false,
     "node": true,
     "npm": true,
     "php": true,
+    "phx_new": false,
+    "python": true,
     "rails": true,
+    "uvx": true,
     "wp_cli": true
   },
   "missing": [],
   "name": "contract-probe",
   "notes": [],
-  "services": [
-    {
-      "engine": "postgres",
-      "name": "postgres",
-      "port": 0
-    },
-    {
-      "engine": "mysql",
-      "name": "mysql",
-      "port": 0
-    },
-    {
-      "engine": "mysql",
-      "name": "mysql-3308",
-      "port": 0
-    }
-  ],
+  "services": [],
   "stack": "laravel",
   "stack_label": "Laravel",
   "steps": [
     {
+      "cmd": "laravel new contract-probe --no-interaction --no-boost --database=sqlite",
       "id": "create",
       "label": "Create the Laravel project"
     },
     {
+      "cmd": "<HOME>/Projects/Apps/desktop/dply-local/.claude/worktrees/agent-a8c3f002663bed1ec/target/debug/paddock link <SANDBOX>/parked/contract-probe --name contract-probe",
       "id": "link",
       "label": "Add contract-probe.test to Paddock"
     },
     {
+      "cmd": "<HOME>/Projects/Apps/desktop/dply-local/.claude/worktrees/agent-a8c3f002663bed1ec/target/debug/paddock secure contract-probe",
       "id": "secure",
       "label": "Turn on HTTPS"
     }

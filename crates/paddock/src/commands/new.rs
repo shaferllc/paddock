@@ -14,7 +14,7 @@
 //! A failure before anything ran (missing tools, bad request) is a `fail` event
 //! with `"stage":"preflight"` and, for tools, `"missing":[{tool,why,install}]`.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -152,6 +152,11 @@ pub fn execute(
             Action::MergeEnv { path: p, vars } => merge_env_file(p, vars, step.id, sink),
             Action::WriteFiles { files } => write_files(files, step.id, sink),
             Action::Replace { files } => replace_files(files, step.id, sink),
+            Action::Insert {
+                path: p,
+                after,
+                text,
+            } => insert_after(p, after, text, step.id, sink),
             Action::Append { path: p, text } => append_file(p, text, step.id, sink),
             Action::Start { host, port } => wait_for_site(host, *port, START_WAIT, step.id, sink),
         };
@@ -239,6 +244,30 @@ fn replace_files(
     Ok(())
 }
 
+fn insert_after(
+    path: &Path,
+    after: &str,
+    text: &str,
+    id: &'static str,
+    sink: &mut dyn FnMut(Event),
+) -> std::result::Result<(), String> {
+    let old = std::fs::read_to_string(path)
+        .map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
+    if old.matches(after).count() != 1 {
+        return Err(format!(
+            "{} isn't laid out as expected (no single `{after}`)",
+            path.display()
+        ));
+    }
+    std::fs::write(path, old.replacen(after, &format!("{after}{text}"), 1))
+        .map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
+    sink(Event::Output {
+        id,
+        line: format!("updated {}", path.display()),
+    });
+    Ok(())
+}
+
 fn append_file(
     path: &Path,
     text: &str,
@@ -261,22 +290,30 @@ fn append_file(
 /// First requests compile (Next, Nest, Go), so be patient.
 const START_WAIT: Duration = Duration::from_secs(240);
 
-fn http_status(host: &str, port: u16) -> Option<u16> {
+/// The status of `GET /`, and the start of what came with it.
+fn http_get(host: &str, port: u16) -> Option<(u16, String)> {
     let mut s = TcpStream::connect(("127.0.0.1", port)).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(60))).ok()?;
-    write!(
-        s,
-        "GET / HTTP/1.1\r\nHost: {host}\r\nAccept: text/html\r\nConnection: close\r\n\r\n"
-    )
-    .ok()?;
+    // One write: a server that reads once must see the whole request.
+    let request =
+        format!("GET / HTTP/1.1\r\nHost: {host}\r\nAccept: text/html\r\nConnection: close\r\n\r\n");
+    s.write_all(request.as_bytes()).ok()?;
+    let mut reader = BufReader::new(s);
     let mut line = String::new();
-    BufReader::new(s).read_line(&mut line).ok()?;
-    line.split_whitespace().nth(1)?.parse().ok()
+    reader.read_line(&mut line).ok()?;
+    let status = line.split_whitespace().nth(1)?.parse().ok()?;
+    let mut rest = Vec::new();
+    // A slow or endless body must not turn a good status into a failure.
+    let _ = reader.take(4096).read_to_end(&mut rest);
+    Some((status, String::from_utf8_lossy(&rest).into_owned()))
 }
 
 /// The daemon starts a site's process on the first request. It answers 503
-/// while that is booting and 502 once it has failed (and is retrying); anything
-/// else is the app itself talking, a 404 from an API with no `/` included.
+/// while that is booting and 502 once it has failed (and is retrying). A 400 or
+/// 403 is a dev server refusing the host, which Nuxt also does for the first
+/// seconds while its config loads, and Paddock's own site list means the site
+/// isn't linked: none of those is "up". A 404 is (Symfony's welcome page and an
+/// API with no `/` both send one).
 fn wait_for_site(
     host: &str,
     port: u16,
@@ -286,24 +323,33 @@ fn wait_for_site(
 ) -> std::result::Result<(), String> {
     let began = Instant::now();
     loop {
-        let status = http_status(host, port);
-        match status {
-            Some(s) if s != 502 && s != 503 => {
+        let answer = http_get(host, port);
+        if let Some((s, rest)) = &answer {
+            if ![400, 403, 502, 503].contains(s) && !rest.contains("<title>paddock</title>") {
                 sink(Event::Output {
                     id,
                     line: format!("{host} answered HTTP {s}"),
                 });
                 return Ok(());
             }
-            _ if began.elapsed() >= wait => {
-                let said = status.map_or("nothing".into(), |s| format!("HTTP {s}"));
-                return Err(format!(
-                    "{host} didn't come up in {} seconds (last answer: {said})",
-                    wait.as_secs()
-                ));
-            }
-            _ => std::thread::sleep(Duration::from_secs(1)),
         }
+        if began.elapsed() >= wait {
+            let said = match &answer {
+                // A refusal explains itself in its first line.
+                Some((s @ (400 | 403), rest)) => {
+                    let body = rest.split("\r\n\r\n").nth(1).unwrap_or("");
+                    let first = body.lines().next().unwrap_or("");
+                    format!("HTTP {s} {}", first.chars().take(200).collect::<String>())
+                }
+                Some((s, _)) => format!("HTTP {s}"),
+                None => "nothing".into(),
+            };
+            return Err(format!(
+                "{host} didn't come up in {} seconds (last answer: {said})",
+                wait.as_secs()
+            ));
+        }
+        std::thread::sleep(Duration::from_secs(1));
     }
 }
 
@@ -419,7 +465,7 @@ pub fn cleanup(target: &Path, existed_before: bool, half_made: bool) -> bool {
 fn hint_for(id: &str) -> &'static str {
     match id {
         "database" => "Check that the database service is running: paddock services",
-        "start" => "The project is created and linked. See what it printed: paddock logs",
+        "start" => "The project is created and linked. See what it printed: paddock logs <name>",
         "link" | "secure" | "php" | "adapter" | "open" => {
             "Check that Paddock is running: paddock status"
         }
@@ -731,7 +777,7 @@ pub fn run(a: Args) -> Result<()> {
         Err(fail) => {
             let half_made = np::CREATE_STEPS.contains(&fail.id);
             let removed = cleanup(&plan.target, existed_before, half_made);
-            let hint = hint_for(fail.id);
+            let hint = hint_for(fail.id).replace("<name>", &plan.name);
             let kept = if removed {
                 "The unfinished folder it created was removed."
             } else if !plan.target.exists() {
@@ -961,14 +1007,17 @@ mod tests {
 
     #[test]
     fn start_waits_past_booting_and_gives_up_on_a_dead_site() {
-        use std::io::Read;
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         std::thread::spawn(move || {
             for (i, c) in l.incoming().enumerate() {
                 let mut c = c.unwrap();
                 let _ = c.read(&mut [0; 512]);
-                let status = if i == 0 { "503 x" } else { "404 x" };
+                let status = match i {
+                    0 => "503 x",
+                    1 => "404 x",
+                    _ => "403 x",
+                };
                 let _ = write!(c, "HTTP/1.1 {status}\r\ncontent-length: 0\r\n\r\n");
             }
         });
@@ -976,6 +1025,8 @@ mod tests {
         let mut sink = |e: Event| lines.push(e.to_json().to_string());
         wait_for_site("a.test", port, Duration::from_secs(10), "start", &mut sink).unwrap();
         assert!(lines[0].contains("answered HTTP 404"), "{lines:?}");
+        let refused = wait_for_site("a.test", port, Duration::ZERO, "start", &mut |_| {});
+        assert!(refused.unwrap_err().contains("HTTP 403"));
         let closed = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
