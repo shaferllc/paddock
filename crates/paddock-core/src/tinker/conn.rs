@@ -1124,7 +1124,9 @@ pub fn test_connection_with(
         }
         Ok(out) if out.status != Some(0) => {
             let err = short(&out.stderr);
-            if c.path.is_some() && err.to_lowercase().contains("no such file") {
+            // bash says "No such file or directory", dash (Ubuntu's sh) "can't cd to".
+            let low = err.to_lowercase();
+            if c.path.is_some() && (low.contains("no such file") || low.contains("can't cd to")) {
                 report.dir_exists = Some(false);
             }
             report.error = Some(if err.is_empty() {

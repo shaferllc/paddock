@@ -103,11 +103,11 @@ mod tests {
     /// "nothing is installed".
     #[test]
     fn falls_back_when_the_path_cannot_find_it() {
-        assert_eq!(
-            which_in("sh", path("/nonexistent")),
-            Some(PathBuf::from("/bin/sh"))
-        );
-        assert_eq!(which_in("sh", None), Some(PathBuf::from("/bin/sh")));
+        // /bin/sh or /usr/bin/sh, depending on the distribution.
+        for p in [path("/nonexistent"), None] {
+            let found = which_in("sh", p).expect("sh is always installed");
+            assert!(found.ends_with("bin/sh"), "{found:?}");
+        }
     }
 
     /// A tool the user put earlier on PATH must beat the Homebrew fallback.

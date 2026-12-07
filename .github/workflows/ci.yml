@@ -25,6 +25,14 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
 
+      # The end-to-end tests serve real sites, which needs a php-fpm.
+      - name: PHP-FPM (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y php-fpm zip
+      - name: PHP-FPM (macOS)
+        if: runner.os == 'macOS'
+        run: brew install php
+
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy
