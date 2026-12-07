@@ -1471,6 +1471,11 @@ pub fn up(home: Option<&str>, path: Option<String>, save: bool) -> Result<()> {
                         if let Ok(d) = paddock_core::deploy::targets::load(&dir) {
                             spec.deploy = (!d.is_empty()).then_some(d);
                         }
+                        // So are `[run]` and `[actions]`.
+                        if let Ok(own) = paddock_core::repo::load_spec(&dir) {
+                            spec.run = own.run;
+                            spec.actions = own.actions;
+                        }
                         spec.to_toml()
                     }
                     Err(_) => text,
@@ -1512,8 +1517,11 @@ pub fn up(home: Option<&str>, path: Option<String>, save: bool) -> Result<()> {
     }
     let text =
         std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
-    let spec = paddock_core::spec::SiteSpec::from_toml(&text)
+    let mut spec = paddock_core::spec::SiteSpec::from_toml(&text)
         .map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))?;
+    // The daemon never needs (or sees) the repository's commands.
+    spec.run = None;
+    spec.actions.clear();
     let request = Request::ApplySpec {
         path: dir.to_string_lossy().into_owned(),
         spec,

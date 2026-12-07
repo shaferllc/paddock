@@ -1,0 +1,78 @@
+# One-click project commands (`paddock repo`)
+
+| Command | What it does |
+| --- | --- |
+| `paddock repo clone <url> [--dir D] [--name N]` | Clone (https or ssh) into `D/N`, then set up |
+| `paddock repo setup [site-or-folder]` | Install pinned runtimes, link, `.env`, services, database, dependencies, migrate, HTTPS, open |
+| `paddock repo start` / `stop` `[target]` or `--project P` | Services, dev server, queue worker |
+| `paddock repo update [target]` | `git pull --ff-only` (refuses with uncommitted changes), install, migrate, restart |
+| `paddock repo reset [target]` | Snapshot the database, then `migrate:fresh --seed` |
+| `paddock repo action <name> [target]` | A command from `[actions]` |
+| `paddock doctor <site>` | Why a site won't start, with fixes |
+
+Every command that changes something takes `--dry-run`, and `--json` streams the
+same events as `paddock new`, plus `confirm`. In the app: **Sites > Clone repo**,
+the play button on a site row, **Project** in a site's panel, and **Start all /
+Stop all** in a project overview.
+
+## Configuration: `paddock.toml`, not a second file
+
+Paddock already reads `paddock.toml` for PHP and runtime pins, services, the dev
+script, queue settings and deploy targets. A `paddock.yml` would overlap all of
+that, need a YAML parser, and leave two files to disagree. So the new keys live
+in `paddock.toml`:
+
+```toml
+php = "8.4"
+services = ["postgres", "redis"]
+dev = "dev"
+
+# Each list replaces Paddock's default for that phase.
+[run]
+setup = ["php artisan migrate --seed --force", "npm run build"]
+update = ["php artisan migrate --force"]
+reset = ["php artisan migrate:fresh --seed --force"]
+
+# Buttons in the app; `paddock repo action <name>`.
+[actions]
+test = "php artisan test"
+sync-staging = "./scripts/sync-staging.sh"
+```
+
+Dependencies are always installed (composer, npm/pnpm/yarn/bun, bundle, go,
+cargo) before `[run]`. A Paddock older than this one rejects the new tables.
+
+## Trust
+
+A cloned repository is untrusted, and setting it up runs its code. Before the
+first run Paddock shows each step and every command in `paddock.toml`,
+`composer.json` scripts and `package.json` scripts, and asks. The approval is
+stored in `~/.paddock/trusted-repos.json` by folder path and a hash of
+`paddock.toml`, `dpl.toml`, `composer.json` and `package.json`; any change asks
+again, including one that arrives with `repo update`. Scripts non-interactively
+approve with `--approve <token>` from a `--json` run, which fails if the files
+changed in between.
+
+What approval does **not** cover: installed packages' own scripts and Composer
+plugins, and files your commands call (`./scripts/sync-staging.sh` can change
+without a new prompt). Approve a repository only if you trust its authors.
+
+The daemon never receives `[run]` or `[actions]`. The dev server and queue
+worker you start do run under the daemon, and it keeps running them until you
+stop them. A clone inside a parked folder is served as soon as it exists.
+
+## Safety rules
+
+- Git URLs: `https://`, `ssh://`, `user@host:path` only. `ext::`, local paths and
+  leading `-` are refused; git runs with `GIT_ALLOW_PROTOCOL=https:ssh`, no
+  submodules, no hooks on pull.
+- `.env` is created from `.env.example` only when there is none. An existing one
+  is never changed.
+- Migrate, and reset, only run against a database on this machine that Paddock
+  manages (or SQLite inside the project): no `DB_URL`, no other host or port,
+  `APP_ENV` local.
+- Reset takes a snapshot first and stops if it fails. Undo with
+  `paddock snapshot restore <site>`. A custom `reset` command can do anything,
+  including touch other databases; read it before approving.
+- Stop leaves databases and Redis running (other sites use them) unless
+  `--services`.

@@ -74,6 +74,7 @@ const CHECKS: Record<string, CheckResult> = {
   storage: skip("no MinIO or other S3 service is running."),
   projects: ok("demo-static in project paddock-demos and group walkthrough, with a repo link", "project paddock-demos, group walkthrough, repo link set"),
   export: ok("an export naming demo-static's project, and an import dry run that applies nothing", "project in export: true; dry run: true, 0 actions it would take"),
+  repo: ok("a dry-run plan for demo-flags, and a hostile URL refused", "dry run: true, 3 steps, hostile URL refused: true"),
   sqlite: ok("the Database viewer lists demo-sqlite's SQLite file", "2 databases; demo-sqlite listed: true"),
   wpscreen: ok("the plugin list the WordPress screen reads", "2 plugins"),
   lighthouse_remote: ok("a local address is refused as a real site", "127.0.0.1 is a local address"),

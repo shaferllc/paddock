@@ -1,6 +1,7 @@
 /* Dev-only fixtures so every screen renders in plain `vite dev` (no Tauri, no daemon).
  * Shapes mirror real `dpl ... --json` output. Load with `npm run dev` (any browser);
  * `?daemon=down` starts with the daemon down, `?theme=light|dark` picks a theme. */
+import { repoStream, repoActions, siteDoctor } from "./mock-repo";
 import { DplError, type Row } from "./api";
 import { mailJson, mailRun } from "./mock-mail";
 import { deployJson, deployRun } from "./mock-deploy";
@@ -215,6 +216,7 @@ let failedOnce = new Set<string>();
 export async function mockStream(args: string[], on: (e: Row) => void, opts: { stdin?: string; signal?: AbortSignal } = {}): Promise<number> {
   if (args[0] === "tinker") return (await import("./mock-tinker")).tinkerStream(args, on, opts);
   if (args[0] === "wp" && args[1] === "import") return wpImportStream(args, on);
+  if (args[0] === "repo") return repoStream(args, on, opts);
   if (args[0] !== "new") { await sleep(300); return 0; }
   const plan = newPlan(args);
   const from = flag(args, "--from");
@@ -280,7 +282,8 @@ export async function mockJson(args: string[]): Promise<any> {
     case "sms": return smsJson(args);
     case "runtime": return runtimeJson(args, site);
     case "wp": { const s = site(args[2]); if (b !== "status" || !s) throw new DplError(`no site named \`${args[2]}\` (see \`paddock sites\`)`); return wpStatus(s); }
-    case "doctor": return doctor();
+    case "doctor": return b ? siteDoctor(b) : doctor();
+    case "repo": return { actions: repoActions(args[2]) };
     case "mcp": return mcpClients;
     case "tld": return tlds;
     case "proxies": return proxies.map(({ name, ...p }) => p); // real rows have `host`, not `name`

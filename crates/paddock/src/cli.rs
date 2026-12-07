@@ -245,7 +245,13 @@ pub enum Command {
     /// Show config, socket, and data paths.
     Paths,
     /// Check the local environment and report problems (`--json` for a report).
-    Doctor,
+    /// With a site: why that site won't start, with fixes.
+    Doctor { site: Option<String> },
+    /// One-click project commands: clone, set up, start, stop, update, reset.
+    Repo {
+        #[command(subcommand)]
+        cmd: RepoCmd,
+    },
     /// Serve canned third-party APIs locally at `<name>.mock.test` (Stripe, etc.).
     Mock {
         #[command(subcommand)]
@@ -3230,4 +3236,95 @@ pub enum TinkerSnippetCmd {
     Import { file: String },
     /// Export all snippets as JSON (to FILE, else stdout).
     Export { file: Option<String> },
+}
+
+/// `paddock repo`. TARGET is a site name or a folder (default: the current one).
+/// Anything that runs repository code asks first; `--approve` takes the token a
+/// `--json` run printed.
+#[derive(Subcommand)]
+pub enum RepoCmd {
+    /// Clone a git URL (https or ssh) and set it up as NAME.test.
+    Clone {
+        url: String,
+        /// Folder to clone into (default: the current one).
+        #[arg(long)]
+        dir: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long = "no-secure")]
+        no_secure: bool,
+        #[arg(long = "no-open")]
+        no_open: bool,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+        #[arg(long)]
+        approve: Option<String>,
+    },
+    /// Set up an existing checkout: runtimes, services, .env, dependencies, migrations, HTTPS.
+    Setup {
+        target: Option<String>,
+        #[arg(long = "no-secure")]
+        no_secure: bool,
+        #[arg(long = "no-open")]
+        no_open: bool,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+        #[arg(long)]
+        approve: Option<String>,
+    },
+    /// Start the site's services, dev server and queue worker.
+    Start {
+        target: Option<String>,
+        /// Every site in this project.
+        #[arg(long, conflicts_with = "target")]
+        project: Option<String>,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+        #[arg(long)]
+        approve: Option<String>,
+    },
+    /// Stop the site's dev server and queue worker.
+    Stop {
+        target: Option<String>,
+        #[arg(long, conflicts_with = "target")]
+        project: Option<String>,
+        /// Also stop the database and Redis (other sites may use them).
+        #[arg(long)]
+        services: bool,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+    },
+    /// git pull (fast-forward only, clean tree), install, migrate, restart.
+    Update {
+        target: Option<String>,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+        #[arg(long)]
+        approve: Option<String>,
+    },
+    /// Snapshot the local database, then wipe and reseed it.
+    Reset {
+        target: Option<String>,
+        /// Don't ask before wiping.
+        #[arg(long)]
+        yes: bool,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+        #[arg(long)]
+        approve: Option<String>,
+    },
+    /// Run a command from `[actions]` in paddock.toml.
+    Action {
+        name: String,
+        target: Option<String>,
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+        #[arg(long)]
+        approve: Option<String>,
+    },
+    /// List a project's `[actions]`.
+    Actions { target: Option<String> },
+    /// Create a database on a service unless it exists (used by setup).
+    #[command(hide = true)]
+    EnsureDb { service: String, database: String },
 }

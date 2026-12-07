@@ -52,6 +52,7 @@ pub mod profile;
 pub mod queries;
 pub mod queue;
 pub mod redis;
+pub mod repo;
 pub mod requests;
 pub mod reverb;
 pub mod runtime;

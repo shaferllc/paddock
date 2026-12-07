@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- One-click project commands (`paddock repo`, `docs/repo-commands.md`): clone a git URL and run it, set up an existing checkout, start/stop a site or a whole project (services, dev server, queue worker), update (fast-forward only), reset the local database behind a snapshot, and per-site custom actions from `[actions]` in `paddock.toml` (`[run]` overrides setup/update/reset). Repository commands are shown and approved before they first run, and again when they change. `paddock doctor <site>` says why a site will not start. In the app: Clone repo, a start button on site rows, project commands in the site panel, Start all / Stop all in a project overview, live steps with a log and cancel.
 - Walkthrough: steps with automatic checks for the error page, exception replay, remote ingest and logs, projects and links, export and import, SQLite, the WordPress screen, remote page speed, Tinker languages, runtimes, PHP extensions, framework site types, queues and storage. A missing optional dependency now shows as skipped, and "Set up + run all" links the demo sites first and probes the step debugger.
 - Tinker: Python, JavaScript/TypeScript, Ruby, Lua, Perl, Bash and SQL now run over SSH, Docker, Sail and Kubernetes connections, with SQL read-only by default. Compiled languages stay local.
 

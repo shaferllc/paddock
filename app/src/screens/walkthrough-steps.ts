@@ -333,6 +333,13 @@ export const STEPS: Step[] = [
     actions: [{ id: "seed_sqlite", label: "Make a demo SQLite site" }], checks: ["sqlite"],
   },
   {
+    id: "repo", section: "C", tool: "Project commands", title: "Set up, start and doctor a project",
+    why: "Clone a repository and run it, or start, update and reset a site, seeing every command before it runs.",
+    do: ["Open Sites, open demo-flags and find Project.", "Press \"Why won't it start?\".", "In a terminal run `paddock repo setup demo-flags --dry-run` (changes nothing). See docs/repo-commands.md."],
+    expect: ["Start, Stop, Update, Set up and Reset database buttons.", "The dry run lists each command and runs none.", "Clone repo on the Sites screen refuses an `ext::` URL."],
+    actions: [], checks: ["repo"],
+  },
+  {
     id: "wpscreen", section: "C", tool: "WordPress screen", title: "Plugins, themes and users in the app",
     why: "The sidebar's WordPress screen manages local WordPress sites.",
     do: ["After scripts/seed-wordpress.sh, open WordPress in the sidebar.", "Open demo-wordpress and look at Plugins, Themes and Users."],

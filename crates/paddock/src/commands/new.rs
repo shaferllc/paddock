@@ -64,7 +64,7 @@ pub enum Event {
 }
 
 impl Event {
-    fn to_json(&self) -> Value {
+    pub(crate) fn to_json(&self) -> Value {
         match self {
             Event::Plan(v) => v.clone(),
             Event::Start {
@@ -345,7 +345,7 @@ fn expand_tilde(p: &str, home: &Path) -> PathBuf {
 /// `PATH` for every step: the usual toolchain homes ahead of the inherited
 /// one. `~/.laravel/bin` is deliberately absent so a bare `laravel` means the
 /// Composer installer; the official CLI is always addressed by absolute path.
-fn tool_path(home: &Path) -> String {
+pub(crate) fn tool_path(home: &Path) -> String {
     let mut parts: Vec<PathBuf> = [
         ".cargo/bin",
         "go/bin",
