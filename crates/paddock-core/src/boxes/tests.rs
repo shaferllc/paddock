@@ -1,0 +1,304 @@
+use std::cell::RefCell;
+use std::path::Path;
+use std::process::Command;
+
+use super::*;
+
+/// An engine that keeps the "box" in a folder, and lets a test play the hostile agent.
+#[derive(Default)]
+struct Fake {
+    calls: RefCell<Vec<&'static str>>,
+    /// The tar `export` hands back.
+    export: RefCell<Vec<u8>>,
+    /// What was staged for the box: path -> contents.
+    staged: RefCell<std::collections::BTreeMap<String, String>>,
+    fail_up: bool,
+}
+
+impl Backend for Fake {
+    fn name(&self) -> &'static str {
+        "fake"
+    }
+    fn supports(&self, _: Net) -> Result<()> {
+        Ok(())
+    }
+    fn up(&self, _: &Meta, dir: &Path, _: Option<&(String, u16)>) -> Result<u16> {
+        self.calls.borrow_mut().push("up");
+        if self.fail_up {
+            bail!("boom");
+        }
+        fn walk(base: &Path, d: &Path, out: &mut std::collections::BTreeMap<String, String>) {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if e.file_type().unwrap().is_dir() {
+                    walk(base, &p, out);
+                } else {
+                    out.insert(
+                        p.strip_prefix(base).unwrap().to_string_lossy().into_owned(),
+                        std::fs::read_to_string(&p).unwrap_or_default(),
+                    );
+                }
+            }
+        }
+        let stage = dir.join("stage");
+        walk(&stage, &stage, &mut self.staged.borrow_mut());
+        Ok(40000)
+    }
+    fn start(&self, _: &Meta) -> Result<u16> {
+        Ok(40001)
+    }
+    fn stop(&self, _: &Meta) -> Result<()> {
+        Ok(())
+    }
+    fn remove(&self, _: &Meta) -> Result<()> {
+        self.calls.borrow_mut().push("remove");
+        Ok(())
+    }
+    fn running(&self, _: &Meta) -> bool {
+        true
+    }
+    fn exec_argv(&self, _: &Meta, cmd: &[String], _: &[String], _: bool) -> Vec<String> {
+        cmd.to_vec()
+    }
+    fn export(&self, _: &Meta, dest: &Path) -> Result<()> {
+        std::fs::write(dest, self.export.borrow().as_slice())?;
+        Ok(())
+    }
+    fn logs(&self, _: &Meta, _: bool, _: usize) -> Result<String> {
+        Ok(String::new())
+    }
+    fn db_load(&self, _: &Meta, _: &Path) -> Result<()> {
+        Ok(())
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t.invalid",
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn meta(root: &Path, scope: &str) -> Meta {
+    Meta {
+        name: "shop--fix".into(),
+        scope: scope.into(),
+        root: root.into(),
+        backend: "docker".into(),
+        net: Net::Allow,
+        allow: DEFAULT_ALLOW.iter().map(|s| s.to_string()).collect(),
+        model_port: None,
+        runtime: "php".into(),
+        version: "8.4".into(),
+        serve: None,
+        db: None,
+        capture: Some("box-1".into()),
+        agents: vec![],
+        cpus: "2".into(),
+        memory: "2g".into(),
+        created: 0,
+        port: None,
+    }
+}
+
+/// `(path, kind, content or link target)`
+fn tar_of(entries: &[(&str, tar::EntryType, &str)]) -> Vec<u8> {
+    let mut b = tar::Builder::new(Vec::new());
+    for (path, kind, data) in entries {
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(*kind);
+        h.set_mode(0o644);
+        // Written raw: the builder refuses the `..` a hostile tar would carry.
+        h.as_old_mut().name[..path.len()].copy_from_slice(path.as_bytes());
+        let body: &[u8] = if kind.is_file() {
+            data.as_bytes()
+        } else {
+            h.as_old_mut().linkname[..data.len()].copy_from_slice(data.as_bytes());
+            b""
+        };
+        h.set_size(body.len() as u64);
+        h.set_cksum();
+        b.append(&h, body).unwrap();
+    }
+    b.into_inner().unwrap()
+}
+
+#[test]
+fn create_diff_keep_discard_against_a_hostile_box() {
+    use tar::EntryType as T;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("cfg");
+    let home = home.to_str().unwrap();
+    let root = tmp.path().join("shop");
+    std::fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "-q"]);
+    std::fs::write(root.join(".gitignore"), "ignored/\n.env\n").unwrap();
+    std::fs::write(root.join("a.php"), "one\n").unwrap();
+    std::fs::write(root.join("gone.php"), "bye\n").unwrap();
+    std::fs::write(root.join("server.key"), "TRACKED-SECRET\n").unwrap();
+    git(&root, &["add", "-A", "-f", "."]);
+    git(&root, &["commit", "-qm", "init"]);
+    std::fs::write(root.join("a.php"), "uncommitted\n").unwrap();
+    std::fs::write(root.join(".env"), "APP_NAME=Shop\nSTRIPE_SECRET=sk_live_x\n").unwrap();
+    let head = git(&root, &["rev-parse", "HEAD"]);
+
+    let fake = Fake::default();
+    let made = create(
+        Some(home),
+        &fake,
+        Create {
+            meta: meta(&root, "t"),
+            seed: None,
+            pass_env: vec![],
+            url: "http://shop--fix.test".into(),
+            ingest: None,
+        },
+    )
+    .unwrap();
+    let staged = fake.staged.borrow().clone();
+    assert_eq!(staged["a.php"], "uncommitted\n");
+    assert!(!staged.contains_key("server.key"));
+    assert_eq!(made.withheld_files, ["server.key"]);
+    assert!(staged[".env"].contains("APP_NAME=Shop"));
+    assert!(!staged[".env"].contains("sk_live_x"));
+    assert_eq!(made.blanked_keys, ["STRIPE_SECRET"]);
+    assert!(staged.values().all(|v| !v.contains("TRACKED-SECRET")));
+
+    *fake.export.borrow_mut() = tar_of(&[
+        ("work/a.php", T::Regular, "agent\n"),
+        ("work/new.php", T::Regular, "new\n"),
+        ("work/.gitignore", T::Regular, "ignored/\n.env\n"),
+        ("work/ignored/junk", T::Regular, "junk\n"),
+        ("work/.env", T::Regular, "STOLEN=1\n"),
+        ("work/.git/hooks/post-checkout", T::Regular, "#!/bin/sh\n"),
+        ("work/.GIT/config", T::Regular, "[core]\n"),
+        ("work/../escape", T::Regular, "x"),
+        ("work/sub/../../escape2", T::Regular, "x"),
+        ("work/link", T::Symlink, "/etc/passwd"),
+        ("work/hard", T::Link, "/etc/passwd"),
+    ]);
+    let m = load(Some(home), "shop--fix").unwrap();
+    let warnings = collect(Some(home), &fake, &m).unwrap();
+    assert!(warnings.iter().any(|w| w.contains("symlink link")), "{warnings:?}");
+    let repo = dir(Some(home), "shop--fix").unwrap().join("repo.git");
+    let names = code::diff(&repo, &["--name-status"]).unwrap();
+    assert_eq!(names, "M\ta.php\nD\tgone.php\nA\tnew.php\n");
+
+    code::keep(&repo, &root, "box/shop--fix").unwrap();
+    assert_eq!(git(&root, &["show", "box/shop--fix:a.php"]), "agent\n");
+    // A branch, nothing else: HEAD, the work tree and the secret file are untouched.
+    assert_eq!(git(&root, &["rev-parse", "HEAD"]), head);
+    assert_eq!(std::fs::read_to_string(root.join("a.php")).unwrap(), "uncommitted\n");
+    assert_eq!(git(&root, &["show", "box/shop--fix:server.key"]), "TRACKED-SECRET\n");
+    assert!(code::keep(&repo, &root, "box/shop--fix").is_err());
+    assert!(code::keep(&repo, &root, "bad..name").is_err());
+
+    // An export with nothing in it is a broken box, not "delete the project".
+    *fake.export.borrow_mut() = tar_of(&[]);
+    assert!(collect(Some(home), &fake, &m).is_err());
+
+    discard(Some(home), &fake, &m).unwrap();
+    assert!(list(Some(home)).is_empty());
+}
+
+#[test]
+fn a_failed_start_leaves_nothing_behind() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("cfg");
+    let home = home.to_str().unwrap();
+    let root = tmp.path().join("shop");
+    std::fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["commit", "-qm", "init", "--allow-empty"]);
+    let fake = Fake {
+        fail_up: true,
+        ..Fake::default()
+    };
+    let req = Create {
+        meta: meta(&root, "t"),
+        seed: None,
+        pass_env: vec![],
+        url: String::new(),
+        ingest: None,
+    };
+    assert!(create(Some(home), &fake, req).is_err());
+    assert_eq!(*fake.calls.borrow(), ["up", "remove"]);
+    assert!(!dir(Some(home), "shop--fix").unwrap().exists());
+}
+
+#[test]
+fn env_is_deny_by_default() {
+    let text = "# secret comment pw\nAPP_ENV=local\nAPI_KEY=abc\nexport TOKEN='t'\n\
+                PEM=\"-----BEGIN\nMIIEsecret==\n-----END\"\nPASSED=ok\nDB_HOST=10.0.0.1\n";
+    let set = [("DB_HOST".to_string(), "db".to_string())];
+    let (out, blanked) = scrub_env(text, &["PASSED".to_string()], &set);
+    assert_eq!(out, "APP_ENV=local\nAPI_KEY=\nTOKEN=\nPEM=\nPASSED=ok\nDB_HOST=db\n");
+    assert_eq!(blanked, ["API_KEY", "TOKEN", "PEM"]);
+}
+
+#[test]
+fn names_hosts_paths_and_ports() {
+    assert_eq!(box_name("My_Shop", "Fix #12").unwrap(), "my-shop--fix-12");
+    assert!(box_name(&"a".repeat(40), &"b".repeat(40)).is_err());
+    for bad in ["shop", "../x--y", "a--b/..", "-a--b"] {
+        assert!(!valid_name(bad), "{bad}");
+    }
+    assert!(valid_host("api.anthropic.com") && valid_host(".example.com"));
+    for bad in ["localhost", "127.0.0.1", "169.254.169.254", "2130706433", "a b.com", "A.com"] {
+        assert!(!valid_host(bad), "{bad}");
+    }
+    for bad in ["", "/etc/x", "a/../b", ".git/config", "a/.Git/x", "a/.g\u{200c}it/x", "git~1/x"] {
+        assert!(!code::safe_path(bad), "{bad:?}");
+    }
+    assert!(code::safe_path(".github/workflows/ci.yml"));
+    for port in [22, 80, 5432, 9912, 9915, 3128] {
+        assert!(check_model_port(port).is_err(), "{port}");
+    }
+    assert!(check_model_port(11434).is_ok());
+}
+
+#[test]
+fn the_box_is_run_without_mounts_capabilities_or_secrets() {
+    let docker = Docker {
+        bin: "docker".into(),
+        label: None,
+    };
+    let m = meta(Path::new("/tmp/x"), "abc");
+    let args = docker.box_args(&m, "img").join(" ");
+    for want in [
+        "--cap-drop ALL",
+        "no-new-privileges",
+        "--user 1000:1000",
+        "--network pbx-abc-shop--fix-int",
+        "--memory 2g",
+        "--pids-limit",
+    ] {
+        assert!(args.contains(want), "{want}");
+    }
+    for never in ["-v ", "--mount", "--privileged", "docker.sock", "--network host", "-p "] {
+        assert!(!args.contains(never), "{never}");
+    }
+    let exec = docker.exec_argv(&m, &["claude".into()], &["ANTHROPIC_API_KEY".into()], false);
+    assert!(exec.windows(2).any(|w| w == ["-e", "ANTHROPIC_API_KEY"]));
+    let mut m = m;
+    m.agents = vec!["claude".into()];
+    assert!(!dockerfile(&m).unwrap().contains("KEY"));
+    m.version = "8.4\nRUN evil".into();
+    assert!(dockerfile(&m).is_err());
+    for net in [Net::Off, Net::Allow, Net::Open] {
+        assert!(Apple.supports(net).is_err());
+    }
+}
