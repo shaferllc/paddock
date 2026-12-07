@@ -102,11 +102,7 @@ fn ok(ev: &[Value]) {
     assert_eq!(ev.last().unwrap()["t"], "end", "{ev:#?}");
     assert_eq!(ev.last().unwrap()["ok"], true, "{ev:#?}");
     assert_eq!(of(ev, "end").len(), 1);
-    assert_eq!(
-        ev.iter().find(|e| e["t"] != "warning").unwrap()["t"],
-        "start",
-        "{ev:#?}"
-    );
+    assert_eq!(ev[0]["t"], "start", "{ev:#?}");
 }
 
 fn failed_at(ev: &[Value], line: u64) {
@@ -146,6 +142,7 @@ fn untrusted_projects_run_outside_the_project() {
         &[("requirements.txt", ""), ("helper.py", "VALUE = 1\n")],
     );
     let ev = p.run("python", "import helper");
+    assert_eq!(ev[0]["t"], "start");
     assert!(one(&ev, "warning")["message"]
         .as_str()
         .unwrap()
@@ -467,6 +464,36 @@ fn an_untrusted_venv_is_never_executed() {
     ok(&p.run("python", "1"));
     ok(&p.run("bash", "python3 -c 1"));
     assert!(!marker.exists());
+}
+
+#[test]
+fn sql_stays_inside_the_site() {
+    if !have("sqlite3") {
+        return;
+    }
+    let p = Project::new("sqlout", &[]);
+    let outside = p.root.join("other.db");
+    fs::write(&outside, "").unwrap();
+    fs::write(
+        p.dir.join(".env"),
+        format!("DB_CONNECTION=sqlite\nDB_DATABASE={}\n", outside.display()),
+    )
+    .unwrap();
+    let target = Target {
+        dir: p.dir.clone(),
+        php: "php".into(),
+        site: None,
+    };
+    let err = tinker::run(
+        p.home.to_str(),
+        &target,
+        None,
+        p.request("sql", "select 1"),
+        None,
+        &mut |_, _| {},
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("outside the site"), "{err}");
 }
 
 fn listing(dir: &Path) -> Vec<PathBuf> {

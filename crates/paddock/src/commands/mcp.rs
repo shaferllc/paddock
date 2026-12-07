@@ -260,8 +260,9 @@ fn base_tool_definitions() -> Vec<Value> {
 // ================================================================== tinker
 
 const TINKER_MAX_CODE: usize = 20_000;
-/// Python and Ruby are refused by their runners unless Django / ActiveRecord can roll back.
-const MCP_LANGUAGES: [&str; 4] = ["php", "sql", "python", "ruby"];
+/// Only the languages whose read-only mode cannot be committed away. A Django or
+/// Rails rollback can (`execute("COMMIT")`), so Python and Ruby are not here.
+const MCP_LANGUAGES: [&str; 2] = ["php", "sql"];
 const TINKER_MAX_MS: usize = 10_000;
 
 /// Names of the tools `tools/list` would show.
@@ -297,7 +298,7 @@ fn tinker_tool_definitions(opts: &McpOpts) -> Vec<Value> {
         "cursor": { "type": "integer", "description": "Byte offset of the cursor in `code`" },
         "site": site,
     });
-    run_props["language"] = json!({ "type": "string", "enum": MCP_LANGUAGES, "description": "Default php. sql is read-only; python needs Django and ruby needs ActiveRecord, in a trusted project." });
+    run_props["language"] = json!({ "type": "string", "enum": MCP_LANGUAGES, "description": "Default php. sql is read-only." });
     if !opts.tinker_conns.is_empty() {
         let conn = json!({ "type": "string", "enum": opts.tinker_conns, "description": "One of the connections the user allowed for MCP; omit to run locally" });
         run_props["conn"] = conn.clone();
@@ -1444,7 +1445,7 @@ mod tests {
     #[test]
     fn mcp_only_offers_languages_that_can_stay_read_only() {
         let j = |l: &str| tinker_argv("tinker_run", &json!({"code": "1", "language": l}), &on());
-        for l in ["bash", "javascript", "go", "auto", "--write"] {
+        for l in ["bash", "javascript", "python", "ruby", "go", "auto", "--write"] {
             assert!(j(l).is_err(), "{l}");
         }
         let (a, _) = j("sql").unwrap();

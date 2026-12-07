@@ -485,15 +485,33 @@ pub(super) fn run(
         started: Instant::now(),
         req,
     };
-    if !trusted && !sql && detect(&target.dir) != "php" {
+    // The protocol promises `start` first, so the notice follows it.
+    let mut notice = (!trusted && !sql && detect(&target.dir) != "php").then(|| {
         let name = target
             .site
             .clone()
             .unwrap_or_else(|| target.dir.display().to_string());
-        warn(on_event, format!(
+        format!(
             "This project is not trusted, so the code ran outside it (no framework boot, no project imports). Run `paddock tinker trust {name}` to allow it."
-        ));
-    }
+        )
+    });
+    let mut forward = |ev: Event, raw: String| {
+        let started = matches!(ev, Event::Start { .. });
+        // A run that dies before `start` still gets the notice, ahead of `end`.
+        let ending = matches!(ev, Event::End { .. });
+        if ending {
+            if let Some(m) = notice.take() {
+                warn(on_event, m);
+            }
+        }
+        on_event(ev, raw);
+        if started {
+            if let Some(m) = notice.take() {
+                warn(on_event, m);
+            }
+        }
+    };
+    let on_event: &mut dyn FnMut(Event, String) = &mut forward;
     match lang.id {
         "sql" => sql::run(&ctx, &scratch.0, on_event),
         "bash" => bash(&ctx, on_event),

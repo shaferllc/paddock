@@ -283,7 +283,7 @@ returns `{detected, trusted, languages:[{id,label,starter,available}]}`.
 | swift | `swiftc` in a temp dir | none | none |
 | elixir | `mix run` or `elixir` | the Mix app | none |
 | lua, perl | runner on stdin | `lib/` (perl) | none |
-| bash | `bash -s` | runs in the project directory | none |
+| bash | `bash -s` | in the project directory once trusted | none |
 | sql | `sqlite3`, `psql` or `mysql` against the database in `.env` | none | the statement |
 
 * **Last expression** is the `result`. Compiled languages try wrapping the last
@@ -314,5 +314,8 @@ returns `{detected, trusted, languages:[{id,label,starter,available}]}`.
   `options.allow_write` (CLI `--write`; a per-visit switch in the UIs).
   SQLite uses `-readonly -safe`; Postgres and MySQL accept one read statement in
   a read-only session, and client commands (`\!`, `system`) are refused always.
-* MCP `tinker_run` accepts `language` of `php`, `sql`, `python` (Django only) or
-  `ruby` (ActiveRecord only): the ones that can stay read-only.
+* SQLite files must be inside the site. `INTO OUTFILE`/`DUMPFILE` are refused.
+* `--read-only` with Python (Django) or Ruby (ActiveRecord) rolls a transaction
+  back. It is a safety net, not a guard: a raw `COMMIT` escapes it. Other
+  languages refuse the flag.
+* MCP `tinker_run` accepts `language` of `php` or `sql` only.

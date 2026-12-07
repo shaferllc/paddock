@@ -129,6 +129,11 @@ fn refuse(code: &str, write: bool) -> Option<&'static str> {
             "Client commands (backslash, system, source, ...) are not allowed in SQL Tinker.",
         );
     }
+    // A read-only session does not stop MySQL writing files.
+    let lower = code.to_ascii_lowercase();
+    if lower.contains("outfile") || lower.contains("dumpfile") {
+        return Some("INTO OUTFILE / DUMPFILE is not allowed in SQL Tinker.");
+    }
     if write {
         return None;
     }
@@ -294,6 +299,15 @@ pub(super) fn run(
         Db::Sqlite(file) => {
             if !file.is_file() {
                 bail!("{} does not exist.", file.display());
+            }
+            // SQL needs no trust, so a repository's .env must not be able to
+            // point it at some other database on this machine.
+            let real = fs::canonicalize(file)?;
+            if !real.starts_with(fs::canonicalize(&ctx.project)?) {
+                bail!(
+                    "{} is outside the site; SQL Tinker only opens SQLite files inside it.",
+                    real.display()
+                );
             }
             let mut a = vec![tool("sqlite3")?.to_string_lossy().into_owned()];
             a.extend(["-batch", "-init", "/dev/null", "-bail", "-safe", "-json"].map(String::from));
@@ -468,6 +482,15 @@ mod tests {
             assert!(refuse(bad, false).is_some(), "{bad}");
         }
         assert!(refuse("delete from t", true).is_none());
+        for file in [
+            "select 1 into outfile '/tmp/x'",
+            "SELECT 1 /*! INTO DUMPFILE '/tmp/x' */",
+        ] {
+            assert!(
+                refuse(file, false).is_some() && refuse(file, true).is_some(),
+                "{file}"
+            );
+        }
         for shell in ["select 1 \\! id", "system id", "  source x.sql"] {
             assert!(refuse(shell, true).is_some(), "{shell}");
         }
