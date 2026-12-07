@@ -355,6 +355,8 @@ fn schedule_on_off_run_now_and_status() {
             .and_then(|j| j.iter().find(|j| j["id"] == "sched:sapp").cloned())
             .unwrap_or(Value::Null)
     };
+    // The monitor is fed on the daemon's tick, so the job may lag the run.
+    wait_until(30, || job()["total"] == 1);
     let j = job();
     assert_eq!(
         (
