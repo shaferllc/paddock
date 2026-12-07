@@ -483,3 +483,40 @@ test.describe("tinker AI assistant", () => {
     await expect(page.locator("dialog")).toContainText("No key stored yet");
   });
 });
+
+test.describe("tinker in other languages", () => {
+  const pick = async (page: import("@playwright/test").Page, lang: string) => {
+    await page.goto("/#/tinker");
+    await page.getByLabel("Language").selectOption(lang);
+  };
+
+  test("python completes through the CLI", async ({ page }) => {
+    await pick(page, "python");
+    await page.locator(".cm-content").click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("os.get");
+    await expect(page.locator(".cm-tooltip-autocomplete")).toContainText("getcwd");
+  });
+
+  test("elixir is highlighted", async ({ page }) => {
+    await pick(page, "elixir");
+    await page.locator(".cm-content").click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("defmodule A do # c");
+    await expect(page.locator(".cm-line span").filter({ hasText: /^defmodule$/ })).toBeVisible();
+    await expect(page.locator(".cm-line span").filter({ hasText: "# c" })).toHaveCSS("font-style", "italic");
+  });
+
+  test("a snippet brings its language back", async ({ page }) => {
+    await pick(page, "python");
+    await page.getByRole("button", { name: "Snippets" }).click();
+    await page.getByRole("button", { name: "Save current code" }).click();
+    await page.getByLabel("Name").fill("Py");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Snippet saved")).toBeVisible();
+    await page.getByLabel("Language").selectOption("ruby");
+    await page.getByRole("button", { name: "Snippets" }).click();
+    await page.locator('dialog [data-snippet="Py"]').getByRole("button", { name: "Load" }).click();
+    await expect(page.getByLabel("Language")).toHaveValue("python");
+  });
+});

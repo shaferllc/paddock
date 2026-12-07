@@ -75,7 +75,7 @@ function scenario(code: string): Row[] {
 }
 
 const hist = [{ id: 1, ts: "2026-12-02T09:00:00Z", site: "beacon", code: "User::count()", ok: true, ms: 12 }, { id: 2, ts: "2026-12-02T09:05:00Z", site: "beacon", code: "throw new Exception('x');", ok: false, ms: 3 }];
-let snips: { name: string; code: string; tags: string[]; site: string | null }[] = [{ name: "Count users", code: "User::count()", tags: ["users"], site: null }];
+let snips: { name: string; code: string; tags: string[]; site: string | null; language?: string }[] = [{ name: "Count users", code: "User::count()", tags: ["users"], site: null }];
 
 export async function tinkerStream(args: string[], on: (e: Row) => void, opts: Opts): Promise<number> {
   const [, sub, a3, a4] = args;
@@ -103,16 +103,18 @@ export async function tinkerStream(args: string[], on: (e: Row) => void, opts: O
     const code = opts.stdin ?? "";
     const cur = Number(args[args.indexOf("--cursor") + 1] ?? code.length);
     const before = code.slice(0, cur);
-    const items = /User::\w*$/.test(before)
+    const lang = args.includes("--lang") ? args[args.indexOf("--lang") + 1] : "php";
+    const items = lang === "python" ? [{ label: "getcwd", kind: "method", detail: "()" }]
+      : /User::\w*$/.test(before)
       ? [{ label: "where", kind: "method", detail: "Builder::where", insert: "where(" }, { label: "find", kind: "method", detail: "Model::find" }, { label: "count", kind: "method" }]
       : [{ label: "UserFactory", kind: "class", detail: "Database\\Factories" }];
     on({ items });
     return 0;
   }
   if (sub === "snippet") {
-    if (a3 === "save") { const name = args[3]; snips = [...snips.filter((x) => x.name !== name), { name, code: opts.stdin ?? "", tags: [], site: null }]; return 0; }
+    if (a3 === "save") { const name = args[3]; snips = [...snips.filter((x) => x.name !== name), { name, code: opts.stdin ?? "", language: args.includes("--lang") ? args[args.indexOf("--lang") + 1] : undefined, tags: [], site: null }]; return 0; }
     if (a3 === "import") {
-      try { for (const x of JSON.parse(opts.stdin ?? "[]")) snips = [...snips.filter((y) => y.name !== x.name), { name: x.name, code: x.code, tags: x.tags ?? [], site: x.site ?? null }]; return 0; } catch { return 1; }
+      try { for (const x of JSON.parse(opts.stdin ?? "[]")) snips = [...snips.filter((y) => y.name !== x.name), { name: x.name, code: x.code, language: x.language, tags: x.tags ?? [], site: x.site ?? null }]; return 0; } catch { return 1; }
     }
     return 0;
   }

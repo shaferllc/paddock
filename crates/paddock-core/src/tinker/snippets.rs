@@ -11,6 +11,9 @@ use crate::{CoreError, Result};
 pub struct Snippet {
     pub name: String,
     pub code: String,
+    /// A [`super::lang::LANGUAGES`] id; `None` means PHP (older snippets).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     /// Restrict the snippet to one site; `None` shows it everywhere.
@@ -180,6 +183,7 @@ mod tests {
         Snippet {
             name: name.into(),
             code: "User::count()".into(),
+            language: None,
             tags: vec!["db".into()],
             site: site.map(String::from),
             updated: String::new(),
@@ -245,6 +249,16 @@ mod tests {
             1
         );
         assert!(parse_import("42").is_err());
+    }
+
+    #[test]
+    fn language_round_trips_and_old_files_load() {
+        let mut s = snip("py", None);
+        s.language = Some("python".into());
+        let back = parse_import(&export_json(&[s]).unwrap()).unwrap();
+        assert_eq!(back[0].language.as_deref(), Some("python"));
+        let old = parse_import(r#"{"name":"a","code":"1"}"#).unwrap();
+        assert_eq!(old[0].language, None);
     }
 
     #[test]

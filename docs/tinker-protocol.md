@@ -99,6 +99,14 @@ The runner boots the app, uses reflection on the receiver type at the cursor
 statements in a dry boot, `new Class(`, namespaces) and emits one
 `completions` event: `items:[{"label":"where","kind":"method|property|class|function|const","detail":"…","insert":"where($1)"}]`, then `end`.
 
+Python, JavaScript/TypeScript and Ruby answer the same request (with
+`language`) differently from PHP: they never dry-run the preceding statements.
+The text before the cursor (`cursor` counts UTF-16 units) is parsed, receivers
+come from imports/`require`s, literals, constructors and assignments, and
+members are read without calling getters or properties. Trusted projects also
+get the framework boot and their own imports; untrusted ones only the
+runtime's and installed libraries. Other languages answer with an empty list.
+
 ## 4. Transports (argv prefix; the runner script is piped to stdin)
 
 | Transport | Command shape |
@@ -127,11 +135,11 @@ AI keys) live in the OS keychain (macOS `security`, elsewhere a 0600 file under
 ```
 paddock tinker                      # existing interactive REPL, unchanged
 paddock tinker run [SITE] [--conn ID] [--file F | --code S | stdin] [--driver D] [--stream] [--json] [--no-queries] [--timeout MS]
-paddock tinker complete [SITE] --code S --cursor N
+paddock tinker complete [SITE] --code S --cursor N [--lang L]
 paddock tinker drivers              # list drivers + detection status per site
 paddock tinker conn list|add|remove|test|import-forge
 paddock tinker history [SITE] [--limit N] | clear      # ~/.paddock/tinker/history.jsonl (capped, rotated)
-paddock tinker snippet list|save|show|delete|import|export   # ~/.paddock/tinker/snippets/*.json (name, code, tags, site?)
+paddock tinker snippet list|save|show|delete|import|export   # ~/.paddock/tinker/snippets/*.json (name, code, tags, site?, language?)
 ```
 
 Tauri side: the UI streams `paddock tinker run --stream` through the existing
@@ -144,6 +152,12 @@ the process group.
 `// time` (wall time of the statement), `// queries` (count + total ms),
 `// memory`; `// !` skip the line. Lines carry their source line numbers in
 events so the UI can render results beside the code.
+
+Python and Ruby (`# ?`) and JavaScript/TypeScript (`//?`) support `?`/`dump`,
+`time` and `!`. The host rewrites those lines (`tinker/magic.rs`) into `dump`
+calls on the same line, so values and timings arrive as `dump` events. Only a
+line that is plainly one whole statement is touched; others run as written.
+`queries` and `memory` are PHP only.
 
 ## 7. Drivers
 
@@ -227,7 +241,7 @@ and a connected model can never widen it:
   Only the interactive/`--yes` `trust` CLI command writes the store; connections
   other than local never get `custom_driver_trusted`.
 * **CLI**: `paddock tinker run [SITE] ... [--read-only] [--no-history]`,
-  `complete [SITE] --code S [--cursor N]` (prints NDJSON), `drivers [SITE]`,
+  `complete [SITE] --code S [--cursor N] [--lang L]` (prints NDJSON), `drivers [SITE]`,
   `history [SITE|clear] [--limit N]`, `snippet list|save|show|delete|import|export`,
   `trust [SITE] [--yes]`, `untrust [SITE]`. With `--json` (no `--stream`) `run`
   prints `{ok, events[]}`. Exit status: 0 when the code ran fine, 1 when it
@@ -303,7 +317,10 @@ returns `{detected, trusted, languages:[{id,label,starter,available}]}`.
   the runtime files, the toolchain and the build environment. Not kept: builds
   that import the project (Go module, Rust library, Java classpath), since the
   project can change, and Rust code using `include` or `env!`.
-* **No completions** outside PHP (a `complete` request gets an empty list).
+* **Completions** (§3.2, this machine only) for Python, JavaScript, TypeScript and Ruby:
+  `paddock tinker complete [SITE] --lang L`. Magic comments: §6. Over MCP,
+  `tinker_complete` stays PHP only.
+* **Snippets** keep `language` (`snippet save --lang`); none means PHP.
 
 ### Over a connection
 

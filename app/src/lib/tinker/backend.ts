@@ -55,12 +55,12 @@ export async function runCode(o: RunOpts, onEvent: (e: Ev) => void, onFailure: (
   return code;
 }
 
-export async function complete(site: string, conn: string, code: string, cursor: number): Promise<Completion[]> {
+export async function complete(site: string, conn: string, code: string, cursor: number, lang = "php"): Promise<Completion[]> {
   // The code goes on stdin, never argv (argv is visible in the process list).
   const a = ["tinker", "complete"];
   if (site) a.push(site);
   if (conn) a.push("--conn", conn);
-  a.push("--cursor", String(cursor), "--json");
+  a.push("--cursor", String(cursor), "--lang", lang, "--json");
   const out: Row[] = [];
   await stream(a, (e) => out.push(e), { stdin: code });
   return out.flatMap((e) => (Array.isArray((e as any).items) ? (e as any).items : [e])).filter((c: any) => c && typeof c.label === "string");
@@ -81,6 +81,7 @@ export async function snippets(): Promise<Snippet[]> {
 export async function saveSnippet(s: Snippet): Promise<void> {
   const a = ["tinker", "snippet", "save", s.name];
   if (s.site) a.push("--site", s.site);
+  if (s.language) a.push("--lang", s.language);
   for (const t of s.tags ?? []) a.push("--tag", t);
   await stream(a, () => {}, { stdin: s.code }).then((c) => { if (c !== 0) throw new Error("Couldn't save the snippet."); });
 }

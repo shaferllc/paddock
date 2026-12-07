@@ -12,7 +12,7 @@ import * as be from "../lib/tinker/backend";
 import type { Conn, Ev, Languages, Run, Settings, Tab } from "../lib/tinker/types";
 
 const isMac = /Mac|iPhone/.test(navigator.platform);
-const MAGIC = /\/\/\s*(?:\?|(?:dump|time|queries|memory)\b)/;
+const MAGIC = /(?:\/\/|#)\s*(?:\?|(?:dump|time|queries|memory)\b)/;
 
 /** The live screen, so palette commands can drive it. Null when another screen is showing. */
 interface Ctl { run(sel?: boolean): void; cancel(): void; newTab(): void; closeTab(): void; snippets(): void; saveSnippet(): void; history(): void; settings(): void; ai(): void; setConn(id: string): void; setSite(n: string): void; conns: Conn[]; sites: be.SiteLite[] }
@@ -56,7 +56,7 @@ async function tinkerScreen(): Promise<Node> {
         autoTimer = window.setTimeout(() => { if (active === tabId && settings.autoEval && autoAllowed()) run(); }, settings.autoEvalMs);
       }
     },
-    complete: async (code, cursor) => (remote() || code.length > 20000 ? [] : be.complete(cur().site, cur().conn, code, cursor)),
+    complete: async (code, cursor) => (remote() || code.length > 20000 ? [] : be.complete(cur().site, cur().conn, code, cursor, langOf())),
     onIdleForGhost: (doc, pos) => ghost(doc, pos),
   });
 
@@ -253,7 +253,7 @@ async function tinkerScreen(): Promise<Node> {
         list.length ? h("ul", { class: "tk-list", "aria-label": "Snippets" }, ...list.map((s) => h("li", { class: "tk-listitem", "data-snippet": s.name },
           h("div", { class: "tk-listmain" }, h("b", {}, s.name), h("code", { class: "tk-meta tk-oneline" }, s.code.split("\n")[0])),
           h("div", { class: "tk-row-actions" },
-            btn("Load", () => { setCode(s.code); dlg.close(); }, { small: true, kind: "soft" }),
+            btn("Load", () => { useHistory(s); dlg.close(); }, { small: true, kind: "soft" }),
             btn("Rename", async () => { const n = await promptDialog({ title: "Rename snippet", label: "Name", value: s.name, confirm: "Rename" }); if (n && n !== s.name) { try { await be.saveSnippet({ ...s, name: n }); await be.deleteSnippet(s.name); } catch (e) { toast((e as Error).message, "bad"); } paint(); } }, { small: true, kind: "ghost" }),
             btn(null, async () => { if (await confirmDialog({ title: "Delete snippet", message: `Delete "${s.name}"?`, confirm: "Delete", danger: true })) { await be.deleteSnippet(s.name); paint(); } }, { icon: "trash", aria: `Delete ${s.name}`, small: true, kind: "ghost" })))))
           : empty("file", "No snippets yet", "Save code you reuse and it will show up here."));
@@ -263,11 +263,12 @@ async function tinkerScreen(): Promise<Node> {
   async function saveSnippetFlow() {
     const name = await promptDialog({ title: "Save as snippet", label: "Name", value: cur().title, confirm: "Save" });
     if (!name) return;
-    try { await be.saveSnippet({ name, code: editor.getDoc(), site: cur().site || null }); toast("Snippet saved"); } catch (e) { toast((e as Error).message, "bad"); }
+    try { await be.saveSnippet({ name, code: editor.getDoc(), language: langOf(), site: cur().site || null }); toast("Snippet saved"); } catch (e) { toast((e as Error).message, "bad"); }
   }
   function setCode(code: string) { cur().code = code; switching = true; editor.setDoc(code); switching = false; persist(); editor.focus(); }
 
-  function useHistory(e: { code: string; language?: string }) { cur().lang = e.language ?? "php"; setCode(e.code); refreshBar(); }
+  /** Load saved code (history or snippet) with the language it was written in. */
+  function useHistory(e: { code: string; language?: string | null }) { cur().lang = e.language ?? "php"; setCode(e.code); refreshBar(); }
   async function historyDialog() {
     const body = h("div", { class: "tk-dlgbody" });
     dialog({ title: "History", sub: "Recent runs, newest first.", side: true, body });

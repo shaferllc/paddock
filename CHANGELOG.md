@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Tinker: running the same Go, Rust, Java or Swift code again reuses the build (from about 0.6-1 s to 0.04 s; Java about 0.12 s). Project-linked builds are always rebuilt.
+- Tinker: autocomplete for Python, JavaScript/TypeScript and Ruby, from runtime introspection that never evaluates your code; project imports and framework boot only once the project is trusted. `paddock tinker complete --lang`.
+- Tinker: magic comments (`?`, `time`, `!`) for Python, JavaScript/TypeScript and Ruby, Elixir highlighting in the editor, and snippets that remember their language (`paddock tinker snippet save --lang`).
 
 ## [0.6.0] - 2026-12-07
 

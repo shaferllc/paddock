@@ -18,3 +18,11 @@ Needs the daemon rebuilt and running (`paddock tinker --web` for the page).
 
 Not covered by automated tests: Elixir, a live Postgres or MySQL for SQL, and
 Django / Rails / Flask / FastAPI boot.
+
+## Completion, magic comments, snippets, Elixir
+
+1. In an untrusted Django (or Rails) site, type `Post.objects.` (`Post.`): nothing is offered. Run `paddock tinker trust <site>`: the model's members appear.
+2. With JavaScript picked, type `import os from 'node:os'` and then `os.`: `platform` is offered.
+3. Run `x = 40  # ?`, `sum([x])  # time`, `x + 2` as Python: 40 and a duration show beside their lines, and the result is 42.
+4. Save a Python snippet, switch the picker to Ruby, load it: the picker returns to Python.
+5. Pick Elixir: keywords, atoms and comments are coloured.
