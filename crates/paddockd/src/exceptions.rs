@@ -110,9 +110,9 @@ pub(crate) fn php_header(line: &str) -> Option<(String, &'static str, &str)> {
         return None;
     }
     // `05-Dec-2026 10:12:01 UTC`: the zone is a name or absent; WordPress writes UTC.
-    let (when, zone) = stamp.split_once(' ').and_then(|(d, t)| {
+    let (when, zone) = stamp.split_once(' ').map(|(d, t)| {
         let (t, z) = t.split_once(' ').unwrap_or((t, ""));
-        Some((format!("{d} {t}"), z))
+        (format!("{d} {t}"), z)
     })?;
     let naive = chrono::NaiveDateTime::parse_from_str(&when, "%d-%b-%Y %H:%M:%S").ok()?;
     let local = if zone.is_empty() || !zone.eq_ignore_ascii_case("UTC") {
@@ -170,7 +170,8 @@ pub fn parse_php_log(text: &str) -> Vec<Entry> {
 
 fn php_entry(timestamp: String, level: &'static str, body: &str) -> Entry {
     let first = body.lines().next().unwrap_or("");
-    let (mut class, mut message, mut location) = (String::new(), String::new(), String::new());
+    let (class, message);
+    let mut location = String::new();
     // `PHP Fatal error:  Uncaught Exception: boom in /f.php:12`
     let after = first
         .trim_start_matches("PHP ")

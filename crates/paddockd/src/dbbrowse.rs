@@ -562,7 +562,7 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
         }
     };
     if (method, path) == (&Method::GET, "/database/instances.json") {
-        let rows: Vec<Value> = all.iter().map(|i| instance_json(i)).collect();
+        let rows: Vec<Value> = all.iter().map(instance_json).collect();
         return json_reply(StatusCode::OK, json!(rows));
     }
     // `port` is the instance key: a port the daemon runs, or a SQLite file id it listed itself.

@@ -430,7 +430,7 @@ pub fn parse_target(path: &str) -> Option<(&str, &str)> {
 }
 
 fn clamp(s: &str, max: usize) -> String {
-    s[..s.floor_char_boundary(max)].to_string()
+    s[..paddock_core::floor_char_boundary(s, max)].to_string()
 }
 
 /// Build a capture from raw request parts, clamping every field.

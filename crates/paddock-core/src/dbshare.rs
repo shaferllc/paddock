@@ -626,7 +626,7 @@ fn scan_with(
                         && (!dash_space
                             || ch
                                 .get(k + 2)
-                                .map_or(true, |x| x.is_whitespace() || x.is_control())) =>
+                                .is_none_or(|x| x.is_whitespace() || x.is_control())) =>
                     {
                         st = St::Line;
                         keep = false;

@@ -8,6 +8,7 @@
 //!   - `POST /api/<id>/envelope/`: a Sentry envelope, so an app can set its DSN to
 //!     `http://key@127.0.0.1:4318/1`. Error events and transactions are kept;
 //!     every other item type is ignored. gzip bodies are refused (415).
+//!
 //!   Requests over 1 MB are refused, and a non-loopback `Host` is a 403 (DNS
 //!   rebinding). If the port is taken the daemon logs and skips it.
 //! * **Viewer** — `GET /traces`, `GET /traces.json[?trace=ID|event=N]` on the dumps
@@ -22,7 +23,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use bytes::Bytes;
 use http_body_util::{BodyExt, Limited};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
@@ -687,6 +687,7 @@ pub fn site_of(body: &[u8], auth: Option<&str>) -> String {
 }
 
 /// [`ingest_envelope`], calling `on_error` with each parsed error event (not transactions).
+#[cfg(test)]
 pub fn ingest_envelope_with(
     body: &[u8],
     st: &mut Store,

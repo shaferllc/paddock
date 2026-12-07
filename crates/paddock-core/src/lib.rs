@@ -90,3 +90,11 @@ pub use error::{CoreError, Result};
 /// mismatched client so a stale binary fails loudly instead of silently
 /// misbehaving.
 pub const PROTOCOL_VERSION: u32 = 1;
+
+/// `str::floor_char_boundary`, which needs a newer Rust than our MSRV.
+pub fn floor_char_boundary(s: &str, max: usize) -> usize {
+    (0..=max.min(s.len()))
+        .rev()
+        .find(|&i| s.is_char_boundary(i))
+        .unwrap_or(0)
+}

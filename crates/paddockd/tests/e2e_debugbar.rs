@@ -276,7 +276,7 @@ fn a_backend_in_any_language_gets_query_counts_by_request_id_and_unsafe_response
         !body.contains("secret"),
         "query strings never reach the bar's links"
     );
-    let cfg = body.split(&format!("({{")).last().unwrap();
+    let cfg = body.split("({").last().unwrap();
     let cfg = &cfg[..cfg.find("});").unwrap()];
     for needle in [
         "\"queries\":3",

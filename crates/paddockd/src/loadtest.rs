@@ -262,7 +262,7 @@ async fn one(tx: &mut Sender, t: &Target) -> anyhow::Result<(u16, Option<String>
 async fn worker(t: Arc<Target>, run: Arc<Mutex<Run>>, t0: Instant, deadline: Instant) {
     let mut tx: Option<Sender> = None;
     while Instant::now() < deadline {
-        if tx.as_ref().map_or(true, |s| s.is_closed()) {
+        if tx.as_ref().is_none_or(|s| s.is_closed()) {
             match timeout(Duration::from_secs(5), connect(&t)).await {
                 Ok(Ok(s)) => tx = Some(s),
                 _ => {
@@ -702,6 +702,13 @@ pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dump
 }
 
 #[cfg(test)]
+impl Run {
+    fn finish(&mut self, ms: u64) {
+        self.elapsed_ms = Some(ms);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -822,12 +829,5 @@ mod tests {
         ] {
             assert!(validate(bad, 10, 8).is_err(), "{bad:?}");
         }
-    }
-}
-
-#[cfg(test)]
-impl Run {
-    fn finish(&mut self, ms: u64) {
-        self.elapsed_ms = Some(ms);
     }
 }

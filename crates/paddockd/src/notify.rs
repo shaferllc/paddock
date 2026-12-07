@@ -98,7 +98,7 @@ impl Detector {
             let fresh = this
                 .last_alert
                 .get(&key)
-                .map_or(true, |t| now.duration_since(*t) >= COOLDOWN);
+                .is_none_or(|t| now.duration_since(*t) >= COOLDOWN);
             if fresh {
                 if this.last_alert.len() >= MAX_ALERT_KEYS {
                     // Expired entries carry no information; drop them, and if

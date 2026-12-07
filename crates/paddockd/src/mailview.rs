@@ -250,7 +250,10 @@ fn trunc(s: &str, n: usize) -> (String, bool) {
     if s.len() <= n {
         (s.to_string(), false)
     } else {
-        (s[..s.floor_char_boundary(n)].to_string(), true)
+        (
+            s[..paddock_core::floor_char_boundary(s, n)].to_string(),
+            true,
+        )
     }
 }
 

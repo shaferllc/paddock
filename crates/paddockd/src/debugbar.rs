@@ -95,7 +95,7 @@ pub fn wants_request(method: &Method, h: &HeaderMap) -> bool {
         && header(h, "accept").is_some_and(|a| a.to_ascii_lowercase().contains("text/html"))
         && !h.contains_key("x-requested-with")
         && !h.contains_key("range")
-        && header(h, "sec-fetch-dest").map_or(true, |d| d.eq_ignore_ascii_case("document"))
+        && header(h, "sec-fetch-dest").is_none_or(|d| d.eq_ignore_ascii_case("document"))
         && ![
             "x-forwarded-for",
             "forwarded",
@@ -114,7 +114,7 @@ pub fn eligible_response(status: StatusCode, h: &HeaderMap) -> bool {
     let ct = header(h, "content-type").unwrap_or("").to_ascii_lowercase();
     ct.starts_with("text/html")
         && !ct.contains("utf-16")
-        && header(h, "content-encoding").map_or(true, |e| e.trim().eq_ignore_ascii_case("identity"))
+        && header(h, "content-encoding").is_none_or(|e| e.trim().eq_ignore_ascii_case("identity"))
         && !header(h, "content-disposition")
             .is_some_and(|d| d.to_ascii_lowercase().contains("attachment"))
         && !h.contains_key("content-security-policy")
@@ -499,7 +499,7 @@ mod tests {
     #[test]
     fn stats_count_queries_dups_and_time_for_this_request_only() {
         let q = |site: &str, t: u64, shape: &str, ms: f64| json!({"type": "query", "site": site, "received_at": t, "shape": shape, "time_ms": ms});
-        let ring = vec![
+        let ring = [
             q("a", 500, "old", 1.0), // before the request
             q("a", 1000, "select ?", 2.0),
             q("a", 1100, "select ?", 3.0),
@@ -512,7 +512,7 @@ mod tests {
         assert_eq!((s.queries, s.dup), (4, 2));
         assert!((s.db_ms - 9.5).abs() < 1e-9);
         // With a request id only the events carrying it count, whatever their time.
-        let ring = vec![
+        let ring = [
             json!({"type": "query", "site": "a", "request": "r1", "received_at": 1, "shape": "s", "time_ms": 1.0}),
             json!({"type": "query", "site": "a", "request": "r2", "received_at": 2000, "shape": "s", "time_ms": 1.0}),
             json!({"type": "request", "site": "a", "request": "r1", "peak_memory": 4194304}),

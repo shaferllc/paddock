@@ -2031,7 +2031,7 @@ demo_inf +Inf
         );
         assert_eq!(flame("").total, 0);
         // A tiny frame is dropped from the layout but still counts toward its parent.
-        let big = format!("m;hot 100000\nm;cold 1\n");
+        let big = "m;hot 100000\nm;cold 1\n".to_string();
         let f = flame(&big);
         assert_eq!(f.total, 100_001);
         assert!(f.rects.iter().all(|r| r.name != "cold"));

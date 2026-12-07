@@ -1151,7 +1151,7 @@ fn category_scores(out: &[u8]) -> Option<Value> {
             ))
         })
         .collect();
-    (!m.is_empty()).then(|| Value::Object(m))
+    (!m.is_empty()).then_some(Value::Object(m))
 }
 
 /// Chrome does its own DNS lookup, so a remote run pins the audited host to the address already

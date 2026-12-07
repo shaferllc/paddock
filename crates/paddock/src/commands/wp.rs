@@ -103,13 +103,12 @@ fn answer(stdout: &str) -> String {
     stdout
         .lines()
         .map(str::trim)
-        .filter(|l| {
+        .rfind(|l| {
             !l.is_empty()
                 && !["Deprecated:", "Warning:", "WARNING:", "Notice:", "PHP "]
                     .iter()
                     .any(|p| l.starts_with(p))
         })
-        .last()
         .unwrap_or("")
         .to_string()
 }

@@ -462,6 +462,7 @@ impl Services {
     /// output read (the client is killed once it is reached). Returns the output and whether it was cut.
     // ponytail: on MySQL the server-side limit only covers SELECT; a killed client can leave an odd
     // statement running until it next writes. The dpl_ro role is read-only, so that is a CPU cost only.
+    #[allow(clippy::too_many_arguments)]
     pub fn db_exec(
         &self,
         engine: &str,
@@ -2229,10 +2230,7 @@ fn is_mysql(port: u16) -> bool {
     s.set_read_timeout(Some(std::time::Duration::from_millis(300)))
         .ok();
     let mut buf = [0u8; 5];
-    match s.read_exact(&mut buf) {
-        Ok(()) if buf[4] == 10 => true,
-        _ => false,
-    }
+    matches!(s.read_exact(&mut buf), Ok(()) if buf[4] == 10)
 }
 
 fn mysql_def() -> Result<Engine> {

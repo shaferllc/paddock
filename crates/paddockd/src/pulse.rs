@@ -134,7 +134,7 @@ impl Pulse {
         self.dirty = true;
     }
 
-    fn window<'a>(&'a self, from_h: u64, to_h: u64) -> impl Iterator<Item = (&'a u64, &'a Bucket)> {
+    fn window(&self, from_h: u64, to_h: u64) -> impl Iterator<Item = (&u64, &Bucket)> {
         self.buckets.range(from_h..=to_h)
     }
 

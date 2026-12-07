@@ -156,6 +156,18 @@ fn encode_pair(out: &mut Vec<u8>, name: &[u8], value: &[u8]) {
     out.extend_from_slice(value);
 }
 
+fn encode_len(out: &mut Vec<u8>, len: usize) {
+    if len < 128 {
+        out.push(len as u8);
+    } else {
+        let l = len as u32;
+        out.push((l >> 24) as u8 | 0x80);
+        out.push((l >> 16) as u8);
+        out.push((l >> 8) as u8);
+        out.push(l as u8);
+    }
+}
+
 #[cfg(test)]
 mod framing_tests {
     use super::*;
@@ -181,17 +193,5 @@ mod framing_tests {
             "an empty body writes nothing; the terminator is separate"
         );
         assert!(push_record(&mut out, FCGI_STDIN, &vec![0u8; 65536]).is_err());
-    }
-}
-
-fn encode_len(out: &mut Vec<u8>, len: usize) {
-    if len < 128 {
-        out.push(len as u8);
-    } else {
-        let l = len as u32;
-        out.push((l >> 24) as u8 | 0x80);
-        out.push((l >> 16) as u8);
-        out.push((l >> 8) as u8);
-        out.push(l as u8);
     }
 }

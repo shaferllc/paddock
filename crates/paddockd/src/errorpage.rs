@@ -633,7 +633,7 @@ mod tests {
         }
     }
 
-    fn page_with<'a>(r: &'a Req, exc: Option<Latest>, snippet: Option<Snippet>) -> String {
+    fn page_with(r: &Req, exc: Option<Latest>, snippet: Option<Snippet>) -> String {
         render(&Page {
             status: 500,
             failure: Failure {

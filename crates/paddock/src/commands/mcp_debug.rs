@@ -706,9 +706,8 @@ fn timeline(api: &Api, args: &Value) -> Result<String> {
     let pick = if want == "latest" {
         reqs.first()
     } else {
-        reqs.iter().find(|r| {
-            r["key"] == want || r["request_id"] == want || r["capture_id"].to_string() == want
-        })
+        reqs.iter()
+            .find(|r| r["key"] == want || r["request_id"] == want || r["capture_id"] == want)
     };
     let Some(pick) = pick else {
         bail!("no request `{want}` in the timeline (try request: \"list\")")

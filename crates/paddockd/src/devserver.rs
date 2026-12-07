@@ -127,6 +127,7 @@ pub struct DevInfo {
     /// Human explanation when it isn't running (exit status, backoff, gave up).
     pub detail: Option<String>,
     pub log: String,
+    #[allow(dead_code)]
     pub project: String,
     /// Seconds the current process has been up.
     pub uptime_secs: Option<u64>,

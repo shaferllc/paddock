@@ -88,7 +88,7 @@ pub(crate) fn same_origin(host: Option<&str>, origin: Option<&str>, port: u16) -
     let Some(host) = host.filter(|h| ok_hosts.iter().any(|o| o == h)) else {
         return false;
     };
-    origin.map_or(true, |o| o == format!("http://{host}"))
+    origin.is_none_or(|o| o == format!("http://{host}"))
 }
 
 pub fn handles(path: &str) -> bool {
@@ -201,7 +201,7 @@ pub(crate) async fn run(site: &str, code: &str) -> Value {
         Ok(Err(e)) => fail(format!("{e}")),
         Ok(Ok(Err(e))) => fail(format!("{e:#}")),
         Ok(Ok(Ok((ok, mut text)))) => {
-            text.truncate(text.floor_char_boundary(MAX_OUTPUT));
+            text.truncate(paddock_core::floor_char_boundary(&text, MAX_OUTPUT));
             json!({"ok": ok, "output": text.trim_end()})
         }
     }

@@ -308,10 +308,7 @@ pub fn site_for_alias(
 /// is a known site with wildcard subdomains on.
 ///
 /// `a.b.blog` -> tries `b.blog` (a worktree / nested site), then `blog`.
-pub fn wildcard_parent<'a>(
-    prefix: &'a str,
-    is_wildcard_site: impl Fn(&str) -> bool,
-) -> Option<&'a str> {
+pub fn wildcard_parent(prefix: &str, is_wildcard_site: impl Fn(&str) -> bool) -> Option<&str> {
     let mut rest = prefix;
     while let Some((_, tail)) = rest.split_once('.') {
         if is_wildcard_site(tail) {

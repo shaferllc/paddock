@@ -195,7 +195,7 @@ pub fn render(tpl: &str, lookup: &dyn Fn(&str) -> Option<String>, json: bool) ->
         }
     }
     out.push_str(rest);
-    out.truncate(out.floor_char_boundary(MAX_RENDERED));
+    out.truncate(crate::floor_char_boundary(&out, MAX_RENDERED));
     out
 }
 

@@ -605,7 +605,7 @@ fn multisite_subdomains_reach_the_same_docroot_and_subdirectory_sites_resolve_co
     if !need() {
         return;
     }
-    let net = format!("{WP_CONFIG}").replace(
+    let net = WP_CONFIG.to_string().replace(
         "$table_prefix",
         "define( 'MULTISITE', true );\ndefine( 'SUBDOMAIN_INSTALL', true );\n$table_prefix",
     );

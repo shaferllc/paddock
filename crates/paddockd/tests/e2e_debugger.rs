@@ -429,7 +429,7 @@ fn step_debug_session_end_to_end() {
         .expect("breakpoint_set sent");
     assert!(
         set.contains("-t conditional")
-            && set.contains(&format!("-n 7"))
+            && set.contains("-n 7")
             && set.ends_with(&format!("-- {}", b64("$n > 1"))),
         "{set}"
     );

@@ -330,9 +330,9 @@ pub fn is_known(known: &[Instance], port: u16) -> bool {
 /// Default instance: the one a project's `.env` points at (loopback host), else the first.
 pub fn default_instance<'a>(known: &'a [Instance], env_text: Option<&str>) -> Option<&'a Instance> {
     let env = env_text.map(crate::health::parse_env).unwrap_or_default();
-    let local = env.get("REDIS_HOST").map_or(true, |h| {
-        matches!(h.as_str(), "127.0.0.1" | "localhost" | "::1")
-    });
+    let local = env
+        .get("REDIS_HOST")
+        .is_none_or(|h| matches!(h.as_str(), "127.0.0.1" | "localhost" | "::1"));
     let wanted = env.get("REDIS_PORT").and_then(|p| p.parse::<u16>().ok());
     wanted
         .filter(|_| local)

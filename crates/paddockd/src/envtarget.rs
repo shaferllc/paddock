@@ -24,6 +24,7 @@ pub struct Resolved {
     /// The registry site the link belongs to, if any.
     pub site: Option<String>,
     /// The URL came from the site's own link (not typed).
+    #[allow(dead_code)] // only the tests read it
     pub from_link: bool,
 }
 

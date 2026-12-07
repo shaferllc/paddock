@@ -952,7 +952,7 @@ mod tests {
         assert!(l[5].json && l[5].level == "INFO");
         assert_eq!((l[6].level.as_str(), l[6].t), ("LOG", None));
         // Timestamps in the shapes the other sources use.
-        assert_eq!(parse_ts("04-Dec-2026 08:12:01").is_some(), true);
+        assert!(parse_ts("04-Dec-2026 08:12:01").is_some());
         assert_eq!(parse_ts("1796371201"), Some(1_796_371_201_000));
         assert_eq!(parse_ts("1796371201.5"), Some(1_796_371_201_500));
         assert!(parse_ts("hello").is_none() && parse_ts("").is_none());

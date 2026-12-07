@@ -116,7 +116,7 @@ fn is_local(host: &str) -> bool {
 
 /// The running Redis the site's `.env` points at (or the first one); `None` for a remote host.
 fn pick_port(known: &[Instance], env: &BTreeMap<String, String>) -> Option<u16> {
-    if env.get("REDIS_HOST").map_or(false, |h| !is_local(h)) {
+    if env.get("REDIS_HOST").is_some_and(|h| !is_local(h)) {
         return None;
     }
     let want = env
@@ -157,7 +157,7 @@ fn ctx_for(name: &str, path: &Path, known: &[Instance]) -> Ctx {
         &env,
     );
     let port = pick_port(known, &env);
-    if backend.map_or(false, |b| b != Backend::LaravelDb) && port.is_none() {
+    if backend.is_some_and(|b| b != Backend::LaravelDb) && port.is_none() {
         note = "No running local Redis/Valkey for this site (start one with `paddock services`)."
             .into();
     }
@@ -220,7 +220,7 @@ fn mask_serialized(s: &str) -> String {
             if sensitive(key)
                 && start
                     .checked_add(len)
-                    .map_or(false, |e| e <= s.len() && s.is_char_boundary(e))
+                    .is_some_and(|e| e <= s.len() && s.is_char_boundary(e))
             {
                 out.push_str(&s[i..start]);
                 out.push_str("***");
@@ -753,7 +753,7 @@ async fn route(method: &Method, path: &str, a: &Json, token: bool) -> Response<D
                     let v = php(&site, PHP_DB_OVERVIEW).await?;
                     v.as_object().map(|m| m.iter().map(|(k, x)| row(k, x["pending"].as_i64(), x["processing"].as_i64(), x["delayed"].as_i64(), Some(0))).collect()).unwrap_or_default()
                 } else {
-                    with_redis(&ctx, |c, ctx| overview_redis(c, ctx)).await?
+                    with_redis(&ctx, overview_redis).await?
                 };
                 if backend.laravel() && token {
                     let counts = php(&site, PHP_FAILED_COUNTS).await?;

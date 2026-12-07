@@ -116,7 +116,6 @@ fn tick() {
 // Clone stays in the CLI (it links a new site). Nothing here ever returns file
 // contents, `.env` values or a connection string.
 
-use bytes::Bytes;
 use http_body_util::BodyExt;
 use hyper::{Method, Request, Response, StatusCode};
 use serde_json::json;

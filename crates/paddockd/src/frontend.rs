@@ -259,6 +259,7 @@ pub fn gzip_estimate(d: &[u8]) -> usize {
             *ll.entry(d[i] as u32).or_default() += 1;
             1
         };
+        #[allow(clippy::needless_range_loop)] // `j` is also the value stored
         for j in i..i + step {
             if j + 3 <= d.len() {
                 let h = hash(j);

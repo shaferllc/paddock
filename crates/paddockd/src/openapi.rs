@@ -116,7 +116,7 @@ fn media_example(root: &Value, media: &Value) -> Value {
 }
 
 /// Prefer JSON; otherwise whatever comes first.
-fn pick_media<'a>(content: &'a Value) -> Option<(&'a str, &'a Value)> {
+fn pick_media(content: &Value) -> Option<(&str, &Value)> {
     let o = content.as_object()?;
     o.iter()
         .find(|(k, _)| k.contains("json"))
