@@ -927,15 +927,24 @@ fn run_check(id: &str) -> Result<Chk, String> {
         "lighthouse_remote" => {
             // A loopback address passed off as staging: refused before any request is made.
             const WANT: &str = "a local address is refused as a real site";
-            match paddock(&["lighthouse", "demo-static", "--url", "http://127.0.0.1:1/", "--env", "staging", "--i-own-this"]) {
+            match paddock(&["lighthouse", "demo-static", "--url", "http://127.0.0.1:1/", "--env", "staging", "--i-own-this", "--json"]) {
                 Ok(_) => chk(false, WANT, "the audit ran"),
                 Err(e) => chk(e.contains("local address"), WANT, first_line(&e)),
             }
         }
         "tinker_languages" => {
-            let run = |lang: &str, code: &str| paddock(&["tinker", "run", "demo-tinker", "--lang", lang, "--code", code, "--no-history", "--timeout", "20000", "--json"]).is_ok_and(|o| o.contains("paddock-42"));
-            let (php, bash) = (run("php", "echo 'paddock-'.(6*7);"), run("bash", "echo paddock-$((6*7))"));
-            chk(php && bash, "PHP and Bash both run in demo-tinker", format!("php: {php}, bash: {bash}"))
+            // Plain PHP and Bash need no project trust (only a project's own driver file does).
+            let run = |lang: &str, code: &str| -> Result<String, String> {
+                let out = paddock(&["tinker", "run", "demo-tinker", "--lang", lang, "--code", code, "--no-history", "--timeout", "20000", "--json"]);
+                match out {
+                    Ok(o) if o.contains("paddock-42") => Ok("ran".into()),
+                    Ok(o) => Ok(format!("no result: {}", o.chars().take(160).collect::<String>().replace('\n', " "))),
+                    Err(e) if e.contains("not installed") => Err(skip(format!("{lang}: {}", first_line(&e)))),
+                    Err(e) => Ok(first_line(&e).to_string()),
+                }
+            };
+            let (php, bash) = (run("php", "echo 'paddock-'.(6*7);")?, run("bash", "echo paddock-$((6*7))")?);
+            chk(php == "ran" && bash == "ran", "PHP and Bash both run in demo-tinker", format!("php {php}; bash {bash}"))
         }
         "runtimes" => eval_names(&paddock_value(&["runtime", "list", "--json"])?, "lang", &["go", "rust", "ruby", "node", "python", "bun", "deno", "java", "dotnet", "elixir"], "all ten managed runtimes are listed"),
         "frameworks" => eval_names(&paddock_value(&["adapters", "--json"])?, "name", &["rails", "nextjs", "django", "phoenix", "aspnet", "spring-boot"], "the built-in framework site types are listed"),

@@ -77,7 +77,7 @@ const CHECKS: Record<string, CheckResult> = {
   sqlite: ok("the Database viewer lists demo-sqlite's SQLite file", "2 databases; demo-sqlite listed: true"),
   wpscreen: ok("the plugin list the WordPress screen reads", "2 plugins"),
   lighthouse_remote: ok("a local address is refused as a real site", "127.0.0.1 is a local address"),
-  tinker_languages: ok("PHP and Bash both run in demo-tinker", "php: true, bash: true"),
+  tinker_languages: ok("PHP and Bash both run in demo-tinker", "php ran; bash ran"),
   runtimes: ok("all ten managed runtimes are listed", "10 listed"),
   phpext: ok("PHP extensions listed", "40 extensions for PHP 8.4"),
   frameworks: ok("the built-in framework site types are listed", "30 listed"),

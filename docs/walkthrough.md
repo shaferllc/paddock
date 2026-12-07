@@ -6,7 +6,7 @@ Goal: try every tool once, say what's good, bad or missing. About 45 minutes.
 
 **In the app:** Debug > Walkthrough runs this same list with buttons for the setup steps, automatic checks, ratings and a copyable report. This page is the printable version.
 
-**Automatic checks.** "Set up + run all" links the demo sites, seeds them and runs every check. A missing optional toolchain or service shows as *skipped* with the reason, not as a failure. Setup installs nothing, never enables remote ingest or trusts a project, and contacts no real site. The step debugger is probed with one request and detached (stepping by hand is still yours to try).
+**Automatic checks.** "Set up + run all" links the demo sites, seeds them and runs every check. A missing optional toolchain or service shows as *skipped* with the reason, not as a failure. Setup installs no toolchains or packages, never enables remote ingest or trusts a project, and contacts no staging or production site. (The Go and Rust demos fetch their own modules and crates on first run.) The step debugger is probed with one request and detached (stepping by hand is still yours to try).
 
 The same run from a terminal, against the installed daemon (it changes `demo-*` sites): `cd app/src-tauri && cargo test -- --ignored --nocapture live_setup_and_checks`.
 
