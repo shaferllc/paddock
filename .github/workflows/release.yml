@@ -55,7 +55,7 @@ jobs:
       - run: npm ci
         working-directory: app
 
-      # A missing secret arrives as an empty string, and Tauri treats an empty
+      # A missing secret arrives as an empty string, and Tauri may treat an empty
       # APPLE_* variable as "set". So the real names are only exported when the
       # secret has a value. beforeBuildCommand builds and stages the sidecars
       # (paddock, paddockd, paddock-helper), which land in Contents/MacOS.
