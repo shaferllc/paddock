@@ -298,6 +298,11 @@ returns `{detected, trusted, languages:[{id,label,starter,available}]}`.
   booleans are typed, everything else is its `{:#?}` text. SQL rows are a
   `collection` of `array`s.
 * **Connections** run PHP and the interpreted languages; see below.
+* **Repeat runs** of the same Go, Rust, Java or Swift code skip the compiler: the
+  last 32 builds are kept in `~/.paddock/tinker/build/cache`, keyed on the code,
+  the runtime files, the toolchain and the build environment. Not kept: builds
+  that import the project (Go module, Rust library, Java classpath), since the
+  project can change, and Rust code using `include` or `env!`.
 * **No completions** outside PHP (a `complete` request gets an empty list).
 
 ### Over a connection

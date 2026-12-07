@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Tinker: running the same Go, Rust, Java or Swift code again reuses the build (from about 0.6-1 s to 0.04 s; Java about 0.12 s). Project-linked builds are always rebuilt.
+
 ### Added
 
 - Tinker: Python, JavaScript/TypeScript, Ruby, Lua, Perl, Bash and SQL now run over SSH, Docker, Sail and Kubernetes connections, with SQL read-only by default. Compiled languages stay local.
