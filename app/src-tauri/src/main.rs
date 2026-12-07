@@ -226,6 +226,10 @@ async fn open_path(kind: String, path: String) -> Result<(), String> {
         if kind == "folder" {
             return Command::new(opener).arg(&path).spawn().map(|_| ()).map_err(|e| e.to_string());
         }
+        // The saved default editor (or the first installed one), if the CLI can.
+        if cfg!(target_os = "macos") && run_raw(&["open".into(), "--dir".into(), path.clone(), "--in".into(), "editor".into()]).is_ok() {
+            return Ok(());
+        }
         // Editors: CLI launchers first, then macOS app names.
         for cli in ["cursor", "code", "zed", "subl", "phpstorm"] {
             if Command::new(cli).arg(&path).spawn().is_ok() {

@@ -46,6 +46,7 @@ pub mod mock;
 pub mod models;
 pub mod newproject;
 pub mod node;
+pub mod openin;
 pub mod organize;
 pub mod paths;
 pub mod php;

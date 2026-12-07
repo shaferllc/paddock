@@ -1,6 +1,7 @@
 /* Databases: a DBngin-style manager. One card per engine, every installed version as a row with a big
  * on/off switch, and everything you do with a database (copy its settings, open it in a GUI, back it up,
  * move it, clone it) one click away. All of it is `paddock service ...`; nothing here talks to an engine. */
+import { setDefaultApp } from "./openin";
 import { h, btn, pill, toggle, select, input, field, card, empty, dialog, confirmDialog, promptDialog, toast, copy, sectionTitle, listRow, listCard, footerCard, advanced, heroHead, mono } from "../lib/dom";
 import { icon } from "../lib/icons";
 import { json, run, toArray, lines, friendly, type Row } from "../lib/api";
@@ -213,8 +214,9 @@ function paintInstance(body: HTMLElement, s: Row, c: Row, close: () => void, ref
   const use = listCard(
     listRow({ icon: "link", title: "Copy connection string", desc: c.url, go: () => copy(c.url, "Connection string copied") }),
     listRow({ icon: "copy", title: "Copy .env settings", desc: "DB_HOST, DB_PORT, DB_USERNAME, DB_PASSWORD and friends, ready to paste.", go: () => copy(c.env_text, ".env settings copied") }),
-    s.running && clients.length ? clients.map((x) => listRow({ icon: "external", title: `Open in ${x.label}`, desc: "Connects straight to this one.", go: () => openWith(s.name, x.id) }))
-      : listRow({ icon: "external", title: "Open in a database app", desc: s.running ? "Install TablePlus, Sequel Ace, DBeaver or Postico and it shows up here." : "Start it first.", tone: "warn" }));
+    s.running && clients.length ? clients.map((x) => listRow({ icon: "external", title: `Open in ${x.label}`, desc: x.connects === false ? "Opens the app only; copy the connection string." : "Connects straight to this one.", go: () => openWith(s.name, x.id),
+      trailing: clients.length > 1 ? [btn("Make default", () => setDefaultApp(x.id, x.label), { small: true, kind: "ghost", aria: `Make ${x.label} the default` })] : [] }))
+      : listRow({ icon: "external", title: "Open in a database app", desc: s.running ? "Install a database app (TablePlus, Sequel Ace, DBeaver, Postico...) and it shows up here." : "Start it first.", tone: "warn" }));
 
   const care = listCard(
     !adopted ? listRow({ icon: "power", title: "Start at login", desc: "Have it running whenever you sign in to your Mac.", trailing: [toggle(c.autostart !== false, "Start at login", async (on) => {

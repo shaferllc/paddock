@@ -1,6 +1,7 @@
 /* Dev-only fixtures so every screen renders in plain `vite dev` (no Tauri, no daemon).
  * Shapes mirror real `dpl ... --json` output. Load with `npm run dev` (any browser);
  * `?daemon=down` starts with the daemon down, `?theme=light|dark` picks a theme. */
+import { isOpenIn, openInMock } from "./mock-openin";
 import { DplError, type Row } from "./api";
 import { mailJson, mailRun } from "./mock-mail";
 import { deployJson, deployRun } from "./mock-deploy";
@@ -260,6 +261,7 @@ export async function mockToolCounts() { return daemonUp ? { exceptions: 3, webh
 export async function mockDumps() { if (!daemonUp) throw DOWN(); return dumps; }
 
 export async function mockJson(args: string[]): Promise<any> {
+  if (isOpenIn(args)) return openInMock(args);
   await sleep(120 + Math.random() * 160);
   needDaemon(args);
   const [a, b] = args;
@@ -303,6 +305,7 @@ export async function mockJson(args: string[]): Promise<any> {
 }
 
 export async function mockRun(args: string[]): Promise<string> {
+  if (isOpenIn(args)) return openInMock(args);
   if (args[0] === "tinker") return (await import("./mock-tinker")).tinkerRun(args);
   await sleep(160 + Math.random() * 200);
   needDaemon(args);

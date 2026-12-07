@@ -10,8 +10,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use paddock_core::catalog::{self, ServiceDef};
-use paddock_core::dbtools::{self, Client};
+use paddock_core::dbtools;
 use paddock_core::ipc::{Request, Response, ServiceInfo};
+use paddock_core::openin::{self, App, Category, Db, Target};
 use paddock_core::snapshot;
 
 use crate::daemon;
@@ -221,13 +222,14 @@ pub fn connection_json(
     roots: &[PathBuf],
 ) -> serde_json::Value {
     let c = dbtools::connection(def, s.port, database);
-    let clients: Vec<_> = Client::ALL
-        .into_iter()
-        .filter(|cl| cl.supports(def))
-        .map(|cl| {
+    let engine = client_engine(def).unwrap_or("");
+    let clients: Vec<_> = openin::APPS
+        .iter()
+        .filter(|a| a.takes(engine))
+        .map(|a| {
             serde_json::json!({
-                "id": cl.id(), "label": cl.label(),
-                "installed": cl.installed_app(roots).is_some(),
+                "id": a.id, "label": a.label, "connects": a.connects(),
+                "installed": openin::installed(a, roots).is_some(),
             })
         })
         .collect();
@@ -269,7 +271,7 @@ fn connection(home: Option<&str>, name: &str, db: Option<&str>, json: bool) -> R
         def,
         db,
         data.as_ref().map(|(p, n)| (p.as_path(), *n)),
-        &dbtools::app_roots(&user_home),
+        &openin::app_roots(&user_home),
     );
     if json {
         println!("{}", serde_json::to_string_pretty(&v)?);
@@ -296,41 +298,50 @@ fn connection(home: Option<&str>, name: &str, db: Option<&str>, json: bool) -> R
 
 // ----------------------------------------------------------------- open
 
-/// Which app to open and with what URL, or why it can't be done.
+/// The engine name database apps know this service by.
+fn client_engine(def: &ServiceDef) -> Option<&'static str> {
+    use paddock_core::catalog::Conn;
+    match def.conn {
+        Conn::Pgsql => Some("postgres"),
+        Conn::Mysql(_) => Some("mysql"),
+        Conn::Redis => Some("redis"),
+        Conn::Mongo => Some("mongodb"),
+        _ => None,
+    }
+}
+
+/// Which app to open and with what argv, or why it can't be done.
 pub fn open_plan(
     s: &ServiceInfo,
     def: &ServiceDef,
     with: Option<&str>,
     database: Option<&str>,
+    defaults: &openin::Defaults,
     roots: &[PathBuf],
-) -> Result<(&'static str, String)> {
-    let client = match with {
-        Some(w) => {
-            let c = Client::parse(w).with_context(|| {
-                format!(
-                    "unknown app `{w}` (try {})",
-                    Client::ALL.map(|c| c.id()).join(", ")
-                )
-            })?;
-            if !c.supports(def) {
-                bail!("{} can't open a {} instance", c.label(), def.name);
-            }
-            c
+) -> Result<(&'static App, Vec<String>)> {
+    let none = || format!("no database app that opens {} is installed", def.name);
+    let engine = client_engine(def).with_context(none)?;
+    let app = match with {
+        Some(w) => openin::find(w)
+            .filter(|a| a.category == Category::Database)
+            .with_context(|| format!("unknown database app `{w}` (see `paddock open --list`)"))?,
+        None => {
+            openin::pick(Category::Database, Some(engine), defaults, roots).with_context(none)?
         }
-        None => Client::ALL
-            .into_iter()
-            .find(|c| c.supports(def) && c.installed_app(roots).is_some())
-            .with_context(|| {
-                format!(
-                    "no database app that opens {} is installed (TablePlus, Sequel Ace, DBeaver or Postico)",
-                    def.name
-                )
-            })?,
     };
-    let app = client
-        .installed_app(roots)
-        .with_context(|| format!("{} isn't installed", client.label()))?;
-    Ok((app, dbtools::connection(def, s.port, database).url))
+    let bundle =
+        openin::installed(app, roots).with_context(|| format!("{} isn't installed", app.label))?;
+    let c = dbtools::connection(def, s.port, database);
+    let target = Target::Db(Db {
+        engine: engine.into(),
+        host: c.host,
+        port: c.port,
+        user: c.username,
+        password: Some(c.password),
+        database: c.database,
+    });
+    let argv = openin::plan(app, &bundle, &target).map_err(anyhow::Error::msg)?;
+    Ok((app, argv))
 }
 
 fn open(home: Option<&str>, name: &str, with: Option<&str>, db: Option<&str>) -> Result<()> {
@@ -340,18 +351,16 @@ fn open(home: Option<&str>, name: &str, with: Option<&str>, db: Option<&str>) ->
     }
     let def = def_of(&s)?;
     let user_home = paddock_core::paths::home(None).unwrap_or_default();
-    let (app, url) = open_plan(&s, def, with, db, &dbtools::app_roots(&user_home))?;
-    if !cfg!(target_os = "macos") {
-        bail!("opening a database app is only supported on macOS");
-    }
-    let st = std::process::Command::new("open")
-        .args(dbtools::open_argv(app, &url))
-        .status()
-        .context("running open")?;
-    if !st.success() {
-        bail!("`open -a {app}` failed");
-    }
-    println!("Opened {name} in {app}.");
+    let (app, argv) = open_plan(
+        &s,
+        def,
+        with,
+        db,
+        &openin::load_defaults(home),
+        &openin::app_roots(&user_home),
+    )?;
+    crate::commands::openin::launch(app, &argv)?;
+    println!("Opened {name} in {}.", app.label);
     Ok(())
 }
 
@@ -484,7 +493,10 @@ mod tests {
             .iter()
             .map(|c| c["id"].as_str().unwrap())
             .collect();
-        assert_eq!(ids, ["tableplus", "dbeaver", "postico"]);
+        assert_eq!(
+            ids,
+            ["tableplus", "postico", "dbeaver", "datagrip", "dbngin"]
+        );
         let installed: Vec<_> = v["clients"]
             .as_array()
             .unwrap()
@@ -512,33 +524,42 @@ mod tests {
         let (roots, d) = apps(&["Sequel Ace", "Postico 2"]);
         let def = catalog::find("mysql").unwrap();
         let s = info("mysql", 3307);
-        let (app, url) = open_plan(&s, def, None, Some("shop"), &roots).unwrap();
-        assert_eq!(app, "Sequel Ace");
-        assert_eq!(url, "mysql://root@127.0.0.1:3307/shop");
+        let none = openin::Defaults::new();
+        let (app, argv) = open_plan(&s, def, None, Some("shop"), &none, &roots).unwrap();
+        assert_eq!(app.id, "sequel-ace");
+        assert_eq!(argv[3], "mysql://root@127.0.0.1:3307/shop");
         // Explicit choice that doesn't fit the engine, or isn't installed.
-        assert!(open_plan(&s, def, Some("postico"), None, &roots)
+        assert!(open_plan(&s, def, Some("postico"), None, &none, &roots)
             .unwrap_err()
             .to_string()
             .contains("can't open"));
-        assert!(open_plan(&s, def, Some("dbeaver"), None, &roots)
+        assert!(open_plan(&s, def, Some("dbeaver"), None, &none, &roots)
             .unwrap_err()
             .to_string()
             .contains("isn't installed"));
-        assert!(open_plan(&s, def, Some("nope"), None, &roots)
+        assert!(open_plan(&s, def, Some("nope"), None, &none, &roots)
             .unwrap_err()
             .to_string()
-            .contains("unknown app"));
+            .contains("unknown database app"));
         let pg = catalog::find("postgres").unwrap();
-        let (app, _) =
-            open_plan(&info("postgres", 5432), pg, Some("postico"), None, &roots).unwrap();
-        assert_eq!(app, "Postico 2");
+        let s = info("postgres", 5432);
+        let (_, argv) = open_plan(&s, pg, Some("postico"), None, &none, &roots).unwrap();
+        assert!(argv[2].ends_with("Postico 2.app"), "{argv:?}");
         std::fs::remove_dir_all(d).ok();
     }
 
     #[test]
     fn open_without_any_app_says_so() {
         let def = catalog::find("valkey").unwrap();
-        let err = open_plan(&info("valkey", 6379), def, None, None, &[]).unwrap_err();
+        let err = open_plan(
+            &info("valkey", 6379),
+            def,
+            None,
+            None,
+            &Default::default(),
+            &[],
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("no database app"), "{err}");
     }
 }
