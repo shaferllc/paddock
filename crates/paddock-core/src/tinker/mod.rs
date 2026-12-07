@@ -198,14 +198,15 @@ pub fn execute(
 ) -> Result<Outcome> {
     let (prog, args) = spawn.argv.split_first().context("empty command")?;
     let mut cmd = Command::new(prog);
+    // Removals first: the plan may set a variable the caller's value was stripped from.
+    for k in &opts.env_remove {
+        cmd.env_remove(k);
+    }
     cmd.args(args)
         .envs(spawn.env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    for k in &opts.env_remove {
-        cmd.env_remove(k);
-    }
     if let Some(d) = &spawn.cwd {
         cmd.current_dir(d);
     }

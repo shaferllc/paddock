@@ -218,7 +218,7 @@ fn parse_output(db: &Db, text: &str) -> Vec<Set> {
     }
 }
 
-pub(super) fn run(ctx: &Ctx, on_event: &mut dyn FnMut(Event, String)) -> Result<Outcome> {
+pub(super) fn run(ctx: &Ctx, scratch: &Path, on_event: &mut dyn FnMut(Event, String)) -> Result<Outcome> {
     let db = detect(&ctx.project).context(
         "no database found for this site (looked for DATABASE_URL, DB_* in .env and the usual SQLite files).",
     )?;
@@ -231,7 +231,7 @@ pub(super) fn run(ctx: &Ctx, on_event: &mut dyn FnMut(Event, String)) -> Result<
                 bail!("{} does not exist.", file.display());
             }
             let mut a = vec![tool("sqlite3")?.to_string_lossy().into_owned()];
-            a.extend(["-batch", "-bail", "-safe", "-json"].map(String::from));
+            a.extend(["-batch", "-init", "/dev/null", "-bail", "-safe", "-json"].map(String::from));
             if !write {
                 a.push("-readonly".into());
             }
@@ -258,14 +258,15 @@ pub(super) fn run(ctx: &Ctx, on_event: &mut dyn FnMut(Event, String)) -> Result<
         Db::Server { host, port, user, password, database, .. } => {
             let bin = ctx.tool("mysql").or_else(|| ctx.tool("mariadb")).context("`mysql` is not installed.")?;
             let mut a = vec![bin.to_string_lossy().into_owned()];
-            a.extend(["--batch", "--default-character-set=utf8mb4"].map(String::from));
+            a.extend(["--batch", "--local-infile=0", "--default-character-set=utf8mb4"].map(String::from));
             a.push(format!("--host={host}"));
             a.push(format!("--port={port}"));
             a.push(format!("--user={user}"));
             if !write {
                 a.push("--init-command=SET SESSION TRANSACTION READ ONLY".into());
             }
-            a.push(database.clone());
+            // `--database=`: a name from .env must never be read as an option.
+            a.push(format!("--database={database}"));
             (a, vec![("MYSQL_PWD", password.clone())], format!("MySQL {database}"))
         }
     };
@@ -280,7 +281,8 @@ pub(super) fn run(ctx: &Ctx, on_event: &mut dyn FnMut(Event, String)) -> Result<
         finish(on_event, ctx.started, 0, false);
         return Ok(Outcome { exit_code: Some(0), ..Default::default() });
     }
-    let spawn = ctx.spawn(argv, &ctx.project, &env);
+    // Not in the project: version-manager shims and clients read files from cwd.
+    let spawn = ctx.spawn(argv, scratch, &env);
     let mut text = String::new();
     // No nonce: database content must never be read as an event.
     let t0 = std::time::Instant::now();

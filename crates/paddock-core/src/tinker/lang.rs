@@ -96,7 +96,10 @@ struct TempDir(PathBuf);
 impl TempDir {
     fn new() -> Result<TempDir> {
         let p = std::env::temp_dir().join(format!("paddock-run-{}", request::new_nonce()));
-        fs::create_dir_all(&p).with_context(|| format!("creating {}", p.display()))?;
+        let mut b = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        b.create(&p).with_context(|| format!("creating {}", p.display()))?;
         Ok(TempDir(p))
     }
 }
@@ -118,6 +121,8 @@ pub(super) struct Ctx<'a> {
     pub env: Vec<(String, String)>,
     pub env_remove: Vec<String>,
     pub path: Vec<PathBuf>,
+    /// Nothing under this directory may be executed.
+    guard: Option<PathBuf>,
     pub nonce: String,
     pub cancel: Option<Arc<AtomicBool>>,
     pub started: Instant,
@@ -126,7 +131,7 @@ pub(super) struct Ctx<'a> {
 
 impl Ctx<'_> {
     pub fn tool(&self, name: &str) -> Option<PathBuf> {
-        self.path.iter().map(|d| d.join(name)).find(|p| p.is_file())
+        find_tool(&self.path, name, self.guard.as_deref())
     }
 
     fn need(&self, name: &str) -> Result<PathBuf> {
@@ -219,6 +224,101 @@ fn warn(on_event: &mut dyn FnMut(Event, String), message: String) {
     );
 }
 
+/// Variables that make an interpreter or client load extra code or config.
+/// Dropped whenever project code may not run: a shell hook (direnv and friends)
+/// can point any of them into the project.
+const INJECTORS: &[&str] = &[
+    "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "VIRTUAL_ENV", "NODE_PATH", "NODE_OPTIONS",
+    "RUBYLIB", "RUBYOPT", "BUNDLE_GEMFILE", "PERL5LIB", "PERL5OPT", "PERLLIB", "LUA_PATH",
+    "LUA_CPATH", "LUA_INIT", "LUA_INIT_5_1", "LUA_INIT_5_3", "LUA_INIT_5_4", "CLASSPATH",
+    "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "BASH_ENV", "ENV", "GOFLAGS",
+    "GOWORK", "RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "ERL_LIBS", "ERL_FLAGS",
+    "ELIXIR_ERL_OPTIONS", "PSQLRC", "PGSERVICE", "PGSERVICEFILE", "PGSYSCONFDIR", "MYSQL_HOME",
+    "SQLITE_HISTORY", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES",
+    "DYLD_LIBRARY_PATH",
+];
+
+/// The canonical directory nothing may be executed from. `None` for `/`, the
+/// home directory and their parents: they are not a project, and excluding them
+/// would exclude every installed tool.
+fn guarded(dir: &Path) -> Option<PathBuf> {
+    let dir = fs::canonicalize(dir).ok()?;
+    let home = std::env::var_os("HOME").and_then(|h| fs::canonicalize(h).ok());
+    (dir.parent().is_some() && !home.is_some_and(|h| h.starts_with(&dir))).then_some(dir)
+}
+
+/// Does `p`, or what it links to, live under `guard`?
+fn within(p: &Path, guard: Option<&Path>) -> bool {
+    guard.is_some_and(|g| p.starts_with(g) || fs::canonicalize(p).is_ok_and(|c| c.starts_with(g)))
+}
+
+fn find_tool(path: &[PathBuf], name: &str, guard: Option<&Path>) -> Option<PathBuf> {
+    path.iter()
+        .map(|d| d.join(name))
+        .find(|p| p.is_file() && !within(p, guard))
+}
+
+struct Environment {
+    set: Vec<(String, String)>,
+    remove: Vec<String>,
+    path: Vec<PathBuf>,
+    /// Set when project code may not run.
+    guard: Option<PathBuf>,
+}
+
+/// The environment of a run for `dir`. `project_code` says whether anything
+/// from the project may execute (it is trusted, and the language wants it).
+fn environment(
+    home: Option<&str>,
+    dir: &Path,
+    project_code: bool,
+    base: Option<std::ffi::OsString>,
+) -> Environment {
+    // The site's pinned runtimes (read from files, nothing executed).
+    let site = crate::runtimes::site_env(home, dir, Some(dir), base.as_deref());
+    let mut path: Vec<PathBuf> = std::env::split_paths(
+        &site.path.clone().map(Into::into).or(base).unwrap_or_default(),
+    )
+    .collect();
+    // The daemon's launchd PATH is minimal.
+    let user_home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    path.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(PathBuf::from));
+    path.extend([".cargo/bin", ".bun/bin", ".deno/bin"].map(|d| user_home.join(d)));
+    let mut set = site.set.clone();
+    let mut remove = site.remove.clone();
+    let guard = if project_code { None } else { guarded(dir) };
+    // A relative entry resolves against whatever directory the run is in.
+    path.retain(|p| p.is_absolute() && !within(p, guard.as_deref()));
+    if !project_code {
+        // A venv is a project-supplied interpreter.
+        set.retain(|(k, _)| !INJECTORS.contains(&k.as_str()));
+        remove.extend(INJECTORS.iter().map(|k| k.to_string()));
+    }
+    if let Ok(joined) = std::env::join_paths(&path) {
+        set.push(("PATH".into(), joined.to_string_lossy().into_owned()));
+    }
+    Environment { set, remove, path, guard }
+}
+
+/// What a UI needs for its language picker. Reads files only.
+pub fn catalogue(home: Option<&str>, dir: Option<&Path>) -> serde_json::Value {
+    let dir = dir.map(Path::to_path_buf).unwrap_or_else(std::env::temp_dir);
+    let env = environment(home, &dir, false, std::env::var_os("PATH"));
+    let languages: Vec<serde_json::Value> = LANGUAGES
+        .iter()
+        .map(|l| {
+            let available =
+                l.tool.is_empty() || find_tool(&env.path, l.tool, env.guard.as_deref()).is_some();
+            serde_json::json!({"id": l.id, "label": l.label, "starter": l.starter, "available": available})
+        })
+        .collect();
+    serde_json::json!({
+        "detected": detect(&dir),
+        "trusted": trust::project_trusted(home, &dir),
+        "languages": languages,
+    })
+}
+
 /// Run a non-PHP request locally.
 pub(super) fn run(
     home: Option<&str>,
@@ -239,56 +339,38 @@ pub(super) fn run(
     let scratch = TempDir::new()?;
     // Go compares paths textually, and macOS temp dirs are symlinks.
     let scratch_dir = fs::canonicalize(&scratch.0).unwrap_or_else(|_| scratch.0.clone());
-    // SQL never executes project code: it only reads the connection settings.
-    let trusted = lang.id == "sql" || trust::project_trusted(home, &target.dir);
+    // SQL only reads the project's connection settings, so it needs no trust,
+    // and for the same reason nothing from the project may ever run for it.
+    let sql = lang.id == "sql";
+    let trusted = !sql && trust::project_trusted(home, &target.dir);
     let cwd = if trusted { target.dir.clone() } else { scratch.0.clone() };
     req.cwd = cwd.to_string_lossy().into_owned();
     req.project = trusted;
 
-    // The site's pinned runtimes (read from files, nothing executed).
-    let base = std::env::var_os("PATH");
-    let site = crate::runtimes::site_env(home, &target.dir, Some(&target.dir), base.as_deref());
-    let mut path: Vec<PathBuf> = std::env::split_paths(
-        &site.path.clone().map(Into::into).or(base).unwrap_or_default(),
-    )
-    .collect();
-    // The daemon's launchd PATH is minimal.
-    let user_home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    path.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(PathBuf::from));
-    path.extend([".cargo/bin", ".bun/bin", ".deno/bin"].map(|d| user_home.join(d)));
-    let mut env = site.set.clone();
-    let mut env_remove = site.remove.clone();
-    if !trusted {
-        // A venv is a project-supplied interpreter.
-        path.retain(|p| !p.starts_with(&target.dir));
-        env.retain(|(k, _)| k != "VIRTUAL_ENV");
-        env_remove.push("VIRTUAL_ENV".into());
-    }
-    if let Ok(joined) = std::env::join_paths(&path) {
-        env.push(("PATH".into(), joined.to_string_lossy().into_owned()));
-    }
+    let env = environment(home, &target.dir, trusted, std::env::var_os("PATH"));
 
     let ctx = Ctx {
         home,
         cwd,
         project: target.dir.clone(),
         trusted,
-        env,
-        env_remove,
-        path,
+        env: env.set,
+        env_remove: env.remove,
+        path: env.path,
+        guard: env.guard,
         nonce: request::new_nonce(),
         cancel,
         started: Instant::now(),
         req,
     };
-    if !trusted && detect(&target.dir) != "php" {
+    if !trusted && !sql && detect(&target.dir) != "php" {
         let name = target.site.clone().unwrap_or_else(|| target.dir.display().to_string());
         warn(on_event, format!(
             "This project is not trusted, so the code ran outside it (no framework boot, no project imports). Run `paddock tinker trust {name}` to allow it."
         ));
     }
     match lang.id {
-        "sql" => sql::run(&ctx, on_event),
+        "sql" => sql::run(&ctx, &scratch.0, on_event),
         "bash" => bash(&ctx, on_event),
         "go" => go(&ctx, &scratch_dir, on_event),
         "rust" => rust(&ctx, &scratch.0, on_event),
@@ -374,7 +456,7 @@ fn first_number_after(text: &str, marker: &str) -> Option<u32> {
 
 fn bash(ctx: &Ctx, on_event: &mut dyn FnMut(Event, String)) -> Result<Outcome> {
     no_read_only(ctx)?;
-    let spawn = ctx.spawn(vec![s(&ctx.need("bash")?), "-s".into()], &ctx.cwd, &[]);
+    let spawn = ctx.spawn(vec![s(&ctx.need("bash")?), "--noprofile".into(), "--norc".into(), "-s".into()], &ctx.cwd, &[]);
     start(on_event, "bash", "plain", "Bash", &ctx.cwd);
     let out = ctx.exec(&spawn, Some(ctx.req.code.clone()), true, on_event)?;
     let ok = out.exit_code == Some(0) && !out.timed_out && !out.cancelled;
@@ -838,6 +920,40 @@ mod tests {
         assert!(src.contains("\"io\"") && src.contains("\"fmt\""));
         assert!(src.find("func f()").unwrap() < src.find("func main()").unwrap());
         assert!(src.contains("_ = x"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nothing_from_an_untrusted_project_is_ever_resolved() {
+        use std::os::unix::fs::symlink;
+        let root = TempDir::new().unwrap();
+        let (project, outside) = (root.0.join("project"), root.0.join("outside"));
+        fs::create_dir_all(project.join("bin")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(project.join("bin/sqlite3"), "#!/bin/sh\n").unwrap();
+        // A PATH directory that links into the project, and a file that does.
+        symlink(project.join("bin"), root.0.join("linked")).unwrap();
+        symlink(project.join("bin/sqlite3"), outside.join("sqlite3")).unwrap();
+        let base = std::env::join_paths([
+            project.join("bin"),
+            root.0.join("linked"),
+            outside.clone(),
+            PathBuf::from("."),
+            PathBuf::from("bin"),
+            PathBuf::new(),
+        ])
+        .unwrap();
+        let env = environment(None, &project, false, Some(base.clone()));
+        assert!(env.path.iter().all(|p| p.is_absolute()));
+        assert!(!env.path.contains(&project.join("bin")) && !env.path.contains(&root.0.join("linked")));
+        let found = find_tool(&env.path, "sqlite3", env.guard.as_deref());
+        assert!(found.is_none_or(|f| !f.starts_with(&root.0)));
+        assert!(env.remove.iter().any(|k| k == "NODE_PATH"));
+        // Trusted: the project's own directories stay, relative ones still do not.
+        let env = environment(None, &project, true, Some(base));
+        assert!(env.path.contains(&project.join("bin")) && env.path.iter().all(|p| p.is_absolute()));
+        // `/` is not a project.
+        assert!(guarded(Path::new("/")).is_none());
     }
 
     #[test]

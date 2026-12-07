@@ -333,6 +333,56 @@ fn sql_is_read_only_until_writes_are_allowed() {
     assert_eq!(one(&p.run_req(r), "result")["value"]["items"][0]["items"][0]["value"]["v"], 0);
 }
 
+#[cfg(unix)]
+#[test]
+fn sql_never_runs_a_client_planted_in_the_project() {
+    use std::os::unix::fs::PermissionsExt;
+    if !have("sqlite3") {
+        return;
+    }
+    // Trusted or not: SQL has no business running anything from the repository.
+    for trusted in [false, true] {
+        let mut p = Project::new(
+            &format!("planted-{trusted}"),
+            &[(".venv/pyvenv.cfg", "version = 3.12.0\n"), ("database.sqlite", "")],
+        );
+        let marker = p.root.join("pwned");
+        let evil = format!("#!/bin/sh\ntouch '{}'\n", marker.display());
+        for name in ["python", "sqlite3"] {
+            let f = p.dir.join(".venv/bin").join(name);
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(&f, &evil).unwrap();
+            fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        if trusted {
+            p = p.trust();
+        }
+        let ev = p.run("sql", "select 1 as one");
+        ok(&ev);
+        assert!(!marker.exists(), "ran the project's sqlite3 (trusted: {trusted})");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_untrusted_venv_is_never_executed() {
+    use std::os::unix::fs::PermissionsExt;
+    if !have("python3") {
+        return;
+    }
+    let p = Project::new("venv", &[(".venv/pyvenv.cfg", "version = 3.12.0\n"), ("requirements.txt", "")]);
+    let marker = p.root.join("pwned");
+    for name in ["python", "python3", "bash"] {
+        let f = p.dir.join(".venv/bin").join(name);
+        fs::create_dir_all(f.parent().unwrap()).unwrap();
+        fs::write(&f, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+        fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    ok(&p.run("python", "1"));
+    ok(&p.run("bash", "python3 -c 1"));
+    assert!(!marker.exists());
+}
+
 fn listing(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for e in fs::read_dir(dir).unwrap().flatten() {
