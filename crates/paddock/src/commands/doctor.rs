@@ -76,8 +76,21 @@ pub fn site(home: Option<&str>, name: &str, json: bool) -> Result<()> {
                 port: None,
             };
             if let Ok(Response::ServiceList { services }) = daemon::call(req, home) {
-                for engine in &spec.services {
-                    let found = services.iter().find(|s| &s.engine == engine);
+                for wanted in &spec.services {
+                    // `paddock.toml` is the repository's text: only a catalog name
+                    // may reach the command a "fix" button runs.
+                    let Some(def) = paddock_core::catalog::find(wanted) else {
+                        let shown: String = wanted
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(40)
+                            .collect();
+                        let why = "paddock.toml names a service Paddock doesn't know";
+                        c.add("site.service.unknown", cat, &shown, Status::Fail, why);
+                        continue;
+                    };
+                    let engine = def.name;
+                    let found = services.iter().find(|s| s.engine == engine);
                     if found.is_some_and(|s| s.running || s.external) {
                         continue;
                     }
