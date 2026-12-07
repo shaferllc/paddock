@@ -383,6 +383,13 @@ fn ssh_hostile_values_cannot_inject() {
     assert!(remote.contains("'php; id'"));
 }
 
+/// Drop the per-run `-e PADDOCK_TINKER_RUN=<random>` pair.
+fn unmarked(mut argv: Vec<String>) -> Vec<String> {
+    let i = argv.iter().position(|a| a.starts_with(RUN_ENV)).unwrap();
+    argv.drain(i - 1..=i);
+    argv
+}
+
 #[test]
 fn docker_sail_kubectl_argv_exact() {
     let d = Connection {
@@ -409,7 +416,7 @@ fn docker_sail_kubectl_argv_exact() {
         "-d",
         "error_reporting=-1",
     ]);
-    assert_eq!(p.argv, want);
+    assert_eq!(unmarked(p.argv), want);
 
     let dir = tmp("sail");
     std::fs::create_dir_all(dir.join("app/sub")).unwrap();
@@ -438,7 +445,7 @@ fn docker_sail_kubectl_argv_exact() {
         "-d",
         "error_reporting=-1",
     ]);
-    assert_eq!(p.argv, want);
+    assert_eq!(unmarked(p.argv), want);
     assert_eq!(p.cwd.as_deref(), Some(dir.join("app").as_path()));
     assert_eq!(
         detect_compose_dir(&dir.join("app/sub")).unwrap(),
@@ -903,4 +910,23 @@ mod forge {
         std::env::remove_var("PADDOCK_FORGE_API");
         assert_eq!(forge_api_base(), DEFAULT_FORGE_API);
     }
+}
+
+#[test]
+fn a_killed_docker_run_is_reaped_inside_the_container() {
+    let docker = Docker {
+        container: "web".into(),
+        dir: Some("/app".into()),
+        php: "php".into(),
+        env_names: vec![],
+    };
+    let plan = docker.spawn_plan("QUJD", &[]).unwrap();
+    let kill = reap(&plan.argv).unwrap();
+    assert_eq!(kill[..6], ["docker", "exec", "-i", "-w", "/app", "-e"]);
+    let marker = kill.last().unwrap();
+    assert!(marker.starts_with("PADDOCK_TINKER_RUN=") && plan.argv.contains(marker));
+    // The killer carries the marker only as an argument, never in its env.
+    assert!(!kill.windows(2).any(|w| w[0] == "-e" && &w[1] == marker));
+    assert!(kill.contains(&"web".to_string()));
+    assert!(reap(&["php".to_string()]).is_none());
 }

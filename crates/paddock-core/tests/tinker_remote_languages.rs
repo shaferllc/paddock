@@ -173,7 +173,14 @@ fn interpreted_languages_run_over_connections() {
         .program(&[("A", "b c".into())], &["bash".into(), "-s".into()])
         .unwrap();
     let words = "docker compose exec -T -w /var/www/html -e A=b c laravel.test bash -s";
-    assert_eq!(plan.argv.join(" "), words);
+    // Without the per-run `-e PADDOCK_TINKER_RUN=<random>` pair.
+    let mut argv = plan.argv.clone();
+    let at = argv
+        .iter()
+        .position(|a| a.starts_with("PADDOCK_TINKER_RUN="))
+        .unwrap();
+    argv.drain(at - 1..=at);
+    assert_eq!(argv.join(" "), words);
     assert!(!plan.stdin_script && plan.cwd.as_deref() == Some(app.as_path()));
 
     // The code runs in the connection's directory.

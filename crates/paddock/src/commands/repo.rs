@@ -242,9 +242,7 @@ fn ask(question: &str) -> bool {
 
 fn needs_approval(store: &Path, dirs: &[PathBuf], plan: &Plan) -> bool {
     // Installing a runtime is always confirmed, trusted repository or not.
-    let installs = plan.steps.iter().any(|s| {
-        matches!(s.args.as_slice(), [a, b, ..] if (a == "php" || a == "runtime") && b == "install")
-    });
+    let installs = plan.steps.iter().any(installs_runtime);
     installs || !dirs.iter().all(|d| repo::is_trusted(store, d))
 }
 
@@ -402,9 +400,8 @@ fn execute(
             println!("note: {n}");
         }
     }
-    let path = path_for(c, Some(dir))?;
     let heads: Vec<String> = gated.iter().map(|d| repo::head(d)).collect();
-    let result = new::execute(&plan.steps, &path, None, &mut |e| print(c, &e));
+    let result = run_steps(c, dir, &plan.steps, &mut |e| print(c, &e));
     // Installs rewrite lockfiles: that is the approved code's own doing, so
     // remember the result. A new commit meanwhile still asks again.
     retrust(&store(c.home)?, gated, &heads)?;
@@ -434,6 +431,44 @@ fn execute(
             std::process::exit(1);
         }
     }
+}
+
+fn installs_runtime(s: &Step) -> bool {
+    matches!(s.args.as_slice(), [a, b, ..] if (a == "php" || a == "runtime") && b == "install")
+}
+
+/// Run a plan with each folder's pinned runtimes. The variables are worked out
+/// after the leading installs, which is when a new pin first resolves.
+fn run_steps(
+    c: &Ctx,
+    dir: &Path,
+    steps: &[Step],
+    sink: &mut dyn FnMut(Event),
+) -> std::result::Result<(), new::Failure> {
+    let path = path_for(c, Some(dir)).unwrap_or_default();
+    let split = steps.iter().take_while(|s| installs_runtime(s)).count();
+    if split > 0 {
+        new::execute(&steps[..split], &path, None, sink)?;
+        if split == steps.len() {
+            return Ok(());
+        }
+    }
+    let mut steps = steps.to_vec();
+    for s in &mut steps[split..] {
+        let cwd = s.cwd.clone().unwrap_or_else(|| dir.to_path_buf());
+        let rt = new::runtime_env(c.home, &cwd, &path);
+        let mut vars = rt.set;
+        vars.extend(rt.path.map(|p| ("PATH".to_string(), p)));
+        vars.append(&mut s.env);
+        s.env = vars;
+    }
+    let resume = (split > 0).then(|| steps[split].id);
+    new::execute(&steps, &path, resume, &mut |e| {
+        // The installs above were already reported.
+        if !matches!(e, Event::Done { skipped: true, .. }) {
+            sink(e)
+        }
+    })
 }
 
 fn retrust(store: &Path, dirs: &[PathBuf], heads: &[String]) -> Result<()> {

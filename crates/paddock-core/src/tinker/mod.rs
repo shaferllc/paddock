@@ -344,6 +344,20 @@ pub fn execute(
     let _ = watchdog.join();
     let _ = writer.join();
     let stderr_text = err_reader.join().unwrap_or_default();
+    if flooded || matches!(final_state, 1 | 2) {
+        if let Some(argv) = conn::reap(&spawn.argv) {
+            let mut cmd = std::process::Command::new(&argv[0]);
+            cmd.args(&argv[1..])
+                .envs(spawn.env.iter().map(|(k, v)| (k, v)))
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            if let Some(dir) = &spawn.cwd {
+                cmd.current_dir(dir);
+            }
+            let _ = cmd.status();
+        }
+    }
 
     let mut outcome = Outcome {
         ok,

@@ -358,6 +358,13 @@ fn run_command(
     path: &str,
     sink: &mut dyn FnMut(Event),
 ) -> std::result::Result<(), String> {
+    // A step may bring its own `PATH` (its folder's pinned runtimes).
+    let path = step
+        .env
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "PATH")
+        .map_or(path, |(_, v)| v);
     let program = if step.command.contains('/') {
         PathBuf::from(&step.command)
     } else {
@@ -484,6 +491,31 @@ fn expand_tilde(p: &str, home: &Path) -> PathBuf {
     } else {
         PathBuf::from(p)
     }
+}
+
+/// Paddock's managed runtimes for `dir`, applied the way the shims do it: the
+/// variables to drop (another Ruby's `GEM_PATH`...) leave this process too, so
+/// every step inherits that.
+pub(crate) fn runtime_env(
+    config_dir: Option<&str>,
+    dir: &Path,
+    base: &str,
+) -> paddock_core::runtimes::SiteEnv {
+    let rt = paddock_core::runtimes::site_env(config_dir, dir, None, Some(base.as_ref()));
+    for k in &rt.remove {
+        std::env::remove_var(k);
+    }
+    rt
+}
+
+fn runs(path: &str, tool: &str) -> bool {
+    find_in(path, tool).is_some_and(|p| {
+        Command::new(p)
+            .arg("--version")
+            .env("PATH", path)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    })
 }
 
 /// `PATH` for every step: the usual toolchain homes ahead of the inherited
@@ -683,15 +715,25 @@ pub fn run(a: Args) -> Result<()> {
     let f = facts(a.config_dir.as_deref());
     // Paddock's managed runtimes (and any pin above the folder) lead `PATH`.
     let base = tool_path(&home);
-    let rt = paddock_core::runtimes::site_env(
-        a.config_dir.as_deref(),
-        &parent,
-        None,
-        Some(std::ffi::OsStr::new(&base)),
-    );
+    let rt = runtime_env(a.config_dir.as_deref(), &parent, &base);
     let path = rt.path.clone().unwrap_or(base);
     let mut machine = Machine::detect(&path, Some(&home), !paddock_core::php::detect().is_empty());
     machine.phx_new = has_phx_new(&rt.set, &home);
+    if stack == Stack::Rails {
+        match rt
+            .chosen
+            .iter()
+            .find(|c| c.lang == paddock_core::runtimes::Lang::Ruby)
+        {
+            // Whatever `rails` is on `PATH` belongs to some other Ruby.
+            Some(c) => {
+                machine.rails = true;
+                machine.rails_gem_needed = !c.install.dir.join("gems-home/bin/rails").is_file();
+            }
+            // A leftover binstub can exist and still crash.
+            None => machine.rails = machine.rails && runs(&path, "rails"),
+        }
+    }
     let env = Env {
         paddock: std::env::current_exe().context("finding the paddock binary")?,
         config_dir: a.config_dir.clone(),

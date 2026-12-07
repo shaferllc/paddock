@@ -548,3 +548,48 @@ fn step_debug_session_end_to_end() {
         "the port is released"
     );
 }
+
+/// The same with the real Xdebug: a request is paused, stepped and finished,
+/// and Paddock's own warm-up request never reaches the debugger.
+#[test]
+fn a_real_xdebug_session_pauses_the_site_not_the_warm_up() {
+    let sb = Sandbox::new("dbgreal");
+    sb.start_daemon();
+    let dir = sb.static_site("real", "x");
+    std::fs::remove_file(dir.join("index.html")).unwrap();
+    std::fs::write(
+        dir.join("index.php"),
+        "<?php\n$a = 1;\n$b = $a + 1;\necho $b;\n",
+    )
+    .unwrap();
+    sb.paddock_ok(&["link", dir.to_str().unwrap(), "--name", "real"]);
+    if sb.json(&["sites"])[0]["xdebug_installed"] != true {
+        return skip("Xdebug is not installed for the default PHP");
+    }
+    let token = std::fs::read_to_string(sb.root.join("r/paddock/tinker-token")).unwrap();
+    let api = Api {
+        sb: &sb,
+        token: token.trim().to_string(),
+    };
+    let port = free_port().to_string();
+    sb.paddock_ok(&["xdebug", "port", &port]);
+    sb.paddock_ok(&["debug", "on", "--port", &port]);
+    // Starts a new php-fpm master, which is warmed up straight away.
+    sb.paddock_ok(&["xdebug", "on", "real"]);
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(api.state()["session"], Value::Null, "{}", api.state());
+
+    std::thread::scope(|s| {
+        let request = s.spawn(|| sb.get("real.test", "/"));
+        let paused = api.at_line(2);
+        let file = paused["session"]["file"].as_str().unwrap();
+        assert!(file.ends_with("index.php"), "{paused}");
+        api.act("over");
+        api.at_line(3);
+        api.act("over");
+        let at = api.at_line(4);
+        assert!(at["session"]["locals"].to_string().contains("$b"), "{at}");
+        api.act("continue");
+        assert_eq!(request.join().unwrap().0, 200);
+    });
+}

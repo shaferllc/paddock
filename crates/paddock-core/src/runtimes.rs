@@ -2040,12 +2040,14 @@ fn install_into(plan: &Plan, stage: &Path, final_dir: &Path, opts: &InstallOpts)
     if plan.kind == Kind::RubySource {
         if let Some(rb) = &opts.ruby_build {
             say(&format!("Building Ruby {} with ruby-build", plan.version));
-            return run(
-                std::process::Command::new(rb)
-                    .arg(&plan.version)
-                    .arg(final_dir),
-                "ruby-build",
-            );
+            let mut cmd = std::process::Command::new(rb);
+            cmd.arg(&plan.version).arg(final_dir);
+            clean_ruby_env(&mut cmd);
+            let mine = std::env::var("RUBY_CONFIGURE_OPTS").unwrap_or_default();
+            if let Some(opts) = with_openssl(&mine, homebrew_openssl()) {
+                cmd.env("RUBY_CONFIGURE_OPTS", opts);
+            }
+            return run(&mut cmd, "ruby-build");
         }
     }
     let name = plan
@@ -2120,28 +2122,50 @@ fn install_into(plan: &Plan, stage: &Path, final_dir: &Path, opts: &InstallOpts)
         }
         Kind::RubySource => {
             say("Configuring Ruby (this builds from source and takes a few minutes)");
-            run(
-                std::process::Command::new("./configure")
-                    .arg(format!("--prefix={}", final_dir.display()))
-                    .arg("--disable-install-doc")
-                    .current_dir(&unpacked),
-                "./configure",
-            )?;
+            let step = |program: &str, args: &[&str], what: &str| {
+                let mut cmd = std::process::Command::new(program);
+                cmd.args(args).current_dir(&unpacked);
+                clean_ruby_env(&mut cmd);
+                run(&mut cmd, what)
+            };
+            let prefix = format!("--prefix={}", final_dir.display());
+            let ssl = with_openssl("", homebrew_openssl());
+            let mut args = vec![prefix.as_str(), "--disable-install-doc"];
+            args.extend(ssl.as_deref());
+            step("./configure", &args, "./configure")?;
             say("Compiling");
-            run(
-                std::process::Command::new("make")
-                    .arg("-j4")
-                    .current_dir(&unpacked),
-                "make",
-            )?;
-            run(
-                std::process::Command::new("make")
-                    .arg("install")
-                    .current_dir(&unpacked),
-                "make install",
-            )
+            step("make", &["-j4"], "make")?;
+            step("make", &["install"], "make install")
         }
     }
+}
+
+/// Another Ruby's gem variables (rvm, rbenv) must not steer the build, or the
+/// new Ruby installs its gems into that one's.
+fn clean_ruby_env(cmd: &mut std::process::Command) {
+    for k in ["GEM_HOME", "GEM_PATH", "RUBYOPT", "RUBYLIB"] {
+        cmd.env_remove(k);
+    }
+}
+
+/// The OpenSSL of the Homebrew that matches this machine's architecture. Left
+/// to itself a build can find an Intel Homebrew's headers in `/usr/local` on
+/// Apple silicon, then fail to link against them.
+fn homebrew_openssl() -> Option<PathBuf> {
+    let prefix = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "/opt/homebrew",
+        ("macos", _) => "/usr/local",
+        _ => return None,
+    };
+    let dir = Path::new(prefix).join("opt/openssl@3");
+    dir.join("include/openssl/ssl.h").is_file().then_some(dir)
+}
+
+/// `opts` plus `--with-openssl-dir`, unless it already names one.
+fn with_openssl(opts: &str, dir: Option<PathBuf>) -> Option<String> {
+    let dir = dir.filter(|_| !opts.contains("--with-openssl-dir"))?;
+    let flag = format!("--with-openssl-dir={}", dir.display());
+    Some(format!("{opts} {flag}").trim_start().to_string())
 }
 
 #[cfg(test)]
@@ -2168,6 +2192,19 @@ mod tests {
 
     fn h(home: &Path) -> Option<&str> {
         home.to_str()
+    }
+
+    #[test]
+    fn ruby_builds_name_their_openssl_unless_the_user_did() {
+        let dir = || Some(PathBuf::from("/opt/homebrew/opt/openssl@3"));
+        let flag = "--with-openssl-dir=/opt/homebrew/opt/openssl@3";
+        assert_eq!(with_openssl("", dir()).as_deref(), Some(flag));
+        assert_eq!(
+            with_openssl("--enable-yjit", dir()),
+            Some(format!("--enable-yjit {flag}"))
+        );
+        assert_eq!(with_openssl("--with-openssl-dir=/mine", dir()), None);
+        assert_eq!(with_openssl("", None), None);
     }
 
     const DARWIN: Platform = Platform {

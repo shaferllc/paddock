@@ -1176,6 +1176,9 @@ fn warm(port: u16, dir: PathBuf) {
             ("SCRIPT_NAME", "/warm.php"),
             ("REQUEST_URI", "/warm.php"),
             ("SERVER_PROTOCOL", "HTTP/1.1"),
+            // Or a listening debugger pauses on Paddock's own warm-up script.
+            // Per request: a `PHP_VALUE` would stick to the worker for good.
+            ("QUERY_STRING", "XDEBUG_IGNORE=1"),
         ]
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))

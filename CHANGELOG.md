@@ -41,6 +41,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `paddock stop`, `start`, `daemon …`, `setup`, `unsetup`, `takeover` and `untakeover` ignored `--config-dir` and could stop or replace the system service of your real home. With another home, `stop` and `status` now act only on that home's daemon and the rest refuse. A home override also no longer shares `XDG_RUNTIME_DIR`'s socket.
 - Elixir in Tinker is now tested: `throw` and `exit` report an error, and a Mix run builds outside the project (rebar3 dependencies may still cache under `deps/`).
+- Managed Ruby builds on Apple silicon with a leftover Intel Homebrew in `/usr/local` (the build now names its own OpenSSL), and no longer inherits rvm's gem variables.
+- `paddock new --stack rails` installs and uses rails in the managed Ruby's own gems instead of whatever `rails` is on `PATH`.
+- `paddock repo` runs installs with the project's pinned managed runtimes.
+- A database left running by the previous daemon is restarted under the new one, instead of showing as stopped with its port in use.
+- A timed-out or cancelled Tinker run over Docker or Sail no longer leaves its process running in the container.
+- The step debugger no longer receives Paddock's own php-fpm warm-up request.
 
 ## [0.6.0] - 2026-12-07
 

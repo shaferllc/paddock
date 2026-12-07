@@ -639,6 +639,29 @@ fn env_forward(names: &[String]) -> (Vec<String>, Vec<(String, String)>) {
     (args, env)
 }
 
+/// Tags one run's processes inside a container. Must be the last option before
+/// the container (or service) name: [`reap`] reads the command line that way.
+const RUN_ENV: &str = "PADDOCK_TINKER_RUN=";
+
+fn mark(argv: &mut Vec<String>) {
+    argv.push("-e".into());
+    argv.push(format!("{RUN_ENV}{}", super::request::new_nonce()));
+}
+
+/// Killing `docker exec` leaves its process running in the container. This is
+/// the command that kills what a `docker`/Sail run started there.
+pub(super) fn reap(argv: &[String]) -> Option<Vec<String>> {
+    const KILL: &str = r#"for e in /proc/[0-9]*/environ; do grep -qa "$1" "$e" 2>/dev/null && { p=${e%/environ}; kill -9 "${p#/proc/}" 2>/dev/null; }; done; true"#;
+    if argv.first().map(String::as_str) != Some("docker") {
+        return None;
+    }
+    let i = argv.iter().position(|a| a.starts_with(RUN_ENV))?;
+    let mut out = argv[..i.checked_sub(1)?].to_vec();
+    out.push(argv.get(i + 1)?.clone());
+    out.extend(["sh", "-c", KILL, "sh", &argv[i]].map(String::from));
+    Some(out)
+}
+
 /// `docker exec -i [-w dir] container php …`
 #[derive(Debug, Clone)]
 pub struct Docker {
@@ -671,6 +694,7 @@ impl Transport for Docker {
         argv.push(format!("{REQ_ENV}={req_b64}"));
         let (extra, env) = env_forward(&self.env_names);
         argv.extend(extra);
+        mark(&mut argv);
         argv.push(self.container.clone());
         argv.push(self.php.clone());
         argv.extend(php_args.iter().cloned());
@@ -692,6 +716,7 @@ impl Transport for Docker {
         docker_env(&mut argv, env)?;
         let (extra, forwarded) = env_forward(&self.env_names);
         argv.extend(extra);
+        mark(&mut argv);
         argv.push(self.container.clone());
         argv.extend_from_slice(program);
         Ok(piped(argv, forwarded, None))
@@ -740,6 +765,7 @@ impl Transport for Sail {
         argv.push(format!("{REQ_ENV}={req_b64}"));
         let (extra, env) = env_forward(&self.env_names);
         argv.extend(extra);
+        mark(&mut argv);
         argv.push(self.service.clone());
         argv.push(self.php.clone());
         argv.extend(php_args.iter().cloned());
@@ -760,6 +786,7 @@ impl Transport for Sail {
         docker_env(&mut argv, env)?;
         let (extra, forwarded) = env_forward(&self.env_names);
         argv.extend(extra);
+        mark(&mut argv);
         argv.push(self.service.clone());
         argv.extend_from_slice(program);
         Ok(piped(argv, forwarded, Some(cwd)))

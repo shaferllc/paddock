@@ -276,6 +276,9 @@ pub struct Machine {
     pub cargo: bool,
     /// The `rails` generator (a Ruby with the rails gem).
     pub rails: bool,
+    /// A managed Ruby is in use and has no rails gem yet (set by the caller).
+    #[serde(skip)]
+    pub rails_gem_needed: bool,
     pub python: bool,
     pub uvx: bool,
     pub mix: bool,
@@ -321,6 +324,7 @@ impl Machine {
             go: has("go"),
             cargo: has("cargo"),
             rails: has("rails"),
+            rails_gem_needed: false,
             python: has("python3"),
             uvx: has("uvx"),
             mix: has("mix"),
@@ -825,7 +829,7 @@ pub fn build(opts: &Options, env: &Env) -> Result<Plan, String> {
                 missing.push(miss(
                     "rails",
                     "the official generator creates the project",
-                    "paddock runtime install ruby 3.3   then   gem install rails",
+                    "paddock runtime install ruby 3.4",
                 ));
             }
         }
@@ -1030,6 +1034,14 @@ pub fn build(opts: &Options, env: &Env) -> Result<Plan, String> {
             }
             if env.dir_exists {
                 a.push("--force".into());
+            }
+            if env.machine.rails_gem_needed {
+                // Into that Ruby's own GEM_HOME, never the system's gems.
+                steps.push(
+                    Step::run("deps", "Install the rails gem", "gem")
+                        .args(["install", "rails", "--no-document"])
+                        .cwd(&opts.dir),
+                );
             }
             steps.push(
                 Step::run("create", "Create the Rails project", "rails")
@@ -1733,6 +1745,7 @@ mod tests {
             go: true,
             cargo: true,
             rails: true,
+            rails_gem_needed: false,
             python: true,
             uvx: true,
             mix: true,
@@ -1923,6 +1936,13 @@ mod tests {
 
     #[test]
     fn rails_is_a_thin_wrapper_of_rails_new() {
+        let mut fresh = env();
+        fresh.machine.rails_gem_needed = true;
+        let p = build(&opts(Stack::Rails), &fresh).unwrap();
+        assert_eq!(p.steps[0].command, "gem");
+        assert_eq!(p.steps[0].args, ["install", "rails", "--no-document"]);
+        assert_eq!(p.steps[1].command, "rails");
+
         let p = build(&opts(Stack::Rails), &env()).unwrap();
         assert_eq!(
             ids(&p),

@@ -170,6 +170,17 @@ impl Services {
         }
         let instances = self.config.instances.clone();
         for inst in instances {
+            // A server the previous daemon left running holds the port but is
+            // not ours to supervise or stop. Replace it with one that is.
+            if !inst.external && !self.running.contains_key(&inst.name) {
+                if let Some(pid) = left_running(&inst) {
+                    stop_pid(pid, engine_by_name(&inst.engine));
+                    if let Err(e) = self.spawn_instance(&inst) {
+                        tracing::warn!(instance = %inst.name, error = %e, "could not restart instance");
+                    }
+                    continue;
+                }
+            }
             // Adopted instances belong to another app; autostart-off ones wait to be started.
             if inst.external || !inst.autostart {
                 continue;
@@ -888,6 +899,63 @@ fn shutdown(mut child: Child, engine: Option<Engine>) {
     }
     let _ = child.start_kill();
     let _ = child.try_wait();
+}
+
+/// The server an earlier daemon started for `inst` and never stopped: it is
+/// listening on the instance's port and still writes to the instance's log.
+#[cfg(unix)]
+fn left_running(inst: &ServiceInstance) -> Option<u32> {
+    if !port_open(inst.port) {
+        return None;
+    }
+    let log = paddock_core::paths::logs_dir(None)
+        .ok()?
+        .join(format!("service-{}.log", inst.name));
+    let log = format!("n{}", log.canonicalize().ok()?.display());
+    let lsof = |args: &[&str]| {
+        let out = std::process::Command::new("lsof")
+            .args(args)
+            .output()
+            .ok()?;
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let port = format!("-iTCP:{}", inst.port);
+    lsof(&["-nP", "-t", &port, "-sTCP:LISTEN"])?
+        .lines()
+        .filter_map(|l| l.trim().parse::<u32>().ok())
+        .find(|pid| {
+            lsof(&["-nP", "-a", "-p", &pid.to_string(), "-d", "1,2", "-Fn"])
+                .is_some_and(|files| files.lines().any(|f| f == log))
+        })
+}
+
+#[cfg(not(unix))]
+fn left_running(_: &ServiceInstance) -> Option<u32> {
+    None
+}
+
+/// [`shutdown`] for a process that is not our child.
+fn stop_pid(pid: u32, engine: Option<Engine>) {
+    let sig = if engine.is_some_and(|e| matches!(e.conn, Conn::Pgsql)) {
+        "-INT"
+    } else {
+        "-TERM"
+    };
+    let kill = |sig: &str| {
+        std::process::Command::new("/bin/kill")
+            .args([sig, &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    kill(sig);
+    for _ in 0..100 {
+        if !kill("-0") {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    kill("-KILL");
 }
 
 /// True once Postgres accepts sessions. The port opens while it is still
