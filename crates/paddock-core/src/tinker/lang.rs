@@ -21,7 +21,7 @@ use serde::Serialize;
 
 use super::events::{Event, Frame};
 use super::transport::{Spawn, REQ_ENV};
-use super::{complete, execute, request, sql, trust, ExecOptions, Outcome, Request, Target};
+use super::{complete, execute, magic, request, sql, trust, ExecOptions, Outcome, Request, Target};
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Language {
@@ -454,6 +454,9 @@ pub(super) fn run(
             exit_code: Some(0),
             ..Default::default()
         });
+    }
+    if !completing && req.options.magic_comments {
+        req.code = magic::rewrite(lang.id, &req.code);
     }
     let scratch = TempDir::new()?;
     // Go compares paths textually, and macOS temp dirs are symlinks.

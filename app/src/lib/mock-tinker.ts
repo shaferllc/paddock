@@ -75,7 +75,7 @@ function scenario(code: string): Row[] {
 }
 
 const hist = [{ id: 1, ts: "2026-12-02T09:00:00Z", site: "beacon", code: "User::count()", ok: true, ms: 12 }, { id: 2, ts: "2026-12-02T09:05:00Z", site: "beacon", code: "throw new Exception('x');", ok: false, ms: 3 }];
-let snips: { name: string; code: string; tags: string[]; site: string | null }[] = [{ name: "Count users", code: "User::count()", tags: ["users"], site: null }];
+let snips: { name: string; code: string; tags: string[]; site: string | null; language?: string }[] = [{ name: "Count users", code: "User::count()", tags: ["users"], site: null }];
 
 export async function tinkerStream(args: string[], on: (e: Row) => void, opts: Opts): Promise<number> {
   const [, sub, a3, a4] = args;

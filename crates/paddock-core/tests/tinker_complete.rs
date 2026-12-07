@@ -206,3 +206,60 @@ fn ruby() {
     offers(&f, "ruby", &code, "upcase");
     assert!(!marker(&f, "ran").exists());
 }
+
+/// Magic comments (§6) reach the output with their source lines.
+#[test]
+fn magic_comments_dump_with_their_line() {
+    let f = fixture("magic", &[]);
+    for (tool, language, code) in [
+        (
+            "python3",
+            "python",
+            "x = 40  #?\nlen('ab')  # ?\nraise_  # !\nsum([x])  # time\nx + 2",
+        ),
+        (
+            "node",
+            "javascript",
+            "const x = 40 //?\n'ab'.length // ?\nnope() // !\nMath.max(x) // time\nx + 2",
+        ),
+        (
+            "ruby",
+            "ruby",
+            "x = 40 #?\n'ab'.length # ?\nnope # !\n[x].sum # time\nx + 2",
+        ),
+    ] {
+        if !have(tool) {
+            continue;
+        }
+        let mut req = Request::run(code, "");
+        req.language = language.into();
+        let mut events = Vec::new();
+        tinker::run(Some(&f.home), &f.target, None, req, None, &mut |_, raw| {
+            events.push(serde_json::from_str::<serde_json::Value>(&raw).unwrap());
+        })
+        .unwrap();
+        let of = |t: &str| -> Vec<(i64, String)> {
+            events
+                .iter()
+                .filter(|e| e["t"] == t)
+                .map(|e| (e["line"].as_i64().unwrap_or(0), e["value"]["v"].to_string()))
+                .collect()
+        };
+        let dumps = of("dump");
+        assert_eq!(dumps.len(), 3, "{language}: {events:?}");
+        assert_eq!(
+            dumps[..2],
+            [(1, "40".to_string()), (2, "2".to_string())],
+            "{language}: {events:?}"
+        );
+        assert!(
+            dumps[2].0 == 4 && dumps[2].1.ends_with(" ms\""),
+            "{events:?}"
+        );
+        assert_eq!(
+            of("result"),
+            [(5, "42".to_string())],
+            "{language}: {events:?}"
+        );
+    }
+}

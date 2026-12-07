@@ -12,7 +12,7 @@ import * as be from "../lib/tinker/backend";
 import type { Conn, Ev, Languages, Run, Settings, Tab } from "../lib/tinker/types";
 
 const isMac = /Mac|iPhone/.test(navigator.platform);
-const MAGIC = /\/\/\s*(?:\?|(?:dump|time|queries|memory)\b)/;
+const MAGIC = /(?:\/\/|#)\s*(?:\?|(?:dump|time|queries|memory)\b)/;
 
 /** The live screen, so palette commands can drive it. Null when another screen is showing. */
 interface Ctl { run(sel?: boolean): void; cancel(): void; newTab(): void; closeTab(): void; snippets(): void; saveSnippet(): void; history(): void; settings(): void; ai(): void; setConn(id: string): void; setSite(n: string): void; conns: Conn[]; sites: be.SiteLite[] }

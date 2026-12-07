@@ -7,6 +7,7 @@ pub mod drivers;
 pub mod events;
 pub mod history;
 pub mod lang;
+mod magic;
 pub mod request;
 pub mod snippets;
 mod sql;

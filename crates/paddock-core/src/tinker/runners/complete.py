@@ -136,7 +136,7 @@ def item(name, v):
         kind = "module"
     elif isinstance(v, type):
         kind = "class"
-    elif inspect.isroutine(v):
+    elif inspect.isroutine(v) and callable(v):
         kind = "method"
         try:
             detail = str(inspect.signature(v))[:80]
