@@ -110,9 +110,9 @@ export async function tinkerStream(args: string[], on: (e: Row) => void, opts: O
     return 0;
   }
   if (sub === "snippet") {
-    if (a3 === "save") { const name = args[3]; snips = [...snips.filter((x) => x.name !== name), { name, code: opts.stdin ?? "", tags: [], site: null }]; return 0; }
+    if (a3 === "save") { const name = args[3]; snips = [...snips.filter((x) => x.name !== name), { name, code: opts.stdin ?? "", language: args.includes("--lang") ? args[args.indexOf("--lang") + 1] : undefined, tags: [], site: null }]; return 0; }
     if (a3 === "import") {
-      try { for (const x of JSON.parse(opts.stdin ?? "[]")) snips = [...snips.filter((y) => y.name !== x.name), { name: x.name, code: x.code, tags: x.tags ?? [], site: x.site ?? null }]; return 0; } catch { return 1; }
+      try { for (const x of JSON.parse(opts.stdin ?? "[]")) snips = [...snips.filter((y) => y.name !== x.name), { name: x.name, code: x.code, language: x.language, tags: x.tags ?? [], site: x.site ?? null }]; return 0; } catch { return 1; }
     }
     return 0;
   }

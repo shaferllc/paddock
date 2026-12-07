@@ -3215,6 +3215,9 @@ pub enum TinkerSnippetCmd {
         tags: Vec<String>,
         #[arg(long)]
         site: Option<String>,
+        /// The snippet's language id (default: PHP).
+        #[arg(long)]
+        lang: Option<String>,
     },
     /// Print a snippet's code.
     Show { name: String },

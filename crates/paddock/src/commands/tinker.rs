@@ -369,13 +369,18 @@ fn snippet_cmd(home: Option<&str>, cmd: TinkerSnippetCmd, json: bool) -> Result<
             file,
             tags,
             site,
+            lang: language,
         } => {
+            if let Some(l) = language.as_deref().filter(|l| lang::get(l).is_none()) {
+                bail!("unknown language `{l}`. See `paddock tinker languages`.");
+            }
             let code = read_code(code, file)?;
             snippets::save(
                 home,
                 &snippets::Snippet {
                     name: name.clone(),
                     code,
+                    language,
                     tags,
                     site,
                     updated: String::new(),

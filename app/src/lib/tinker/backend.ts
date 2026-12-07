@@ -81,6 +81,7 @@ export async function snippets(): Promise<Snippet[]> {
 export async function saveSnippet(s: Snippet): Promise<void> {
   const a = ["tinker", "snippet", "save", s.name];
   if (s.site) a.push("--site", s.site);
+  if (s.language) a.push("--lang", s.language);
   for (const t of s.tags ?? []) a.push("--tag", t);
   await stream(a, () => {}, { stdin: s.code }).then((c) => { if (c !== 0) throw new Error("Couldn't save the snippet."); });
 }

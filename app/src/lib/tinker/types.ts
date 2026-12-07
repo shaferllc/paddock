@@ -87,7 +87,7 @@ export const DEFAULT_SETTINGS: Settings = {
   inlineAi: false, aiProvider: "anthropic", aiModel: "", aiBaseUrl: "",
 };
 
-export interface Snippet { name: string; code: string; tags?: string[]; site?: string | null }
+export interface Snippet { name: string; code: string; language?: string | null; tags?: string[]; site?: string | null }
 export interface HistoryEntry { id?: string | number; ts?: string | number; site?: string | null; code: string; ok?: boolean; ms?: number; source?: string; language?: string }
 export interface Language { id: string; label: string; starter: string; available: boolean }
 export interface Languages { detected: string; trusted: boolean; languages: Language[] }
