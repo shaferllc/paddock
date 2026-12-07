@@ -20,6 +20,7 @@
 )]
 pub mod adapter;
 pub mod api;
+pub mod boxes;
 pub mod branchdb;
 pub mod catalog;
 pub mod changelog;

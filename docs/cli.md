@@ -14,6 +14,7 @@ paddock serves your .test sites locally (via the paddockd daemon) and talks to y
 Usage: paddock [OPTIONS] <COMMAND>
 
 Commands:
+  box           Disposable, isolated copies of a site for a coding agent
   ping          Check the daemon is alive
   status        Show daemon status
   version       Print daemon and CLI versions
@@ -143,6 +144,279 @@ Options:
 
   -V, --version
           Print version
+```
+
+### `paddock box`
+
+```text
+Disposable, isolated copies of a site for a coding agent
+
+Usage: paddock box [OPTIONS] <COMMAND>
+
+Commands:
+  create    Copy a site into a new box and start it
+  list      The boxes, and the agents running in them
+  exec      Run a command in a box
+  agent     Start an agent (or any command) in its own terminal inside the box
+  attach    Attach to an agent's terminal (a shell when none is running)
+  logs      The app's output, or with --gateway what the box tried to reach
+  diff      What changed in the box
+  keep      Save the box's work as a branch in your repository. Never merges or pushes
+  discard   Delete the box, its database and everything not kept
+  start     Start a stopped box
+  stop      Kill switch: stop a box (or every box) now
+  db-reset  Put the box's database back to how it started
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock box create`
+
+```text
+Copy a site into a new box and start it
+
+Usage: paddock box create [OPTIONS] <SITE> <TASK>
+
+Arguments:
+  <SITE>  Site name or project folder to copy
+  <TASK>  What the box is for; it answers on `<site>--<task>.test`
+
+Options:
+      --host <HOST>
+          Target a specific dply host for this invocation (else the stored default)
+      --json
+          Emit raw JSON instead of tables (dply commands)
+      --net <NET>
+          off, allow (registries and model APIs) or open (any public host) [default: allow]
+      --allow-host <ALLOW_HOST>
+          Another host the allow-list lets through (`.example.com` for subdomains)
+      --config-dir <CONFIG_DIR>
+          Override $HOME for config/socket resolution (testing / sandboxes)
+      --model-port <MODEL_PORT>
+          Let the box reach a local model on this machine's port (e.g. 11434)
+      --agent <AGENT>
+          Install an agent in the image: claude, codex
+      --db <DB>
+          copy (secret columns redacted), raw, or none [default: copy] [possible values: copy, raw, none]
+      --pass-env-key <PASS_ENV_KEY>
+          Keep this `.env` value in the box (repeatable)
+      --serve <SERVE>
+          Command that serves the app on port 8000
+      --runtime <RUNTIME>
+          php, node or base (default: detected)
+      --runtime-version <RUNTIME_VERSION>
+
+      --no-capture
+          Don't send the box's dumps, errors and mail to Paddock
+      --cpus <CPUS>
+          [default: 2]
+      --memory <MEMORY>
+          [default: 4g]
+      --backend <BACKEND>
+          [default: docker] [possible values: docker, apple]
+  -h, --help
+          Print help
+```
+
+#### `paddock box list`
+
+```text
+The boxes, and the agents running in them
+
+Usage: paddock box list [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock box exec`
+
+```text
+Run a command in a box
+
+Usage: paddock box exec [OPTIONS] <NAME> -- <CMD>...
+
+Arguments:
+  <NAME>
+  <CMD>...
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --pass <PASS>              Hand this variable of your shell to the command (e.g. ANTHROPIC_API_KEY)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock box agent`
+
+```text
+Start an agent (or any command) in its own terminal inside the box
+
+Usage: paddock box agent [OPTIONS] <NAME> -- <CMD>...
+
+Arguments:
+  <NAME>
+  <CMD>...
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --session <SESSION>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --pass <PASS>              Hand this variable of your shell to the agent. Everything in the box can read it
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock box attach`
+
+```text
+Attach to an agent's terminal (a shell when none is running)
+
+Usage: paddock box attach [OPTIONS] <NAME> [SESSION]
+
+Arguments:
+  <NAME>
+  [SESSION]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock box logs`
+
+```text
+The app's output, or with --gateway what the box tried to reach
+
+Usage: paddock box logs [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --gateway
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --lines <LINES>            [default: 200]
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock box diff`
+
+```text
+What changed in the box
+
+Usage: paddock box diff [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --stat
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock box keep`
+
+```text
+Save the box's work as a branch in your repository. Never merges or pushes
+
+Usage: paddock box keep [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --branch <BRANCH>
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock box discard`
+
+```text
+Delete the box, its database and everything not kept
+
+Usage: paddock box discard [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --yes
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock box start`
+
+```text
+Start a stopped box
+
+Usage: paddock box start [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock box stop`
+
+```text
+Kill switch: stop a box (or every box) now
+
+Usage: paddock box stop [OPTIONS] [NAME]
+
+Arguments:
+  [NAME]
+
+Options:
+      --all
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock box db-reset`
+
+```text
+Put the box's database back to how it started
+
+Usage: paddock box db-reset [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
 ```
 
 ### `paddock ping`
@@ -6680,7 +6954,7 @@ Manage services and multi-version instances
 Usage: paddock service [OPTIONS] <ACTION> [NAME] [ARG]
 
 Arguments:
-  <ACTION>  list | versions | install | create | start | stop | restart | delete | info, or the per-instance tools: connection | open | autostart | port | clone | import | purge | dump | load | backup | backups | restore
+  <ACTION>  list | versions | install | create | start | stop | restart | delete | info, or the per-instance tools: connection | open | autostart | port | clone | import | purge | dump | load | backup | backups | restore; for Ollama: models | pull <name> <model>
   [NAME]    Instance name; engine (versions); or engine[@version] (install)
   [ARG]     Second argument: on|off (autostart), a port, a new name (clone/import), a label (backup) or a backup id (restore)
 
@@ -6694,6 +6968,7 @@ Options:
       --db <DB>                  Database for dump/load, or the one `open`/`connection` should point at
       --file <FILE>              Dump file for dump (out) / load (in: .sql, .sql.gz or a Postgres custom-format .dump)
       --with <WITH_APP>          App for `open` (`paddock open --list`; default: your default, else the first installed that fits)
+      --yes                      Skip the confirmation before `pull` downloads a model
   -h, --help                     Print help
 ```
 
@@ -6705,7 +6980,7 @@ Manage databases on a running service/instance
 Usage: paddock db [OPTIONS] <ACTION> [NAME] [BRANCH] [REST]...
 
 Arguments:
-  <ACTION>   list|create|drop|backup|restore <db>, or the branch-aware family: attach|detach|switch|branches|drop-branch|prune <site> [branch], or the testing/sharing family: `test <site> [create|refresh|drop|list|env]`, `share <owner> --with <site>`, `unshare <site>`, `shares`, `export <site> [--no-data] [--redact]`, `import <bundle> --site <site>`, or the read-only browser: `browse <service> <database> tables | describe <table> | rows <table> [--limit N] | query "<sql>" [--write] [--json]`
+  <ACTION>   list|create|drop|backup|restore <db>, pgvector `vector|vector-status <db>`, or the branch-aware family: attach|detach|switch|branches|drop-branch|prune <site> [branch], or the testing/sharing family: `test <site> [create|refresh|drop|list|env]`, `share <owner> --with <site>`, `unshare <site>`, `shares`, `export <site> [--no-data] [--redact]`, `import <bundle> --site <site>`, or the read-only browser: `browse <service> <database> tables | describe <table> | rows <table> [--limit N] | query "<sql>" [--write] [--json]`
   [NAME]     Database name (create/drop/backup/restore) or site name (branch family)
   [BRANCH]   Branch for `switch` (default: the checked-out branch) / `drop-branch`
   [REST]...  `browse` only: the verb and its argument (tables | describe T | rows T | query SQL)

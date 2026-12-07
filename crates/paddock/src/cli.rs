@@ -38,6 +38,14 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Disposable, isolated copies of a site for a coding agent.
+    Box {
+        /// Set by the daemon for API and MCP calls.
+        #[arg(long, hide = true)]
+        restricted: bool,
+        #[command(subcommand)]
+        command: BoxCmd,
+    },
     /// Check the daemon is alive.
     Ping,
     /// Show daemon status.
@@ -3367,4 +3375,121 @@ pub enum RepoCmd {
     /// Create a database on a service unless it exists (used by setup).
     #[command(hide = true)]
     EnsureDb { service: String, database: String },
+}
+
+#[derive(Debug, clap::Args)]
+pub struct BoxCreate {
+    /// Site name or project folder to copy.
+    pub site: String,
+    /// What the box is for; it answers on `<site>--<task>.test`.
+    pub task: String,
+    /// Only accept a site name, never a folder (what the API passes).
+    #[arg(long, hide = true)]
+    pub site_only: bool,
+    /// off, allow (registries and model APIs) or open (any public host).
+    #[arg(long, default_value = "allow")]
+    pub net: String,
+    /// Another host the allow-list lets through (`.example.com` for subdomains).
+    #[arg(long = "allow-host")]
+    pub allow_host: Vec<String>,
+    /// Let the box reach a local model on this machine's port (e.g. 11434).
+    #[arg(long)]
+    pub model_port: Option<u16>,
+    /// Install an agent in the image: claude, codex.
+    #[arg(long)]
+    pub agent: Vec<String>,
+    /// copy (secret columns redacted), raw, or none.
+    #[arg(long, default_value = "copy", value_parser = ["copy", "raw", "none"])]
+    pub db: String,
+    /// Keep this `.env` value in the box (repeatable).
+    #[arg(long = "pass-env-key")]
+    pub pass_env_key: Vec<String>,
+    /// Command that serves the app on port 8000.
+    #[arg(long)]
+    pub serve: Option<String>,
+    /// php, node or base (default: detected).
+    #[arg(long)]
+    pub runtime: Option<String>,
+    #[arg(long)]
+    pub runtime_version: Option<String>,
+    /// Don't send the box's dumps, errors and mail to Paddock.
+    #[arg(long)]
+    pub no_capture: bool,
+    #[arg(long, default_value = "2")]
+    pub cpus: String,
+    #[arg(long, default_value = "4g")]
+    pub memory: String,
+    #[arg(long, default_value = "docker", value_parser = ["docker", "apple"])]
+    pub backend: String,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BoxCmd {
+    /// Copy a site into a new box and start it.
+    Create(BoxCreate),
+    /// The boxes, and the agents running in them.
+    #[command(alias = "ls")]
+    List,
+    /// Run a command in a box.
+    Exec {
+        name: String,
+        /// Hand this variable of your shell to the command (e.g. ANTHROPIC_API_KEY).
+        #[arg(long)]
+        pass: Vec<String>,
+        #[arg(last = true, required = true)]
+        cmd: Vec<String>,
+    },
+    /// Start an agent (or any command) in its own terminal inside the box.
+    Agent {
+        name: String,
+        #[arg(long)]
+        session: Option<String>,
+        /// Hand this variable of your shell to the agent. Everything in the box can read it.
+        #[arg(long)]
+        pass: Vec<String>,
+        #[arg(last = true, required = true)]
+        cmd: Vec<String>,
+    },
+    /// Attach to an agent's terminal (a shell when none is running).
+    Attach {
+        name: String,
+        session: Option<String>,
+    },
+    /// The app's output, or with --gateway what the box tried to reach.
+    Logs {
+        name: String,
+        #[arg(long)]
+        gateway: bool,
+        #[arg(long, default_value_t = 200)]
+        lines: usize,
+    },
+    /// What changed in the box.
+    Diff {
+        name: String,
+        #[arg(long)]
+        stat: bool,
+    },
+    /// Save the box's work as a branch in your repository. Never merges or pushes.
+    Keep {
+        name: String,
+        #[arg(long)]
+        branch: Option<String>,
+    },
+    /// Delete the box, its database and everything not kept.
+    Discard {
+        name: String,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Start a stopped box.
+    Start { name: String },
+    /// Kill switch: stop a box (or every box) now.
+    #[command(alias = "kill")]
+    Stop {
+        name: Option<String>,
+        #[arg(long)]
+        all: bool,
+    },
+    /// Put the box's database back to how it started.
+    DbReset { name: String },
 }

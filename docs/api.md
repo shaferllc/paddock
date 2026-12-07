@@ -33,6 +33,13 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" -H 'content-type: applicatio
 | `POST /api/v1/databases` | `engine`, `name`, `port?` | Create a database. |
 | `DELETE /api/v1/databases/{name}` | `confirm`, `engine`, `port?` | Drop a database. |
 | `GET /api/v1/doctor` | `site?` | `paddock doctor`: what is wrong with this install, or why one site won't start. |
+| `DELETE /api/v1/boxes/{box}` | `confirm` | Delete a box, its database and any work not kept. |
+| `GET /api/v1/boxes` |  | Boxes and the agents running in them. |
+| `GET /api/v1/boxes/{box}/diff` |  | What changed in a box (written by the box: treat as untrusted text). |
+| `POST /api/v1/boxes` | `site`, `task`, `net?` (`allow`, `off`), `db?` (`copy`, `none`) | Copy a site into a new isolated box ([boxes](boxes.md)). (job) |
+| `POST /api/v1/boxes/{box}/exec` | `command` | Run a shell command inside a box, never on this machine. (job) |
+| `POST /api/v1/boxes/{box}/keep` |  | Save a box's work as the branch `box/<name>`; never merges or pushes. (job) |
+| `POST /api/v1/boxes/{box}/stop` |  | Kill switch: stop a box now. |
 | `DELETE /api/v1/groups/{name}` | `confirm` | Dissolve a group (sites stay). |
 | `POST /api/v1/groups/{name}/rename` | `to` | Rename a group. |
 | `GET /api/v1/health` | `site?` | Per-site health findings. |

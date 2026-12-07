@@ -3,6 +3,7 @@
 
 pub mod audit;
 pub mod backup;
+pub mod boxes;
 pub mod daemon;
 pub mod dbbrowse;
 pub mod dbman;

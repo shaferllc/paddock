@@ -20,6 +20,7 @@ import { tinkerScreens } from "./screens/tinker";
 import { devtoolsScreens } from "./screens/devtools";
 import { walkthroughScreens } from "./screens/walkthrough";
 import { wordpressScreens } from "./screens/wpscreen";
+import { boxScreens } from "./screens/boxes";
 
 /** The whole sidebar. Everything else is a tab or a detail page inside one of these. */
 const NAV: NavItem[] = [
@@ -32,6 +33,7 @@ const NAV: NavItem[] = [
   { id: "sharing", title: "Sharing", icon: "share", to: "sharing" },
   { id: "debug", title: "Debug", icon: "bug", to: "mail" },
   { id: "ai", title: "AI", icon: "sparkle", to: "ai" },
+  { id: "boxes", title: "Boxes", icon: "box", to: "boxes" },
   { id: "shortcuts", title: "Shortcuts", icon: "command", to: "shortcuts" },
   { id: "settings", title: "Settings", icon: "sliders", to: "settings" },
 ];
@@ -40,7 +42,7 @@ const ALIAS: Record<string, string> = { php: "rt-php", node: "rt-node", mcp: "ai
 // Settings tabs read General, Backups, Advanced, About; Updates and History are pages under About and Advanced.
 const [backupsScreen, ...toolPages] = toolScreens;
 const settingsScreens = systemScreens.flatMap((s) => (s.id === "settings" ? [s, backupsScreen] : [s]));
-const screens: Screen[] = [...siteScreens, ...runtimeScreens, ...serviceScreens, ...databaseScreens, ...wordpressScreens, ...tinkerScreens, ...debugScreens, ...devtoolsScreens, ...walkthroughScreens, ...extraScreens, ...settingsScreens, ...toolPages];
+const screens: Screen[] = [...siteScreens, ...runtimeScreens, ...serviceScreens, ...databaseScreens, ...wordpressScreens, ...boxScreens, ...tinkerScreens, ...debugScreens, ...devtoolsScreens, ...walkthroughScreens, ...extraScreens, ...settingsScreens, ...toolPages];
 let current = "";
 let leave: (() => void)[] = [];
 let token = 0;

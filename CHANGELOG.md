@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Boxes: `paddock box` and a Boxes screen make a disposable, isolated copy of a site (code, runtime, redacted database copy, `<site>--<task>.test`) for a coding agent, with an enforced network mode (off, allow-list by default, open), capture through remote ingest, a kill switch, and a diff you can keep as a branch or discard. Also in the API and MCP. Needs Docker Engine 28+. See `docs/boxes.md`.
 - New project templates: `paddock new --stack` and the New site gallery (grouped, searchable) add Symfony, Bedrock, Next.js, Nuxt, SvelteKit, Astro, Vite + React, NestJS, Django, FastAPI, Flask, Phoenix, a Go API, Rust (Axum) and .NET. Each uses the official scaffolder where there is one and Paddock's managed runtimes, then links and starts the site. Plans and `--dry-run` now show every command. See `docs/new-project.md`.
 - `paddock new`: Laravel starter kits work without the global Laravel installer; a project folder Paddock created is removed when creating the project fails; the official `~/.laravel/bin/laravel` on your `PATH` is no longer mistaken for the Composer installer.
 - Open in…: open a site or database in installed editors, terminals, database and git apps, browsers or Finder, from the site list and drawer, the database dialog, the command palette, or `paddock open <site> --in <app>`, with a saved default per category (`docs/open-in.md`).
