@@ -36,6 +36,13 @@ pub trait Transport {
     fn remote_cwd(&self) -> Option<String> {
         None
     }
+
+    /// Start another program on the target with a piped stdin, for the non-PHP
+    /// languages. `env` and `argv` are quoted wherever a shell is involved.
+    /// User code never belongs in either, except base64 inside the request.
+    fn program(&self, _env: &[(&str, String)], _argv: &[String]) -> Result<Spawn> {
+        anyhow::bail!("this kind of connection runs PHP only.")
+    }
 }
 
 /// Run on this machine with a given php binary and working directory.

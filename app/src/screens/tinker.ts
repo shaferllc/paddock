@@ -33,8 +33,12 @@ async function tinkerScreen(): Promise<Node> {
   const siteOf = (t = cur()) => sites.find((s) => s.name === t.site);
   const catalogues = new Map<string, Languages>();
   let allowWrite = false; // never persisted: writes are opted into per visit
-  /** What this tab runs: its own choice, else the site's. Remote connections are PHP. */
-  const langOf = (t = cur()) => (t.conn ? "php" : t.lang || catalogues.get(t.site)?.detected || "php");
+  let writeConn = ""; // where "Allow writes" was switched on
+  /** What this tab runs: its own choice, else the site's (PHP on a connection). */
+  const langOf = (t = cur()) => t.lang || (t.conn ? "php" : catalogues.get(t.site)?.detected || "php");
+  /** Which languages a connection can run (docs/tinker-protocol.md §12). */
+  const REMOTE_LANGS = ["php", "python", "javascript", "typescript", "ruby", "lua", "perl", "bash", "sql"];
+  const runsOn = (conn: string, lang: string) => !conn || lang === "php" || (REMOTE_LANGS.includes(lang) && !["vapor", "cloud"].includes(conns.find((c) => c.id === conn)?.kind ?? ""));
 
   [sites, conns] = await Promise.all([be.listSites(), be.connections()]);
 
@@ -99,7 +103,7 @@ async function tinkerScreen(): Promise<Node> {
     renderRun();
     let code_ = -1;
     try {
-      const lang = tab.conn ? "" : tab.lang;
+      const lang = tab.lang;
       code_ = await be.runCode({ site: tab.site, conn: tab.conn, code, settings, lang, write: allowWrite && langOf(tab) === "sql", signal: my.signal }, (e: Ev) => {
         r.events.push(e);
         if (e.t === "start" && settings.notifyNoDriver && (e.language ?? "php") === "php" && (e.driver === "plain" || e.driver === "none")) toast("No framework driver was detected for this project, so only plain PHP is available.", "info");
@@ -206,15 +210,17 @@ async function tinkerScreen(): Promise<Node> {
     siteSel.value = t.site;
     const c = catalogues.get(t.site);
     langSel.replaceChildren(
-      h("option", { value: "" }, `Auto (${c?.languages.find((l) => l.id === c.detected)?.label ?? "PHP"})`),
-      ...(c?.languages ?? []).map((l) => h("option", { value: l.id }, l.available ? l.label : `${l.label} (not installed)`)));
-    langSel.value = t.conn ? "" : t.lang ?? "";
-    langSel.disabled = !!t.conn;
-    langSel.title = t.conn ? "Remote connections run PHP." : "The language this tab runs.";
+      h("option", { value: "" }, `Auto (${(!t.conn && c?.languages.find((l) => l.id === c.detected)?.label) || "PHP"})`),
+      // "Installed" describes this machine, so it says nothing about a connection.
+      ...(c?.languages ?? []).map((l) => h("option", { value: l.id, disabled: !runsOn(t.conn, l.id) }, l.available || t.conn ? l.label : `${l.label} (not installed)`)));
+    langSel.value = t.lang ?? "";
+    langSel.title = t.conn ? "The language this tab runs on the connection. Compiled languages run on this machine only." : "The language this tab runs.";
+    // Write permission never follows you to another target.
+    if (t.conn !== writeConn) { writeConn = t.conn; allowWrite = false; writeToggle.setAttribute("aria-checked", "false"); }
     const lang = langOf(t);
     editor.setLanguage(lang);
     writeLabel.hidden = lang !== "sql";
-    trustNote.hidden = !c || c.trusted || !t.site || lang === "php" || lang === "sql";
+    trustNote.hidden = !!t.conn || !c || c.trusted || !t.site || lang === "php" || lang === "sql";
     trustNote.title = `Run \`paddock tinker trust ${t.site}\` to boot the app and import its code.`;
     connSel.value = conns.some((c) => c.id === t.conn) ? t.conn : "";
     const r = remote(t);

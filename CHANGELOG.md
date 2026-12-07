@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Tinker: Python, JavaScript/TypeScript, Ruby, Lua, Perl, Bash and SQL now run over SSH, Docker, Sail and Kubernetes connections, with SQL read-only by default. Compiled languages stay local.
+
 ## [0.6.0] - 2026-12-07
 
 ### Added

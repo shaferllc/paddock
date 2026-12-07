@@ -20,7 +20,7 @@ use anyhow::{bail, Context, Result};
 use serde::Serialize;
 
 use super::events::{Event, Frame};
-use super::transport::{Spawn, REQ_ENV};
+use super::transport::{Spawn, Transport, REQ_ENV};
 use super::{execute, request, sql, trust, ExecOptions, Outcome, Request, Target};
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -146,10 +146,40 @@ pub(super) struct Ctx<'a> {
     pub cancel: Option<Arc<AtomicBool>>,
     pub started: Instant,
     pub req: Request,
+    /// Set when the code runs on a saved connection. `cwd` is then a directory
+    /// *there*, and nothing local is read or searched.
+    pub remote: Option<Box<dyn Transport>>,
 }
 
+/// Run `"$@"` under the target's own `timeout` (`$0` seconds) when it has one:
+/// killing the local client does not stop a process on the other side.
+const REMOTE_LIMIT: &str =
+    r#"command -v timeout >/dev/null 2>&1 && exec timeout "$0" "$@"; exec "$@""#;
+
 impl Ctx<'_> {
+    /// The process for `argv`: here, or on the connection.
+    pub fn launch(&self, argv: Vec<String>, cwd: &Path, env: &[(&str, String)]) -> Result<Spawn> {
+        let Some(remote) = &self.remote else {
+            return Ok(self.spawn(argv, cwd, env));
+        };
+        let t = self.req.options.timeout_ms;
+        if t == 0 {
+            return remote.program(env, &argv);
+        }
+        let mut wrapped = vec![
+            "sh".into(),
+            "-c".into(),
+            REMOTE_LIMIT.into(),
+            (t / 1000 + 3).to_string(),
+        ];
+        wrapped.extend(argv);
+        remote.program(env, &wrapped)
+    }
+
     pub fn tool(&self, name: &str) -> Option<PathBuf> {
+        if self.remote.is_some() {
+            return Some(name.into()); // the target's PATH decides
+        }
         find_tool(&self.path, name, self.guard.as_deref())
     }
 
@@ -423,10 +453,24 @@ pub fn catalogue(home: Option<&str>, dir: Option<&Path>) -> serde_json::Value {
     })
 }
 
-/// Run a non-PHP request locally.
+/// Languages that can run on a connection: their runner (or the code itself)
+/// travels on stdin, so nothing is written or built on the target.
+const REMOTE: &[&str] = &[
+    "python",
+    "javascript",
+    "typescript",
+    "ruby",
+    "lua",
+    "perl",
+    "bash",
+    "sql",
+];
+
+/// Run a non-PHP request, locally or on `remote`.
 pub(super) fn run(
     home: Option<&str>,
     target: &Target,
+    remote: Option<Box<dyn Transport>>,
     mut req: Request,
     cancel: Option<Arc<AtomicBool>>,
     on_event: &mut dyn FnMut(Event, String),
@@ -454,6 +498,12 @@ pub(super) fn run(
             ..Default::default()
         });
     }
+    if remote.is_some() && !REMOTE.contains(&lang.id) {
+        bail!(
+            "{} cannot run over a connection (it would have to be written or built on the target). Run it on this machine.",
+            lang.label
+        );
+    }
     let scratch = TempDir::new()?;
     // Go compares paths textually, and macOS temp dirs are symlinks.
     let scratch_dir = fs::canonicalize(&scratch.0).unwrap_or_else(|_| scratch.0.clone());
@@ -466,16 +516,35 @@ pub(super) fn run(
     } else {
         scratch.0.clone()
     };
+    let mut project = target.dir.clone();
+    let (mut cwd, mut trusted) = (cwd, trusted);
+    let env = match &remote {
+        None => environment(home, &target.dir, trusted, std::env::var_os("PATH")),
+        Some(t) => {
+            // Like PHP: a connection is the user's own choice, so the app in its
+            // directory boots without local trust. Without a directory, nothing
+            // does. Local files and the local environment play no part.
+            let dir = t.remote_cwd();
+            trusted = !sql && dir.is_some();
+            cwd = PathBuf::from(dir.as_deref().unwrap_or("."));
+            project = scratch.0.clone();
+            Environment {
+                set: vec![],
+                remove: vec![],
+                path: vec![],
+                guard: None,
+            }
+        }
+    };
     req.cwd = cwd.to_string_lossy().into_owned();
     req.project = trusted;
-
-    let env = environment(home, &target.dir, trusted, std::env::var_os("PATH"));
 
     let ctx = Ctx {
         home,
         cwd,
-        project: target.dir.clone(),
+        project,
         trusted,
+        remote,
         env: env.set,
         env_remove: env.remove,
         path: env.path,
@@ -486,7 +555,7 @@ pub(super) fn run(
         req,
     };
     // The protocol promises `start` first, so the notice follows it.
-    let mut notice = (!trusted && !sql && detect(&target.dir) != "php").then(|| {
+    let mut notice = (ctx.remote.is_none() && !trusted && !sql && detect(&target.dir) != "php").then(|| {
         let name = target
             .site
             .clone()
@@ -535,10 +604,26 @@ fn script(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Res
         ("PADDOCK_TINKER_NONCE", ctx.nonce.clone()),
         ("PADDOCK_TINKER_CODE", ctx.req.code.clone()),
     ];
+    // Lua's code travels in the script itself: an environment variable would
+    // have to be written into the remote command line.
+    let lua_env = [("PADDOCK_TINKER_NONCE", ctx.nonce.clone())];
     let has = |f: &str| ctx.trusted && ctx.project.join(f).exists();
     let ruby_env;
     let (argv, runner, extra): (Vec<String>, &str, &[(&str, String)]) = match req.language.as_str()
     {
+        "python" if ctx.remote.is_some() => {
+            // Fixed text: the app's own virtualenv when it has one.
+            let pick = if ctx.trusted {
+                "[ -x .venv/bin/python ] && exec .venv/bin/python -; exec python3 -"
+            } else {
+                "exec python3 -"
+            };
+            (
+                vec!["sh".into(), "-c".into(), pick.into()],
+                include_str!("runners/runner.py"),
+                &reqenv,
+            )
+        }
         "python" => {
             let venv = ctx
                 .trusted
@@ -580,7 +665,10 @@ fn script(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Res
         }
         "ruby" => {
             let mut env = reqenv.to_vec();
-            if has("Gemfile") {
+            if ctx.remote.is_some() && ctx.trusted {
+                // The runner looks for the Gemfile on the target.
+                env.push(("PADDOCK_TINKER_BUNDLE", "auto".into()));
+            } else if has("Gemfile") {
                 env.push(("PADDOCK_TINKER_BUNDLE", "1".into()));
             }
             ruby_env = env;
@@ -603,7 +691,7 @@ fn script(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Res
             (
                 vec![s(&lua), "-".into()],
                 include_str!("runners/runner.lua"),
-                &plain,
+                &lua_env,
             )
         }
         "elixir" => {
@@ -626,8 +714,22 @@ fn script(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Res
     {
         bail!("read-only runs are not supported for {}", req.language);
     }
-    let spawn = ctx.spawn(argv, &ctx.cwd, extra);
-    ctx.exec(&spawn, Some(runner.to_string()), false, on_event)
+    let spawn = ctx.launch(argv, &ctx.cwd, extra)?;
+    let script = match req.language.as_str() {
+        "lua" => format!(
+            "local PADDOCK_CODE = {}\n{runner}",
+            lua_string(&ctx.req.code)
+        ),
+        _ => runner.to_string(),
+    };
+    ctx.exec(&spawn, Some(script), false, on_event)
+}
+
+/// A Lua string literal of exactly these bytes: every one a decimal escape, so
+/// no content can end the literal.
+fn lua_string(code: &str) -> String {
+    let body: String = code.bytes().map(|b| format!("\\{b:03}")).collect();
+    format!("\"{body}\"")
 }
 
 fn no_read_only(ctx: &Ctx) -> Result<()> {
@@ -646,7 +748,7 @@ fn first_number_after(text: &str, marker: &str) -> Option<u32> {
 
 fn bash(ctx: &Ctx, on_event: &mut dyn FnMut(Event, String)) -> Result<Outcome> {
     no_read_only(ctx)?;
-    let spawn = ctx.spawn(
+    let spawn = ctx.launch(
         vec![
             s(&ctx.need("bash")?),
             "--noprofile".into(),
@@ -655,7 +757,7 @@ fn bash(ctx: &Ctx, on_event: &mut dyn FnMut(Event, String)) -> Result<Outcome> {
         ],
         &ctx.cwd,
         &[],
-    );
+    )?;
     start(on_event, "bash", "plain", "Bash", &ctx.cwd);
     let out = ctx.exec(&spawn, Some(ctx.req.code.clone()), true, on_event)?;
     let ok = out.exit_code == Some(0) && !out.timed_out && !out.cancelled;

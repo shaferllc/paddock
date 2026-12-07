@@ -322,6 +322,14 @@ test.describe("tinker tabs, snippets, history, settings", () => {
     await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect.poll(async () => (await rec(page)).runs.length).toBe(before + 1);
     expect((await rec(page)).runs.at(-1).args).toEqual(expect.arrayContaining(["--conn", "prod-ssh"]));
+    const lang = page.getByLabel("Language");
+    await expect(lang.locator("option[value=python]")).toBeEnabled();
+    await expect(lang.locator("option[value=elixir]")).toBeDisabled();
+    await lang.selectOption("sql");
+    const writes = page.getByRole("switch", { name: "Allow SQL writes" });
+    await writes.click();
+    await page.getByLabel("Connection").selectOption("");
+    await expect(writes).toHaveAttribute("aria-checked", "false"); // never carried to another target
   });
 });
 

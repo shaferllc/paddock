@@ -31,12 +31,9 @@ pub(super) enum Db {
     },
 }
 
-fn dotenv(project: &Path) -> BTreeMap<String, String> {
+fn dotenv(text: &str) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
-    for line in fs::read_to_string(project.join(".env"))
-        .unwrap_or_default()
-        .lines()
-    {
+    for line in text.lines() {
         let line = line.trim().trim_start_matches("export ");
         if let Some((k, v)) = line.split_once('=').filter(|_| !line.starts_with('#')) {
             let v = v.trim();
@@ -53,7 +50,12 @@ fn dotenv(project: &Path) -> BTreeMap<String, String> {
 
 /// The site's database, from `.env` or the framework's usual SQLite file.
 pub(super) fn detect(project: &Path) -> Option<Db> {
-    let env = dotenv(project);
+    let env = fs::read_to_string(project.join(".env")).unwrap_or_default();
+    detect_in(project, &env, &|f| f.is_file())
+}
+
+fn detect_in(project: &Path, env: &str, exists: &dyn Fn(&Path) -> bool) -> Option<Db> {
+    let env = dotenv(env);
     let get = |k: &str| env.get(k).filter(|v| !v.is_empty()).cloned();
     let abs = |p: &str| {
         let p = Path::new(p);
@@ -110,8 +112,35 @@ pub(super) fn detect(project: &Path) -> Option<Db> {
     ]
     .iter()
     .map(|f| project.join(f))
-    .find(|f| f.is_file())
+    .find(|f| exists(f))
     .map(Db::Sqlite)
+}
+
+/// Everything the target says about its database: `.env`, then the real
+/// environment (which wins), then the usual SQLite files that exist.
+const PROBE: &str = r#"cat .env 2>/dev/null; echo; env | grep -E '^(DATABASE_URL|DB_[A-Z_]+)='; echo '#paddock-files'; for f in database/database.sqlite db.sqlite3 storage/development.sqlite3 db/development.sqlite3 database.sqlite; do [ -f "$f" ] && echo "$f"; done; true"#;
+
+fn detect_remote(ctx: &Ctx) -> Result<Option<Db>> {
+    if !ctx.cwd.is_absolute() {
+        bail!("set the connection's app directory (`--path`) so SQL can find its database.");
+    }
+    let spawn = ctx.launch(vec!["sh".into(), "-c".into(), PROBE.into()], &ctx.cwd, &[])?;
+    let mut text = String::new();
+    let out = ctx.exec(&spawn, None, true, &mut |ev, _| {
+        if let Event::Stdout { text: t, .. } = ev {
+            text.push_str(&t);
+        }
+    })?;
+    if out.exit_code != Some(0) {
+        bail!(
+            "could not read the database settings on the target: {}",
+            out.stderr.trim()
+        );
+    }
+    let (env, files) = text.rsplit_once("#paddock-files").unwrap_or((&text, ""));
+    Ok(detect_in(&ctx.cwd, env, &|f| {
+        files.lines().any(|l| ctx.cwd.join(l) == f)
+    }))
 }
 
 /// Why a statement may not go to a database server.
@@ -281,12 +310,55 @@ fn parse_output(db: &Db, text: &str) -> Vec<Set> {
     }
 }
 
+type Env<'a> = Vec<(&'a str, String)>;
+
+/// Adapt a client command for a target. A password must not appear on a command
+/// line there, so it is the first line of stdin, read by a fixed shell script.
+fn over_connection<'a>(
+    db: &Db,
+    argv: Vec<String>,
+    mut env: Env<'a>,
+    stdin: &mut String,
+) -> Result<(Vec<String>, Env<'a>)> {
+    let (script, zero) = match db {
+        Db::Sqlite(file) => (
+            // `-readonly` or not, never create a database by naming it.
+            r#"[ -f "$0" ] || { echo "$0 does not exist" >&2; exit 1; }; exec "$@""#,
+            file.to_string_lossy().into_owned(),
+        ),
+        Db::Server {
+            postgres, password, ..
+        } => {
+            if password.contains(['\n', '\r']) {
+                bail!("the database password contains a line break.");
+            }
+            env.retain(|(k, _)| !matches!(*k, "PGPASSWORD" | "MYSQL_PWD"));
+            *stdin = format!("{password}\n{stdin}");
+            let script = if *postgres {
+                r#"IFS= read -r PGPASSWORD; export PGPASSWORD; exec "$@""#
+            } else {
+                r#"IFS= read -r MYSQL_PWD; export MYSQL_PWD; command -v "$1" >/dev/null 2>&1 || { shift; set -- mariadb "$@"; }; exec "$@""#
+            };
+            (script, "sh".to_string())
+        }
+    };
+    let mut wrapped = vec!["sh".into(), "-c".into(), script.into(), zero];
+    wrapped.extend(argv);
+    Ok((wrapped, env))
+}
+
 pub(super) fn run(
     ctx: &Ctx,
     scratch: &Path,
     on_event: &mut dyn FnMut(Event, String),
 ) -> Result<Outcome> {
-    let db = detect(&ctx.project).context(
+    let remote = ctx.remote.is_some();
+    let found = if remote {
+        detect_remote(ctx)?
+    } else {
+        detect(&ctx.project)
+    };
+    let db = found.context(
         "no database found for this site (looked for DATABASE_URL, DB_* in .env and the usual SQLite files).",
     )?;
     let write = ctx.req.options.allow_write && !ctx.req.options.read_only;
@@ -297,13 +369,21 @@ pub(super) fn run(
     };
     let (argv, env, label): (Vec<String>, Vec<(&str, String)>, String) = match &db {
         Db::Sqlite(file) => {
-            if !file.is_file() {
+            if !remote && !file.is_file() {
                 bail!("{} does not exist.", file.display());
             }
             // SQL needs no trust, so a repository's .env must not be able to
             // point it at some other database on this machine.
-            let real = fs::canonicalize(file)?;
-            if !real.starts_with(fs::canonicalize(&ctx.project)?) {
+            // On a target only the spelling can be checked.
+            let (real, root) = if remote {
+                (file.clone(), ctx.cwd.clone())
+            } else {
+                (fs::canonicalize(file)?, fs::canonicalize(&ctx.project)?)
+            };
+            let climbs = real
+                .components()
+                .any(|c| c == std::path::Component::ParentDir);
+            if climbs || !real.starts_with(root) {
                 bail!(
                     "{} is outside the site; SQL Tinker only opens SQLite files inside it.",
                     real.display()
@@ -394,7 +474,7 @@ pub(super) fn run(
         "sql",
         if write { "read-write" } else { "read-only" },
         &label,
-        &ctx.project,
+        if remote { &ctx.cwd } else { &ctx.project },
     );
     if let Some(why) = refused {
         error(on_event, "Refused", why, 0);
@@ -404,12 +484,18 @@ pub(super) fn run(
             ..Default::default()
         });
     }
-    // Not in the project: version-manager shims and clients read files from cwd.
-    let spawn = ctx.spawn(argv, scratch, &env);
+    let mut stdin = format!("{code}\n;\n");
+    let spawn = if remote {
+        let (argv, env) = over_connection(&db, argv, env, &mut stdin)?;
+        ctx.launch(argv, scratch, &env)?
+    } else {
+        // Not in the project: version-manager shims and clients read files from cwd.
+        ctx.spawn(argv, scratch, &env)
+    };
     let mut text = String::new();
     // No nonce: database content must never be read as an event.
     let t0 = std::time::Instant::now();
-    let out = ctx.exec(&spawn, Some(format!("{code}\n;\n")), true, &mut |ev, _| {
+    let out = ctx.exec(&spawn, Some(stdin), true, &mut |ev, _| {
         if let Event::Stdout { text: t, .. } = ev {
             text.push_str(&t);
         }

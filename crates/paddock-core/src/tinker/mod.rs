@@ -413,13 +413,10 @@ pub fn run(
     on_event: &mut dyn FnMut(Event, String),
 ) -> Result<Outcome> {
     if req.language != "php" {
-        if conn.is_some() {
-            anyhow::bail!(
-                "remote connections run PHP only; run {} code on this machine.",
-                req.language
-            );
-        }
-        return lang::run(home, target, req, cancel, on_event);
+        let remote = conn
+            .map(|c| transport_for_home(home, Some(c)))
+            .transpose()?;
+        return lang::run(home, target, remote, req, cancel, on_event);
     }
     let transport: Box<dyn Transport> = match conn {
         None => Box::new(Local {
