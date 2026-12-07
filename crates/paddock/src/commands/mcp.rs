@@ -1445,7 +1445,15 @@ mod tests {
     #[test]
     fn mcp_only_offers_languages_that_can_stay_read_only() {
         let j = |l: &str| tinker_argv("tinker_run", &json!({"code": "1", "language": l}), &on());
-        for l in ["bash", "javascript", "python", "ruby", "go", "auto", "--write"] {
+        for l in [
+            "bash",
+            "javascript",
+            "python",
+            "ruby",
+            "go",
+            "auto",
+            "--write",
+        ] {
             assert!(j(l).is_err(), "{l}");
         }
         let (a, _) = j("sql").unwrap();

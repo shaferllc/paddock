@@ -178,7 +178,7 @@ pub async fn apply(
                 .get("content-encoding")
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|e| !e.trim().eq_ignore_ascii_case("identity"));
-            if encoded || !body.size_hint().exact().is_some_and(|n| n <= MAX_PROBE) {
+            if encoded || body.size_hint().exact().is_none_or(|n| n > MAX_PROBE) {
                 return Response::from_parts(parts, body);
             }
             let bytes = body

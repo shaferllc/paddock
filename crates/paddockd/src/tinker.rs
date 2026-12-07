@@ -132,8 +132,13 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
             if !site_names().contains(&site) {
                 return json_reply(StatusCode::NOT_FOUND, json!({"error": "no such site"}));
             }
-            let dir = paddock_core::tinker::locate(None, Some(&site)).ok().map(|t| t.dir);
-            json_reply(StatusCode::OK, paddock_core::tinker::lang::catalogue(None, dir.as_deref()))
+            let dir = paddock_core::tinker::locate(None, Some(&site))
+                .ok()
+                .map(|t| t.dir);
+            json_reply(
+                StatusCode::OK,
+                paddock_core::tinker::lang::catalogue(None, dir.as_deref()),
+            )
         }
         (&Method::POST, "/tinker/run") => {
             let Ok(body) = req.into_body().collect().await.map(|c| c.to_bytes()) else {
@@ -143,7 +148,10 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
                 );
             };
             let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-            let (site, code) = (v["site"].as_str().unwrap_or(""), v["code"].as_str().unwrap_or(""));
+            let (site, code) = (
+                v["site"].as_str().unwrap_or(""),
+                v["code"].as_str().unwrap_or(""),
+            );
             let language = v["language"].as_str().unwrap_or("php");
             let write = v["write"].as_bool().unwrap_or(false);
             json_reply(StatusCode::OK, run_in(site, code, language, write).await)
@@ -197,7 +205,9 @@ async fn run_in(site: &str, code: &str, language: &str, write: bool) -> Value {
         tinker::run(None, &target, None, req, None, &mut |ev, _| match ev {
             // Stop collecting once the reply is full; the engine kills floods.
             _ if text.len() > MAX_OUTPUT && !matches!(ev, Event::End { .. }) => {}
-            Event::Query { sql, ms, .. } if show_queries => text.push_str(&format!("query ({ms} ms): {sql}\n")),
+            Event::Query { sql, ms, .. } if show_queries => {
+                text.push_str(&format!("query ({ms} ms): {sql}\n"))
+            }
             Event::Stdout { text: t, .. } => text.push_str(&t),
             Event::Result { value, .. } => text.push_str(&format!("=> {}\n", node(&value))),
             Event::Dump { value, .. } => text.push_str(&format!("dump: {}\n", node(&value))),

@@ -308,7 +308,7 @@ async fn handle(
         && header("sec-fetch-mode") == Some("navigate")
         && header("sec-fetch-dest") == Some("document");
     let fetch_site =
-        header("sec-fetch-site").filter(|v| !(viewer && *v == "same-origin") && !navigation);
+        header("sec-fetch-site").filter(|v| !(navigation || viewer && *v == "same-origin"));
     if let Some(why) = guard(
         header("host"),
         header("origin").is_some() && !viewer,
@@ -723,7 +723,7 @@ mod viewer_guard_tests {
         guard(
             Some(host),
             origin && !viewer,
-            site.filter(|v| !(viewer && *v == "same-origin") && !navigation),
+            site.filter(|v| !(navigation || viewer && *v == "same-origin")),
             method,
             false,
         )
