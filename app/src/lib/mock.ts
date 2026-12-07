@@ -81,6 +81,8 @@ const services: Row[] = [
   { engine: "mongodb", name: "mongodb-8", port: 27017, installed: true, running: true, external: false, version: "8.0", env: {} },
   { engine: "clickhouse", name: "clickhouse", port: 8123, installed: true, running: true, external: false, version: "latest", env: {} },
   { engine: "rabbitmq", name: "rabbitmq", port: 5672, installed: true, running: false, external: false, version: "latest", env: {} },
+  { engine: "ollama", name: "ollama", port: 11434, installed: true, running: true, external: false, version: "latest", env: { OLLAMA_URL: "http://127.0.0.1:11434" } },
+  { engine: "keycloak", name: "keycloak", port: 8180, installed: true, running: true, external: false, version: "26.8.2", env: { KEYCLOAK_BASE_URL: "http://127.0.0.1:8180", KEYCLOAK_REALM: "master" } },
   // Someone else's (DBngin's own, under /Users/Shared/DBngin): offered for import, never touched.
   { engine: "postgres", name: "postgres-5433", port: 5433, installed: true, running: true, external: true, version: "", env: {} },
 ];
@@ -98,6 +100,10 @@ const versions: Row[] = [
   { engine: "surrealdb", source: "homebrew", version: "latest" }, { engine: "elasticsearch", source: "homebrew", version: "latest" },
   { engine: "rabbitmq", source: "homebrew", version: "latest" }, { engine: "nats", source: "homebrew", version: "latest" },
   { engine: "keydb", source: "homebrew", version: "6" }, { engine: "influxdb", source: "homebrew", version: "2" },
+  { engine: "qdrant", source: "paddock", version: "1.20.3" }, { engine: "ollama", source: "homebrew", version: "latest" },
+  { engine: "kafka", source: "homebrew", version: "latest" }, { engine: "temporal", source: "homebrew", version: "latest" },
+  { engine: "centrifugo", source: "paddock", version: "6.10.5" }, { engine: "keycloak", source: "paddock", version: "26.8.2" },
+  { engine: "neo4j", source: "homebrew", version: "latest" },
 ];
 const mailbox = (id: number, mb: string, subject: string, from: string, to: string, ago: number, text: string, links: string[] = [], att = 0): Row =>
   ({ id: `17945968${id}-${id}`, mailbox: mb, subject, from, to, cc: "", date: new Date(Date.now() - ago * 60000).toISOString().replace(/\.\d+Z/, "Z"), size: 400 + id * 37, text, html: id % 3 === 0 ? "<p>html</p>" : null, remote_resources: 0, links, attachments: att ? Array.from({ length: att }, (_, i) => ({ index: i, filename: `invoice-${1000 + id}.pdf`, size: 48211 })) : [], preview: text.slice(0, 90), has_html: id % 3 === 0, attachments_n: att, headers: [["X-Dpl-Mailbox", mb], ["Message-ID", `<${id}@dpl.test>`]] });
@@ -393,6 +399,7 @@ export async function mockRun(args: string[]): Promise<string> {
     case "mail": { const r = await mailRun(args, mails); if (r !== undefined) return r; } if (b === "clear") mails.length = 0; return "ok";
     case "db": {
       if (b === "list") return dbs.join("\n");
+      if (b === "vector") return `Enabled pgvector in \`${c}\`.`;
       if (b === "create") dbs.push(c); if (b === "drop") dbs.splice(dbs.indexOf(c), 1);
       return b === "backup" ? "Wrote ~/.dpl/backups/" + c + ".sql" : "ok";
     }

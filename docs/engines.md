@@ -48,13 +48,8 @@ Known gaps in what already existed, not fixed by this change:
 
 Decisions, and why:
 
-- **Not added: Redpanda, Kafka, DragonflyDB, Neo4j.** Redpanda's broker and
-  Dragonfly are Linux-only (macOS means Docker). Kafka needs a storage-format
-  step and a JVM config file per instance. Neo4j takes its ports from a
-  `neo4j.conf`, not from arguments, so an instance's ports cannot be set from
-  the catalog. None has a Homebrew formula that runs unmodified under
-  Paddock's supervision, and none could be tested here. A row that cannot
-  start is worse than no row.
+- **Not added: DragonflyDB.** Linux-only (macOS means Docker). Kafka and
+  Neo4j are now in, see below.
 - **MongoDB browsing: not built.** A read-only collection browser needs a
   driver or `mongosh`; neither is available without a new dependency, and
   `mongosh` is not installed here. The Connect tab shows the URL and snippets.
@@ -72,6 +67,41 @@ Decisions, and why:
 - **`wire`.** `paddock wire <site> rabbitmq|nats|clickhouse|surrealdb|influxdb`
   writes that engine's keys; they are never part of `all`. `search` also picks
   Elasticsearch, `redis` also picks KeyDB, `database` also picks CockroachDB.
+
+## Data and app stack engines
+
+Everything binds 127.0.0.1, including gRPC, controller, UI and management ports.
+Credentials are generated per instance and kept in
+`~/.paddock/services/<name>/secret` (mode 0600); `paddock service info <name>`
+shows the password and `paddock wire <site> <engine>` writes the keys.
+
+| Engine | Installed from | Ports (default) | Auth | `.env` keys | Web UI |
+|---|---|---|---|---|---|
+| Qdrant 1.20.3 (Apache-2.0) | GitHub release, pinned sha256 | 6333, gRPC 6334 | API key; CORS off | `QDRANT_URL`, `QDRANT_API_KEY` | none (the release has no dashboard files) |
+| Ollama (MIT) | `brew install ollama` | 11434 | none exists; default origin check, cloud off | `OLLAMA_URL`, `OLLAMA_HOST` | none |
+| Kafka (Apache-2.0) | `brew install kafka` | 9092, controller 9093 | SASL/PLAIN user `paddock`; JMX off | `KAFKA_BROKERS`, `KAFKA_SECURITY_PROTOCOL`, `KAFKA_SASL_*` | none |
+| Temporal dev server (MIT) | `brew install temporal` | 7233, UI 8233 (plus random loopback ports) | none exists | `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE` | port + 1000 |
+| Centrifugo 6.10.5 (Apache-2.0) | GitHub release, pinned sha256 | 8800 | API key, token secret, admin password; browser origins `*.test` | `CENTRIFUGO_URL`, `CENTRIFUGO_API_URL`, `CENTRIFUGO_API_KEY`, `CENTRIFUGO_TOKEN_HMAC_SECRET_KEY` | admin UI on the port |
+| Keycloak 26.8.2 (Apache-2.0), `start-dev` | GitHub release, pinned sha256; needs `openjdk@21` | 8180 (management reserved at 9180) | user `admin`, generated password | `KEYCLOAK_BASE_URL`, `KEYCLOAK_REALM` | on the port |
+| Neo4j Community (GPL-3.0) | `brew install neo4j` | 7474, Bolt 7687 | user `neo4j`, generated password | `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` | browser on the port |
+
+**pgvector** is a PostgreSQL extension, enabled per database:
+`paddock db vector <database> [--port N]` (`vector-status` only reports), or
+**Enable pgvector** on the Schemas screen. The server needs the extension files
+(`brew install pgvector`, which builds for some PostgreSQL versions only).
+
+**Ollama models** are shared in `~/.ollama/models`. `paddock service models
+<name>` lists them; `paddock service pull <name> <model>` asks first (`--yes` to
+skip).
+
+Not supported (macOS would need Docker, which Paddock does not supervise):
+
+- **Gotenberg**: ships only as a container image.
+- **Redpanda**: the broker has no macOS build. Use Kafka.
+- **LocalStack**: since 2026.03 it needs Docker and an account auth token; the
+  Homebrew formula is deprecated.
+- **Soketi**: no release since March 2024, no standalone binary. Use Reverb or
+  Centrifugo.
 
 ## ClickHouse in the viewer
 

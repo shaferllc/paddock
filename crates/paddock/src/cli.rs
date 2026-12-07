@@ -743,14 +743,14 @@ pub enum Command {
     Service {
         /// list | versions | install | create | start | stop | restart | delete | info, or the
         /// per-instance tools: connection | open | autostart | port | clone | import | purge |
-        /// dump | load | backup | backups | restore.
+        /// dump | load | backup | backups | restore; for Ollama: models | pull <name> <model>.
         action: String,
         /// Instance name; engine (versions); or engine[@version] (install).
         name: Option<String>,
         /// Second argument: on|off (autostart), a port, a new name (clone/import),
         /// a label (backup) or a backup id (restore).
         arg: Option<String>,
-        /// Engine for create/versions (see `paddock service versions`): postgres, mysql, mariadb, mongodb, valkey, redis, meilisearch, typesense, rustfs, opensearch, memcached, clickhouse, cockroachdb, surrealdb, elasticsearch, rabbitmq, nats, keydb, influxdb.
+        /// Engine for create/versions (see `paddock service versions`): postgres, mysql, mariadb, mongodb, valkey, redis, meilisearch, typesense, rustfs, opensearch, memcached, clickhouse, cockroachdb, surrealdb, elasticsearch, rabbitmq, nats, keydb, influxdb, qdrant, ollama, kafka, temporal, centrifugo, keycloak, neo4j.
         #[arg(long)]
         engine: Option<String>,
         /// Version for create (default: newest installed). See `service versions`.
@@ -768,10 +768,13 @@ pub enum Command {
         /// App for `open` (`paddock open --list`; default: your default, else the first installed that fits).
         #[arg(long = "with")]
         with_app: Option<String>,
+        /// Skip the confirmation before `pull` downloads a model.
+        #[arg(long)]
+        yes: bool,
     },
     /// Manage databases on a running service/instance.
     Db {
-        /// list|create|drop|backup|restore <db>, or the branch-aware family:
+        /// list|create|drop|backup|restore <db>, pgvector `vector|vector-status <db>`, or the branch-aware family:
         /// attach|detach|switch|branches|drop-branch|prune <site> [branch], or the
         /// testing/sharing family: `test <site> [create|refresh|drop|list|env]`,
         /// `share <owner> --with <site>`, `unshare <site>`, `shares`,

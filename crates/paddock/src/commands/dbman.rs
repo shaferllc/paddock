@@ -34,6 +34,8 @@ pub fn handles(action: &str) -> bool {
             | "backup"
             | "backups"
             | "restore"
+            | "models"
+            | "pull"
     )
 }
 
@@ -46,6 +48,7 @@ pub struct Args {
     pub file: Option<String>,
     pub with: Option<String>,
     pub json: bool,
+    pub yes: bool,
 }
 
 /// Every version the catalog knows how to install, for the "Add version" picker.
@@ -56,7 +59,7 @@ pub fn catalog_versions(engine: Option<&str>) -> Vec<serde_json::Value> {
         .filter(|d| engine.is_none_or(|e| catalog::find(e).is_some_and(|x| x.name == d.name)))
         .flat_map(|d| {
             let source = match d.sources.first() {
-                Some(Source::Download { .. }) => "download",
+                Some(Source::Download { .. } | Source::Pinned { .. }) => "download",
                 _ => "homebrew",
             };
             d.versions.iter().map(
@@ -91,7 +94,97 @@ pub fn run(home: Option<&str>, a: Args) -> Result<()> {
         "connection" => connection(home, &name, a.db.as_deref(), a.json),
         "open" => open(home, &name, a.with.as_deref(), a.db.as_deref()),
         "backups" => backups(home, &name, a.json),
+        "models" => models(home, &name, a.json),
+        "pull" => pull(home, &name, a.arg.as_deref(), a.yes),
         _ => op(home, &a, &name),
+    }
+}
+
+/// The `ollama` client pointed at instance `name`.
+fn ollama(home: Option<&str>, name: &str) -> Result<std::process::Command> {
+    let s = find(&list(home)?, name)?;
+    if def_of(&s)?.conn != catalog::Conn::Ollama {
+        bail!("`{name}` is not an Ollama service");
+    }
+    if !s.running {
+        bail!("`{name}` is not running (paddock service start {name})");
+    }
+    // The app's PATH may not include Homebrew.
+    let bin = ["/opt/homebrew/bin/ollama", "/usr/local/bin/ollama"]
+        .into_iter()
+        .find(|p| Path::new(p).is_file())
+        .unwrap_or("ollama");
+    let mut c = std::process::Command::new(bin);
+    c.env("OLLAMA_HOST", format!("127.0.0.1:{}", s.port));
+    Ok(c)
+}
+
+/// A model reference such as `llama3.2:1b` or `hf.co/org/model:Q4`; never a flag.
+fn valid_model(m: &str) -> bool {
+    m.len() <= 200
+        && m.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && m.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-:/".contains(&b))
+}
+
+/// The names in `ollama list` output (first column, header skipped).
+fn model_names(out: &str) -> Vec<String> {
+    out.lines()
+        .skip(1)
+        .filter_map(|l| l.split_whitespace().next())
+        .map(str::to_string)
+        .collect()
+}
+
+fn models(home: Option<&str>, name: &str, json: bool) -> Result<()> {
+    let out = ollama(home, name)?
+        .arg("list")
+        .output()
+        .context("running ollama")?;
+    if !out.status.success() {
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    if json {
+        println!("{}", serde_json::to_string(&model_names(&text))?);
+    } else {
+        print!("{text}");
+    }
+    Ok(())
+}
+
+fn pull(home: Option<&str>, name: &str, model: Option<&str>, yes: bool) -> Result<()> {
+    let model = model.context("usage: paddock service pull <name> <model>")?;
+    if !valid_model(model) {
+        bail!("not a model name: {model}");
+    }
+    let mut cmd = ollama(home, name)?;
+    if !yes {
+        eprint!("Download `{model}`? Models are often several GB. [y/N] ");
+        let mut a = String::new();
+        std::io::stdin().read_line(&mut a)?;
+        if !matches!(a.trim(), "y" | "Y" | "yes") {
+            bail!("not downloaded");
+        }
+    }
+    if !cmd.args(["pull", model]).status()?.success() {
+        bail!("`ollama pull {model}` failed");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod ollama_tests {
+    #[test]
+    fn model_names_are_checked_and_parsed() {
+        for ok in ["llama3.2", "llama3.2:1b", "hf.co/org/model:Q4_K_M"] {
+            assert!(super::valid_model(ok), "{ok}");
+        }
+        for bad in ["", "-h", "--insecure", "a b", "a;rm", "$(x)"] {
+            assert!(!super::valid_model(bad), "{bad}");
+        }
+        let out = "NAME            ID      SIZE\nllama3.2:1b     abc     1.3 GB\n";
+        assert_eq!(super::model_names(out), ["llama3.2:1b"]);
     }
 }
 
@@ -221,7 +314,9 @@ pub fn connection_json(
     data: Option<(&Path, u64)>,
     roots: &[PathBuf],
 ) -> serde_json::Value {
-    let c = dbtools::connection(def, s.port, database);
+    // The daemon always uses the default home for instance folders.
+    let c = dbtools::connection(def, s.port, database)
+        .with_secrets(&paddock_core::secrets::of(None, &s.name));
     let engine = client_engine(def).unwrap_or("");
     let clients: Vec<_> = openin::APPS
         .iter()
@@ -331,7 +426,8 @@ pub fn open_plan(
     };
     let bundle =
         openin::installed(app, roots).with_context(|| format!("{} isn't installed", app.label))?;
-    let c = dbtools::connection(def, s.port, database);
+    let c = dbtools::connection(def, s.port, database)
+        .with_secrets(&paddock_core::secrets::of(None, &s.name));
     let target = Target::Db(Db {
         engine: engine.into(),
         host: c.host,

@@ -858,3 +858,65 @@ fn redis_family_create_start_stop() {
     wait_for("redis to exit", 15, || !port_open(port));
     finish(sb, &[port]);
 }
+
+#[test]
+fn pgvector_is_enabled_per_database_through_the_cli() {
+    // The first Homebrew PostgreSQL that ships the extension's files.
+    let found = ["18", "17", "16", "15"].into_iter().find_map(|v| {
+        ["/opt/homebrew/opt", "/usr/local/opt"]
+            .into_iter()
+            .find_map(|p| {
+                let keg = PathBuf::from(format!("{p}/postgresql@{v}"));
+                keg.join(format!("share/postgresql@{v}/extension/vector.control"))
+                    .is_file()
+                    .then(|| Pg {
+                        version: v.to_string(),
+                        bin: keg.join("bin"),
+                    })
+            })
+    });
+    let Some(pg) = found else {
+        return skip("no Homebrew PostgreSQL with pgvector");
+    };
+    let sb = Sandbox::new("pgvector");
+    sb.start_daemon();
+    let port = free_port();
+    pg.create(&sb, "pg", port);
+    let p = port.to_string();
+    sb.paddock_ok(&["db", "create", "shop", "--port", &p]);
+    let out = sb.paddock_ok(&["db", "vector-status", "shop", "--port", &p]);
+    assert!(out.contains("not enabled"), "{out}");
+    let out = sb.paddock_ok(&["db", "vector", "shop", "--port", &p]);
+    assert!(out.contains("Enabled pgvector"), "{out}");
+    let out = sb.paddock_ok(&["db", "vector", "shop", "--port", &p]);
+    assert!(out.contains("is enabled"), "{out}");
+    assert_eq!(pg.psql(port, "shop", "SELECT '[1,2,3]'::vector"), "[1,2,3]");
+    finish(sb, &[port]);
+}
+
+#[test]
+fn ollama_lists_models_and_never_pulls_without_a_yes() {
+    if !Path::new("/opt/homebrew/bin/ollama").is_file() {
+        return skip("ollama is not installed");
+    }
+    let sb = Sandbox::new("ollama");
+    sb.start_daemon();
+    let port = free_port();
+    sb.paddock_ok(&[
+        "service",
+        "create",
+        "o",
+        "--engine",
+        "ollama",
+        "--port",
+        &port.to_string(),
+    ]);
+    wait_for("ollama to listen", 60, || port_open(port));
+    // The sandbox HOME has no models.
+    assert!(sb.json(&["service", "models", "o"]).is_array());
+    let out = sb.paddock_with_stdin(&["service", "pull", "o", "llama3.2:1b"], "\n");
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("not downloaded"), "{err}");
+    finish(sb, &[port]);
+}

@@ -63,6 +63,7 @@ pub mod runtimes;
 pub mod runtimes_plans;
 pub mod s3;
 pub mod seams;
+pub mod secrets;
 pub mod setup;
 pub mod share;
 pub mod shellinit;

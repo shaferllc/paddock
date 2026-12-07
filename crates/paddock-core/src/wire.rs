@@ -298,7 +298,19 @@ fn extra_engine(name: &str) -> Option<&'static str> {
     let d = catalog::find(name)?;
     matches!(
         d.conn,
-        Conn::ClickHouse | Conn::Surreal | Conn::Amqp | Conn::Nats | Conn::Influx | Conn::Cockroach
+        Conn::ClickHouse
+            | Conn::Surreal
+            | Conn::Amqp
+            | Conn::Nats
+            | Conn::Influx
+            | Conn::Cockroach
+            | Conn::Qdrant
+            | Conn::Ollama
+            | Conn::Kafka
+            | Conn::Temporal
+            | Conn::Centrifugo
+            | Conn::Keycloak
+            | Conn::Neo4j
     )
     .then_some(d.name)
 }
@@ -447,6 +459,8 @@ pub struct Svc {
     pub engine: String,
     pub port: u16,
     pub running: bool,
+    /// Generated credentials ([`crate::secrets::of`]); empty when it has none.
+    pub secrets: crate::secrets::Secrets,
 }
 
 /// What a plan wants in the file.
@@ -725,7 +739,12 @@ pub fn build_plan(
                 if let Some((s, def)) = picked.and_then(|s| catalog::find(&s.engine).map(|d| (s, d))) {
                     let db = (def.conn == Conn::Cockroach).then(|| database_name(site, env));
                     for (k, v) in catalog::env_vars(def, s.port, db.as_deref()) {
-                        add(&mut plan, t, &k, v);
+                        let filled = crate::secrets::fill(&v, &s.secrets);
+                        // An adopted instance has no generated secret: leave the
+                        // key alone rather than blank a real one in `.env`.
+                        if !filled.is_empty() || v.is_empty() {
+                            add(&mut plan, t, &k, filled);
+                        }
                     }
                     if def.conn == Conn::Influx {
                         notes.push("influxdb: run `influx setup` once and put the token it prints in INFLUXDB_TOKEN".into());
@@ -905,6 +924,7 @@ mod tests {
 
     fn svc(name: &str, engine: &str, port: u16, running: bool) -> Svc {
         Svc {
+            secrets: Default::default(),
             name: name.into(),
             engine: engine.into(),
             port,
@@ -1552,5 +1572,29 @@ mod tests {
         std::fs::create_dir_all(s.join("wordpress")).unwrap();
         std::fs::write(s.join("wordpress/wp-load.php"), "<?php").unwrap();
         assert_eq!(detect_framework(&s), Framework::WordPress);
+    }
+
+    #[test]
+    fn generated_secrets_are_written_and_a_missing_one_blanks_nothing() {
+        let plan = |secret: &str| {
+            let mut s = svc("vectors", "qdrant", 6333, true);
+            s.secrets[0] = secret.into();
+            let targets = parse_target("qdrant", &[]).unwrap();
+            build_plan(
+                "shop",
+                Framework::LaravelPhp,
+                &targets,
+                &[s],
+                1025,
+                &EnvFile::parse(""),
+                &[],
+            )
+            .keys
+        };
+        let has = |keys: &[(String, String, String)], v: &str| {
+            keys.iter().any(|(_, k, x)| k == "QDRANT_API_KEY" && x == v)
+        };
+        assert!(has(&plan("abc"), "abc"));
+        assert!(!plan("").iter().any(|(_, k, _)| k == "QDRANT_API_KEY"));
     }
 }

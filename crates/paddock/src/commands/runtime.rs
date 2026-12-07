@@ -23,7 +23,7 @@ const MAX_TEXT: u64 = 16 * 1024 * 1024;
 const MAX_FILE: u64 = 1536 * 1024 * 1024;
 
 /// HTTPS to an allow-listed host, nothing else, redirects included.
-struct HttpFetcher {
+pub(crate) struct HttpFetcher {
     client: reqwest::blocking::Client,
 }
 
@@ -34,7 +34,7 @@ fn https_host(url: &str) -> Option<&str> {
 }
 
 impl HttpFetcher {
-    fn new() -> Result<HttpFetcher> {
+    pub(crate) fn new() -> Result<HttpFetcher> {
         let policy = reqwest::redirect::Policy::custom(|attempt| {
             let ok = attempt.url().scheme() == "https"
                 && attempt.url().port().is_none()

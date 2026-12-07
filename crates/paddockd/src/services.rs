@@ -380,7 +380,10 @@ impl Services {
             .join("data");
         std::fs::create_dir_all(&data).ok();
         init_instance(e, &bin_dir, &data)?;
-        let child = spawn_server(e, &bin_dir, &data, inst.port, &inst.name)?;
+        let secrets =
+            paddock_core::secrets::ensure(data.parent().context("instance folder has no parent")?)?;
+        prepare(e, &bin_dir, &data, inst.port, &secrets)?;
+        let child = spawn_server(e, &bin_dir, &data, inst.port, &inst.name, &secrets)?;
         tracing::info!(instance = %inst.name, engine = %inst.engine, version = %inst.version, port = inst.port, "instance started");
         crate::events::record(
             "service.up",
@@ -414,6 +417,8 @@ impl Services {
             "list" => db_list(e, port),
             "create" => db_create(e, port, name.context("database name required")?),
             "drop" => db_drop(e, port, name.context("database name required")?),
+            "vector" => pg_vector(e, port, name.context("database name required")?, true),
+            "vector-status" => pg_vector(e, port, name.context("database name required")?, false),
             "backup" => db_backup(e, port, name.context("database name required")?, file),
             "backup-schema" => db_backup_opts(
                 e,
@@ -1197,7 +1202,15 @@ impl Services {
         }
         let copied = std::fs::create_dir_all(&to_dir)
             .context("creating the clone's folder")
-            .and_then(|_| copy_dir(&from, &to_dir.join("data")));
+            .and_then(|_| copy_dir(&from, &to_dir.join("data")))
+            // The data has the source's credentials baked in.
+            .and_then(|_| {
+                let secret = root.join(&inst.name).join("secret");
+                if secret.is_file() {
+                    std::fs::copy(&secret, to_dir.join("secret"))?;
+                }
+                Ok(())
+            });
         if let Err(err) = copied {
             let _ = std::fs::remove_dir_all(&to_dir);
             if was_running {
@@ -1464,6 +1477,64 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
 
 // ---- init + spawn ----
 
+/// Homebrew's Java 21 (Keycloak's supported LTS).
+fn java_home() -> Option<PathBuf> {
+    ["/opt/homebrew/opt", "/usr/local/opt"]
+        .iter()
+        .map(|p| Path::new(p).join("openjdk@21/libexec/openjdk.jdk/Contents/Home"))
+        .find(|p| p.is_dir())
+}
+
+/// The per-start config file, then the one-time steps that bake the generated
+/// credentials into a new data dir (Kafka format, Neo4j initial password).
+fn prepare(
+    engine: Engine,
+    bin_dir: &Path,
+    data: &Path,
+    port: u16,
+    secrets: &paddock_core::secrets::Secrets,
+) -> Result<()> {
+    let Some((rel, text)) = catalog::config_file(engine, &data.to_string_lossy(), port) else {
+        return Ok(());
+    };
+    let path = data.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap_or(data))?;
+    paddock_core::secrets::write_private(&path, &paddock_core::secrets::fill(&text, secrets))
+        .with_context(|| format!("writing {}", path.display()))?;
+    let tool = |names: &[&str]| {
+        names
+            .iter()
+            .map(|n| bin_dir.join(n))
+            .find(|p| p.is_file())
+            .with_context(|| format!("{} not found in {}", names[0], bin_dir.display()))
+    };
+    match engine.conn {
+        Conn::Kafka if !data.join("kraft/meta.properties").is_file() => {
+            let storage = tool(&["kafka-storage", "kafka-storage.sh"])?;
+            let id = output(&storage, &["random-uuid"])?;
+            let config = path.to_string_lossy();
+            run(&storage, &["format", "-t", id.trim(), "-c", &config])
+                .context("formatting Kafka storage")
+        }
+        Conn::Neo4j if !data.join(".password-set").is_file() => {
+            let out = std::process::Command::new(tool(&["neo4j-admin"])?)
+                .args(["dbms", "set-initial-password", &secrets[0]])
+                .env("NEO4J_CONF", data.join("conf"))
+                .output()
+                .context("running neo4j-admin")?;
+            if !out.status.success() {
+                bail!(
+                    "setting the Neo4j password failed: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
+            std::fs::write(data.join(".password-set"), "")?;
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 fn init_instance(engine: Engine, bin_dir: &Path, data: &Path) -> Result<()> {
     let populated = std::fs::read_dir(data)
         .map(|mut d| d.next().is_some())
@@ -1526,6 +1597,7 @@ fn spawn_server(
     data: &Path,
     port: u16,
     name: &str,
+    secrets: &paddock_core::secrets::Secrets,
 ) -> Result<Child> {
     let server = bin_dir.join(server_bin_name(engine, bin_dir));
     let log = log_file(name)?;
@@ -1533,6 +1605,7 @@ fn spawn_server(
     let data_s = data.to_string_lossy();
     let mut cmd = Command::new(&server);
     cmd.args(engine.start_args(&data_s, port).into_iter().map(|a| {
+        let a = paddock_core::secrets::fill(&a, secrets);
         // A unix socket path is capped at ~103 bytes; a deep data dir (long
         // home, long instance name) would make mysqld abort at startup. Clients
         // use TCP, so a short port-keyed path in a private directory is fine.
@@ -1544,7 +1617,18 @@ fn spawn_server(
             _ => a,
         }
     }));
-    cmd.envs(engine.start_env(&data_s, port));
+    cmd.envs(
+        engine
+            .start_env(&data_s, port)
+            .into_iter()
+            .map(|(k, v)| (k, paddock_core::secrets::fill(&v, secrets))),
+    );
+    // `kc.sh` takes whatever `java` is on PATH; launchd's has only Apple's stub.
+    if engine.conn == Conn::Keycloak {
+        if let Some(home) = java_home() {
+            cmd.env("JAVA_HOME", home);
+        }
+    }
     // launchd gives the daemon no locale; Postgres then dies with "postmaster
     // became multithreaded during startup — set LC_ALL" on macOS.
     cmd.env("LC_ALL", server_locale());
@@ -2048,6 +2132,45 @@ fn pg_admin(port: u16, sql: &str) -> Result<String> {
             String::from_utf8_lossy(&out.stderr).trim()
         )
     }
+}
+
+/// pgvector, per database: enable it (`CREATE EXTENSION`) or report on it.
+fn pg_vector(e: Engine, port: u16, db: &str, enable: bool) -> Result<String> {
+    if e.conn != Conn::Pgsql {
+        bail!(
+            "pgvector is a PostgreSQL extension, not available on {}",
+            e.name
+        );
+    }
+    valid_db_name(db)?;
+    let psql = |sql: &str| -> Result<String> {
+        let out = std::process::Command::new(client(e, "psql")?)
+            .args(["-X", "-q", "-t", "-A", "-v", "ON_ERROR_STOP=1"])
+            .args(["-h", "127.0.0.1", "-p"])
+            .arg(port.to_string())
+            .args(["-U", "postgres", "-d", db, "-c", sql])
+            .output()
+            .context("running psql")?;
+        if !out.status.success() {
+            bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    let installed = psql("SELECT extversion FROM pg_extension WHERE extname='vector'")?;
+    if !installed.is_empty() {
+        return Ok(format!("pgvector {installed} is enabled in `{db}`."));
+    }
+    if psql("SELECT 1 FROM pg_available_extensions WHERE name='vector'")?.is_empty() {
+        bail!(
+            "this PostgreSQL server has no pgvector. `brew install pgvector` builds it for \
+             some Homebrew PostgreSQL versions; restart the server afterwards."
+        );
+    }
+    if !enable {
+        return Ok(format!("pgvector is available but not enabled in `{db}`."));
+    }
+    psql("CREATE EXTENSION IF NOT EXISTS vector")?;
+    Ok(format!("Enabled pgvector in `{db}`."))
 }
 
 fn pg_db_exists(port: u16, name: &str) -> Result<bool> {

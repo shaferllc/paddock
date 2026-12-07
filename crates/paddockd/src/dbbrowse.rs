@@ -562,7 +562,13 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
         }
     };
     if (method, path) == (&Method::GET, "/database/instances.json") {
-        let rows: Vec<Value> = all.iter().map(instance_json).collect();
+        let rows: Vec<Value> = all
+            .iter()
+            .map(|i| {
+                let secrets = paddock_core::secrets::of(None, &i.name);
+                instance_json(i, authed.then_some(&secrets))
+            })
+            .collect();
         return json_reply(StatusCode::OK, json!(rows));
     }
     // `port` is the instance key: a port the daemon runs, or a SQLite file id it listed itself.
@@ -782,10 +788,44 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
     }
 }
 
+/// Drop generated secrets (empty fill), fixed passwords and `user:password@` from URLs.
+fn redacted(c: paddock_core::dbtools::Connection) -> paddock_core::dbtools::Connection {
+    let mut c = c.with_secrets(&Default::default());
+    let strip = |v: &mut String| {
+        if let Some((scheme, rest)) = v.split_once("://") {
+            if let Some((user, host)) = rest.split_once('@') {
+                if user.contains(':') {
+                    *v = format!("{scheme}://{host}");
+                }
+            }
+        }
+    };
+    c.password.clear();
+    strip(&mut c.url);
+    for (k, v) in c.env.iter_mut() {
+        if ["PASSWORD", "PASS", "SECRET", "TOKEN", "API_KEY"]
+            .iter()
+            .any(|w| k.contains(w))
+        {
+            v.clear();
+        }
+        strip(v);
+    }
+    c
+}
+
 /// One row of `instances.json`: enough for the page to pick it, label it and show how to connect.
-fn instance_json(i: &Inst) -> Value {
+/// `secrets` is `Some` only for a request carrying the access token; without it every password,
+/// key and URL credential is blank.
+fn instance_json(i: &Inst, secrets: Option<&paddock_core::secrets::Secrets>) -> Value {
     let def = catalog::find(&i.engine);
-    let conn = def.map(|d| paddock_core::dbtools::connection(d, i.port, None));
+    let conn = def.map(|d| {
+        let c = paddock_core::dbtools::connection(d, i.port, None);
+        match secrets {
+            Some(s) => c.with_secrets(s),
+            None => redacted(c),
+        }
+    });
     json!({
         "name": i.name, "engine": i.engine, "port": i.port, "id": i.key, "family": family(i),
         "browse": match i.kind {
@@ -1122,32 +1162,41 @@ mod tests {
             key: port.to_string(),
             file: None,
         };
-        let v = instance_json(&mk("rabbitmq", Kind::Other, 5672));
+        let v = instance_json(
+            &mk("rabbitmq", Kind::Other, 5672),
+            Some(&Default::default()),
+        );
         assert_eq!(
             (v["browse"].as_str(), v["family"].as_str()),
             (Some("none"), Some("amqp"))
         );
         assert_eq!(v["ui"], "http://127.0.0.1:15672");
         assert_eq!(v["env"]["AMQP_URL"], "amqp://guest:guest@127.0.0.1:5672");
-        let v = instance_json(&mk("clickhouse", Kind::Ch, 8123));
+        let v = instance_json(&mk("clickhouse", Kind::Ch, 8123), Some(&Default::default()));
         assert_eq!(
             (v["browse"].as_str(), v["family"].as_str(), v["id"].as_str()),
             (Some("clickhouse"), Some("clickhouse"), Some("8123"))
         );
         assert_eq!(
-            instance_json(&mk("postgres", Kind::Pg, 5432))["browse"],
+            instance_json(&mk("postgres", Kind::Pg, 5432), Some(&Default::default()))["browse"],
             "sql"
         );
         assert_eq!(
-            instance_json(&mk("mongodb", Kind::Other, 27017))["family"],
+            instance_json(
+                &mk("mongodb", Kind::Other, 27017),
+                Some(&Default::default())
+            )["family"],
             "mongo"
         );
         assert_eq!(
-            instance_json(&mk("keydb", Kind::Other, 6379))["family"],
+            instance_json(&mk("keydb", Kind::Other, 6379), Some(&Default::default()))["family"],
             "redis"
         );
         assert_eq!(
-            instance_json(&mk("cockroachdb", Kind::Other, 26257))["family"],
+            instance_json(
+                &mk("cockroachdb", Kind::Other, 26257),
+                Some(&Default::default())
+            )["family"],
             "cockroach"
         );
         let lite = Inst {
@@ -1158,7 +1207,7 @@ mod tests {
             key: "sqlite:shop:db.sqlite".into(),
             file: None,
         };
-        let v = instance_json(&lite);
+        let v = instance_json(&lite, None);
         assert_eq!(
             (v["browse"].as_str(), v["family"].as_str(), v["id"].as_str()),
             (
@@ -1248,5 +1297,36 @@ mod tests {
         for c in ["id", "email", "name", "created_at"] {
             assert!(!is_secret_col(c), "{c}");
         }
+    }
+
+    #[test]
+    fn instances_without_the_token_carry_no_secret() {
+        let secrets: paddock_core::secrets::Secrets =
+            ["s3cr3t-a", "s3cr3t-b", "s3cr3t-c", "s3cr3t-d"].map(String::from);
+        for d in catalog::CATALOG {
+            let i = Inst {
+                name: d.name.into(),
+                engine: d.name.into(),
+                port: d.default_port,
+                kind: Kind::Other,
+                key: d.default_port.to_string(),
+                file: None,
+            };
+            let open = instance_json(&i, None).to_string();
+            for bad in ["s3cr3t", "{secret", "guest:guest"] {
+                assert!(!open.contains(bad), "{}: {open}", d.name);
+            }
+        }
+        let q = Inst {
+            name: "q".into(),
+            engine: "qdrant".into(),
+            port: 6333,
+            kind: Kind::Other,
+            key: "6333".into(),
+            file: None,
+        };
+        assert!(instance_json(&q, Some(&secrets))
+            .to_string()
+            .contains("s3cr3t-a"));
     }
 }
