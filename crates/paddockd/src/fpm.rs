@@ -986,7 +986,6 @@ fn derive_fpm(php_bin: &Path) -> Option<PathBuf> {
 
 /// Debian/Ubuntu name it by version: `/usr/bin/php` → (symlink) `php8.4`, whose
 /// FPM is `/usr/sbin/php-fpm8.4`.
-#[cfg(unix)]
 fn versioned_fpm(php_bin: &Path) -> Option<PathBuf> {
     let real = php_bin.canonicalize().ok()?;
     let version = real.file_name()?.to_str()?.strip_prefix("php")?;
