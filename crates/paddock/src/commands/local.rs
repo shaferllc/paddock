@@ -990,7 +990,7 @@ pub fn services(home: Option<&str>, json: bool) -> Result<()> {
                     // Laravel-style .env variables to reach this instance.
                     "env": paddock_core::catalog::find(&s.engine)
                         .map(|d| {
-                            let secrets = paddock_core::secrets::of(home, &s.name);
+                            let secrets = paddock_core::secrets::of(None, &s.name);
                             let mut env = paddock_core::catalog::env_vars(d, s.port, None);
                             env.values_mut()
                                 .for_each(|v| *v = paddock_core::secrets::fill(v, &secrets));
@@ -1538,7 +1538,7 @@ fn service_info(home: Option<&str>, target: &str) -> Result<()> {
         .with_context(|| format!("no service named `{target}`"))?;
     let conn = paddock_core::catalog::find(&s.engine).map(|d| {
         paddock_core::dbtools::connection(d, s.port, None)
-            .with_secrets(&paddock_core::secrets::of(home, &s.name))
+            .with_secrets(&paddock_core::secrets::of(None, &s.name))
     });
     let (url, cmd) = conn
         .as_ref()

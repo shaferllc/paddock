@@ -79,3 +79,12 @@ test.describe("services: data and app stack engines", () => {
     await expect(models.getByText("qwen3:0.6b")).toBeVisible();
   });
 });
+
+test("pgvector is enabled per database after confirming", async ({ page }) => {
+  await openApp(page, "db-schemas");
+  await page.getByRole("button", { name: "Enable pgvector" }).first().click();
+  const confirm = page.locator("dialog").filter({ hasText: "CREATE EXTENSION vector" });
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole("button", { name: "Enable", exact: true }).click();
+  await expect(page.getByText(/Enabled pgvector in/)).toBeVisible();
+});

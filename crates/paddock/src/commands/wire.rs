@@ -226,7 +226,7 @@ fn services_from_daemon(home: Option<&str>) -> Result<Vec<Svc>> {
         Response::ServiceList { services } => Ok(services
             .into_iter()
             .map(|s| Svc {
-                secrets: paddock_core::secrets::of(home, &s.name),
+                secrets: paddock_core::secrets::of(None, &s.name),
                 name: s.name,
                 engine: s.engine,
                 port: s.port,

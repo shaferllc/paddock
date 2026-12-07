@@ -386,6 +386,7 @@ export async function mockRun(args: string[]): Promise<string> {
     case "mail": { const r = await mailRun(args, mails); if (r !== undefined) return r; } if (b === "clear") mails.length = 0; return "ok";
     case "db": {
       if (b === "list") return dbs.join("\n");
+      if (b === "vector") return `Enabled pgvector in \`${c}\`.`;
       if (b === "create") dbs.push(c); if (b === "drop") dbs.splice(dbs.indexOf(c), 1);
       return b === "backup" ? "Wrote ~/.dpl/backups/" + c + ".sql" : "ok";
     }
