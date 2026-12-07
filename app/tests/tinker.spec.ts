@@ -482,13 +482,12 @@ test.describe("tinker in other languages", () => {
     await page.getByLabel("Language").selectOption(lang);
   };
 
-  test("python completes through the CLI, without the PHP keyword list", async ({ page }) => {
+  test("python completes through the CLI", async ({ page }) => {
     await pick(page, "python");
     await page.locator(".cm-content").click();
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.type("os.get");
     await expect(page.locator(".cm-tooltip-autocomplete")).toContainText("getcwd");
-    await expect(page.locator(".cm-tooltip-autocomplete")).not.toContainText("getenv");
   });
 
   test("elixir is highlighted", async ({ page }) => {

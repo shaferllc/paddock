@@ -24,6 +24,15 @@ struct Line<'a> {
     continued: bool,
 }
 
+/// Is a `{` after `before` (the same line so far) a block of statements?
+fn opens_block(before: &str) -> bool {
+    let b = before.trim_end();
+    b.is_empty()
+        || [")", "=>", "else", "try", "finally", "do"]
+            .iter()
+            .any(|end| b.ends_with(end))
+}
+
 fn scan(code: &str, lang: Lang) -> Vec<Line<'_>> {
     let mut out = Vec::new();
     let mut stack: Vec<char> = Vec::new();
@@ -67,7 +76,14 @@ fn scan(code: &str, lang: Lang) -> Vec<Line<'_>> {
                 masked.push_str(q);
             } else {
                 match c {
-                    '(' | '[' | '{' => stack.push(c),
+                    '(' | '[' => stack.push(c),
+                    // `o` marks a JavaScript class body or object literal, where
+                    // no statement can be added.
+                    '{' => stack.push(if lang == Lang::Js && !opens_block(&masked) {
+                        'o'
+                    } else {
+                        '{'
+                    }),
                     ')' | ']' | '}' => {
                         stack.pop();
                     }
@@ -280,6 +296,8 @@ pub(super) fn rewrite(language: &str, code: &str) -> String {
             Some(if lang == Lang::Python { "pass" } else { "" }.to_string())
         } else if show {
             match &assigned {
+                // As the last line, the value becomes the result.
+                Ok(Some(name)) if is_last => Some(format!("{stmt}; {name}")),
                 Ok(Some(name)) => Some(format!("{stmt}; dump({name})")),
                 // The last expression is the result already.
                 Ok(None) if !is_last => Some(format!("dump({stmt})")),
@@ -350,6 +368,18 @@ mod tests {
     }
 
     #[test]
+    fn rewrites_inside_function_bodies() {
+        assert_eq!(
+            rewrite(
+                "javascript",
+                "function f() {\n  const y = 1 //?\n  return y\n}\nf()"
+            ),
+            "function f() {\n  const y = 1; dump(y) //?\n  return y\n}\nf()"
+        );
+        assert_eq!(rewrite("python", "x = 1 #?"), "x = 1; x #?");
+    }
+
+    #[test]
     fn leaves_anything_unsure_alone() {
         for (lang, code) in [
             ("python", "s = \"\"\"\nfoo()  #?\n\"\"\"\ns"),
@@ -358,6 +388,8 @@ mod tests {
             ("python", "for x in y:  #?\n    pass"),
             ("javascript", "if (x)\n  go() //?\n1"),
             ("javascript", "const o = {\n  a: 1 //?\n}\no"),
+            ("javascript", "const o = {\n  a //?\n}\no"),
+            ("javascript", "class A {\n  x = 1 //?\n}\nnew A()"),
             ("javascript", "foo() //?\n  .then(x)"),
             ("javascript", "const { a } = o //?\na"),
             ("javascript", "'http://?'\n`\n//?\n`"),

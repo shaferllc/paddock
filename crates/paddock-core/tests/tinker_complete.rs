@@ -223,6 +223,11 @@ fn magic_comments_dump_with_their_line() {
             "const x = 40 //?\n'ab'.length // ?\nnope() // !\nMath.max(x) // time\nx + 2",
         ),
         (
+            "node",
+            "typescript",
+            "const x: number = 40 //?\n'ab'.length // ?\nnope() // !\nMath.max(x) // time\nx + 2",
+        ),
+        (
             "ruby",
             "ruby",
             "x = 40 #?\n'ab'.length # ?\nnope # !\n[x].sum # time\nx + 2",

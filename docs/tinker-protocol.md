@@ -135,7 +135,7 @@ AI keys) live in the OS keychain (macOS `security`, elsewhere a 0600 file under
 ```
 paddock tinker                      # existing interactive REPL, unchanged
 paddock tinker run [SITE] [--conn ID] [--file F | --code S | stdin] [--driver D] [--stream] [--json] [--no-queries] [--timeout MS]
-paddock tinker complete [SITE] --code S --cursor N
+paddock tinker complete [SITE] --code S --cursor N [--lang L]
 paddock tinker drivers              # list drivers + detection status per site
 paddock tinker conn list|add|remove|test|import-forge
 paddock tinker history [SITE] [--limit N] | clear      # ~/.paddock/tinker/history.jsonl (capped, rotated)
@@ -241,7 +241,7 @@ and a connected model can never widen it:
   Only the interactive/`--yes` `trust` CLI command writes the store; connections
   other than local never get `custom_driver_trusted`.
 * **CLI**: `paddock tinker run [SITE] ... [--read-only] [--no-history]`,
-  `complete [SITE] --code S [--cursor N]` (prints NDJSON), `drivers [SITE]`,
+  `complete [SITE] --code S [--cursor N] [--lang L]` (prints NDJSON), `drivers [SITE]`,
   `history [SITE|clear] [--limit N]`, `snippet list|save|show|delete|import|export`,
   `trust [SITE] [--yes]`, `untrust [SITE]`. With `--json` (no `--stream`) `run`
   prints `{ok, events[]}`. Exit status: 0 when the code ran fine, 1 when it
