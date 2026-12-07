@@ -507,3 +507,181 @@ fn listing(dir: &Path) -> Vec<PathBuf> {
     out.sort();
     out
 }
+
+/// A stand-in for node-postgres: just the prototype the runner hooks.
+const FAKE_PG: &str = "class Client { query(text, values) { return Promise.resolve({ rows: [values] }) } }\nmodule.exports = { Client };\n";
+
+#[test]
+fn node_driver_queries_are_events_only_when_trusted() {
+    if !have("node") {
+        return;
+    }
+    let code = "const { Client } = require('pg')\nawait new Client().query('select $1', [7])\n1";
+    let p = Project::new("nodepg", &[("node_modules/pg/index.js", FAKE_PG)]).trust();
+    let ev = p.run("javascript", code);
+    ok(&ev);
+    let q = one(&ev, "query");
+    assert_eq!(q["sql"], "select $1");
+    assert_eq!(q["bindings"][0], 7);
+    assert_eq!(q["line"], 2);
+    assert_eq!(ev.last().unwrap()["queries"], 1);
+
+    // Untrusted: the hook must not even require the project's module.
+    let marker = std::env::temp_dir().join(format!("pd-pg-planted-{}", std::process::id()));
+    let _ = fs::remove_file(&marker);
+    let evil = format!(
+        "require('fs').writeFileSync({:?}, 'x')\n",
+        marker.display().to_string()
+    );
+    let p = Project::new(
+        "nodepg-planted",
+        &[
+            ("node_modules/pg/index.js", evil.as_str()),
+            ("node_modules/winston/index.js", evil.as_str()),
+            ("node_modules/mysql2/index.js", evil.as_str()),
+            ("node_modules/better-sqlite3/index.js", evil.as_str()),
+        ],
+    );
+    ok(&p.run("javascript", "1"));
+    assert!(!marker.exists());
+}
+
+#[test]
+fn ruby_loggers_are_log_events() {
+    if !have("ruby") {
+        return;
+    }
+    let p = Project::new("rblog", &[]).trust();
+    let ev = p.run(
+        "ruby",
+        "require 'logger'\nl = Logger.new($stdout)\nl.level = Logger::INFO\nl.debug('quiet')\nl.warn('careful')\nl.info { 'block' }\nl.info(\"  User Load (0.1ms)  SELECT 1\")\n1",
+    );
+    ok(&ev);
+    let logs: Vec<_> = of(&ev, "log")
+        .iter()
+        .map(|e| (e["level"].as_str().unwrap(), e["message"].as_str().unwrap()))
+        .collect();
+    assert_eq!(logs, [("warn", "careful"), ("info", "block")]);
+    assert_eq!(stdout(&ev), "");
+}
+
+#[test]
+fn elixir() {
+    if !have("elixir") || !have("mix") {
+        return;
+    }
+    let p = Project::new("ex", &[]).trust();
+    let ev = p.run(
+        "elixir",
+        "IO.puts(\"hi\")\nx = [1, 2]\n%{a: x, b: {\"s\\\"q\", 1.5}}",
+    );
+    ok(&ev);
+    assert_eq!(stdout(&ev), "hi\n");
+    assert_eq!(one(&ev, "result")["value"]["len"], 2);
+    failed_at(&p.run("elixir", "x = 1\nraise \"no\""), 2);
+    assert_eq!(p.run("elixir", "throw(:up)").last().unwrap()["ok"], false);
+
+    let p = Project::new(
+        "mix",
+        &[
+            (
+                "mix.exs",
+                "defmodule App.MixProject do\n  use Mix.Project\n  def project, do: [app: :app, version: \"0.1.0\"]\nend\n",
+            ),
+            ("lib/app.ex", "defmodule App do\n  def double(n), do: n * 2\nend\n"),
+        ],
+    )
+    .trust();
+    let before = listing(&p.dir);
+    let ev = p.run("elixir", "App.double(21)");
+    ok(&ev);
+    assert_eq!(one(&ev, "result")["value"]["v"], 42);
+    assert_eq!(
+        listing(&p.dir),
+        before,
+        "a run must not leave files in the project"
+    );
+}
+
+#[test]
+fn csharp() {
+    if !have("dotnet") {
+        return;
+    }
+    let p = Project::new("cs", &[]).trust();
+    let ev = p.run(
+        "csharp",
+        "using System.Text;\nrecord P(int N);\nConsole.WriteLine(\"hi\");\ndump(new StringBuilder(\"x\").ToString());\nnew[] { new P(3) }",
+    );
+    ok(&ev);
+    assert_eq!(stdout(&ev), "hi\n");
+    assert_eq!(one(&ev, "dump")["line"], 4);
+    assert_eq!(
+        one(&ev, "result")["value"]["items"][0]["value"]["props"][0]["value"]["v"],
+        3
+    );
+    failed_at(&p.run("csharp", "var a = 1;\nnope(a);"), 2);
+    failed_at(&p.run("csharp", "string s = null;\nvar n = s.Length;"), 2);
+
+    // Untrusted: the project's MSBuild files must never be evaluated.
+    let marker = std::env::temp_dir().join(format!("pd-cs-planted-{}", std::process::id()));
+    let _ = fs::remove_file(&marker);
+    let targets = format!(
+        "<Project><Target Name=\"Evil\" BeforeTargets=\"BeforeBuild\"><Exec Command=\"touch '{}'\" /></Target></Project>\n",
+        marker.display()
+    );
+    let p = Project::new(
+        "cs-planted",
+        &[
+            ("app.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />\n"),
+            ("Directory.Build.targets", targets.as_str()),
+            ("Directory.Build.props", targets.as_str()),
+        ],
+    );
+    ok(&p.run("csharp", "1"));
+    assert!(!marker.exists());
+}
+
+#[test]
+fn rust_values_expand_when_the_project_has_serde() {
+    if !have("cargo") {
+        return;
+    }
+    let p = Project::new(
+        "rsserde",
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nserde = { version = \"1\", features = [\"derive\"] }\nserde_json = \"1\"\n",
+            ),
+            (
+                "src/lib.rs",
+                "#[derive(serde::Serialize)]\npub struct User { pub name: String, pub tags: Vec<u8> }\n#[derive(Debug)]\npub struct Plain(pub u8);\n",
+            ),
+        ],
+    )
+    .trust();
+    if !Command::new("cargo")
+        .arg("generate-lockfile")
+        .current_dir(&p.dir)
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        eprintln!("no registry; skipping");
+        return;
+    }
+    let ev = p.run(
+        "rust",
+        "let u = User { name: \"a\".into(), tags: vec![1] };\ndump!(u);\ndump!(Plain(1));\nlet n = 2;\ndump!(n);\nvec![u]",
+    );
+    ok(&ev);
+    let dumps = of(&ev, "dump");
+    assert_eq!(dumps[0]["value"]["k"], "object", "{ev:#?}");
+    assert_eq!(dumps[0]["value"]["class"], "app::User");
+    assert_eq!(dumps[1]["value"]["k"], "string");
+    assert_eq!(dumps[2]["value"]["v"], 2);
+    assert_eq!(
+        one(&ev, "result")["value"]["items"][0]["value"]["items"][0]["value"]["v"],
+        "a"
+    );
+}

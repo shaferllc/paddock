@@ -1241,7 +1241,7 @@ pub fn project_bin_dirs(home: Option<&str>, project: &Path) -> Vec<PathBuf> {
 }
 
 /// A `.csproj`, `.fsproj`, `.vbproj` or solution file in `dir`.
-fn has_dotnet_project(dir: &Path) -> bool {
+pub(crate) fn has_dotnet_project(dir: &Path) -> bool {
     std::fs::read_dir(dir).is_ok_and(|rd| {
         rd.flatten().any(|e| {
             e.path().extension().is_some_and(|x| {

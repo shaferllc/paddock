@@ -149,7 +149,7 @@ export async function tinkerRun(args: string[]): Promise<string> {
     return "";
   }
   if (sub === "languages") {
-    const all: [string, string, string][] = [["php", "PHP", "PHP_VERSION"], ["python", "Python", "import sys\nsys.version"], ["javascript", "JavaScript", "process.version"], ["ruby", "Ruby", "RUBY_VERSION"], ["sql", "SQL", "select 1 as one;"], ["elixir", "Elixir", "1 + 1"]];
+    const all: [string, string, string][] = [["php", "PHP", "PHP_VERSION"], ["python", "Python", "import sys\nsys.version"], ["javascript", "JavaScript", "process.version"], ["ruby", "Ruby", "RUBY_VERSION"], ["sql", "SQL", "select 1 as one;"], ["csharp", "C#", "1 + 1"], ["elixir", "Elixir", "1 + 1"]];
     const site = a3?.startsWith("--") ? "" : a3;
     return JSON.stringify({ detected: "php", trusted: site === "beacon", languages: all.map(([id, label, starter]) => ({ id, label, starter, available: id !== "elixir" })) });
   }

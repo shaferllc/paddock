@@ -1,0 +1,59 @@
+
+// Appended for sqlx, which reports each statement to the `log` crate (target
+// `sqlx::query`) as `summary=".." db.statement=".." .. elapsed_secs=N`. The
+// text has no bindings.
+struct SqlxTap;
+
+impl log::Log for SqlxTap {
+    fn enabled(&self, m: &log::Metadata<'_>) -> bool {
+        m.target() == "sqlx::query"
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if !self.enabled(record.metadata()) {
+            return;
+        }
+        let line = record.args().to_string();
+        let full = quoted(&line, "db.statement=").unwrap_or_default();
+        let sql = if full.trim().is_empty() {
+            quoted(&line, "summary=").unwrap_or_default()
+        } else {
+            full
+        };
+        let secs: f64 = line
+            .split_once("elapsed_secs=")
+            .and_then(|(_, r)| r.split_whitespace().next())
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0.0);
+        if !sql.is_empty() {
+            crate::pd::query(sql.trim(), secs * 1000.0, "sqlx");
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+/// The Rust-debug-quoted string after `key`.
+fn quoted(line: &str, key: &str) -> Option<String> {
+    let mut chars = line.split_once(key)?.1.strip_prefix('"')?.chars();
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => out.push(match chars.next()? {
+                'n' => '\n',
+                't' => '\t',
+                'r' => '\r',
+                other => other,
+            }),
+            c => out.push(c),
+        }
+    }
+    None
+}
+
+pub fn watch_sqlx() {
+    if log::set_logger(&SqlxTap).is_ok() {
+        log::set_max_level(log::LevelFilter::Debug);
+    }
+}

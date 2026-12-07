@@ -21,6 +21,31 @@ pub fn emit(t: &str, body: &str) {
     println!("{{\"t\":\"{t}\",{body},\"n\":{}}}", q(&n));
 }
 
+/// `(&Wrap(&value)).pd_node()` picks `ViaSerde` when the value is `Serialize`
+/// (see rt_serde) and falls back to this through one more auto-ref.
+pub struct Wrap<'a, T: ?Sized>(pub &'a T);
+
+pub trait ViaDebug {
+    fn pd_node(&self) -> String;
+}
+
+impl<T: Debug + ?Sized> ViaDebug for &Wrap<'_, T> {
+    fn pd_node(&self) -> String {
+        node(self.0)
+    }
+}
+
+fn text(s: &str, ty: &str) -> String {
+    let len = s.chars().count();
+    let cut: String = s.chars().take(20000).collect();
+    format!(
+        "{{\"k\":\"string\",\"v\":{},\"len\":{len},\"truncated\":{},\"class\":{}}}",
+        q(&cut),
+        len > 20000,
+        q(ty)
+    )
+}
+
 fn node<T: Debug + ?Sized>(v: &T) -> String {
     let ty = std::any::type_name::<T>();
     let base = ty.trim_start_matches('&');
@@ -35,27 +60,37 @@ fn node<T: Debug + ?Sized>(v: &T) -> String {
         }
         _ => {}
     }
-    let text = if base == "str" || base == "alloc::string::String" {
-        format!("{v:?}")
+    if base == "str" || base == "alloc::string::String" {
+        text(&format!("{v:?}"), ty)
     } else {
-        s
-    };
-    let len = text.chars().count();
-    let cut: String = text.chars().take(20000).collect();
-    format!(
-        "{{\"k\":\"string\",\"v\":{},\"len\":{len},\"truncated\":{},\"class\":{}}}",
-        q(&cut),
-        len > 20000,
-        q(ty)
-    )
-}
-
-pub fn result<T: Debug>(line: u32, v: &T) {
-    if std::any::type_name::<T>() != "()" {
-        emit("result", &format!("\"line\":{line},\"value\":{}", node(v)));
+        text(&s, ty)
     }
 }
 
-pub fn dump<T: Debug + ?Sized>(line: u32, v: &T) {
-    emit("dump", &format!("\"line\":{line},\"value\":{}", node(v)));
+static QUERIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn queries() -> u64 {
+    QUERIES.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn query(sql: &str, ms: f64, connection: &str) {
+    QUERIES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    emit(
+        "query",
+        &format!(
+            "\"sql\":{},\"bindings\":[],\"ms\":{ms:.3},\"connection\":{}",
+            q(sql),
+            q(connection)
+        ),
+    );
+}
+
+pub fn result<T: ?Sized>(line: u32, _: &T, node: impl FnOnce() -> String) {
+    if std::any::type_name::<T>() != "()" {
+        emit("result", &format!("\"line\":{line},\"value\":{}", node()));
+    }
+}
+
+pub fn dump(line: u32, node: String) {
+    emit("dump", &format!("\"line\":{line},\"value\":{node}"));
 }

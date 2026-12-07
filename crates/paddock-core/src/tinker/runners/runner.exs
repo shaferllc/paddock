@@ -68,12 +68,52 @@ defmodule PaddockTinker do
   def node(v, _), do: other(v)
   defp other(v), do: ~s({"k":"string","v":#{q(inspect(v))},"len":0})
 
+  # Ecto announces every query through telemetry, in the process that ran it.
+  def watch_ecto(counter) do
+    :erlang.system_flag(:backtrace_depth, 30)
+
+    if Code.ensure_loaded?(:telemetry) do
+      for {app, _, _} <- Application.loaded_applications(),
+          repo <- Application.get_env(app, :ecto_repos, []),
+          Code.ensure_loaded?(repo) and function_exported?(repo, :config, 0),
+          prefix = repo.config()[:telemetry_prefix],
+          is_list(prefix) do
+        apply(:telemetry, :attach, [{__MODULE__, repo}, prefix ++ [:query], &__MODULE__.on_query/4, {repo, counter}])
+      end
+    end
+  end
+
+  def on_query(_event, measurements, meta, {repo, counter}) do
+    :counters.add(counter, 1, 1)
+    us = System.convert_time_unit(measurements[:total_time] || 0, :native, :microsecond)
+    {:current_stacktrace, stack} = Process.info(self(), :current_stacktrace)
+
+    line =
+      Enum.find_value(stack, "null", fn {_, _, _, info} ->
+        if to_string(info[:file]) == "tinker", do: info[:line]
+      end)
+
+    binds =
+      Enum.map_join(meta[:params] || [], ",", fn
+        nil -> "null"
+        b when is_number(b) or is_boolean(b) -> to_string(b)
+        b when is_binary(b) -> q(b)
+        b -> q(inspect(b))
+      end)
+
+    emit("query", ~s("sql":#{q(meta[:query] || "")},"bindings":[#{binds}],"ms":#{us / 1000},"connection":#{q(inspect(repo))},"line":#{line}))
+  end
+
   def run do
     emit("start", ~s("driver":"plain","language":"elixir","runtime":#{q("Elixir " <> System.version())}))
     code = System.get_env("PADDOCK_TINKER_CODE") || ""
 
+    counter = :counters.new(1, [])
+
     ok =
       try do
+        watch_ecto(counter)
+
         {value, _} = Code.eval_string(code, [], file: "tinker")
         emit("result", ~s("line":null,"value":#{node(value, 0)}))
         true
@@ -87,9 +127,13 @@ defmodule PaddockTinker do
 
           emit("error", ~s("class":#{q(inspect(e.__struct__))},"message":#{q(Exception.message(e))},"file":"tinker","line":#{line},"trace":[]))
           false
+      catch
+        kind, reason ->
+          emit("error", ~s("class":#{q(to_string(kind))},"message":#{q(inspect(reason))},"file":"tinker","line":0,"trace":[]))
+          false
       end
 
-    emit("end", ~s("ms":0,"memory_peak":#{:erlang.memory(:total)},"queries":0,"ok":#{ok}))
+    emit("end", ~s("ms":0,"memory_peak":#{:erlang.memory(:total)},"queries":#{:counters.get(counter, 1)},"ok":#{ok}))
   end
 end
 

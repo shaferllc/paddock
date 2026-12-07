@@ -21,7 +21,9 @@ use serde::Serialize;
 
 use super::events::{Event, Frame};
 use super::transport::{Spawn, REQ_ENV};
-use super::{execute, request, sql, trust, ExecOptions, Outcome, Request, Target};
+use super::{build_cache, execute, request, sql, trust, ExecOptions, Outcome, Request, Target};
+
+mod csharp;
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Language {
@@ -52,6 +54,7 @@ pub const LANGUAGES: &[Language] = &[
     lang!("go", "Go", "go", "words := strings.Fields(\"hello from go\")\nwords"),
     lang!("rust", "Rust", "cargo", "let squares: Vec<u32> = (1..=5).map(|n| n * n).collect();\nsquares"),
     lang!("java", "Java", "javac", "var list = List.of(\"hello\", \"from\", \"java\");\nlist"),
+    lang!("csharp", "C#", "dotnet", "var squares = Enumerable.Range(1, 5).Select(n => n * n).ToList();\nsquares"),
     lang!("elixir", "Elixir", "elixir", "Enum.map(1..5, &(&1 * &1))"),
     lang!("swift", "Swift", "swiftc", "let squares = (1...5).map { $0 * $0 }\nsquares"),
     lang!("lua", "Lua", "lua", "local t = {}\nfor i = 1, 5 do t[i] = i * i end\nt"),
@@ -96,6 +99,8 @@ pub fn detect(dir: &Path) -> &'static str {
         "rust"
     } else if any(&["pom.xml", "build.gradle", "build.gradle.kts"]) {
         "java"
+    } else if has("global.json") || crate::runtimes::has_dotnet_project(dir) {
+        "csharp"
     } else if has("Package.swift") {
         "swift"
     } else if any(&["tsconfig.json", "deno.json", "deno.jsonc"]) {
@@ -314,6 +319,17 @@ const INJECTORS: &[&str] = &[
     "RUSTC_WRAPPER",
     "RUSTC_WORKSPACE_WRAPPER",
     "ERL_LIBS",
+    "ERL_AFLAGS",
+    "ERL_ZFLAGS",
+    "MIX_EXS",
+    "DOTNET_STARTUP_HOOKS",
+    "DOTNET_ADDITIONAL_DEPS",
+    "CORECLR_ENABLE_PROFILING",
+    "CORECLR_PROFILER",
+    "CORECLR_PROFILER_PATH",
+    "MSBuildExtensionsPath",
+    "MSBuildSDKsPath",
+    "MSBUILD_EXE_PATH",
     "ERL_FLAGS",
     "ELIXIR_ERL_OPTIONS",
     "PSQLRC",
@@ -518,6 +534,7 @@ pub(super) fn run(
         "go" => go(&ctx, &scratch_dir, on_event),
         "rust" => rust(&ctx, &scratch.0, on_event),
         "java" => java(&ctx, &scratch.0, on_event),
+        "csharp" => csharp::run(&ctx, &scratch_dir, on_event),
         "swift" => swift(&ctx, &scratch.0, on_event),
         _ => script(&ctx, &scratch.0, on_event),
     }
@@ -536,7 +553,16 @@ fn script(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Res
         ("PADDOCK_TINKER_CODE", ctx.req.code.clone()),
     ];
     let has = |f: &str| ctx.trusted && ctx.project.join(f).exists();
+    if ctx.req.options.read_only
+        && !matches!(
+            req.language.as_str(),
+            "python" | "ruby" | "javascript" | "typescript"
+        )
+    {
+        bail!("read-only runs are not supported for {}", req.language);
+    }
     let ruby_env;
+    let elixir_env;
     let (argv, runner, extra): (Vec<String>, &str, &[(&str, String)]) = match req.language.as_str()
     {
         "python" => {
@@ -609,23 +635,25 @@ fn script(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Res
         "elixir" => {
             let file = tmp.join("runner.exs");
             fs::write(&file, include_str!("runners/runner.exs"))?;
+            let mut env = plain.to_vec();
             let argv = if has("mix.exs") {
-                vec![s(&ctx.need("mix")?), "run".into(), s(&file)]
+                let mix = s(&ctx.need("mix")?);
+                // `_build` goes to Paddock's cache, not into the project.
+                let key = format!("elixir-{}", cache_key(&ctx.project));
+                env.push(("MIX_BUILD_PATH", s(&build_cache::dir(ctx.home, &key)?)));
+                let compile = ctx.spawn(vec![mix.clone(), "compile".into()], &ctx.cwd, &env);
+                if let Some((text, out)) = build(ctx, &compile)? {
+                    return Ok(build_failed(ctx, "elixir", &text, out, 0, on_event));
+                }
+                vec![mix, "run".into(), "--no-compile".into(), s(&file)]
             } else {
                 vec![s(&ctx.need("elixir")?), s(&file)]
             };
-            (argv, "", &plain)
+            elixir_env = env;
+            (argv, "", &elixir_env)
         }
         other => bail!("no runner for `{other}`"),
     };
-    if ctx.req.options.read_only
-        && !matches!(
-            req.language.as_str(),
-            "python" | "ruby" | "javascript" | "typescript"
-        )
-    {
-        bail!("read-only runs are not supported for {}", req.language);
-    }
     let spawn = ctx.spawn(argv, &ctx.cwd, extra);
     ctx.exec(&spawn, Some(runner.to_string()), false, on_event)
 }
@@ -801,6 +829,12 @@ pub(super) fn tail_expr(code: &str) -> Option<(u32, usize, String)> {
         "System.out.printf",
         "dump",
         "dump!",
+        "using",
+        "foreach",
+        "record",
+        "namespace",
+        "Console.WriteLine",
+        "Console.Write",
     ];
     if expr.is_empty() || expr.starts_with('}') || STATEMENTS.contains(&word.as_str()) {
         return None;
@@ -997,6 +1031,60 @@ fn rust_lib(project: &Path) -> Option<(String, String)> {
     Some((package, name))
 }
 
+fn cache_key(dir: &Path) -> String {
+    crate::snapshot::sha256_hex(s(dir).as_bytes())[..16].to_string()
+}
+
+/// The newest version of `name` in a `Cargo.lock`.
+fn locked(lock: &toml::Value, name: &str) -> Option<String> {
+    lock.get("package")?
+        .as_array()?
+        .iter()
+        .filter(|p| p.get("name").and_then(|n| n.as_str()) == Some(name))
+        .filter_map(|p| p.get("version")?.as_str())
+        .max_by_key(|v| crate::runtimes::version_key(v))
+        .map(String::from)
+}
+
+/// What the project's lock file lets the runtime do: extra dependencies (pinned
+/// to the project's versions so they unify), source for `pd.rs`, and the calls
+/// that switch query capture on.
+fn rust_extras(lock: &str, trace_queries: bool) -> (String, String, String) {
+    let (mut deps, mut pd, mut hooks) = (String::new(), String::new(), String::new());
+    let Ok(lock) = toml::from_str::<toml::Value>(lock) else {
+        return (deps, "pub trait ViaSerde {}\n".into(), hooks);
+    };
+    let dep = |deps: &mut String, name: &str, v: &str, extra: &str| {
+        deps.push_str(&format!(
+            "{name} = {{ version = \"={v}\", default-features = false{extra} }}\n"
+        ));
+    };
+    match (locked(&lock, "serde"), locked(&lock, "serde_json")) {
+        (Some(serde), Some(json)) => {
+            dep(&mut deps, "serde", &serde, ", features = [\"std\"]");
+            dep(&mut deps, "serde_json", &json, ", features = [\"std\"]");
+            pd.push_str(include_str!("runners/rt_serde.rs.txt"));
+        }
+        _ => pd.push_str("pub trait ViaSerde {}\n"),
+    }
+    if !trace_queries {
+        return (deps, pd, hooks);
+    }
+    let diesel =
+        locked(&lock, "diesel").filter(|v| crate::runtimes::version_key(v).0 >= vec![2, 2]);
+    if let Some(v) = diesel {
+        dep(&mut deps, "diesel", &v, "");
+        pd.push_str(include_str!("runners/rt_diesel.rs.txt"));
+        hooks.push_str("pd::watch_diesel();\n");
+    }
+    if let (Some(_), Some(v)) = (locked(&lock, "sqlx-core"), locked(&lock, "log")) {
+        dep(&mut deps, "log", &v, ", features = [\"std\"]");
+        pd.push_str(include_str!("runners/rt_sqlx.rs.txt"));
+        hooks.push_str("pd::watch_sqlx();\n");
+    }
+    (deps, pd, hooks)
+}
+
 fn rust(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Result<Outcome> {
     no_read_only(ctx)?;
     let cargo = s(&ctx.need("cargo")?);
@@ -1005,6 +1093,7 @@ fn rust(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
         "[package]\nname = \"paddock_tinker\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n\n[dependencies]\n",
     );
     let mut uses = String::new();
+    let (mut pd_extra, mut hooks) = ("pub trait ViaSerde {}\n".to_string(), String::new());
     if let Some((package, name)) = &lib {
         manifest.push_str(&format!(
             "{package} = {{ path = {} }}\n",
@@ -1013,27 +1102,35 @@ fn rust(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
         uses = format!("use {name}::*;\n");
         // Same versions as the project, without touching its lock file.
         let _ = fs::copy(ctx.project.join("Cargo.lock"), tmp.join("Cargo.lock"));
+        let lock = fs::read_to_string(ctx.project.join("Cargo.lock")).unwrap_or_default();
+        let (deps, pd, calls) = rust_extras(&lock, ctx.req.options.trace_queries);
+        manifest.push_str(&deps);
+        (pd_extra, hooks) = (pd, calls);
     }
     fs::create_dir_all(tmp.join("src"))?;
     fs::write(tmp.join("Cargo.toml"), manifest)?;
-    fs::write(tmp.join("src/pd.rs"), include_str!("runners/rt.rs.txt"))?;
+    fs::write(
+        tmp.join("src/pd.rs"),
+        format!("{}{pd_extra}", include_str!("runners/rt.rs.txt")),
+    )?;
     // A persistent target dir keeps dependency builds between runs.
     // ponytail: two simultaneous runs of one project share the binary; per-run
     // target dirs if that ever bites (at the cost of rebuilding dependencies).
-    let key = crate::snapshot::sha256_hex(s(&ctx.cwd.clone()).as_bytes());
-    let key = if ctx.trusted { &key[..16] } else { "scratch" };
-    let target = super::dir(ctx.home)?
-        .join("build")
-        .join(format!("rust-{key}"));
+    let key = if ctx.trusted {
+        cache_key(&ctx.cwd)
+    } else {
+        "scratch".into()
+    };
+    let target = build_cache::dir(ctx.home, &format!("rust-{key}"))?;
     let driver = lib.as_ref().map_or("plain", |_| "cargo lib");
     let head = format!(
-        "#![allow(unused, clippy::all)]\nmod pd;\n{uses}macro_rules! dump {{ ($v:expr) => {{ pd::dump(line!() - OFFSET, &$v) }}; }}\nfn main() {{\nlet t0 = std::time::Instant::now();\npd::emit(\"start\", \"\\\"driver\\\":\\\"{driver}\\\",\\\"language\\\":\\\"rust\\\",\\\"runtime\\\":\\\"Rust\\\"\");\nstd::panic::set_hook(Box::new(|p| {{\nlet line = p.location().filter(|l| l.file().ends_with(\"main.rs\")).map_or(0, |l| l.line().saturating_sub(OFFSET));\nlet msg = p.payload().downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.payload().downcast_ref::<String>().cloned()).unwrap_or_default();\npd::emit(\"error\", &format!(\"\\\"class\\\":\\\"panic\\\",\\\"message\\\":{{}},\\\"file\\\":\\\"tinker\\\",\\\"line\\\":{{line}},\\\"trace\\\":[]\", pd::q(&msg)));\npd::emit(\"end\", \"\\\"ms\\\":0,\\\"memory_peak\\\":0,\\\"queries\\\":0,\\\"ok\\\":false\");\nstd::process::exit(0);\n}}));\n"
+        "#![allow(unused, clippy::all)]\nmod pd;\n{uses}macro_rules! pd_node {{ ($v:expr) => {{{{ #[allow(unused_imports)] use pd::{{ViaDebug, ViaSerde}}; (&pd::Wrap($v)).pd_node() }}}}; }}\nmacro_rules! dump {{ ($v:expr) => {{ pd::dump(line!() - OFFSET, pd_node!(&$v)) }}; }}\nfn main() {{\nlet t0 = std::time::Instant::now();\npd::emit(\"start\", \"\\\"driver\\\":\\\"{driver}\\\",\\\"language\\\":\\\"rust\\\",\\\"runtime\\\":\\\"Rust\\\"\");\nstd::panic::set_hook(Box::new(|p| {{\nlet line = p.location().filter(|l| l.file().ends_with(\"main.rs\")).map_or(0, |l| l.line().saturating_sub(OFFSET));\nlet msg = p.payload().downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.payload().downcast_ref::<String>().cloned()).unwrap_or_default();\npd::emit(\"error\", &format!(\"\\\"class\\\":\\\"panic\\\",\\\"message\\\":{{}},\\\"file\\\":\\\"tinker\\\",\\\"line\\\":{{line}},\\\"trace\\\":[]\", pd::q(&msg)));\npd::emit(\"end\", \"\\\"ms\\\":0,\\\"memory_peak\\\":0,\\\"queries\\\":0,\\\"ok\\\":false\");\nstd::process::exit(0);\n}}));\n{hooks}"
     );
     // `const OFFSET` is appended after main, so this is every line above the user's.
     let offset = head.matches('\n').count() as u32;
     let source = |code: &str| {
         format!(
-            "{head}{code}\n;pd::emit(\"end\", &format!(\"\\\"ms\\\":{{}},\\\"memory_peak\\\":0,\\\"queries\\\":0,\\\"ok\\\":true\", t0.elapsed().as_millis()));\n}}\nconst OFFSET: u32 = {offset};\n"
+            "{head}{code}\n;pd::emit(\"end\", &format!(\"\\\"ms\\\":{{}},\\\"memory_peak\\\":0,\\\"queries\\\":{{}},\\\"ok\\\":true\", t0.elapsed().as_millis(), pd::queries()));\n}}\nconst OFFSET: u32 = {offset};\n"
         )
     };
     let compile = ctx.spawn(
@@ -1047,10 +1144,10 @@ fn rust(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
         &[("CARGO_TARGET_DIR", s(&target))],
     );
     let mut attempts: Vec<String> = Vec::new();
-    // result(line, &(expr)): borrow, so showing a value never moves it.
+    // `match &(expr)`: borrow, so showing a value never moves it.
     if let Some((line, at, expr)) = tail_expr(&ctx.req.code) {
         attempts.push(format!(
-            "{}pd::result({line}, &({expr}));",
+            "{}match &({expr}) {{ pd_value => pd::result({line}, pd_value, || pd_node!(pd_value)) }};",
             &ctx.req.code[..at]
         ));
     }

@@ -122,6 +122,31 @@ module PaddockTinker
     end
   end
 
+  # Rails.logger and every stdlib Logger go through `add`. ActiveRecord's own
+  # SQL debug lines are dropped: they are already `query` events.
+  module LogTap
+    def add(severity, message = nil, progname = nil)
+      severity ||= ::Logger::UNKNOWN
+      return super(severity, message, progname) if severity < level
+      if message.nil?
+        if block_given?
+          message = yield
+        else
+          message, progname = progname, nil
+        end
+      end
+      text = message.is_a?(Exception) ? "#{message.message} (#{message.class})" : message.is_a?(String) ? message : message.inspect
+      plain = PaddockTinker.utf8(text).gsub(/\e\[[\d;]*m/, "")
+      unless plain =~ /\A\s*(↳|(CACHE )?([\w:]+ )*\(\d+\.\d+ms\))/
+        PaddockTinker.emit("log", "level" => %w[debug info warn error fatal unknown][severity] || "unknown", "message" => plain)
+      end
+      # A logger pointed at the captured stdout would show the line twice.
+      dev = @logdev.respond_to?(:dev) && @logdev.dev
+      return true if dev.is_a?(Capture)
+      super(severity, message, progname)
+    end
+  end
+
   class Capture < StringIO
     def write(*a)
       s = a.join
@@ -174,6 +199,8 @@ if boot_error
   ok = false
 else
   PaddockTinker.watch_sql
+  require "logger"
+  Logger.prepend(PaddockTinker::LogTap)
   run = lambda do
     value = eval(req["code"], TOPLEVEL_BINDING, "tinker", 1)
     last = req["code"].lines.map(&:strip).reject { |l| l.empty? || l.start_with?("#") }.last.to_s

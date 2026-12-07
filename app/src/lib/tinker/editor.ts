@@ -13,7 +13,7 @@ import { python } from "@codemirror/legacy-modes/mode/python";
 import { ruby } from "@codemirror/legacy-modes/mode/ruby";
 import { go } from "@codemirror/legacy-modes/mode/go";
 import { rust } from "@codemirror/legacy-modes/mode/rust";
-import { java } from "@codemirror/legacy-modes/mode/clike";
+import { csharp, java } from "@codemirror/legacy-modes/mode/clike";
 import { swift } from "@codemirror/legacy-modes/mode/swift";
 import { lua } from "@codemirror/legacy-modes/mode/lua";
 import { perl } from "@codemirror/legacy-modes/mode/perl";
@@ -124,7 +124,7 @@ const STATIC: CMCompletion[] = [
 ];
 const KIND: Record<string, string> = { method: "method", property: "property", class: "class", function: "function", const: "constant" };
 
-const MODES = { python, ruby, go, rust, java, swift, lua, perl, bash: shell, sql: standardSQL };
+const MODES = { python, ruby, go, rust, java, csharp, swift, lua, perl, bash: shell, sql: standardSQL };
 /** Highlighting for a Tinker language id; unknown ones (elixir) stay plain. */
 function langExt(id: string): Extension {
   if (id === "php") return php({ plain: true });

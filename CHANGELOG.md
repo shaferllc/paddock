@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Tinker runs C# (.NET), and references the project's built assemblies once the project is trusted.
+- Tinker shows queries for Node (`pg`, `mysql2`, `better-sqlite3`, so Knex, Drizzle, TypeORM and Sequelize on Postgres/MySQL), Rust (Diesel 2.2+, sqlx) and Elixir (Ecto), and log lines for Ruby (`Logger`, `Rails.logger`) and Node (winston). What is not covered is listed in `docs/tinker-protocol.md` section 12.
+- Rust values are expandable when the project has `serde` and `serde_json`.
+
+### Changed
+
+- Tinker's build caches are capped (30 days unused, 5 GiB in total).
+
+### Fixed
+
+- Elixir in Tinker is now tested: `throw` and `exit` report an error, and a Mix run no longer writes `_build` into the project.
+
 ## [0.6.0] - 2026-12-07
 
 ### Added
