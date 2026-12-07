@@ -64,6 +64,8 @@ The daemon never receives `[run]` or `[actions]`. The dev server and queue
 worker you start do run under the daemon, and it keeps running them until you
 stop them. A clone inside a parked folder is served as soon as it exists.
 
+The management API, dashboard and MCP run these too, behind the same approval; see [api.md](api.md#repo-actions-and-approval).
+
 ## Safety rules
 
 - Git URLs: `https://`, `ssh://`, `user@host:path` only. `ext::`, local paths and

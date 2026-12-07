@@ -9,6 +9,7 @@
   .form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
   .card{margin:0 0 14px;overflow:auto}.card h2{font-size:var(--fs-md);font-weight:600;margin:0 0 8px}
   .err{margin:0 0 12px;padding:8px 12px;border:1px solid color-mix(in srgb,var(--bad) 40%,transparent);border-radius:var(--r-sm);background:var(--bad-soft);color:var(--bad);white-space:pre-wrap}
+  #plan{max-width:640px;width:90vw}#plan pre{max-height:180px;overflow:auto;white-space:pre-wrap}
   dialog{border:1px solid var(--line-2);border-radius:var(--r-md);background:var(--surface);color:var(--text);max-width:420px;padding:18px}dialog::backdrop{background:rgba(0,0,0,.5)}
   dialog p{margin:0 0 10px}dialog input{width:100%}dialog .form{justify-content:flex-end;margin:12px 0 0}
   #login{max-width:440px;margin:40px auto}#login input{flex:1;min-width:200px}
@@ -28,6 +29,13 @@
     <div class="form"><button class="btn" value="no" type="submit">Cancel</button><button class="btn danger" id="ask-ok" value="yes" type="submit">Confirm</button></div>
   </form>
 </dialog>
+<dialog id="plan" aria-labelledby="plan-title">
+  <form method="dialog">
+    <h2 id="plan-title"></h2>
+    <div id="plan-body"></div>
+    <div class="form"><button class="btn" value="no" type="submit">Cancel</button><button class="btn primary" id="plan-ok" value="yes" type="submit">Run</button></div>
+  </form>
+</dialog>
 <script>
 const KEY = 'paddock.api-token';
 let token = '';
@@ -45,17 +53,62 @@ async function call(method, path, body) {
   return j;
 }
 function fail(e) { $('out').querySelector('.err')?.remove(); $('out').prepend(el('div', 'err', String(e.message || e), { role: 'alert' })); }
+async function finish(j) {
+  if (!j.job) return j;
+  toast('Working…', 4000);
+  const id = j.job;
+  do { await new Promise(r => setTimeout(r, 1000)); j = await call('GET', '/jobs/' + id); } while (j.state === 'running');
+  if (j.state === 'failed') throw new Error(j.error);
+  return j.result || {};
+}
+// Repository code: show the dry run, and send its approval token only after "Trust and run".
+// `confirm` (reset) must also be typed.
+function review(title, p, path, confirm) {
+  const d = $('plan'), ok = $('plan-ok'), body = $('plan-body');
+  const lines = (label, text) => [el('p', null, label), el('pre', 'code', text, { tabindex: '0' })];
+  $('plan-title').textContent = title;
+  body.replaceChildren(
+    ...(p.needs_approval ? [el('p', 'err', (p.changed ? 'The code changed since you looked. ' : '') + 'This runs code from the repository on your computer. Only continue if you trust it.')] : []),
+    ...lines('Steps', (p.steps || []).map(s => s.command).join('\n') || '(nothing to do)'),
+    ...(p.repos || []).flatMap(r => lines('Defined by ' + r.dir, r.commands.map(c => c.source + ': ' + c.command).join('\n') || 'No scripts listed. Installed packages can still run their own.')),
+    ...(p.notes || []).map(n => el('p', 'dim', n)));
+  const typed = confirm && input('Type ' + confirm + ' to confirm');
+  if (typed) { typed.oninput = () => { ok.disabled = typed.value !== confirm; }; body.append(typed); }
+  ok.disabled = !!typed;
+  ok.textContent = p.needs_approval ? 'Trust and run' : 'Run';
+  d.returnValue = 'no';
+  d.onclose = () => {
+    if (d.returnValue !== 'yes' || (typed && typed.value !== confirm)) return;
+    run(title, path, { ...(p.needs_approval && { approve: p.approve }), ...(typed && { confirm }) }, confirm);
+  };
+  d.showModal();
+}
+async function run(title, path, body, confirm) {
+  try {
+    const j = await finish(await call('POST', path, body));
+    if (j.needs_approval) return review(title, j, path, confirm);
+    toast(j.message || 'Done', 4000);
+    await show();
+  } catch (e) { await show(); fail(e); }
+}
+const planned = (title, planPath, path, confirm) => () => call('GET', planPath).then(p => review(title, p, path, confirm), fail);
+async function clone(url, name) {
+  try {
+    const j = await finish(await call('POST', '/repo/clone', { url, name: name || null }));
+    await show();
+    if (!j.needs_approval) return toast(j.message || 'Cloned', 4000);
+    // Setup waits for approval: find the site the new folder became.
+    const dir = j.repos[0].dir, leaf = p => p.split('/').pop();
+    const { sites } = await call('GET', '/sites');
+    const s = sites.find(x => x.path === dir) || sites.find(x => leaf(x.path || '') === leaf(dir));
+    if (!s) throw new Error('Cloned into ' + dir + '. Set it up from its site once it is listed.');
+    review('Set up ' + s.name, j, '/sites/' + enc(s.name) + '/repo/setup');
+  } catch (e) { fail(e); }
+}
 // A change: call, wait for its job if it started one, then redraw.
 async function act(method, path, body) {
   try {
-    let j = await call(method, path, body);
-    if (j.job) {
-      toast('Working…', 4000);
-      const id = j.job;
-      do { await new Promise(r => setTimeout(r, 1000)); j = await call('GET', '/jobs/' + id); } while (j.state === 'running');
-      if (j.state === 'failed') throw new Error(j.error);
-      j = j.result || {};
-    }
+    const j = await finish(await call(method, path, body));
     toast(j.text || j.output || j.message || 'Done', 4000);
     await show();
   } catch (e) { await show(); fail(e); }
@@ -102,6 +155,8 @@ async function sites() {
   const out = [card('Add a site', form(path, name,
     btn('Link', () => act('POST', '/sites', { path: path.value, name: name.value || null }), 'primary'),
     btn('Park folder', () => act('POST', '/parked', { path: path.value }))))];
+  const url = input('https or ssh git URL'), folder = input('folder name (optional)');
+  out.push(card('Clone a repository', form(url, folder, btn('Clone', () => clone(url.value, folder.value))), el('p', 'dim', 'Into your first parked folder. You see every command before it runs.')));
   out.push(card('Sites', table(['Site', 'PHP', 'Runtime', 'HTTPS', 'Project', ''], sites.map(s => {
     const base = '/sites/' + enc(s.name);
     return [
@@ -125,7 +180,16 @@ async function siteDetail(s) {
   const logs = el('pre', 'code', 'Loading…');
   call('GET', base + '/logs?lines=200').then(r => { logs.textContent = r.output || '(empty)'; }, e => { logs.textContent = e.message; });
   const on = (path, body) => () => act('POST', base + path, body);
+  const repo = base + '/repo', plan = (verb, label, cls) => btn(label, planned(label + ' ' + s.name, repo + '/plan?action=' + verb, repo + '/' + verb, verb === 'reset' ? s.name : undefined), cls);
+  const actions = el('div', 'form'), why = el('div');
+  call('GET', repo + '/actions').then(r => actions.append(...r.actions.map(a => btn(a.name,
+    planned(a.name + ' on ' + s.name, repo + '/plan?action=action&name=' + enc(a.name), repo + '/actions/' + enc(a.name))))), () => {});
+  const diagnose = () => call('GET', '/doctor?site=' + enc(s.name)).then(r => why.replaceChildren(
+    table(['Check', 'Status', 'Detail'], (r.checks || []).map(c => [c.title, c.status, c.detail]))), fail);
   return [
+    card(s.name + ': project',
+      form(plan('setup', 'Set up'), plan('start', 'Start'), btn('Stop', () => run('Stop ' + s.name, repo + '/stop', {})), plan('update', 'Update'), plan('reset', 'Reset database', 'danger'), btn("Why won't it start?", diagnose)),
+      actions, why),
     card(s.name + ': processes',
       form(script, btn('Start dev server', () => act('POST', base + '/dev/start', { script: script.value })), btn('Stop', on('/dev/stop')), btn('Restart', on('/dev/restart'))),
       form(el('span', null, 'Queue'), btn('On', on('/queue', { action: 'on' })), btn('Off', on('/queue', { action: 'off' })), btn('Restart', on('/queue', { action: 'restart' }))),
@@ -144,7 +208,8 @@ async function projects() {
   const o = await call('GET', '/organization');
   return [['projects', 'Projects'], ['groups', 'Groups']].map(([kind, title]) => card(title, table(['Name', 'Sites', ''], Object.entries(o[kind]).map(([name, list]) => {
     const base = `/${kind}/${enc(name)}`, to = input('new name for ' + name);
-    return [name, list.join(', '), [to, btn('Rename', () => act('POST', base + '/rename', { to: to.value })), btn('Dissolve', () => destroy(`Dissolve ${name}? Sites stay.`, name, base), 'danger')]];
+    const all = kind === 'projects' ? [btn('Start all', planned('Start ' + name, base + '/plan?action=start', base + '/start')), btn('Stop all', () => run('Stop ' + name, base + '/stop', {}))] : [];
+    return [name, list.join(', '), [...all, to, btn('Rename', () => act('POST', base + '/rename', { to: to.value })), btn('Dissolve', () => destroy(`Dissolve ${name}? Sites stay.`, name, base), 'danger')]];
   }), `No ${kind} yet. Set one from a site's details.`)));
 }
 

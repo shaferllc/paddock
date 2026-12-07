@@ -258,7 +258,7 @@ fn mask_strings(v: &mut Value) {
 static CLI_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_RUNNING_JOBS);
 
 /// Run the `paddock` binary that ships next to this daemon. No shell, no stdin.
-async fn cli(argv: Vec<String>, want_json: bool, wait: Duration) -> Result<Value, ApiError> {
+async fn paddock(argv: &[String], wait: Duration) -> Result<std::process::Output, ApiError> {
     let fail = |m: String| ApiError::new(422, m);
     let exe = std::env::current_exe()
         .map_err(|e| fail(e.to_string()))?
@@ -274,16 +274,21 @@ async fn cli(argv: Vec<String>, want_json: bool, wait: Duration) -> Result<Value
         false => None,
     };
     let child = tokio::process::Command::new(&exe)
-        .args(&argv)
+        .args(argv)
         .stdin(std::process::Stdio::null())
         // launchd's PATH has no Homebrew.
         .env("PATH", crate::devserver::path_with_toolchains())
         .kill_on_drop(true)
         .output();
-    let out = tokio::time::timeout(wait, child)
+    tokio::time::timeout(wait, child)
         .await
         .map_err(|_| ApiError::new(504, "timed out"))?
-        .map_err(|e| fail(format!("could not run paddock: {e}")))?;
+        .map_err(|e| fail(format!("could not run paddock: {e}")))
+}
+
+async fn cli(argv: Vec<String>, want_json: bool, wait: Duration) -> Result<Value, ApiError> {
+    let fail = |m: String| ApiError::new(422, m);
+    let out = paddock(&argv, wait).await?;
     // `doctor` and `health` exit non-zero when they find problems; the report is the answer.
     if want_json {
         if let Ok(v) = serde_json::from_slice(&out.stdout) {
@@ -296,6 +301,45 @@ async fn cli(argv: Vec<String>, want_json: bool, wait: Duration) -> Result<Value
         return Err(fail(crate::exceptions::mask(text.trim())));
     }
     Ok(json!({ "output": text.trim_end() }))
+}
+
+/// The answer in a `paddock repo --json` event stream. A run that stopped for
+/// approval is a result, not an error: it carries what to show the person.
+fn repo_result(stdout: &[u8], stderr: &[u8]) -> Result<Value, ApiError> {
+    let mut log = String::new();
+    let mut failed = None;
+    for line in String::from_utf8_lossy(stdout).lines() {
+        let Ok(mut e) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        match e["event"].as_str() {
+            Some("plan") if e["dry_run"] == true => return Ok(e),
+            None if e.get("actions").is_some() => return Ok(e),
+            Some("confirm") => {
+                e["needs_approval"] = true.into();
+                // CLI argv, of no use to an API caller.
+                if let Some(m) = e.as_object_mut() {
+                    m.remove("rerun");
+                }
+                return Ok(e);
+            }
+            Some("output" | "stderr") => {
+                log.push_str(e["line"].as_str().unwrap_or(""));
+                log.push('\n');
+            }
+            Some("fail") => failed = e["message"].as_str().map(str::to_string),
+            Some("finished") => {
+                return Ok(json!({
+                    "message": e["message"], "notes": e["notes"],
+                    "output": crate::exceptions::mask(&tail(log.as_bytes())),
+                }))
+            }
+            _ => {}
+        }
+    }
+    let why = failed.unwrap_or_else(|| tail(stderr));
+    let text = format!("{}{why}", tail(log.as_bytes()));
+    Err(ApiError::new(422, crate::exceptions::mask(text.trim())))
 }
 
 async fn ipc_call(state: &DaemonState, r: ipc::Request) -> Result<Value, ApiError> {
@@ -366,6 +410,37 @@ async fn execute(call: Call, action: Action) -> Result<Value, ApiError> {
         Action::Cli { argv, json } => {
             text_output = !json;
             cli(argv, json, wait).await?
+        }
+        Action::Repo {
+            mut flags,
+            mut positional,
+            site,
+            clone_into,
+        } => {
+            // Not `text_output`: its masking eats the approval token (a long
+            // hash) and parts of the commands the person is approving.
+            if let Some(dir) = clone_into {
+                let config = paddock_core::paths::local_config(None)
+                    .and_then(|p| paddock_core::config::LocalConfig::load(&p))
+                    .map_err(|e| ApiError::new(500, e.to_string()))?;
+                let dir = api::clone_dir(&config.parked, dir.as_deref())?;
+                flags.push(format!("--dir={}", dir.display()));
+            }
+            if let Some(name) = site {
+                let path = sites(state()?)
+                    .await?
+                    .iter()
+                    .find(|s| s["name"] == name.as_str())
+                    .and_then(|s| s["path"].as_str().map(str::to_string))
+                    .ok_or_else(|| ApiError::new(404, "no such site"))?;
+                positional.push(path);
+            }
+            if !positional.is_empty() {
+                flags.push("--".into());
+                flags.extend(positional);
+            }
+            let out = paddock(&flags, wait).await?;
+            repo_result(&out.stdout, &out.stderr)?
         }
         Action::Index => json!({
             "operations": api::OPS.iter().map(|o| json!({
@@ -629,6 +704,23 @@ mod tests {
         let l = audit_line("POST", "/api/v1/sites", "site_link", 200, false);
         let keys: Vec<&String> = l.as_object().unwrap().keys().collect();
         assert_eq!(keys, ["at", "method", "op", "path", "reveal", "status"]);
+    }
+
+    #[test]
+    fn a_stopped_repo_run_says_what_needs_approval() {
+        let confirm = br#"{"event":"plan","steps":[]}
+{"event":"confirm","approve":"abc","steps":[],"rerun":["repo"]}
+"#;
+        let v = repo_result(confirm, b"").unwrap();
+        assert_eq!(v["needs_approval"], true);
+        assert!(v["approve"] == "abc" && v.get("rerun").is_none(), "{v}");
+        let e = repo_result(
+            br#"{"event":"output","line":"password=hunter2"}
+{"event":"fail","message":"boom"}"#,
+            b"",
+        )
+        .unwrap_err();
+        assert!(e.message.contains("boom") && !e.message.contains("hunter2"));
     }
 
     #[test]

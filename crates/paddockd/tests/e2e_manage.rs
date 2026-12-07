@@ -256,3 +256,128 @@ fn the_management_api_end_to_end() {
     );
     assert!(!audit.contains(&token) && !audit.contains(&new));
 }
+
+/// A job's final state.
+fn run(sb: &Sandbox, token: &str, path: &str, body: Value) -> Value {
+    let (st, v) = api(sb, token, "POST", path, body);
+    assert_eq!(st, 202, "{v}");
+    let job = format!("/jobs/{}", v["job"].as_str().unwrap());
+    (0..300)
+        .find_map(|_| {
+            std::thread::sleep(Duration::from_millis(200));
+            let (_, j) = api(sb, token, "GET", &job, Value::Null);
+            (j["state"] != "running").then_some(j)
+        })
+        .expect("job never finished")
+}
+
+#[test]
+fn repo_actions_run_only_what_was_approved() {
+    let sb = Sandbox::new("repoapi");
+    sb.start_daemon();
+    let token = sb.paddock_ok(&["api", "token"]).trim().to_string();
+    let dir = sb.static_site("shop", "hi");
+    let marker = sb.root.join("ran");
+    let toml = format!("[actions]\nmark = \"touch {}\"\n", marker.display());
+    std::fs::write(dir.join("paddock.toml"), &toml).unwrap();
+    let link = json!({"path": dir, "name": "shop"});
+    assert_eq!(api(&sb, &token, "POST", "/sites", link).0, 200);
+
+    let url = "/sites/shop/repo/actions/mark";
+    let (st, v) = api(&sb, &token, "GET", "/sites/shop/repo/actions", Value::Null);
+    assert!(st == 200 && v["actions"][0]["name"] == "mark", "{st} {v}");
+
+    // no token and a wrong token: nothing runs
+    for body in [Value::Null, json!({"approve": "0".repeat(64)})] {
+        let j = run(&sb, &token, url, body);
+        assert_eq!(j["result"]["needs_approval"], true, "{j}");
+        assert!(!marker.exists());
+    }
+    // MCP can plan, but not approve
+    let plan_args = json!({"site": "shop", "action": "action", "name": "mark"});
+    let r = mcp(&sb, &[], &[tool(1, "api_repo_plan", plan_args)]);
+    assert_eq!(r[0]["result"]["isError"], false, "{}", r[0]);
+    let (st, plan) = api(
+        &sb,
+        &token,
+        "GET",
+        "/sites/shop/repo/plan?action=action&name=mark",
+        Value::Null,
+    );
+    assert!(st == 200 && plan["needs_approval"] == true, "{st} {plan}");
+    assert!(plan["repos"].to_string().contains("touch"), "{plan}");
+    let approve = plan["approve"].as_str().unwrap().to_string();
+    let mcp_run = |args: Value| {
+        mcp(
+            &sb,
+            &["--allow-manage"],
+            &[tool(1, "api_repo_action", args)],
+        )
+        .remove(0)
+    };
+    let r = mcp_run(json!({"site": "shop", "name": "mark", "approve": approve}));
+    assert_eq!(r["result"]["isError"], true, "{r}");
+    assert!(!marker.exists());
+
+    // the dry run's token runs it
+    let j = run(&sb, &token, url, json!({"approve": approve}));
+    assert_eq!(j["state"], "succeeded", "{j}");
+    assert!(marker.exists(), "{j}");
+
+    // approved already: MCP may run it
+    std::fs::remove_file(&marker).unwrap();
+    let r = mcp_run(json!({"site": "shop", "name": "mark"}));
+    assert_eq!(r["result"]["isError"], false, "{r}");
+    assert!((0..100).any(|_| {
+        std::thread::sleep(Duration::from_millis(100));
+        marker.exists()
+    }));
+
+    // changed files: the old approval is void
+    std::thread::sleep(Duration::from_millis(500));
+    std::fs::remove_file(&marker).unwrap();
+    std::fs::write(dir.join("paddock.toml"), toml + "# changed\n").unwrap();
+    let j = run(&sb, &token, url, json!({"approve": approve}));
+    assert_eq!(j["result"]["needs_approval"], true, "{j}");
+    assert!(!marker.exists());
+
+    // a new commit voids it too, even one touching none of the hashed files
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .args(["-c", "user.email=t@example.com", "-c", "user.name=t"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(&dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&["commit", "-qm", "1"]);
+    let plan_url = "/sites/shop/repo/plan?action=action&name=mark";
+    let (_, plan) = api(&sb, &token, "GET", plan_url, Value::Null);
+    let approve = plan["approve"].as_str().unwrap().to_string();
+    std::fs::write(dir.join("README"), "new").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "2"]);
+    let j = run(&sb, &token, url, json!({"approve": approve}));
+    assert_eq!(j["result"]["needs_approval"], true, "{j}");
+    assert!(!marker.exists());
+
+    let (st, v) = api(&sb, &token, "GET", "/doctor?site=shop", Value::Null);
+    assert!(st == 200 && v["checks"].is_array(), "{st} {v}");
+
+    // clone: refused outside a parked folder, before git runs
+    let j = run(
+        &sb,
+        &token,
+        "/repo/clone",
+        json!({"url": "https://example.invalid/a.git", "dir": dir}),
+    );
+    assert!(j["error"].to_string().contains("parked"), "{j}");
+    assert!(!dir.join("a").exists());
+}

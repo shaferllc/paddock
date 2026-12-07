@@ -32,7 +32,7 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" -H 'content-type: applicatio
 | `GET /api/v1/databases` | `engine`, `port?` | Databases of one engine. |
 | `POST /api/v1/databases` | `engine`, `name`, `port?` | Create a database. |
 | `DELETE /api/v1/databases/{name}` | `confirm`, `engine`, `port?` | Drop a database. |
-| `GET /api/v1/doctor` |  | `paddock doctor`: what is wrong with this install. |
+| `GET /api/v1/doctor` | `site?` | `paddock doctor`: what is wrong with this install, or why one site won't start. |
 | `DELETE /api/v1/groups/{name}` | `confirm` | Dissolve a group (sites stay). |
 | `POST /api/v1/groups/{name}/rename` | `to` | Rename a group. |
 | `GET /api/v1/health` | `site?` | Per-site health findings. |
@@ -58,6 +58,10 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" -H 'content-type: applicatio
 | `POST /api/v1/php/{version}/upgrade` |  | Upgrade a PHP version (Homebrew). (job) |
 | `DELETE /api/v1/projects/{name}` | `confirm` | Dissolve a project (sites stay). |
 | `POST /api/v1/projects/{name}/rename` | `to` | Rename a project. |
+| `GET /api/v1/projects/{name}/plan` | `action` | Dry run of starting or stopping a project. |
+| `POST /api/v1/projects/{name}/start` | `approve?` | Start every site in a project. (job) |
+| `POST /api/v1/projects/{name}/stop` | `services?` | Stop every site in a project. (job) |
+| `POST /api/v1/repo/clone` | `url`, `name?`, `dir?` | Clone into a parked folder; setup waits for approval. Not an MCP tool. (job) |
 | `GET /api/v1/runtimes` |  | Installed language runtimes. |
 | `POST /api/v1/runtimes/{lang}/default` | `version` | Set a language's default version. |
 | `POST /api/v1/runtimes/{lang}/install` | `version?` | Download and install a runtime version. (job) |
@@ -86,11 +90,29 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" -H 'content-type: applicatio
 | `POST /api/v1/sites/{site}/php` | `version` | Pin a site's PHP version. |
 | `POST /api/v1/sites/{site}/project` | `name?` | Put a site in a project (omit name to remove it). |
 | `POST /api/v1/sites/{site}/queue` | `action` | Start, stop or restart the queue worker. |
+| `GET /api/v1/sites/{site}/repo/actions` |  | The `[actions]` in the site's `paddock.toml`. |
+| `POST /api/v1/sites/{site}/repo/actions/{name}` | `approve?` | Run one of them. (job) |
+| `GET /api/v1/sites/{site}/repo/plan` | `action`, `name?` | Dry run of `setup`, `start`, `stop`, `update`, `reset` or `action`. |
+| `POST /api/v1/sites/{site}/repo/reset` | `approve?`, `confirm` | Snapshot, then wipe and reseed the database. (job) |
+| `POST /api/v1/sites/{site}/repo/setup` | `approve?` | Set the checkout up. (job) |
+| `POST /api/v1/sites/{site}/repo/start` | `approve?` | Start services, dev server, queue worker. (job) |
+| `POST /api/v1/sites/{site}/repo/stop` | `services?` | Stop them. (job) |
+| `POST /api/v1/sites/{site}/repo/update` | `approve?` | Fast-forward pull, install, migrate, restart. (job) |
 | `POST /api/v1/sites/{site}/reverb` | `on` | Turn Laravel Reverb on or off. |
 | `POST /api/v1/sites/{site}/runtime` | `runtime` | Serve a linked site with php-fpm or an Octane server. |
 | `POST /api/v1/sites/{site}/schedule` | `action` | Turn the scheduler on or off, or run it now. |
 | `POST /api/v1/sites/{site}/tags` | `tags` | Replace a site's tags. |
 | `GET /api/v1/status` |  | Daemon version, uptime and site count. |
+
+### Repo actions and approval
+
+These are [`paddock repo`](repo-commands.md) run as jobs, with the same trust gate:
+
+1. `GET .../repo/plan?action=...` shows the steps and the repository's own commands. If they are not approved yet it also returns `needs_approval: true` and an `approve` token.
+2. `POST` the run with `{"approve": "<token>"}`. The token covers the checked-out commit and the files that decide what runs; if either changed it is refused.
+3. A run that is not approved runs no repository code: its job succeeds with `result.needs_approval: true` and a fresh token and plan to review. `update` pulls first, so new commits always come back this way.
+
+MCP tools have no `approve` argument, so an assistant can plan and run what you already approved, never approve. For the same reason `site_set_runtime`, `site_dev_start`, `site_dev_restart`, `site_queue`, `site_schedule` and `site_reverb`, which start project code with no gate, are HTTP only. Any holder of the API token can approve over HTTP.
 
 ## Debug tool feeds
 

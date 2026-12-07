@@ -240,6 +240,20 @@ fn ask(question: &str) -> bool {
         && matches!(line.trim().to_lowercase().as_str(), "y" | "yes")
 }
 
+fn needs_approval(store: &Path, dirs: &[PathBuf], plan: &Plan) -> bool {
+    // Installing a runtime is always confirmed, trusted repository or not.
+    let installs = plan.steps.iter().any(|s| {
+        matches!(s.args.as_slice(), [a, b, ..] if (a == "php" || a == "runtime") && b == "install")
+    });
+    installs || !dirs.iter().all(|d| repo::is_trusted(store, d))
+}
+
+fn repos_json(dirs: &[PathBuf]) -> Vec<Value> {
+    dirs.iter()
+        .map(|d| json!({"dir": d, "commands": describe(d)}))
+        .collect()
+}
+
 /// Pass only when every folder is already trusted, or the person approves
 /// exactly what is shown now. `approve` is the token from a `confirm` event:
 /// if a file changed since, the token no longer matches.
@@ -251,11 +265,7 @@ fn gate(
     rerun: &[String],
 ) -> Result<()> {
     let store = store(c.home)?;
-    // Installing a runtime is always confirmed, trusted repository or not.
-    let installs = plan.steps.iter().any(|s| {
-        matches!(s.args.as_slice(), [a, b, ..] if (a == "php" || a == "runtime") && b == "install")
-    });
-    if !installs && dirs.iter().all(|d| repo::is_trusted(&store, d)) {
+    if !needs_approval(&store, dirs, plan) {
         return Ok(());
     }
     let token = repo::approval(dirs);
@@ -269,10 +279,7 @@ fn gate(
         return trust();
     }
     if c.json {
-        let repos: Vec<Value> = dirs
-            .iter()
-            .map(|d| json!({"dir": d, "commands": describe(d)}))
-            .collect();
+        let repos = repos_json(dirs);
         println!(
             "{}",
             json!({"event":"confirm","approve":token,"repos":repos,"steps":steps_json(plan),
@@ -350,12 +357,20 @@ fn header(name: &str, dir: &Path, plan: &Plan) -> Value {
     json!({"event":"plan","name":name,"dir":dir,"steps":steps_json(plan),"notes":plan.notes})
 }
 
-fn show_plan(c: &Ctx, name: &str, dir: &Path, plan: &Plan) {
+/// `gated` are the folders a real run would pass to [`gate`] (none: no gate).
+fn show_plan(c: &Ctx, name: &str, dir: &Path, plan: &Plan, gated: &[PathBuf]) {
     if c.json {
         let mut v = header(name, dir, plan);
         v["dry_run"] = json!(true);
         v["commands"] = json!(describe(dir));
         v["trusted"] = json!(store(c.home).is_ok_and(|s| repo::is_trusted(&s, dir)));
+        let needs =
+            !gated.is_empty() && store(c.home).map_or(true, |s| needs_approval(&s, gated, plan));
+        v["needs_approval"] = json!(needs);
+        if needs {
+            v["approve"] = json!(repo::approval(gated));
+            v["repos"] = json!(repos_json(gated));
+        }
         println!("{v}");
         return;
     }
@@ -484,7 +499,7 @@ fn clone(
         notes: vec!["After cloning, Paddock shows what setup will run and asks first.".into()],
     };
     if dry_run {
-        show_plan(c, &name, &dest, &plan);
+        show_plan(c, &name, &dest, &plan, &[]);
         return Ok(());
     }
     need_daemon(c)?;
@@ -511,7 +526,7 @@ fn setup(
     let f = facts(c, &dir)?;
     let plan = repo::setup(&f, secure, open).map_err(|e| anyhow!(e))?;
     if dry_run {
-        show_plan(c, &f.site, &dir, &plan);
+        show_plan(c, &f.site, &dir, &plan, std::slice::from_ref(&dir));
         return Ok(());
     }
     need_daemon(c)?;
@@ -596,7 +611,12 @@ fn start_stop(
         }
     }
     if dry_run {
-        show_plan(c, &title, &dirs[0], &all);
+        let gated: &[PathBuf] = if start && !all.steps.is_empty() {
+            &dirs
+        } else {
+            &[]
+        };
+        show_plan(c, &title, &dirs[0], &all, gated);
         return Ok(());
     }
     need_daemon(c)?;
@@ -679,7 +699,7 @@ fn update(c: &Ctx, target: Option<String>, dry_run: bool, approve: Option<String
             plan.notes
                 .push("The tree has uncommitted changes, so update would refuse.".into());
         }
-        show_plan(c, &f.site, &dir, &plan);
+        show_plan(c, &f.site, &dir, &plan, std::slice::from_ref(&dir));
         return Ok(());
     }
     need_daemon(c)?;
@@ -725,7 +745,7 @@ fn reset(
     }
     let plan = repo::reset(&f).map_err(|e| anyhow!(e))?;
     if dry_run {
-        show_plan(c, &f.site, &dir, &plan);
+        show_plan(c, &f.site, &dir, &plan, std::slice::from_ref(&dir));
         return Ok(());
     }
     need_daemon(c)?;
@@ -771,7 +791,7 @@ fn action(
     let f = facts(c, &dir)?;
     let plan = repo::action(&f, &name).map_err(|e| anyhow!(e))?;
     if dry_run {
-        show_plan(c, &f.site, &dir, &plan);
+        show_plan(c, &f.site, &dir, &plan, std::slice::from_ref(&dir));
         return Ok(());
     }
     let rerun = vec![
