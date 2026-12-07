@@ -31,7 +31,7 @@ export function sanitize(raw: unknown): WalkState | null {
       result: x.result === "pass" || x.result === "fail" || x.result === "skip" ? x.result : undefined,
       notes: typeof x.notes === "string" ? x.notes.slice(0, MAX_NOTES) : undefined,
       looks: rate(x.looks), works: rate(x.works), useful: rate(x.useful),
-      check: c && typeof c.pass === "boolean" ? { pass: c.pass, expected: String(c.expected ?? "").slice(0, 400), observed: String(c.observed ?? "").slice(0, 400), at: Number(c.at) || 0 } : undefined,
+      check: c && typeof c.pass === "boolean" ? { pass: c.pass, skipped: c.skipped === true, expected: String(c.expected ?? "").slice(0, 400), observed: String(c.observed ?? "").slice(0, 400), at: Number(c.at) || 0 } : undefined,
     };
   }
   return out;
@@ -71,7 +71,7 @@ export function tally(s: WalkState, steps: Step[] = STEPS): Tally {
   for (const st of steps) {
     const x = s.steps[st.id];
     if (x?.result) { t.done++; t[x.result]++; }
-    if (x?.check) { t.checked++; if (x.check.pass) t.verified++; }
+    if (x?.check && !x.check.skipped) { t.checked++; if (x.check.pass) t.verified++; }
   }
   return t;
 }
@@ -81,7 +81,7 @@ const cell = (t: string) => t.replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " ").tr
 export function checkLabel(step: Step, x?: StepState): string {
   if (!step.checks.length) return "no automatic check";
   if (!x?.check) return "not run";
-  return x.check.pass ? "verified" : `failed: ${x.check.observed}`;
+  return x.check.pass ? "verified" : x.check.skipped ? `skipped: ${x.check.observed}` : `failed: ${x.check.observed}`;
 }
 
 /** Markdown ready to paste into feedback. */

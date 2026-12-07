@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Walkthrough: steps with automatic checks for the error page, exception replay, remote ingest and logs, projects and links, export and import, SQLite, the WordPress screen, remote page speed, Tinker languages, runtimes, PHP extensions, framework site types, queues and storage. A missing optional dependency now shows as skipped, and "Set up + run all" links the demo sites first and probes the step debugger.
+
 ## [0.6.0] - 2026-12-07
 
 ### Added

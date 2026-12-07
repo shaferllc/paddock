@@ -4,7 +4,12 @@
 //! Nothing here runs a command the UI names. `walkthrough_action` takes an id from the fixed
 //! [`Action`] list (plus a site name for `hit_demo_site` that must match `^demo-[a-z]+$` and be a
 //! registered site). Everything talks to loopback; the only processes spawned are the `paddock`
-//! binary with fixed subcommands and `curl` with a validated demo URL.
+//! binary with fixed subcommands, `curl` with a validated demo URL, and the fixed demo programs
+//! (`go run`, `cargo run`, `sqlite3`). Setup never installs anything, never turns remote ingest on,
+//! never trusts a project and never contacts a real site.
+//!
+//! A missing optional toolchain or service is not a failure: return `Err(skip(..))` and the UI
+//! shows "skipped" with the reason.
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -152,6 +157,10 @@ pub enum Action {
     SeedRust,
     DebuggerOn,
     SeedEnvs,
+    DebuggerProbe,
+    SeedErrorpage,
+    SeedSqlite,
+    SeedOrg,
 }
 
 pub const ACTIONS: &[(&str, Action)] = &[
@@ -175,6 +184,10 @@ pub const ACTIONS: &[(&str, Action)] = &[
     ("seed_rust", Action::SeedRust),
     ("debugger_on", Action::DebuggerOn),
     ("seed_envs", Action::SeedEnvs),
+    ("debugger_probe", Action::DebuggerProbe),
+    ("seed_errorpage", Action::SeedErrorpage),
+    ("seed_sqlite", Action::SeedSqlite),
+    ("seed_org", Action::SeedOrg),
 ];
 
 impl Action {
@@ -186,6 +199,25 @@ impl Action {
 /* ---- actions ------------------------------------------------------------------------------ */
 
 type Out = Result<String, String>;
+
+const SKIP: &str = "SKIP: ";
+
+fn skip(why: impl std::fmt::Display) -> String {
+    format!("{SKIP}{why}")
+}
+
+/// `paddock <fixed args>`, stdout as text.
+fn paddock(args: &[&str]) -> Result<String, String> {
+    run_raw(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>()).map(|o| String::from_utf8_lossy(&o).into_owned())
+}
+
+fn paddock_value(args: &[&str]) -> Result<Value, String> {
+    serde_json::from_str(&paddock(args)?).map_err(|_| format!("`paddock {}` didn't return JSON", args.join(" ")))
+}
+
+fn first_line(s: &str) -> &str {
+    s.lines().next().unwrap_or("")
+}
 
 fn post_ingest(v: Value) -> Result<(), String> {
     let r = http(DUMPS_ADDR, DUMPS_ADDR, "POST", "/", false, Some(&v), Duration::from_secs(10))?;
@@ -290,7 +322,7 @@ fn seed_traces() -> Out {
 fn seed_database() -> Out {
     let svcs: Value = serde_json::from_slice(&run_raw(&["service".into(), "list".into(), "--json".into()])?).map_err(|e| e.to_string())?;
     let svc = svcs.as_array().into_iter().flatten().find(|s| s["running"] == true && matches!(s["engine"].as_str(), Some("postgres" | "mysql" | "mariadb")))
-        .ok_or("No running Postgres, MySQL or MariaDB service. Start one under Services first.")?;
+        .ok_or_else(|| skip("no running Postgres, MySQL or MariaDB service. Start one under Services first."))?;
     let (name, engine, port) = (svc["name"].as_str().unwrap_or(""), svc["engine"].as_str().unwrap_or(""), svc["port"].to_string());
     if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.') {
         return Err("The database service has an unexpected name.".into());
@@ -327,9 +359,15 @@ fn registry_sites() -> Result<Vec<String>, String> {
 /// GET a demo site through the local proxy. `curl` because TLS isn't in this binary; the URL is
 /// rebuilt from a validated name, and `--resolve` pins it to loopback.
 fn fetch_site(name: &str) -> Result<(u16, String), String> {
+    fetch_with(name, &[])
+}
+
+fn fetch_with(name: &str, extra: &[&str]) -> Result<(u16, String), String> {
     let url = demo_url(name)?;
     let out = Command::new("curl")
-        .args(["-sk", "-m", "10", "--resolve", &format!("{name}.test:443:127.0.0.1"), "-w", "\n%{http_code}", &url])
+        .args(["-sk", "-m", "10", "--resolve", &format!("{name}.test:443:127.0.0.1"), "-w", "\n%{http_code}"])
+        .args(extra)
+        .arg(&url)
         .output()
         .map_err(|e| format!("curl isn't available: {e}"))?;
     let text = String::from_utf8_lossy(&out.stdout).to_string();
@@ -382,6 +420,9 @@ fn mock_sample() -> Out {
     let mut out = String::new();
     let _ = s.read_to_string(&mut out);
     let code = out.lines().next().unwrap_or("nothing");
+    if !daemon_get("/mocks.json").is_ok_and(|m| arr(&m).iter().any(|m| m["name"] == "stripe")) {
+        return Err(skip("no stripe mock is added (`paddock mock add stripe`)."));
+    }
     if out.starts_with("HTTP/1.1 2") { Ok("Called stripe.mock.test/v1/charges/ch_1; the mock answered.".into()) } else { Err(format!("stripe.mock.test answered `{code}`. Is the stripe mock added?")) }
 }
 
@@ -422,18 +463,104 @@ fn debugger_on() -> Out {
     Ok("Listening for Xdebug. Now load https://demo-xdebug.test/ in a browser; the request pauses until you step. Turn the listener off with `paddock debug off`.".into())
 }
 
+/// The automatic half of the debugger step: listen, make one request to demo-xdebug, wait for Xdebug
+/// to connect, detach (so nothing stays paused), and give the port back.
+fn debugger_probe() -> Out {
+    if daemon_get("/debugger.json")?["listening"] == true {
+        return Err(skip("the debugger is already listening, so nothing was touched. Load https://demo-xdebug.test/ yourself."));
+    }
+    if !registry_sites()?.iter().any(|s| s == "demo-xdebug") {
+        return Err(skip("demo-xdebug isn't linked."));
+    }
+    paddock(&["xdebug", "on", "demo-xdebug"]).map_err(|e| skip(format!("Xdebug couldn't be turned on: {}", first_line(&e))))?;
+    paddock(&["debug", "on"]).map_err(|e| skip(format!("the debugger couldn't listen: {}", first_line(&e))))?;
+    let sessions = |v: &Value| arr(&v["events"]).iter().filter(|e| e["m"].as_str().is_some_and(|m| m.starts_with("session from"))).count();
+    let before = daemon_get("/debugger.json").map_or(0, |v| sessions(&v));
+    let mut seen = false;
+    // php-fpm restarts after `xdebug on`, so the first request may beat it.
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_millis(1500));
+        let req = std::thread::spawn(|| fetch_site("demo-xdebug"));
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(200));
+            seen = daemon_get("/debugger.json").is_ok_and(|v| sessions(&v) > before);
+            if seen || req.is_finished() {
+                break;
+            }
+        }
+        if seen {
+            // Detach, not stop: whatever request connected runs to its end.
+            let _ = daemon_post("/debugger/action", &json!({"cmd":"detach"}), 15);
+        }
+        let _ = req.join();
+        if seen {
+            break;
+        }
+    }
+    let _ = paddock(&["debug", "off"]);
+    if seen {
+        Ok("Xdebug connected from demo-xdebug; detached and turned the listener off again.".into())
+    } else {
+        Err(skip("no Xdebug connection from demo-xdebug (is Xdebug installed for its PHP? see `paddock xdebug`)."))
+    }
+}
+
+/// Create a demo folder's file only when it's missing, then link the folder.
+fn demo_fixture(site: &str, file: &str, content: &[u8]) -> Result<PathBuf, String> {
+    let dir = demos_dir()?.join(site);
+    let path = dir.join(file);
+    if !path.exists() {
+        std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, content)).map_err(|e| e.to_string())?;
+    }
+    paddock(&["link", &dir.display().to_string()])?;
+    Ok(dir)
+}
+
+fn seed_errorpage() -> Out {
+    demo_fixture("demo-errorpage", "index.php", b"<?php\n// A failure with nothing to show: Paddock's error page takes over.\nhttp_response_code(500);\n")?;
+    Ok("demo-errorpage answers 500 with an empty body. Open http://demo-errorpage.test/ in a browser.".into())
+}
+
+fn seed_sqlite() -> Out {
+    let bin = find_program("sqlite3").ok_or_else(|| skip("sqlite3 isn't installed."))?;
+    let dir = demo_fixture("demo-sqlite", "index.php", b"<?php echo 'demo-sqlite';\n")?;
+    let db = dir.join("database");
+    std::fs::create_dir_all(&db).map_err(|e| e.to_string())?;
+    let out = Command::new(bin)
+        .arg(db.join("database.sqlite"))
+        .arg("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT); INSERT OR REPLACE INTO users VALUES (1,'Ada'),(2,'Grace');")
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Ok("Made demo-sqlite with database/database.sqlite (users, 2 rows).".into())
+}
+
+/// A project, a group and a link, on demo sites only. No production, staging or health link: those get contacted.
+fn seed_org() -> Out {
+    paddock(&["project", "add", "paddock-demos", "demo-static", "demo-flags"])?;
+    paddock(&["group", "add", "walkthrough", "demo-static"])?;
+    paddock(&["links", "set", "demo-static", "repo", "https://demo-static.test/repo"])?;
+    Ok("Put demo-static and demo-flags in project paddock-demos; demo-static is in group walkthrough with a repo link.".into())
+}
+
 fn flags(on: bool) -> Out {
     run_raw(&["flags".into(), if on { "on" } else { "off" }.into(), FLAG.into(), DEMO_SITE.into()])?;
     Ok(format!("{FLAG} is now {} for {DEMO_SITE}. Reload https://{DEMO_SITE}.test/.", if on { "on" } else { "off" }))
+}
+
+fn has_mysql() -> bool {
+    paddock_value(&["service", "list", "--json"]).is_ok_and(|v| arr(&v).iter().any(|s| s["running"] == true && matches!(s["engine"].as_str(), Some("mysql" | "mariadb"))))
 }
 
 fn snapshot_create() -> Out {
     let args: Vec<String> = ["snapshot", "create", "demo-branchdb"].map(String::from).to_vec();
     if let Err(e) = run_raw(&args) {
         // demo-branchdb points at MySQL database paddock_demo; make it if it's missing, then retry once.
-        if !e.contains("Unknown database") { return Err(e); }
+        if !e.contains("Unknown database") { return Err(if has_mysql() { e } else { skip(format!("no running MySQL service ({})", first_line(&e))) }); }
         run_raw(&["db", "create", "paddock_demo", "--engine", "mysql", "--port", "3306"].map(String::from))
-            .map_err(|e| format!("demo-branchdb needs a MySQL database named paddock_demo and creating it failed: {}", e.lines().next().unwrap_or("")))?;
+            .map_err(|e| skip(format!("demo-branchdb needs a MySQL database named paddock_demo and creating it failed: {}", first_line(&e))))?;
         run_raw(&args)?;
     }
     Ok("Created a snapshot of demo-branchdb.".into())
@@ -451,13 +578,32 @@ fn loadtest_run() -> Out {
     Ok(format!("Load test finished. {}", t.lines().find(|l| l.contains("rps") || l.contains("requests")).unwrap_or("").trim()))
 }
 
+/// A GUI app doesn't inherit the shell PATH: look where toolchains usually live too.
+fn tool_dirs() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute()) {
+        v.push(home.join(".cargo/bin"));
+    }
+    v.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/local/go/bin", "/usr/bin"].map(PathBuf::from));
+    v.retain(|p| p.is_absolute());
+    v
+}
+
+fn find_program(name: &str) -> Option<PathBuf> {
+    tool_dirs().into_iter().map(|d| d.join(name)).find(|p| p.is_file())
+}
+
 /// Run a demo program in its fixed folder under the demos directory with a fixed command (no user input reaches argv).
 fn run_demo(dir: &str, prog: &str, args: &[&str], what: &str) -> Out {
     let cwd = demos_dir()?.join(dir);
     if !cwd.is_dir() {
         return Err(format!("{} isn't there. Run \"Link demo sites\" / see docs/clients.md.", cwd.display()));
     }
-    let mut child = std::process::Command::new(prog).args(args).current_dir(&cwd)
+    let bin = find_program(prog).ok_or_else(|| skip(format!("`{prog}` isn't installed.")))?;
+    let mut child = std::process::Command::new(bin).args(args).current_dir(&cwd)
+        .env("PATH", std::env::join_paths(tool_dirs()).map_err(|e| e.to_string())?)
+        // Building a demo must never fetch a whole toolchain.
+        .env("GOTOOLCHAIN", "local").env("RUSTUP_AUTO_INSTALL", "0")
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
         .spawn().map_err(|e| format!("couldn't start `{prog}` ({e}). Is it installed?"))?;
     let start = std::time::Instant::now();
@@ -465,7 +611,13 @@ fn run_demo(dir: &str, prog: &str, args: &[&str], what: &str) -> Out {
         match child.try_wait().map_err(|e| e.to_string())? {
             Some(st) => {
                 let out = child.wait_with_output().map_err(|e| e.to_string())?;
-                return if st.success() { Ok(format!("{what} {}", String::from_utf8_lossy(&out.stdout).trim())) } else { Err(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("failed").to_string()) };
+                if st.success() {
+                    return Ok(format!("{what} {}", String::from_utf8_lossy(&out.stdout).trim()));
+                }
+                let err = String::from_utf8_lossy(&out.stderr);
+                let last = err.lines().last().unwrap_or("failed").to_string();
+                let too_old = ["requires go >=", "toolchain not available", "is not installed", "requires rustc"].iter().any(|m| err.contains(m));
+                return Err(if too_old { skip(format!("the installed toolchain can't build this demo: {last}")) } else { last });
             }
             None if start.elapsed() > Duration::from_secs(420) => { let _ = child.kill(); return Err(format!("`{prog}` took over 7 minutes (the first build downloads crates); try again.")); }
             None => std::thread::sleep(Duration::from_millis(300)),
@@ -495,10 +647,17 @@ pub fn run_action(a: Action, arg: Option<&str>) -> Value {
         Action::SeedGo => run_demo("demo-go", "go", &["run", "."], "Go demo:"),
         Action::SeedEnvs => seed_envs(),
         Action::SeedRust => run_demo("demo-rust", "cargo", &["run", "-q"], "Rust demo:"),
+        Action::DebuggerProbe => debugger_probe(),
+        Action::SeedErrorpage => seed_errorpage(),
+        Action::SeedSqlite => seed_sqlite(),
+        Action::SeedOrg => seed_org(),
     };
     match r {
         Ok(message) => json!({"ok": true, "message": message}),
-        Err(message) => json!({"ok": false, "message": message}),
+        Err(e) => match e.strip_prefix(SKIP) {
+            Some(why) => json!({"ok": false, "skipped": true, "message": why}),
+            None => json!({"ok": false, "message": e}),
+        },
     }
 }
 
@@ -607,7 +766,43 @@ pub fn eval_lighthouse(v: &Value) -> Chk {
 pub fn eval_debugger(v: &Value) -> Chk {
     let listening = v["listening"] == true;
     let sessions = arr(&v["events"]).iter().filter(|e| e["m"].as_str().is_some_and(|m| m.starts_with("session from"))).count();
-    chk(listening && sessions >= 1, "the debugger listens and an Xdebug session has connected", format!("listening: {listening}, sessions seen: {sessions}"))
+    chk(sessions >= 1, "an Xdebug session has connected to the debugger", format!("listening: {listening}, sessions seen: {sessions}"))
+}
+
+pub fn eval_errorpage(code: u16, body: &str, json_body: &str) -> Chk {
+    let page = body.contains("Copy for AI");
+    let untouched = !json_body.contains("Copy for AI");
+    chk(code == 500 && page && untouched, "a browser gets Paddock's error page, a JSON client the plain 500", format!("HTTP {code}; error page for a browser: {page}; JSON client left alone: {untouched}"))
+}
+
+pub fn eval_replay(v: &Value) -> Chk {
+    let n = arr(v).iter().filter(|g| g["snippet"].as_str().is_some_and(|s| s.starts_with("// Paddock: replay"))).count();
+    chk(n >= 1, "a replay snippet for a demo-exceptions error", format!("{n} snippets"))
+}
+
+pub fn eval_sqlite(v: &Value) -> Chk {
+    let found = arr(v).iter().any(|i| i["engine"] == "sqlite" && i["name"].as_str().is_some_and(|n| n.starts_with("demo-sqlite:")));
+    chk(found, "the Database viewer lists demo-sqlite's SQLite file", format!("{} databases; demo-sqlite listed: {found}", arr(v).len()))
+}
+
+pub fn eval_projects(sites: &Value) -> Chk {
+    let s = arr(sites).iter().find(|s| s["name"] == "demo-static");
+    let (p, g, repo) = s.map_or((None, None, None), |s| (s["project"].as_str(), s["group"].as_str(), s["links"]["repo"].as_str()));
+    chk(p == Some("paddock-demos") && g == Some("walkthrough") && repo.is_some(), "demo-static in project paddock-demos and group walkthrough, with a repo link", format!("project {}, group {}, repo link {}", p.unwrap_or("none"), g.unwrap_or("none"), if repo.is_some() { "set" } else { "missing" }))
+}
+
+/// Counts only: the export describes the whole machine, and none of it belongs in a pasted report.
+pub fn eval_export(doc: &Value, plan: &Value) -> Chk {
+    let in_doc = doc["projects"]["demo-static"] == "paddock-demos";
+    let dry = plan["applied"] == false;
+    let n = arr(&plan["actions"]).len();
+    chk(in_doc && dry, "an export naming demo-static's project, and an import dry run that applies nothing", format!("project in export: {in_doc}; dry run: {dry}, {n} actions it would take"))
+}
+
+pub fn eval_names(v: &Value, key: &str, want: &[&str], expected: &'static str) -> Chk {
+    let have: Vec<&str> = arr(v).iter().filter_map(|x| x[key].as_str()).collect();
+    let missing: Vec<&str> = want.iter().filter(|w| !have.contains(w)).copied().collect();
+    chk(missing.is_empty(), expected, if missing.is_empty() { format!("{} listed", have.len()) } else { format!("missing: {}", missing.join(", ")) })
 }
 
 pub fn eval_flags_page(code: u16, body: &str) -> Chk {
@@ -615,10 +810,14 @@ pub fn eval_flags_page(code: u16, body: &str) -> Chk {
     chk(code == 200 && line.contains("NEW_CHECKOUT = 'true'"), "the demo-flags page shows NEW_CHECKOUT = 'true'", format!("HTTP {code}: {}", line.trim()))
 }
 
+/// Every check id; the tests hold the step list to it.
+#[cfg(test)]
 pub const CHECKS: &[&str] = &[
     "queries", "dumps", "exceptions", "requests", "timeline", "performance", "pulse", "traces", "webhooks", "mocks", "mail",
     "database", "redis", "snapshots", "flags", "lighthouse", "loadtest", "frontend", "tinker", "audit",
     "logs", "cron", "processes", "outbound", "api", "golang", "rustlang", "wordpress", "debugger", "environments",
+    "errorpage", "replay", "ingest_off", "remote_logs", "queues", "storage", "projects", "export", "sqlite",
+    "wpscreen", "lighthouse_remote", "tinker_languages", "runtimes", "phpext", "frameworks",
 ];
 
 fn run_check(id: &str) -> Result<Chk, String> {
@@ -633,28 +832,117 @@ fn run_check(id: &str) -> Result<Chk, String> {
         "pulse" => eval_nonempty(&daemon_get("/pulse.json")?, Some("heaviest"), "ranked routes", "ranked routes"),
         "traces" => eval_traces(&daemon_get("/traces.json")?),
         "webhooks" => eval_nonempty(&daemon_get("/webhooks.json")?, None, "at least one captured webhook", "captures"),
-        "mocks" => eval_mocks(&daemon_get("/mocks.json")?),
+        "mocks" => {
+            let v = daemon_get("/mocks.json")?;
+            if !arr(&v).iter().any(|m| m["name"] == "stripe") {
+                return Err(skip("no stripe mock is added (`paddock mock add stripe`)."));
+            }
+            eval_mocks(&v)
+        }
         "mail" => eval_mail(&daemon_get("/mail.json")?),
-        "database" => eval_nonempty(&daemon_get("/database/instances.json")?, None, "a running SQL service", "SQL services"),
-        "redis" => eval_nonempty(&daemon_get("/redis/instances.json")?, None, "a running Redis or Valkey", "instances"),
-        "snapshots" => eval_snapshots(&daemon_get("/snapshots.json")?),
+        "database" => {
+            // SQLite files are listed beside services and have their own step.
+            let all = daemon_get("/database/instances.json")?;
+            let services = Value::Array(arr(&all).iter().filter(|i| i["engine"] != "sqlite").cloned().collect());
+            eval_nonempty(&running(services, "no SQL service is running.")?, None, "a running SQL service", "SQL services")
+        }
+        "redis" => eval_nonempty(&running(daemon_get("/redis/instances.json")?, "no Redis or Valkey is running.")?, None, "a running Redis or Valkey", "instances"),
+        "snapshots" => {
+            let c = eval_snapshots(&daemon_get("/snapshots.json")?);
+            if !c.pass && !has_mysql() {
+                return Err(skip("no running MySQL service for demo-branchdb."));
+            }
+            c
+        }
         "flags" => { let (c, b) = fetch_site(DEMO_SITE)?; eval_flags_page(c, &b) }
         "lighthouse" => eval_lighthouse(&daemon_get("/lighthouse.json")?),
         "loadtest" => eval_nonempty(&daemon_get("/loadtest.json")?, Some("runs"), "at least one finished run", "runs"),
         "frontend" => eval_nonempty(&daemon_get("/frontend.json")?, Some("sites"), "the feed lists your sites", "sites"),
         "tinker" => eval_nonempty(&daemon_get("/tinker/sites")?, None, "Web Tinker lists your sites", "sites"),
         "logs" => eval_nonempty(&daemon_get("/logs/sources.json")?, Some("sources"), "log sources for your sites", "sources"),
-        "cron" => eval_nonempty(&daemon_get("/cron.json")?, Some("jobs"), "at least one scheduled job", "jobs"),
+        "cron" => {
+            let v = daemon_get("/cron.json")?;
+            running(v["jobs"].clone(), "nothing is scheduled (link demo-cron and turn its scheduler on).")?;
+            eval_nonempty(&v, Some("jobs"), "at least one scheduled job", "jobs")
+        }
         "processes" => eval_nonempty(&daemon_get("/processes.json")?, Some("procs"), "a process list", "processes"),
         "outbound" => eval_nonempty(&daemon_get("/outbound.json")?, Some("known"), "the outbound feed lists your sites", "sites"),
         "api" => eval_nonempty(&daemon_get("/api.json")?, Some("sites"), "the API client lists your sites", "sites"),
-        "debugger" => eval_debugger(&daemon_get("/debugger.json")?),
-        "golang" => eval_lang(&daemon_get("/traces.json")?, "go", "demo-go"),
-        "rustlang" => eval_lang(&daemon_get("/traces.json")?, "rust", "rust-demo"),
+        "debugger" => {
+            let c = eval_debugger(&daemon_get("/debugger.json")?);
+            if !c.pass {
+                return Err(skip("manual: no Xdebug session yet. Turn on step debugging, then load https://demo-xdebug.test/ in a browser."));
+            }
+            c
+        }
+        "golang" => toolchain_check(eval_lang(&daemon_get("/traces.json")?, "go", "demo-go"), "go")?,
+        "rustlang" => toolchain_check(eval_lang(&daemon_get("/traces.json")?, "rust", "rust-demo"), "cargo")?,
         "wordpress" => {
-            let out = run_raw(&["wp".into(), "status".into(), "demo-wordpress".into()]).map_err(|e| format!("demo-wordpress isn't linked or isn't WordPress ({}). Run scripts/seed-wordpress.sh", e.lines().next().unwrap_or("")))?;
-            let st: Value = serde_json::from_slice(&out).map_err(|e| e.to_string())?;
+            let st = wp_status()?;
             eval_wordpress(&st, &daemon_get("/cron.json")?)
+        }
+        "wpscreen" => {
+            wp_status()?;
+            let v = paddock_value(&["wp", "demo-wordpress", "--", "plugin", "list", "--format=json"]).map_err(|e| skip(format!("wp-cli couldn't list plugins ({})", first_line(&e))))?;
+            chk(v.is_array(), "the plugin list the WordPress screen reads", format!("{} plugins", arr(&v).len()))
+        }
+        "errorpage" => {
+            if !registry_sites()?.iter().any(|s| s == "demo-errorpage") {
+                return Err(skip("demo-errorpage isn't set up yet (press \"Set up demo-errorpage\")."));
+            }
+            let (code, page) = fetch_with("demo-errorpage", &["-H", "Accept: text/html"])?;
+            let (_, plain) = fetch_with("demo-errorpage", &["-H", "Accept: application/json"])?;
+            eval_errorpage(code, &page, &plain)
+        }
+        "replay" => eval_replay(&daemon_get("/exceptions/tinker.json?site=demo-exceptions")?),
+        "ingest_off" => {
+            let v = paddock_value(&["ingest", "status", "--json"])?;
+            if v["enabled"] == true {
+                return Err(skip("you have remote ingest turned on; the walkthrough leaves it alone."));
+            }
+            chk(v["enabled"] == false, "remote ingest is off until you enable it", format!("enabled: {}", v["enabled"]))
+        }
+        "remote_logs" => {
+            let v = daemon_get("/logs/sources.json")?;
+            let n = arr(&v["sources"]).iter().filter(|s| s["id"].as_str().is_some_and(|i| i.starts_with("remote:"))).count();
+            if n == 0 {
+                return Err(skip("manual: needs remote ingest and an app posting logs (docs/manual-tests/environments.md)."));
+            }
+            chk(true, "a remote log source", format!("{n} remote sources"))
+        }
+        "queues" => eval_nonempty(&daemon_get("/queues/sites.json")?, None, "Queues lists your sites", "sites"),
+        "storage" => {
+            let v = daemon_get("/storage/instances.json")?;
+            running(v["instances"].clone(), "no MinIO or other S3 service is running.")?;
+            eval_nonempty(&v, Some("instances"), "a running S3 service", "services")
+        }
+        "projects" => eval_projects(&paddock_value(&["sites", "--json"])?),
+        "export" => export_check()?,
+        "sqlite" => {
+            if find_program("sqlite3").is_none() {
+                return Err(skip("sqlite3 isn't installed."));
+            }
+            eval_sqlite(&daemon_get("/database/instances.json")?)
+        }
+        "lighthouse_remote" => {
+            // A loopback address passed off as staging: refused before any request is made.
+            const WANT: &str = "a local address is refused as a real site";
+            match paddock(&["lighthouse", "demo-static", "--url", "http://127.0.0.1:1/", "--env", "staging", "--i-own-this"]) {
+                Ok(_) => chk(false, WANT, "the audit ran"),
+                Err(e) => chk(e.contains("local address"), WANT, first_line(&e)),
+            }
+        }
+        "tinker_languages" => {
+            let run = |lang: &str, code: &str| paddock(&["tinker", "run", "demo-tinker", "--lang", lang, "--code", code, "--no-history", "--timeout", "20000", "--json"]).is_ok_and(|o| o.contains("paddock-42"));
+            let (php, bash) = (run("php", "echo 'paddock-'.(6*7);"), run("bash", "echo paddock-$((6*7))"));
+            chk(php && bash, "PHP and Bash both run in demo-tinker", format!("php: {php}, bash: {bash}"))
+        }
+        "runtimes" => eval_names(&paddock_value(&["runtime", "list", "--json"])?, "lang", &["go", "rust", "ruby", "node", "python", "bun", "deno", "java", "dotnet", "elixir"], "all ten managed runtimes are listed"),
+        "frameworks" => eval_names(&paddock_value(&["adapters", "--json"])?, "name", &["rails", "nextjs", "django", "phoenix", "aspnet", "spring-boot"], "the built-in framework site types are listed"),
+        "phpext" => {
+            let v = paddock_value(&["php", "ext", "list", "--json"]).map_err(|e| skip(format!("no PHP to inspect ({})", first_line(&e))))?;
+            let n = arr(&v["extensions"]).len();
+            chk(n >= 1, "PHP extensions listed", format!("{n} extensions for PHP {}", v["php"].as_str().unwrap_or("?")))
         }
         "audit" => {
             let out = String::from_utf8_lossy(&run_audit()?).trim().to_string();
@@ -664,13 +952,44 @@ fn run_check(id: &str) -> Result<Chk, String> {
     })
 }
 
+/// An optional service with nothing running is a skip, not a failure.
+fn running(v: Value, why: &str) -> Result<Value, String> {
+    if arr(&v).is_empty() { Err(skip(why)) } else { Ok(v) }
+}
+
+fn toolchain_check(c: Chk, prog: &str) -> Result<Chk, String> {
+    if !c.pass && find_program(prog).is_none() { Err(skip(format!("`{prog}` isn't installed."))) } else { Ok(c) }
+}
+
+fn wp_status() -> Result<Value, String> {
+    paddock_value(&["wp", "status", "demo-wordpress", "--json"]).map_err(|e| skip(format!("demo-wordpress isn't set up ({}). Run scripts/seed-wordpress.sh", first_line(&e))))
+}
+
+fn export_check() -> Result<Chk, String> {
+    let text = paddock(&["export", "--json"])?;
+    let doc: Value = serde_json::from_str(&text).map_err(|_| "the export isn't JSON".to_string())?;
+    let file = results_path()?.with_file_name("walkthrough-export.json");
+    save_private(&file, &text)?;
+    // No --apply, ever.
+    let plan = paddock_value(&["import-setup", &file.display().to_string(), "--json"]);
+    let _ = std::fs::remove_file(&file);
+    Ok(eval_export(&doc, &plan?))
+}
+
+fn check_value(id: &str) -> Value {
+    match run_check(id) {
+        Ok(c) => json!({"pass": c.pass, "expected": c.expected, "observed": c.observed}),
+        Err(e) => match e.strip_prefix(SKIP) {
+            Some(why) => json!({"pass": false, "skipped": true, "expected": "an optional dependency", "observed": why}),
+            // Couldn't even ask: reported as a failure with the reason, never a thrown error.
+            None => json!({"pass": false, "expected": "the daemon answers", "observed": e}),
+        },
+    }
+}
+
 #[tauri::command]
 pub async fn walkthrough_check(id: String) -> Value {
-    tauri::async_runtime::spawn_blocking(move || match run_check(&id) {
-        Ok(c) => json!({"pass": c.pass, "expected": c.expected, "observed": c.observed}),
-        // Couldn't even ask: reported as a failure with the reason, never a thrown error.
-        Err(e) => json!({"pass": false, "expected": "the daemon answers", "observed": e}),
-    })
+    tauri::async_runtime::spawn_blocking(move || check_value(&id))
     .await
     .unwrap_or_else(|e| json!({"pass": false, "expected": "the check runs", "observed": e.to_string()}))
 }
@@ -687,6 +1006,10 @@ fn save_to(path: &std::path::Path, text: &str) -> Result<(), String> {
         return Err("Results are too large to save.".into());
     }
     serde_json::from_str::<Value>(text).map_err(|_| "Results aren't valid JSON.".to_string())?;
+    save_private(path, text)
+}
+
+fn save_private(path: &std::path::Path, text: &str) -> Result<(), String> {
     let dir = path.parent().ok_or("bad path")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.tmp");
@@ -711,6 +1034,17 @@ pub fn walkthrough_save(json: String) -> Result<(), String> {
 #[tauri::command]
 pub fn walkthrough_load() -> Option<String> {
     load_from(&results_path().ok()?)
+}
+
+/// `paddock audit` exits 1 when it FINDS problems (that is its job on the deliberately bad demo),
+/// so unlike `run_raw` only a status above 1 or a missing binary is an error.
+fn run_audit() -> Result<Vec<u8>, String> {
+    let bin = crate::resolve_binary()?;
+    let out = std::process::Command::new(bin).args(["audit", "demo-audit"]).output().map_err(|e| e.to_string())?;
+    match out.status.code() {
+        Some(0) | Some(1) => Ok(out.stdout),
+        _ => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+    }
 }
 
 #[cfg(test)]
@@ -812,7 +1146,7 @@ mod tests {
         assert!(eval_timeline(&json!({"requests":[{"counts":{"dup":11}}]})).pass);
         assert!(eval_debugger(&json!({"listening":true,"events":[{"m":"session from /a.php"}]})).pass);
         assert!(!eval_debugger(&json!({"listening":true,"events":[{"m":"listening on 127.0.0.1:9003"}]})).pass);
-        assert!(!eval_debugger(&json!({"listening":false,"events":[{"m":"session from /a.php"}]})).pass);
+        assert!(eval_debugger(&json!({"listening":false,"events":[{"m":"session from /a.php"}]})).pass, "the probe turns the listener off again");
         assert!(eval_traces(&json!({"traces":[{}],"events":[{"kind":"error"}]})).pass);
         assert!(!eval_traces(&json!({"traces":[],"events":[]})).pass);
         assert!(eval_snapshots(&json!({"rows":[{"site":"demo-branchdb"}]})).pass);
@@ -823,6 +1157,110 @@ mod tests {
         let off = eval_flags_page(200, "NEW_CHECKOUT = false");
         assert!(!off.pass && off.observed.contains("NEW_CHECKOUT = false"));
         assert!(!eval_flags_page(502, "").pass);
+    }
+
+    #[test]
+    fn newer_checks() {
+        assert!(eval_errorpage(500, "<button>Copy for AI</button>", "").pass);
+        assert!(!eval_errorpage(500, "", "").pass);
+        assert!(!eval_errorpage(500, "Copy for AI", "Copy for AI").pass);
+        assert!(eval_replay(&json!([{"snippet":"// Paddock: replay of an exception."}])).pass);
+        assert!(!eval_replay(&json!([])).pass);
+        assert!(eval_sqlite(&json!([{"engine":"sqlite","name":"demo-sqlite: database/database.sqlite"}])).pass);
+        assert!(!eval_sqlite(&json!([{"engine":"sqlite","name":"shop: db.sqlite"}])).pass);
+        assert!(eval_projects(&json!([{"name":"demo-static","project":"paddock-demos","group":"walkthrough","links":{"repo":"https://x.test"}}])).pass);
+        assert!(!eval_projects(&json!([{"name":"demo-static"}])).pass);
+        let doc = json!({"projects":{"demo-static":"paddock-demos"}});
+        assert!(eval_export(&doc, &json!({"applied":false,"actions":[]})).pass);
+        assert!(!eval_export(&doc, &json!({"applied":true})).pass);
+        assert!(!eval_names(&json!([{"lang":"go"}]), "lang", &["go", "elixir"], "x").pass);
+    }
+
+    #[test]
+    fn skips_are_not_failures() {
+        assert_eq!(running(json!([]), "none").unwrap_err(), "SKIP: none");
+        assert!(toolchain_check(chk(false, "x", "y"), "no-such-program-xyz").unwrap_err().starts_with(SKIP));
+        assert!(toolchain_check(chk(true, "x", "y"), "no-such-program-xyz").is_ok());
+    }
+
+    const STEPS_TS: &str = include_str!("../../src/screens/walkthrough-steps.ts");
+
+    type Plan = (Vec<(String, Option<String>)>, Vec<(String, Vec<String>)>);
+
+    /// What the UI's "Set up + run all" does, read from the step list itself: (setup actions, checks per step).
+    fn ui_plan() -> Plan {
+        let quoted = |s: &str| s.split('"').nth(1).unwrap_or("").to_string();
+        let (mut rest, mut checks, mut tool) = (vec![], vec![], String::new());
+        for line in STEPS_TS.split("export const STEPS").nth(1).unwrap_or("").lines() {
+            if let Some((_, t)) = line.split_once("tool: ") {
+                tool = quoted(t);
+            }
+            if let Some((_, a)) = line.split_once("actions: [") {
+                let a = a.split("checks:").next().unwrap_or("");
+                // One chunk per action: `{ id: "x", ... }` or `hit("demo-x")`.
+                let mut at: Vec<usize> = a.match_indices("{ id: ").chain(a.match_indices("hit(")).map(|m| m.0).collect();
+                at.sort();
+                for (i, &start) in at.iter().enumerate() {
+                    let chunk = &a[start..at.get(i + 1).copied().unwrap_or(a.len())];
+                    if chunk.contains("manual: true") {
+                        continue;
+                    }
+                    let act = if chunk.starts_with("hit(") { ("hit_demo_site".to_string(), Some(quoted(chunk))) } else { (quoted(chunk), None) };
+                    if !rest.contains(&act) {
+                        rest.push(act);
+                    }
+                }
+            }
+            if let Some((_, c)) = line.split_once("checks: [") {
+                let ids = c.split(']').next().unwrap_or("").split('"').skip(1).step_by(2).map(String::from).collect();
+                checks.push((tool.clone(), ids));
+            }
+        }
+        // Linking first, then the load test (it floods the event buffers), then step order.
+        rest.sort_by_key(|a| a.0 != "loadtest_run");
+        rest.insert(0, ("link_demos".to_string(), None));
+        (rest, checks)
+    }
+
+    #[test]
+    fn ui_plan_uses_only_known_ids_and_covers_every_check() {
+        let (actions, checks) = ui_plan();
+        for (id, arg) in &actions {
+            assert!(Action::parse(id).is_some(), "{id}");
+            assert_eq!(arg.is_some(), id == "hit_demo_site", "{id}");
+            if let Some(a) = arg {
+                assert!(valid_demo_name(a), "{a}");
+            }
+        }
+        assert_eq!(actions[1].0, "loadtest_run");
+        assert!(actions.iter().any(|a| a.0 == "debugger_probe") && !actions.iter().any(|a| a.0 == "debugger_on" || a.0 == "flags_off"));
+        let mut used: Vec<&str> = checks.iter().flat_map(|c| c.1.iter().map(String::as_str)).collect();
+        used.sort();
+        let mut all = CHECKS.to_vec();
+        all.sort();
+        assert_eq!(used, all);
+    }
+
+    /// `cargo test -- --ignored --nocapture live_setup_and_checks`: the UI's "Set up + run all" against the
+    /// installed daemon. It links and changes demo-* sites.
+    #[test]
+    #[ignore]
+    fn live_setup_and_checks() {
+        let (actions, checks) = ui_plan();
+        println!("Setup:");
+        for (id, arg) in &actions {
+            let r = run_action(Action::parse(id).unwrap(), arg.as_deref());
+            let state = if r["ok"] == true { "ok" } else if r["skipped"] == true { "SKIP" } else { "FAILED" };
+            println!("{state:<7} {id} {}: {}", arg.as_deref().unwrap_or(""), r["message"].as_str().unwrap_or(""));
+        }
+        println!("\nChecks:");
+        for (tool, ids) in &checks {
+            for id in ids {
+                let r = check_value(id);
+                let state = if r["pass"] == true { "PASS" } else if r["skipped"] == true { "SKIP" } else { "FAIL" };
+                println!("{state:<5} {tool:<22} {id:<18} {}", r["observed"].as_str().unwrap_or(""));
+            }
+        }
     }
 
     #[test]
@@ -856,16 +1294,5 @@ mod tests {
         assert!(save_to(&p, &format!("\"{}\"", "a".repeat(MAX_RESULTS_BYTES))).is_err());
         assert_eq!(load_from(&p).as_deref(), Some(r#"{"v":1}"#));
         let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
-/// `paddock audit` exits 1 when it FINDS problems (that is its job on the deliberately bad demo),
-/// so unlike `run_raw` only a status above 1 or a missing binary is an error.
-fn run_audit() -> Result<Vec<u8>, String> {
-    let bin = crate::resolve_binary()?;
-    let out = std::process::Command::new(bin).args(["audit", "demo-audit"]).output().map_err(|e| e.to_string())?;
-    match out.status.code() {
-        Some(0) | Some(1) => Ok(out.stdout),
-        _ => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
     }
 }

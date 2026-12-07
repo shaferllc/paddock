@@ -197,7 +197,7 @@ async fn pick_folder(start: Option<String>) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let out = if cfg!(target_os = "macos") {
             let script = match start.as_deref().filter(|s| std::path::Path::new(s).is_dir()) {
-                Some(d) => format!("POSIX path of (choose folder with prompt \"Choose a folder\" default location POSIX file \"{}\")", d.replace('\\', "").replace('"', "")),
+                Some(d) => format!("POSIX path of (choose folder with prompt \"Choose a folder\" default location POSIX file \"{}\")", d.replace(['\\', '"'], "")),
                 None => "POSIX path of (choose folder with prompt \"Choose a folder\")".to_string(),
             };
             Command::new("osascript").args(["-e", &script]).output()

@@ -12,6 +12,7 @@
 .wt-mark.skip { border-style: dashed; color: var(--text-3); }
 .wt-ver { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex: none; }
 .wt-ver.no { background: var(--bad); }
+.wt-ver.skip { background: var(--text-dim, #888); }
 .wt-progress { display: grid; gap: 8px; padding: var(--s-4); margin-bottom: var(--s-4); }
 .wt-progress .top { display: flex; align-items: baseline; gap: var(--s-3); flex-wrap: wrap; }
 .wt-progress b { font-size: var(--fs-lg); letter-spacing: -.01em; }

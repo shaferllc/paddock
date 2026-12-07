@@ -4,13 +4,13 @@ import { icon } from "../lib/icons";
 import { openTool, friendly } from "../lib/api";
 import { app } from "../lib/ctx";
 import { registerCommands, type Cmd } from "../lib/palette";
-import { walkAction, walkCheck, type CheckResult } from "../lib/walkthrough-api";
+import { walkAction, walkCheck, type ActionResult, type CheckResult } from "../lib/walkthrough-api";
 import type { Screen } from "../lib/types";
 import { SECTIONS, STEPS, type Step, type StepAction } from "./walkthrough-steps";
 import { blank, buildReport, clearState, loadState, persist, stepState, tally, type Rating, type Verdict, type WalkState } from "./walkthrough-state";
 
 /** Last action message per step. Not saved: it describes this session only. */
-const lastAction = new Map<string, { ok: boolean; message: string }>();
+const lastAction = new Map<string, ActionResult>();
 const RATINGS: { key: Rating; label: string }[] = [{ key: "looks", label: "Looks" }, { key: "works", label: "Works" }, { key: "useful", label: "Useful" }];
 
 /** Run a step's checks together: every one must pass; the observed text names which didn't. */
@@ -19,6 +19,7 @@ async function runStepChecks(step: Step): Promise<CheckResult | null> {
   const rs = await Promise.all(step.checks.map((id) => walkCheck(id)));
   return {
     pass: rs.every((r) => r.pass),
+    skipped: !rs.every((r) => r.pass) && rs.every((r) => r.pass || r.skipped),
     expected: rs.map((r) => r.expected).join("; "),
     observed: rs.map((r) => r.observed).join("; "),
   };
@@ -61,7 +62,7 @@ async function walkthroughScreen(): Promise<Node> {
           return h("button", { type: "button", class: "wt-step", "data-testid": `wt-step-${s.id}`, "aria-current": s.id === state.current ? "step" : null, onclick: () => go(s.id) },
             h("span", { class: `wt-mark ${x?.result ?? ""}`, "aria-label": x?.result ?? "not done" }, x?.result === "pass" ? icon("check", 10) : x?.result === "fail" ? icon("x", 10) : x?.result === "skip" ? "–" : null),
             h("span", { class: "nm" }, s.tool),
-            x?.check ? h("i", { class: `wt-ver ${x.check.pass ? "" : "no"}`, title: x.check.pass ? "Verified automatically" : "Automatic check failed", role: "img", "aria-label": x.check.pass ? "verified" : "check failed" }) : null);
+            x?.check ? h("i", { class: `wt-ver ${x.check.pass ? "" : x.check.skipped ? "skip" : "no"}`, title: x.check.pass ? "Verified automatically" : x.check.skipped ? "Automatic check skipped" : "Automatic check failed", role: "img", "aria-label": x.check.pass ? "verified" : x.check.skipped ? "check skipped" : "check failed" }) : null);
         }));
     }));
   }
@@ -73,14 +74,14 @@ async function walkthroughScreen(): Promise<Node> {
     const paintOut = () => {
       const a = lastAction.get(step.id);
       out.replaceChildren(
-        ...(a ? [h("div", { class: `wt-note ${a.ok ? "ok" : "bad"}`, "data-testid": "wt-action-msg" }, icon(a.ok ? "check" : "alert", 15), h("span", {}, a.message))] : []),
-        ...(x.check ? [h("div", { class: `wt-note ${x.check.pass ? "ok" : "bad"}`, "data-testid": "wt-check-msg" }, icon(x.check.pass ? "check" : "alert", 15),
-          h("span", {}, x.check.pass ? h("b", {}, "Verified. ") : h("b", {}, "Not verified. "), x.check.pass ? `Saw ${x.check.observed}.` : `Expected ${x.check.expected}; saw ${x.check.observed}.`))] : []));
+        ...(a ? [h("div", { class: `wt-note ${a.ok ? "ok" : a.skipped ? "" : "bad"}`, "data-testid": "wt-action-msg" }, icon(a.ok ? "check" : "alert", 15), h("span", {}, a.message))] : []),
+        ...(x.check ? [h("div", { class: `wt-note ${x.check.pass ? "ok" : x.check.skipped ? "" : "bad"}`, "data-testid": "wt-check-msg" }, icon(x.check.pass ? "check" : "alert", 15),
+          h("span", {}, h("b", {}, x.check.pass ? "Verified. " : x.check.skipped ? "Skipped. " : "Not verified. "), x.check.pass ? `Saw ${x.check.observed}.` : x.check.skipped ? x.check.observed : `Expected ${x.check.expected}; saw ${x.check.observed}.`))] : []));
     };
     const runAction = async (a: StepAction) => {
       const r = await walkAction(a.id, a.arg);
       lastAction.set(step.id, r); paintOut();
-      if (!r.ok) toast(r.message, "bad");
+      if (!r.ok) toast(r.message, r.skipped ? "info" : "bad");
     };
     const doOpen = async () => { try { await openTool(step.openTool!); } catch (e) { toast(friendly(e).message, "bad"); } };
     const doCheck = async () => {
@@ -133,15 +134,16 @@ async function walkthroughScreen(): Promise<Node> {
     if (seed) {
       const done = new Set<string>();
       // The load test floods the daemon's bounded event buffers, so it goes first; later seeds then survive to be checked.
-      const acts = STEPS.flatMap((st) => st.actions);
+      const acts = STEPS.flatMap((st) => st.actions).filter((a) => !a.manual);
       acts.sort((x, y) => Number(y.id === "loadtest_run") - Number(x.id === "loadtest_run"));
-      for (const a of acts) {
+      // Linking comes first: the seeds act on linked demo sites. The Rust live test mirrors this order.
+      for (const a of [{ id: "link_demos", label: "Link demo sites" } as StepAction, ...acts]) {
         const key = `${a.id}:${a.arg ?? ""}`;
-        if (a.id === "flags_off" || done.has(key)) continue;
+        if (done.has(key)) continue;
         done.add(key);
         body.replaceChildren(h("p", { class: "dim" }, `Setting up: ${a.label}...`));
         const r = await walkAction(a.id, a.arg);
-        setup.push(`${r.ok ? "ok" : "FAILED"}  ${a.label}: ${r.message}`);
+        setup.push(`${r.ok ? "ok" : r.skipped ? "SKIP" : "FAILED"}  ${a.label}: ${r.message}`);
       }
     }
     body.replaceChildren(h("p", { class: "dim" }, "Running checks..."));
@@ -151,19 +153,20 @@ async function walkthroughScreen(): Promise<Node> {
       if (r) stepState(state, step.id).check = { ...r, at: Date.now() };
     }
     save(); paintRail(); paintCard();
-    const checked = rows.filter((x) => x.r), good = checked.filter((x) => x.r!.pass).length;
-    const text = [`Paddock walkthrough: ${good} of ${checked.length} checks passed, ${rows.length - checked.length} manual`, "",
+    const checked = rows.filter((x) => x.r && !x.r.skipped), good = checked.filter((x) => x.r!.pass).length;
+    const skipped = rows.filter((x) => x.r?.skipped).length, manual = rows.filter((x) => !x.r).length;
+    const text = [`Paddock walkthrough: ${good} of ${checked.length} checks passed, ${skipped} skipped, ${manual} manual`, "",
       ...(setup.length ? ["Setup:", ...setup, ""] : []), "Checks:",
-      ...rows.map(({ step, r }) => r ? `${r.pass ? "PASS" : "FAIL"}  ${step.tool}: expected ${r.expected}; saw ${r.observed}` : `MANUAL  ${step.tool}`)].join("\n");
+      ...rows.map(({ step, r }) => !r ? `MANUAL  ${step.tool}` : r.skipped ? `SKIP  ${step.tool}: ${r.observed}` : `${r.pass ? "PASS" : "FAIL"}  ${step.tool}: expected ${r.expected}; saw ${r.observed}`)].join("\n");
     body.replaceChildren(
       btn("Copy all results", () => copy(text, "Results copied"), { icon: "copy", kind: "primary" }),
-      h("p", { "data-testid": "wt-summary-line", style: "margin:0 0 12px" }, h("b", {}, `${good} of ${checked.length} checks passed`), `  ·  ${rows.length - checked.length} steps have no automatic check`),
+      h("p", { "data-testid": "wt-summary-line", style: "margin:0 0 12px" }, h("b", {}, `${good} of ${checked.length} checks passed`), `  ·  ${skipped} skipped  ·  ${manual} steps have no automatic check`),
       h("table", { class: "wt-table", "data-testid": "wt-summary" },
         h("thead", {}, h("tr", {}, h("th", {}, "Tool"), h("th", {}, "Check"), h("th", {}, "Saw"))),
         h("tbody", {}, rows.map(({ step, r }) => h("tr", { "data-testid": `wt-sum-${step.id}` },
           h("td", {}, step.tool),
-          h("td", {}, r ? pill(r.pass ? "verified" : "failed", r.pass ? "ok" : "bad") : pill("manual", "dim")),
-          h("td", { class: "obs" }, r ? (r.pass ? r.observed : `Expected ${r.expected}; saw ${r.observed}`) : "Judge by eye"))))));
+          h("td", {}, !r ? pill("manual", "dim") : r.skipped ? pill("skipped", "warn") : pill(r.pass ? "verified" : "failed", r.pass ? "ok" : "bad")),
+          h("td", { class: "obs" }, r ? (r.pass || r.skipped ? r.observed : `Expected ${r.expected}; saw ${r.observed}`) : "Judge by eye"))))));
   }
   async function link() {
     const r = await walkAction("link_demos");

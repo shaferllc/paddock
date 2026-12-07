@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { friendly, isMock } from "./api";
 
-export interface ActionResult { ok: boolean; message: string }
-export interface CheckResult { pass: boolean; expected: string; observed: string }
+/** `skipped`: an optional toolchain or service is missing, so this is neither a pass nor a failure. */
+export interface ActionResult { ok: boolean; message: string; skipped?: boolean }
+export interface CheckResult { pass: boolean; expected: string; observed: string; skipped?: boolean }
 
 /** Run one allow-listed demo action (the id list lives in app/src-tauri/src/walkthrough.rs). */
 export async function walkAction(id: string, arg?: string): Promise<ActionResult> {

@@ -22,6 +22,8 @@ export interface StepAction {
   label: string;
   /** Only for `hit_demo_site`: the demo site name, e.g. "demo-queries". */
   arg?: string;
+  /** A button only: "Set up + run all" leaves it out. */
+  manual?: true;
 }
 
 export interface Step {
@@ -93,7 +95,7 @@ export const STEPS: Step[] = [
     why: "Break on a line, step over, into and out, and read variables without an IDE. PHP only (Xdebug).",
     do: ["Press \"Turn on step debugging\" (demo-xdebug, listener on 127.0.0.1).", "Open the Debugger, then load https://demo-xdebug.test/ in a browser.", "Click a line number for a breakpoint, press Step over a few times, then expand $cart and add $customer->name as a watch."],
     expect: ["The request pauses and the page shows the source with the current line marked.", "Call stack, variables and watches fill in; Continue lets the page finish.", "`paddock debug off` gives the port back to your IDE."],
-    actions: [{ id: "debugger_on", label: "Turn on step debugging" }], checks: ["debugger"],
+    actions: [{ id: "debugger_on", label: "Turn on step debugging", manual: true }, { id: "debugger_probe", label: "Probe: one request, then detach" }], checks: ["debugger"],
   },
   {
     id: "performance", section: "A", tool: "Performance", title: "Slowest routes and queries", openTool: "performance",
@@ -182,7 +184,7 @@ export const STEPS: Step[] = [
     why: "Laravel, Sidekiq and BullMQ jobs per site, with failed-job detail and retry.",
     do: ["Open Queues and pick a site that has a queue.", "Open a failed job; try Retry on one."],
     expect: ["Counts per queue.", "Failed job detail with its exception.", "\"No backend detected\" is correct for sites with no queue."],
-    actions: [], checks: [],
+    actions: [], checks: ["queues"],
   },
   {
     id: "snapshots", section: "C", tool: "Snapshots", title: "Snapshot and restore", openTool: "snapshots",
@@ -196,7 +198,7 @@ export const STEPS: Step[] = [
     why: "Per-site, per-branch toggles that reach PHP as PADDOCK_FLAG_* env vars, never touching .env.",
     do: ["Press \"Turn NEW_CHECKOUT on\", then reload https://demo-flags.test/.", "Press \"Turn NEW_CHECKOUT off\" and reload again.", "Open Feature flags and toggle it there."],
     expect: ["The page prints NEW_CHECKOUT = 'true' on the very next request after turning it on.", "It reads false after turning it off."],
-    actions: [{ id: "flags_on", label: "Turn NEW_CHECKOUT on" }, { id: "flags_off", label: "Turn NEW_CHECKOUT off" }], checks: ["flags"],
+    actions: [{ id: "flags_on", label: "Turn NEW_CHECKOUT on" }, { id: "flags_off", label: "Turn NEW_CHECKOUT off", manual: true }], checks: ["flags"],
   },
 
   /* ---- D. Speed and load ---- */
@@ -264,7 +266,7 @@ export const STEPS: Step[] = [
     why: "A local S3-compatible service with a read-only object browser, wired to the AWS_* env vars Laravel expects.",
     do: ["paddock service create minio && paddock service start minio.", "paddock minio bucket create demo, then scripts/seed-storage.sh.", "Open Storage, open the bucket, navigate a folder with more than 200 objects."],
     expect: ["Buckets and objects with size and last-modified.", "A Load more button after 200 items.", "The secret key is masked in the .env snippet without the token; Download works only with it."],
-    actions: [], checks: [],
+    actions: [], checks: ["storage"],
   },
   {
     id: "wordpress", section: "C", tool: "WordPress", title: "Host a WordPress site for local development",
@@ -279,5 +281,97 @@ export const STEPS: Step[] = [
     do: ["Link demo-profile (README has the adapter step) and hit its /heavy and /leak endpoints.", "Open Processes: look at top consumers and the sparklines.", "Scrape demo-profile's /metrics; capture a profile with sample (macOS) and open the flame graph."],
     expect: ["CPU% and RSS per process with 15 minutes of history.", "Counter rates from /metrics.", "A stored profile with a download link; sudo-only tools show instructions, not buttons."],
     actions: [], checks: ["processes"],
+  },
+  /* ---- Added with the 0.6 features ---- */
+  {
+    id: "errorpage", section: "A", tool: "Error page", title: "A useful page instead of a blank 500",
+    why: "When a site fails with nothing to show, the proxy explains what broke, with the exception and the failing line.",
+    do: ["Press \"Set up demo-errorpage\".", "Open http://demo-errorpage.test/ in a browser."],
+    expect: ["A big 500, the request line, redacted headers and a Copy for AI button.", "`curl -H 'Accept: application/json'` still gets the plain empty 500."],
+    actions: [{ id: "seed_errorpage", label: "Set up demo-errorpage" }], checks: ["errorpage"],
+  },
+  {
+    id: "replay", section: "A", tool: "Exception replay", title: "From an exception to Tinker", openTool: "exceptions",
+    why: "A PHP exception group becomes a scratch snippet in Web Tinker. Nothing runs until you press Run.",
+    do: ["Press \"Visit demo-exceptions\".", "Open Exceptions, pick the group, press Debug in Tinker."],
+    expect: ["Tinker opens on the site with comment lines for the exception and starter lines.", "The output pane is empty until you run it."],
+    actions: [hit("demo-exceptions")], checks: ["replay"],
+  },
+  {
+    id: "remoteingest", section: "A", tool: "Remote ingest", title: "Off until you turn it on",
+    why: "A staging or production app can send events here through your own tunnel. The walkthrough never enables it.",
+    do: ["Run `paddock ingest status`.", "To try it for real, follow docs/manual-tests/environments.md with a throwaway token."],
+    expect: ["\"remote ingest is off\" unless you enabled it."],
+    actions: [], checks: ["ingest_off"],
+  },
+  {
+    id: "remotelogs", section: "A", tool: "Remote logs", title: "A real app's log lines in Live logs", openTool: "logs",
+    why: "Log lines from staging or production, masked, next to your local ones.",
+    do: ["Only with remote ingest on: post a line as in docs/manual-tests/environments.md.", "Open Live logs."],
+    expect: ["A \"(remote)\" source with an environment badge; password values show as ***."],
+    actions: [], checks: ["remote_logs"],
+  },
+  {
+    id: "projects", section: "C", tool: "Projects and links", title: "Group sites and keep their links",
+    why: "A project per client or product, groups inside it, and where each site lives beyond this Mac.",
+    do: ["Press \"File the demo sites\".", "Open Sites in the app; filter by project; open demo-static's drawer."],
+    expect: ["A paddock-demos section with demo-static and demo-flags.", "A repo link on demo-static."],
+    actions: [{ id: "seed_org", label: "File the demo sites" }], checks: ["projects"],
+  },
+  {
+    id: "export", section: "C", tool: "Export and import", title: "Move your setup to another Mac",
+    why: "A secret-free file of your sites and services, and a dry-run import that shows what it would do.",
+    do: ["Run `paddock export --out setup.toml`.", "Run `paddock import-setup setup.toml` (no --apply)."],
+    expect: ["Projects, groups and links are in the file; no secrets.", "The dry run changes nothing."],
+    actions: [{ id: "seed_org", label: "File the demo sites" }], checks: ["export"],
+  },
+  {
+    id: "engines", section: "C", tool: "SQLite and engines", title: "Browse a site's SQLite file", openTool: "database",
+    why: "SQLite files and the newer engines show up in the Database viewer without extra setup.",
+    do: ["Press \"Make a demo SQLite site\".", "Open Database and pick demo-sqlite.", "For ClickHouse, NATS and the rest see docs/manual-tests/engines.md (they need installing)."],
+    expect: ["A users table with 2 rows.", "Writes are refused."],
+    actions: [{ id: "seed_sqlite", label: "Make a demo SQLite site" }], checks: ["sqlite"],
+  },
+  {
+    id: "wpscreen", section: "C", tool: "WordPress screen", title: "Plugins, themes and users in the app",
+    why: "The sidebar's WordPress screen manages local WordPress sites.",
+    do: ["After scripts/seed-wordpress.sh, open WordPress in the sidebar.", "Open demo-wordpress and look at Plugins, Themes and Users."],
+    expect: ["Only WordPress sites listed, with version and PHP.", "Update all plugins asks first."],
+    actions: [], checks: ["wpscreen"],
+  },
+  {
+    id: "lighthouseremote", section: "D", tool: "Remote page speed", title: "Real sites, with guard rails", openTool: "lighthouse",
+    why: "Audit your own staging or production site; local and private addresses are refused. The walkthrough contacts nothing.",
+    do: ["For a site you own: `paddock lighthouse <site> --env staging --i-own-this`."],
+    expect: ["Without --i-own-this it refuses.", "A local address passed as staging is refused."],
+    actions: [], checks: ["lighthouse_remote"],
+  },
+  {
+    id: "tinkerlanguages", section: "E", tool: "Tinker languages", title: "Run more than PHP", openTool: "tinker",
+    why: "Python, JavaScript, Ruby, Go, SQL and others run from the same editor.",
+    do: ["Open Web Tinker, choose demo-tinker, switch the language and run the starter."],
+    expect: ["The result of each language you have installed.", "An untrusted project runs non-PHP code outside the project."],
+    actions: [], checks: ["tinker_languages"],
+  },
+  {
+    id: "runtimes", section: "E", tool: "Runtimes", title: "Per-project language versions",
+    why: "Go, Rust, Ruby, Node, Python, Bun, Deno, Java, .NET and Elixir, picked by each project's own pin file.",
+    do: ["Open Runtimes in the app, or run `paddock runtime list`.", "Installing is up to you; the walkthrough installs nothing."],
+    expect: ["All ten languages listed, installed or not."],
+    actions: [], checks: ["runtimes"],
+  },
+  {
+    id: "phpext", section: "E", tool: "PHP extensions", title: "See and toggle extensions",
+    why: "Which extensions each PHP loads, per-site overrides, and Homebrew installs behind a confirm.",
+    do: ["Open Runtimes > PHP > Extensions, or run `paddock php ext list`.", "Try `paddock php ext install redis --dry-run`."],
+    expect: ["A list of extensions with their status.", "The dry run prints commands and runs nothing."],
+    actions: [], checks: ["phpext"],
+  },
+  {
+    id: "frameworks", section: "E", tool: "Framework site types", title: "Run Rails, Next.js, Django and friends",
+    why: "A site type runs the project's own dev server behind its .test host.",
+    do: ["Run `paddock adapters`.", "To boot one, follow docs/manual-tests/frameworks.md."],
+    expect: ["The built-in types are listed; linking only suggests one."],
+    actions: [], checks: ["frameworks"],
   },
 ];
