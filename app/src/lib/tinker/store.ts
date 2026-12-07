@@ -2,7 +2,7 @@ import { DEFAULT_SETTINGS, type Settings, type Tab } from "./types";
 
 const TABS_KEY = "paddock.tinker.tabs";
 const SET_KEY = "paddock.tinker.settings";
-const STARTER = "// Paddock Tinker: write PHP, press Cmd/Ctrl+Enter to run.\n// A trailing //? shows a value inline.\n";
+export const STARTER = "// Paddock Tinker: write PHP, press Cmd/Ctrl+Enter to run.\n// A trailing //? shows a value inline.\n";
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
 

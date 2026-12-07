@@ -1,7 +1,7 @@
 /* Thin wrappers around the `paddock tinker …` CLI. Everything the screen needs from the engine,
  * connections and AI backends goes through here, so a CLI change touches one file. */
 import { run, stream, json, type Row } from "../api";
-import type { Completion, Conn, Ev, HistoryEntry, Settings, Snippet } from "./types";
+import type { Completion, Conn, Ev, HistoryEntry, Languages, Settings, Snippet } from "./types";
 
 const parse = (s: string): any => { try { return JSON.parse(s); } catch { return null; } };
 /** Accepts a JSON array, `{items:[…]}`, or NDJSON lines. */
@@ -19,12 +19,20 @@ export async function listSites(): Promise<SiteLite[]> {
 }
 
 /* ---- running ------------------------------------------------------------------ */
-export interface RunOpts { site: string; conn: string; code: string; settings: Settings; signal?: AbortSignal; source?: string }
+export interface RunOpts { site: string; conn: string; code: string; settings: Settings; lang?: string; write?: boolean; signal?: AbortSignal; source?: string }
+
+export async function languages(site: string): Promise<Languages | null> {
+  const v = await run(site ? ["tinker", "languages", site, "--json"] : ["tinker", "languages", "--json"]).then(parse, () => null);
+  return v && Array.isArray(v.languages) ? v : null;
+}
 export function runArgs(o: Omit<RunOpts, "code" | "signal">): string[] {
   const s = o.settings;
   const a = ["tinker", "run"];
   if (o.site) a.push(o.site);
   if (o.conn) a.push("--conn", o.conn);
+  // Absent means the CLI detects it, which is also what an older engine does (PHP).
+  if (o.lang) a.push("--lang", o.lang);
+  if (o.write) a.push("--write");
   if (s.driver && s.driver !== "auto") a.push("--driver", s.driver);
   if (!s.traceQueries) a.push("--no-queries");
   a.push("--timeout", String(s.timeoutMs));

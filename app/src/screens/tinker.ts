@@ -7,9 +7,9 @@ import { createEditor, THEME_NAMES, type Editor, type Inline } from "../lib/tink
 import { OutputPane } from "../lib/tinker/panels";
 import { summarize, toPlain } from "../lib/tinker/values";
 import { aiSettings, createAiPanel } from "../lib/tinker/ai";
-import { loadSettings, loadTabs, newTab, saveSettings, saveTabs } from "../lib/tinker/store";
+import { loadSettings, loadTabs, newTab, saveSettings, saveTabs, STARTER } from "../lib/tinker/store";
 import * as be from "../lib/tinker/backend";
-import type { Conn, Ev, Run, Settings, Tab } from "../lib/tinker/types";
+import type { Conn, Ev, Languages, Run, Settings, Tab } from "../lib/tinker/types";
 
 const isMac = /Mac|iPhone/.test(navigator.platform);
 const MAGIC = /\/\/\s*(?:\?|(?:dump|time|queries|memory)\b)/;
@@ -31,6 +31,10 @@ async function tinkerScreen(): Promise<Node> {
   const persistSoon = () => { clearTimeout(saveTimer); saveTimer = window.setTimeout(persist, 250); };
   const remote = (t = cur()) => !!t.conn;
   const siteOf = (t = cur()) => sites.find((s) => s.name === t.site);
+  const catalogues = new Map<string, Languages>();
+  let allowWrite = false; // never persisted: writes are opted into per visit
+  /** What this tab runs: its own choice, else the site's. Remote connections are PHP. */
+  const langOf = (t = cur()) => (t.conn ? "php" : t.lang || catalogues.get(t.site)?.detected || "php");
 
   [sites, conns] = await Promise.all([be.listSites(), be.connections()]);
 
@@ -42,10 +46,10 @@ async function tinkerScreen(): Promise<Node> {
       if (switching) return;
       cur().code = doc; persistSoon();
       clearTimeout(autoTimer);
-      if (settings.autoEval && !remote() && doc.trim()) {
+      if (settings.autoEval && autoAllowed() && doc.trim()) {
         // Pin to this tab and re-check the gate when the timer fires: the tab or its connection may change meanwhile.
         const tabId = active;
-        autoTimer = window.setTimeout(() => { if (active === tabId && settings.autoEval && !remote()) run(); }, settings.autoEvalMs);
+        autoTimer = window.setTimeout(() => { if (active === tabId && settings.autoEval && autoAllowed()) run(); }, settings.autoEvalMs);
       }
     },
     complete: async (code, cursor) => (remote() || code.length > 20000 ? [] : be.complete(cur().site, cur().conn, code, cursor)),
@@ -95,9 +99,10 @@ async function tinkerScreen(): Promise<Node> {
     renderRun();
     let code_ = -1;
     try {
-      code_ = await be.runCode({ site: tab.site, conn: tab.conn, code, settings, signal: my.signal }, (e: Ev) => {
+      const lang = tab.conn ? "" : tab.lang;
+      code_ = await be.runCode({ site: tab.site, conn: tab.conn, code, settings, lang, write: allowWrite && langOf(tab) === "sql", signal: my.signal }, (e: Ev) => {
         r.events.push(e);
-        if (e.t === "start" && settings.notifyNoDriver && (e.driver === "plain" || e.driver === "none")) toast("No framework driver was detected for this project, so only plain PHP is available.", "info");
+        if (e.t === "start" && settings.notifyNoDriver && (e.language ?? "php") === "php" && (e.driver === "plain" || e.driver === "none")) toast("No framework driver was detected for this project, so only plain PHP is available.", "info");
         if (e.t === "error") r.status = "error";
         if (e.t === "end" && r.status === "running") r.status = e.ok === false ? "error" : "ok";
         if (active === tab.id) renderRun();
@@ -117,7 +122,7 @@ async function tinkerScreen(): Promise<Node> {
     const my = new AbortController(); ghostCtl = my;
     let text = "";
     const before = doc.slice(0, pos).slice(-2000);
-    const err = await be.chat(settings, { messages: [{ role: "user", content: `Continue this PHP scratchpad code. Reply with ONLY the text to insert at the cursor: no fences, no explanation, at most one statement.\n\n${before}` }], context: { site: cur().site || undefined } }, (d) => { text += d; }, my.signal);
+    const err = await be.chat(settings, { messages: [{ role: "user", content: `Continue this ${langOf()} scratchpad code. Reply with ONLY the text to insert at the cursor: no fences, no explanation, at most one statement.\n\n${before}` }], context: { site: cur().site || undefined } }, (d) => { text += d; }, my.signal);
     if (!err && !my.signal.aborted && text.trim()) editor.setGhost(text.replace(/^```\w*\n?|```$/g, "").slice(0, 300));
   }
 
@@ -143,10 +148,11 @@ async function tinkerScreen(): Promise<Node> {
     cur().code = editor.getDoc();
     active = id; persist();
     switching = true; editor.setDoc(cur().code); switching = false;
-    paintTabs(); refreshBar(); renderRun(); ai.refresh();
+    paintTabs(); refreshBar(); renderRun(); ai.refresh(); loadLanguages();
   }
   function addTab() {
     const t = newTab(tabs.length + 1, cur().site, cur().conn);
+    t.lang = cur().lang;
     tabs.push(t); switchTo(t.id); editor.focus();
   }
   function closeTab(id = active) {
@@ -163,9 +169,32 @@ async function tinkerScreen(): Promise<Node> {
   /* ---- toolbar ------------------------------------------------------------------------------ */
   const siteSel = h("select", { class: "select sm", "aria-label": "Site" }) as HTMLSelectElement;
   const connSel = h("select", { class: "select sm", "aria-label": "Connection" }) as HTMLSelectElement;
-  siteSel.append(h("option", { value: "" }, "No project (plain PHP)"), ...sites.map((s) => h("option", { value: s.name }, s.name)));
+  siteSel.append(h("option", { value: "" }, "No project"), ...sites.map((s) => h("option", { value: s.name }, s.name)));
   connSel.append(h("option", { value: "" }, "This Mac"), ...conns.map((c) => h("option", { value: c.id }, `${c.label ?? c.id} (${c.kind})`)));
-  siteSel.onchange = () => { cur().site = siteSel.value; persist(); ai.refresh(); };
+  const langSel = h("select", { class: "select sm", "aria-label": "Language" }) as HTMLSelectElement;
+  const trustNote = h("span", { class: "tk-meta", "data-testid": "tinker-untrusted" }, "Not trusted: runs outside the project");
+  const writeToggle = toggle(false, "Allow SQL writes", (v) => { allowWrite = v; clearTimeout(autoTimer); });
+  const writeLabel = h("label", { class: "tk-auto" }, writeToggle, h("span", {}, "Allow writes"));
+  const autoAllowed = () => !remote() && langOf() !== "bash" && !(langOf() === "sql" && allowWrite);
+  /** Show the starter for the tab's language, but never over code the user wrote. */
+  function applyStarter() {
+    const c = catalogues.get(cur().site), doc = editor.getDoc();
+    const starters = [STARTER, ...(c?.languages.map((l) => l.starter) ?? [])];
+    if (!c || (doc.trim() && !starters.includes(doc))) return;
+    const id = langOf();
+    const next = id === "php" ? STARTER : c.languages.find((l) => l.id === id)?.starter;
+    if (next && next !== doc) setCode(next);
+  }
+  async function loadLanguages() {
+    const site = cur().site;
+    if (!catalogues.has(site)) {
+      const c = await be.languages(site);
+      if (c) catalogues.set(site, c);
+    }
+    if (cur().site === site) refreshBar();
+  }
+  langSel.onchange = () => { clearTimeout(autoTimer); cur().lang = langSel.value; persist(); refreshBar(); applyStarter(); ai.refresh(); };
+  siteSel.onchange = () => { cur().site = siteSel.value; persist(); ai.refresh(); loadLanguages(); };
   connSel.onchange = () => { clearTimeout(autoTimer); cur().conn = connSel.value; persist(); refreshBar(); };
   const runBtn = btn("Run", () => run(), { kind: "primary", icon: "play", small: true, title: `Run (${isMac ? "⌘" : "Ctrl+"}Enter)` });
   const stopBtn = btn("Cancel", () => cancel(), { icon: "stop", small: true, title: "Cancel (Esc)" });
@@ -175,6 +204,18 @@ async function tinkerScreen(): Promise<Node> {
   function refreshBar() {
     const t = cur();
     siteSel.value = t.site;
+    const c = catalogues.get(t.site);
+    langSel.replaceChildren(
+      h("option", { value: "" }, `Auto (${c?.languages.find((l) => l.id === c.detected)?.label ?? "PHP"})`),
+      ...(c?.languages ?? []).map((l) => h("option", { value: l.id }, l.available ? l.label : `${l.label} (not installed)`)));
+    langSel.value = t.conn ? "" : t.lang ?? "";
+    langSel.disabled = !!t.conn;
+    langSel.title = t.conn ? "Remote connections run PHP." : "The language this tab runs.";
+    const lang = langOf(t);
+    editor.setLanguage(lang);
+    writeLabel.hidden = lang !== "sql";
+    trustNote.hidden = !c || c.trusted || !t.site || lang === "php" || lang === "sql";
+    trustNote.title = `Run \`paddock tinker trust ${t.site}\` to boot the app and import its code.`;
     connSel.value = conns.some((c) => c.id === t.conn) ? t.conn : "";
     const r = remote(t);
     auto.disabled = r;
@@ -220,6 +261,7 @@ async function tinkerScreen(): Promise<Node> {
   }
   function setCode(code: string) { cur().code = code; switching = true; editor.setDoc(code); switching = false; persist(); editor.focus(); }
 
+  function useHistory(e: { code: string; language?: string }) { cur().lang = e.language ?? "php"; setCode(e.code); refreshBar(); }
   async function historyDialog() {
     const body = h("div", { class: "tk-dlgbody" });
     dialog({ title: "History", sub: "Recent runs, newest first.", side: true, body });
@@ -229,11 +271,11 @@ async function tinkerScreen(): Promise<Node> {
       body.replaceChildren(
         ...(list.length ? [h("div", { class: "tk-row-actions" }, btn("Clear history", async () => { if (await confirmDialog({ title: "Clear history", message: "Remove every saved run?", confirm: "Clear", danger: true })) { await be.clearHistory(); paint(); } }, { small: true, kind: "ghost", icon: "trash" }))] : []),
         list.length ? h("ul", { class: "tk-list", "aria-label": "History" }, ...list.map((e) => h("li", { class: "tk-listitem", "data-history": "1" },
-          h("div", { class: "tk-listmain" }, h("div", { class: "tk-meta" }, [e.site, e.ts ? new Date(e.ts).toLocaleString() : "", e.ms != null ? `${e.ms} ms` : "", e.source].filter(Boolean).join(" · "), " ", e.ok === false ? pill("failed", "bad") : e.ok ? pill("ok", "ok") : null),
+          h("div", { class: "tk-listmain" }, h("div", { class: "tk-meta" }, [e.site, e.language, e.ts ? new Date(e.ts).toLocaleString() : "", e.ms != null ? `${e.ms} ms` : "", e.source].filter(Boolean).join(" · "), " ", e.ok === false ? pill("failed", "bad") : e.ok ? pill("ok", "ok") : null),
             h("code", { class: "tk-oneline" }, e.code.split("\n").find((l) => l.trim()) ?? "")),
           h("div", { class: "tk-row-actions" },
-            btn("Load", () => { setCode(e.code); body.closest("dialog")?.close(); }, { small: true, kind: "soft" }),
-            btn("New tab", () => { addTab(); setCode(e.code); body.closest("dialog")?.close(); }, { small: true, kind: "ghost" })))))
+            btn("Load", () => { useHistory(e); body.closest("dialog")?.close(); }, { small: true, kind: "soft" }),
+            btn("New tab", () => { addTab(); useHistory(e); body.closest("dialog")?.close(); }, { small: true, kind: "ghost" })))))
           : empty("pulse", "No runs yet", "Code you run is remembered here."));
     };
     paint();
@@ -277,7 +319,7 @@ async function tinkerScreen(): Promise<Node> {
     h("div", { class: "tk-split" }, h("div", { class: "tk-edpane" }, edHost), pane.el), ai.el);
   const root = h("div", { class: "tk", "data-testid": "tinker" },
     tabStrip,
-    h("div", { class: "tk-toolbar", role: "toolbar", "aria-label": "Tinker controls" }, siteSel, connSel, runBtn, stopBtn, autoLabel, h("span", { class: "grow" }),
+    h("div", { class: "tk-toolbar", role: "toolbar", "aria-label": "Tinker controls" }, siteSel, langSel, connSel, runBtn, stopBtn, autoLabel, writeLabel, trustNote, h("span", { class: "grow" }),
       btn("Snippets", snippetsDialog, { small: true, kind: "ghost", icon: "file" }), btn("History", historyDialog, { small: true, kind: "ghost", icon: "pulse" }), aiBtn,
       btn(null, settingsDialog, { small: true, kind: "ghost", icon: "sliders", aria: "Tinker settings" })),
     workspace);
@@ -299,11 +341,12 @@ async function tinkerScreen(): Promise<Node> {
   document.addEventListener("keydown", onKey, true);
   ctl = {
     run: (sel) => run(!!sel), cancel, newTab: addTab, closeTab: () => closeTab(), snippets: snippetsDialog, saveSnippet: saveSnippetFlow, history: historyDialog, settings: settingsDialog, ai: toggleAi,
-    setConn: (id) => { clearTimeout(autoTimer); cur().conn = id; persist(); refreshBar(); }, setSite: (n) => { cur().site = n; persist(); refreshBar(); }, conns, sites,
+    setConn: (id) => { clearTimeout(autoTimer); cur().conn = id; persist(); refreshBar(); }, setSite: (n) => { cur().site = n; persist(); refreshBar(); loadLanguages(); }, conns, sites,
   };
   app.onLeave(() => { document.removeEventListener("keydown", onKey, true); runCtl?.abort(); ghostCtl?.abort(); clearTimeout(autoTimer); cur().code = editor.getDoc(); persist(); ctl = null; });
   paintTabs(); refreshBar(); renderRun();
   queueMicrotask(() => editor.focus());
+  loadLanguages();
   return root;
 }
 
@@ -318,7 +361,7 @@ const via = (fn: (c: Ctl) => void) => () => {
 registerCommands((): Cmd[] => {
   const mod = isMac ? "⌘" : "Ctrl+";
   const cmds: Cmd[] = [
-    { id: "tk-run", label: "Tinker: Run code", group: "Tinker", icon: "play", hint: `${mod}Enter`, keywords: "php scratchpad execute", run: via((c) => c.run()) },
+    { id: "tk-run", label: "Tinker: Run code", group: "Tinker", icon: "play", hint: `${mod}Enter`, keywords: "scratchpad execute php python javascript ruby sql", run: via((c) => c.run()) },
     { id: "tk-run-sel", label: "Tinker: Run selection", group: "Tinker", icon: "play", hint: `${mod}⇧Enter`, run: via((c) => c.run(true)) },
     { id: "tk-cancel", label: "Tinker: Cancel run", group: "Tinker", icon: "stop", hint: "Esc", run: via((c) => c.cancel()) },
     { id: "tk-new", label: "Tinker: New tab", group: "Tinker", icon: "plus", hint: `${mod}T`, run: via((c) => c.newTab()) },
@@ -338,5 +381,5 @@ registerCommands((): Cmd[] => {
 });
 
 export const tinkerScreens: Screen[] = [
-  { id: "tinker", title: "Tinker", home: "tinker", icon: "php", keywords: "php scratchpad repl eval laravel tinkerwell run code", render: tinkerScreen },
+  { id: "tinker", title: "Tinker", home: "tinker", icon: "php", keywords: "scratchpad repl eval laravel tinkerwell run code php python javascript typescript ruby go rust java swift sql", render: tinkerScreen },
 ];

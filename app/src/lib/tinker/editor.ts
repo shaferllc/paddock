@@ -7,6 +7,18 @@ import { bracketMatching, indentOnInput, syntaxHighlighting, HighlightStyle, fol
 import { closeBrackets, closeBracketsKeymap, autocompletion, completionKeymap, snippetCompletion, type CompletionContext, type Completion as CMCompletion } from "@codemirror/autocomplete";
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { php } from "@codemirror/lang-php";
+import { javascript } from "@codemirror/lang-javascript";
+import { StreamLanguage } from "@codemirror/language";
+import { python } from "@codemirror/legacy-modes/mode/python";
+import { ruby } from "@codemirror/legacy-modes/mode/ruby";
+import { go } from "@codemirror/legacy-modes/mode/go";
+import { rust } from "@codemirror/legacy-modes/mode/rust";
+import { java } from "@codemirror/legacy-modes/mode/clike";
+import { swift } from "@codemirror/legacy-modes/mode/swift";
+import { lua } from "@codemirror/legacy-modes/mode/lua";
+import { perl } from "@codemirror/legacy-modes/mode/perl";
+import { shell } from "@codemirror/legacy-modes/mode/shell";
+import { standardSQL } from "@codemirror/legacy-modes/mode/sql";
 import { tags as t } from "@lezer/highlight";
 import type { Completion, Settings } from "./types";
 
@@ -112,6 +124,15 @@ const STATIC: CMCompletion[] = [
 ];
 const KIND: Record<string, string> = { method: "method", property: "property", class: "class", function: "function", const: "constant" };
 
+const MODES = { python, ruby, go, rust, java, swift, lua, perl, bash: shell, sql: standardSQL };
+/** Highlighting for a Tinker language id; unknown ones (elixir) stay plain. */
+function langExt(id: string): Extension {
+  if (id === "php") return php({ plain: true });
+  if (id === "javascript" || id === "typescript") return javascript({ typescript: id === "typescript" });
+  const mode = MODES[id as keyof typeof MODES];
+  return mode ? StreamLanguage.define<any>(mode) : [];
+}
+
 export interface EditorHooks {
   onChange: (doc: string) => void;
   complete: (code: string, cursor: number) => Promise<Completion[]>;
@@ -129,12 +150,15 @@ export interface Editor {
   setInline(items: Inline[]): void;
   setGhost(text: string | null): void;
   applySettings(s: Settings): void;
+  setLanguage(id: string): void;
   focus(): void;
 }
 
 export function createEditor(parent: HTMLElement, doc: string, s: Settings, hooks: EditorHooks): Editor {
-  const themeC = new Compartment(), fontC = new Compartment();
+  const themeC = new Compartment(), fontC = new Compartment(), langC = new Compartment();
+  let language = "php";
   const source = async (ctx: CompletionContext) => {
+    if (language !== "php") return null; // completions come from the PHP runner
     const op = ctx.matchBefore(/(?:->|\?->|::)\w*/);
     const word = ctx.matchBefore(/[$\w\\]+/);
     if (!op && !word && !ctx.explicit) return null;
@@ -162,7 +186,7 @@ export function createEditor(parent: HTMLElement, doc: string, s: Settings, hook
       lineNumbers(), foldGutter(), highlightActiveLine(), highlightActiveLineGutter(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(),
       rectangularSelection(), crosshairCursor(), highlightSelectionMatches(), EditorState.allowMultipleSelections.of(true),
       autocompletion({ override: [source], activateOnTyping: true }),
-      php({ plain: true }),
+      langC.of(langExt(language)),
       Prec.high(keymap.of([
         { key: "Tab", run: (v) => { const g = v.state.field(ghostField); if (!g) return false; v.dispatch({ changes: { from: g.pos, insert: g.text }, selection: { anchor: g.pos + g.text.length }, effects: setGhost.of(null) }); return true; } },
         { key: "Escape", run: (v) => { if (!v.state.field(ghostField)) return false; v.dispatch({ effects: setGhost.of(null) }); return true; } },
@@ -170,7 +194,7 @@ export function createEditor(parent: HTMLElement, doc: string, s: Settings, hook
       keymap.of([...closeBracketsKeymap, ...completionKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, indentWithTab, ...defaultKeymap]),
       inlineField, ghostField,
       themeC.of(themeExt(s.editorTheme)), fontC.of(fontExt(s)),
-      EditorView.contentAttributes.of({ "aria-label": "PHP code editor", spellcheck: "false" }),
+      EditorView.contentAttributes.of({ "aria-label": "Code editor", spellcheck: "false" }),
       EditorView.updateListener.of((u) => {
         if (!u.docChanged) return;
         hooks.onChange(u.state.doc.toString());
@@ -193,6 +217,7 @@ export function createEditor(parent: HTMLElement, doc: string, s: Settings, hook
     gotoLine: (n) => { const ln = view.state.doc.line(Math.min(Math.max(1, n), view.state.doc.lines)); view.dispatch({ selection: { anchor: ln.from, head: ln.to }, scrollIntoView: true }); view.focus(); },
     setInline: (items) => view.dispatch({ effects: setInline.of(items) }),
     setGhost: (text) => view.dispatch({ effects: setGhost.of(text) }),
+    setLanguage: (id) => { if (id !== language) { language = id; view.dispatch({ effects: langC.reconfigure(langExt(id)) }); } },
     applySettings: (n) => view.dispatch({ effects: [themeC.reconfigure(themeExt(n.editorTheme)), fontC.reconfigure(fontExt(n))] }),
     focus: () => view.focus(),
   };

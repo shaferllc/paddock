@@ -22,7 +22,7 @@ export interface TraceFrame { file?: string; line?: number; call?: string }
 
 /** One NDJSON event from `paddock tinker run --stream`. */
 export type Ev =
-  | { t: "start"; driver?: string; php?: string; sapi?: string; cwd?: string; framework_version?: string }
+  | { t: "start"; driver?: string; php?: string; sapi?: string; cwd?: string; framework_version?: string; language?: string; runtime?: string }
   | { t: "stdout"; line: number | null; text: string }
   | { t: "result"; line: number | null; value: Node_; expr?: string }
   | { t: "dump"; line: number | null; value: Node_ }
@@ -52,6 +52,8 @@ export interface Tab {
   title: string;
   code: string;
   site: string;
+  /** Language id; "" or absent means "detect from the site". */
+  lang?: string;
   /** "" = run locally */
   conn: string;
   messages: ChatMsg[];
@@ -86,6 +88,8 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 export interface Snippet { name: string; code: string; tags?: string[]; site?: string | null }
-export interface HistoryEntry { id?: string | number; ts?: string | number; site?: string | null; code: string; ok?: boolean; ms?: number; source?: string }
+export interface HistoryEntry { id?: string | number; ts?: string | number; site?: string | null; code: string; ok?: boolean; ms?: number; source?: string; language?: string }
+export interface Language { id: string; label: string; starter: string; available: boolean }
+export interface Languages { detected: string; trusted: boolean; languages: Language[] }
 export interface Conn { id: string; label?: string; kind: string }
 export interface Completion { label: string; kind?: string; detail?: string; insert?: string }

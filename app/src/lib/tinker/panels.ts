@@ -117,7 +117,7 @@ function logsPanel(ls: Of<"log">[]): HTMLElement {
     l.context ? h("code", { class: "tk-meta" }, JSON.stringify(l.context)) : null)));
 }
 function warningsPanel(ws: Of<"warning">[]): HTMLElement {
-  if (!ws.length) return empty("check", "No warnings", "PHP notices, warnings and deprecations land here.");
+  if (!ws.length) return empty("check", "No warnings", "Notices, warnings and deprecations land here.");
   return h("div", { class: "tk-logs" }, ...ws.map((w) => h("div", { class: "tk-log" }, pill(w.severity ?? "warning", "warn"), h("span", {}, w.message), h("span", { class: "tk-meta" }, `${w.file ?? ""}${w.line != null ? ":" + w.line : ""}`))));
 }
 
@@ -129,7 +129,7 @@ export function statsBar(run: Run): HTMLElement {
   const bits: Node[] = [];
   const tone = run.status === "ok" ? "ok" : run.status === "error" ? "bad" : run.status === "running" ? "info" : "dim";
   bits.push(pill(run.status === "idle" ? "ready" : run.status, tone, true));
-  if (start) bits.push(h("span", { class: "tk-meta" }, `${start.driver ?? "?"} · PHP ${start.php ?? "?"}`));
+  if (start) bits.push(h("span", { class: "tk-meta" }, `${start.driver ?? "?"} · ${start.runtime ?? `PHP ${start.php || "?"}`}`));
   if (end?.ms != null) bits.push(h("span", { class: "tk-stat", "data-stat": "ms" }, fmtMs(end.ms)));
   if (end?.memory_peak != null) bits.push(h("span", { class: "tk-stat", "data-stat": "mem" }, fmtMem(end.memory_peak)));
   if (end || q) bits.push(h("span", { class: "tk-stat", "data-stat": "queries" }, `${end?.queries ?? q} quer${(end?.queries ?? q) === 1 ? "y" : "ies"}`));

@@ -89,7 +89,9 @@ export async function tinkerStream(args: string[], on: (e: Row) => void, opts: O
       for (let n = 0; n < 100 && !aborted(); n++) await sleep(100);
       return aborted() ? 143 : 0;
     }
-    for (const e of scenario(code)) {
+    const lang = args.includes("--lang") ? args[args.indexOf("--lang") + 1] : "php";
+    const events = lang === "php" ? scenario(code) : scenario(code).map((e) => (e.t === "start" ? { t: "start", driver: "plain", language: lang, runtime: `${lang} (mock)` } : e));
+    for (const e of events) {
       if (aborted()) return 143;
       await sleep(8);
       on(e);
@@ -145,6 +147,11 @@ export async function tinkerRun(args: string[]): Promise<string> {
     if (a3 === "delete") { snips = snips.filter((x) => x.name !== a4); return ""; }
     if (a3 === "export") return JSON.stringify(snips, null, 2);
     return "";
+  }
+  if (sub === "languages") {
+    const all: [string, string, string][] = [["php", "PHP", "PHP_VERSION"], ["python", "Python", "import sys\nsys.version"], ["javascript", "JavaScript", "process.version"], ["ruby", "Ruby", "RUBY_VERSION"], ["sql", "SQL", "select 1 as one;"], ["elixir", "Elixir", "1 + 1"]];
+    const site = a3?.startsWith("--") ? "" : a3;
+    return JSON.stringify({ detected: "php", trusted: site === "beacon", languages: all.map(([id, label, starter]) => ({ id, label, starter, available: id !== "elixir" })) });
   }
   if (sub === "conn") return JSON.stringify([{ id: "prod-ssh", label: "Production (SSH)", kind: "ssh" }, { id: "sail", label: "Sail", kind: "sail" }]);
   if (sub === "complete") {

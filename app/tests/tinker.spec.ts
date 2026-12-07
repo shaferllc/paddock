@@ -27,6 +27,37 @@ test.describe("tinker screen", () => {
     expect(await page.locator(".cm-content span[class*='ͼ']").count()).toBeGreaterThan(3); // highlighted tokens
   });
 
+  test("a language can be picked: starter snippet, --lang and its runtime", async ({ page }) => {
+    await open(page);
+    const lang = page.getByRole("combobox", { name: "Language" });
+    await expect(lang).toContainText("Auto (PHP)");
+    await lang.selectOption("python");
+    await expect.poll(() => getCode(page)).toBe("import sys\nsys.version");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.locator(".tk-stats")).toContainText("python (mock)");
+    const args = (await rec(page)).runs.at(-1).args;
+    expect(args[args.indexOf("--lang") + 1]).toBe("python");
+    expect(args).not.toContain("--write");
+  });
+
+  test("switching language never replaces code the user wrote", async ({ page }) => {
+    await open(page);
+    await setCode(page, "my own code");
+    await page.getByRole("combobox", { name: "Language" }).selectOption("ruby");
+    expect(await getCode(page)).toBe("my own code");
+  });
+
+  test("SQL is read-only until writes are switched on", async ({ page }) => {
+    await open(page);
+    await page.getByRole("combobox", { name: "Language" }).selectOption("sql");
+    await runCode(page, "select 1");
+    await expect(page.locator(".tk-stats")).toContainText("sql (mock)");
+    expect((await rec(page)).runs.at(-1).args).not.toContain("--write");
+    await page.getByRole("switch", { name: "Allow SQL writes" }).click();
+    await runCode(page, "delete from t");
+    await expect.poll(async () => (await rec(page)).runs.at(-1).args).toContain("--write");
+  });
+
   test("a run shows every kind of event", async ({ page }) => {
     await open(page);
     await runCode(page, "// everything");
