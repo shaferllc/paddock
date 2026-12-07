@@ -320,9 +320,11 @@ impl Docker {
             return Ok(());
         };
         let name = format!("{}-db", m.id());
+        let pg_major = db.version.as_deref().filter(|v| version_ok(v));
+        let pg_image = format!("postgres:{}-alpine", pg_major.unwrap_or("17"));
         let (image, env): (&str, &[&str]) = match db.engine.as_str() {
             "postgres" => (
-                "postgres:17-alpine",
+                &pg_image,
                 &[
                     "POSTGRES_USER=box",
                     "POSTGRES_PASSWORD=box",
@@ -621,14 +623,23 @@ impl Backend for Docker {
         self.run(&s(&["exec", &name, "sh", "-c", &wait]))
             .context("the box database did not start")?;
         self.run(&s(&["exec", &name, "sh", "-c", reset]))?;
-        let status = self
+        let out = self
             .cmd()
             .args(["exec", "-i", &name, "sh", "-c", load])
             .stdin(std::fs::File::open(seed)?)
             .stdout(Stdio::null())
-            .status()?;
-        if !status.success() {
-            bail!("loading the database copy failed");
+            .output()?;
+        let errors = String::from_utf8_lossy(&out.stderr);
+        if !out.status.success() {
+            bail!("loading the database copy failed: {}", errors.trim());
+        }
+        // psql carries on past failures (a missing extension, say): say so.
+        let failed: Vec<&str> = errors.lines().filter(|l| l.contains("ERROR:")).collect();
+        if let Some(first) = failed.first() {
+            eprintln!(
+                "warning: {} statement(s) failed while loading the database copy, so it may be incomplete. First: {first}",
+                failed.len()
+            );
         }
         Ok(())
     }

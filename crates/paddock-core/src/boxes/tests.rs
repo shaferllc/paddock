@@ -197,6 +197,8 @@ fn create_diff_keep_discard_against_a_hostile_box() {
         ("work/link", T::Symlink, "/etc/passwd"),
         ("work/hard", T::Link, "/etc/passwd"),
     ]);
+    assert!(is_box(Some(home), "shop--fix"));
+    assert!(!is_box(Some(home), "shop--other") && !is_box(Some(home), "shop"));
     let m = load(Some(home), "shop--fix").unwrap();
     let warnings = collect(Some(home), &fake, &m).unwrap();
     assert!(
@@ -367,6 +369,7 @@ fn api_callers_are_refused_boxes_with_more_than_they_could_ask_for() {
     assert!(with(|m| m.db = Some(Db {
         engine: "sqlite".into(),
         file: None,
+        version: None,
         redacted: false,
     })));
     assert!(!with(|m| m.net = Net::Off));
@@ -535,6 +538,7 @@ fn box_databases_load_and_roll_back_on_a_real_engine() {
         m.db = Some(Db {
             engine: engine.into(),
             file: None,
+            version: None,
             redacted: true,
         });
         let be = Docker::default();

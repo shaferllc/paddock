@@ -25,7 +25,7 @@ Run several agents in one box (`agent` again) or several boxes side by side.
 - **Code.** The files git tracks plus untracked files that aren't ignored, including your uncommitted changes. No history, no remotes, no `.git` of yours. For PHP, `vendor/` too (without symlinks, nested `.git` folders or credential files). `node_modules` is not copied; install it in the box.
 - **Secret files** are left out: `.env*` (except examples), `auth.json`, `.npmrc`, `.netrc`, `*.pem`, `*.key`, `*.p12`, SSH keys. A package that ships such a file needs `composer install` in the box.
 - **`.env`** is rebuilt. Every key is there, but only plain settings (`APP_ENV`, `CACHE_STORE`, ...) keep their value; the rest are blank. `--pass-env-key NAME` keeps one. `APP_KEY` is new; database and mail point inside the box. A secret written into a tracked file (say `config/services.php`) is copied like any code: Paddock doesn't scan contents.
-- **Database.** `--db copy` (default) takes a copy with secret-looking columns (passwords, tokens, secrets, API keys, emails) replaced, using the same rules as `paddock db export --redact`. Names, addresses and other personal data are **not** redacted. `--db raw` copies everything; `--db none` copies nothing. SQLite is a file in the box (needs `sqlite3`); Postgres, MySQL and MariaDB get their own server in the box (`postgres:17`, `mysql:8.4`, `mariadb:11`, which may differ from your version) and need Paddock running for the export. `db-reset` goes back to the starting copy.
+- **Database.** `--db copy` (default) takes a copy with secret-looking columns (passwords, tokens, secrets, API keys, emails) replaced, using the same rules as `paddock db export --redact`. Names, addresses and other personal data are **not** redacted. `--db raw` copies everything; `--db none` copies nothing. SQLite is a file in the box (needs `sqlite3`); Postgres, MySQL and MariaDB get their own server in the box (Postgres at your major version; `mysql:8.4` and `mariadb:11` may differ from yours). Extensions the stock image lacks, such as pgvector, don't load: a warning says how many statements failed and need Paddock running for the export. `db-reset` goes back to the starting copy.
 
 ### Network
 
@@ -61,6 +61,8 @@ The API can only make `allow` or `off` boxes with a redacted or empty database. 
 
 The reverse also holds. Once the API or MCP has run a command in a box, `--pass`, `agent` and `attach` are **refused** there: it could have left a process, shell file or `PATH` wrapper waiting for your credentials, and a restart would not remove the files. Keep the work if you want it and make a fresh box. A plain `exec` still works, with a warning.
 
+An API or MCP create runs as a job with a 30 minute limit. If a first image build were killed at that limit, `paddock box discard` may not know the box: remove leftovers with `docker ps -a --filter label=paddock.box`.
+
 ## Backends
 
 - **docker** (default): Docker Engine 28+.
@@ -77,6 +79,7 @@ Assume everything inside a box is hostile: the agent, its dependencies, the app.
 - Capture goes through the gateway, which forwards only the ingest paths to Paddock's token-gated ingest port and adds the token itself. The box never has the token and cannot reach Paddock's API, dashboard or any viewer route, so it cannot control Paddock or create boxes.
 - No mounts of any kind: not your home folder, the Docker socket, SSH keys or the checkout. No capabilities, `no-new-privileges`, non-root, with CPU, memory and process limits.
 - Credentials passed with `--pass` go to that one process, by name, through `docker exec`; they are not in the image, the container config or Paddock's files.
+- Paddock's debug bar and error page are never added to a box's `.test` pages.
 - Coming back, the box's tar is never extracted: it is streamed into `git fast-import` in a private repository, with your git config and hooks off.
 
 `scripts/test-boxes.sh` checks these against a real engine.

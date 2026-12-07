@@ -288,6 +288,12 @@ pub(crate) fn redact_sqlite(db: &Path) -> Result<Vec<String>> {
     Ok(done)
 }
 
+/// `17.4` -> `17`.
+fn major(version: &str) -> Option<String> {
+    let v: String = version.chars().take_while(char::is_ascii_digit).collect();
+    (!v.is_empty()).then_some(v)
+}
+
 /// Copy the site's database (never the original) into `stage`.
 fn seed(
     home: Option<&str>,
@@ -328,6 +334,7 @@ fn seed(
         let db = Db {
             engine: "sqlite".into(),
             file: Some(rel),
+            version: None,
             redacted: !raw,
         };
         return Ok(Some((db, out)));
@@ -352,6 +359,7 @@ fn seed(
         .arg("-C")
         .arg(stage)
         .arg(d::DUMP_FILE)
+        .arg(d::MANIFEST_FILE)
         .status()?;
     if !status.success() {
         bail!("couldn't unpack the database copy");
@@ -359,6 +367,10 @@ fn seed(
     let db = Db {
         engine: target.engine.clone(),
         file: None,
+        version: std::fs::read_to_string(stage.join(d::MANIFEST_FILE))
+            .ok()
+            .and_then(|t| serde_json::from_str::<d::BundleManifest>(&t).ok())
+            .and_then(|m| major(&m.version)),
         redacted: !raw,
     };
     Ok(Some((db, stage.join(d::DUMP_FILE))))

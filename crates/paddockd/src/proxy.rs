@@ -214,10 +214,16 @@ pub(crate) async fn handle_boxed(
         None => None,
     };
 
+    // A box's responses are untrusted: no debug bar, no error page.
+    let boxed = site_name
+        .as_deref()
+        .is_some_and(|n| paddock_core::boxes::is_box(None, n));
+
     // Debug bar (`paddock debugbar on <site>`): decided from the request, applied to the response.
     let bar = match site_name.as_deref() {
         Some(site)
-            if !shared
+            if !boxed
+                && !shared
                 && lan.is_none()
                 && !upgrade
                 && crate::debugbar::wants_request(req.method(), req.headers())
@@ -232,7 +238,8 @@ pub(crate) async fn handle_boxed(
     // and local paths), unless the site or the daemon opted out.
     let errpage = match site_name.as_deref() {
         Some(site)
-            if !shared
+            if !boxed
+                && !shared
                 && lan.is_none()
                 && !upgrade
                 && crate::debugbar::wants_request(req.method(), req.headers())

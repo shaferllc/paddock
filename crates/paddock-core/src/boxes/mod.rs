@@ -203,6 +203,9 @@ pub struct Db {
     /// SQLite: the file's path inside the project.
     #[serde(default)]
     pub file: Option<String>,
+    /// The server's major version, so the box runs the same one.
+    #[serde(default)]
+    pub version: Option<String>,
     /// True when secret-looking columns were scrubbed from the copy.
     pub redacted: bool,
 }
@@ -277,6 +280,12 @@ impl Meta {
     pub fn id(&self) -> String {
         format!("pbx-{}-{}", self.scope, self.name)
     }
+}
+
+/// Is this site name a box? Its pages are hostile: Paddock must not add its own
+/// tools (debug bar, error page) to them.
+pub fn is_box(home: Option<&str>, name: &str) -> bool {
+    valid_name(name) && dir(home, name).is_ok_and(|d| d.is_dir())
 }
 
 pub fn root_dir(home: Option<&str>) -> Result<PathBuf> {
