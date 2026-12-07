@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-07
+
 ### Added
 
 - `paddock export` / `import-setup` carry each site's project, group and links. Import re-validates everything (http/https only, length caps, normalised names), skips and reports bad entries instead of failing, and never overwrites a project, group or link you already have. Old setup files still import.

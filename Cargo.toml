@@ -12,12 +12,12 @@ members = [
 exclude = ["app/src-tauri"]
 
 [workspace.package]
-version = "0.5.3"
+version = "0.6.0"
 edition = "2021"
 rust-version = "1.82"
 authors = ["Tom Shafer"]
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/shaferllc/dply-local"
+repository = "https://github.com/shaferllc/paddock"
 
 [workspace.dependencies]
 # Shared crates

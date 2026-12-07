@@ -1,6 +1,6 @@
 [package]
 name = "paddock-app"
-version = "0.5.3"
+version = "0.6.0"
 edition = "2021"
 rust-version = "1.82"
 description = "Cross-platform desktop GUI for Paddock (drives the paddock CLI)"
