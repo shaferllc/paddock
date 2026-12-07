@@ -1091,16 +1091,17 @@ Usage: paddock tinker [OPTIONS] [SITE]
        paddock tinker <COMMAND>
 
 Commands:
-  ai        The AI assistant backend (keys, streaming chat, project files)
-  conn      Manage the places Tinker can run code (ssh, docker, sail, kubectl, ...)
-  run       Run PHP in a site's application context and print structured results
-  complete  Print completions for the code before `--cursor`
-  drivers   List drivers and which one each site selects (nothing is booted)
-  history   Show run history (`history clear` empties it)
-  snippet   Saved snippets
-  trust     Approve a project's paddock-tinker-driver.php (it can then be used with `--driver custom`)
-  untrust   Withdraw approval of a project's driver file
-  help      Print this message or the help of the given subcommand(s)
+  ai         The AI assistant backend (keys, streaming chat, project files)
+  conn       Manage the places Tinker can run code (ssh, docker, sail, kubectl, ...)
+  run        Run code in a site's application context and print structured results
+  complete   Print completions for the code before `--cursor`
+  languages  List the languages, which one a site would use, and what is installed
+  drivers    List drivers and which one each site selects (nothing is booted)
+  history    Show run history (`history clear` empties it)
+  snippet    Saved snippets
+  trust      Trust a project: lets non-PHP runs boot and build it, and approves its paddock-tinker-driver.php for `--driver custom`
+  untrust    Withdraw approval of a project's driver file
+  help       Print this message or the help of the given subcommand(s)
 
 Arguments:
   [SITE]  Site name (default: the current directory)
@@ -1457,7 +1458,7 @@ Options:
 #### `paddock tinker run`
 
 ```text
-Run PHP in a site's application context and print structured results
+Run code in a site's application context and print structured results
 
 Usage: paddock tinker run [OPTIONS] [SITE]
 
@@ -1471,7 +1472,9 @@ Options:
       --json                     Emit raw JSON instead of tables (dply commands)
       --code <CODE>              The code to run (default: stdin)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
-      --driver <DRIVER>          Driver id, or `auto` [default: auto]
+      --driver <DRIVER>          Driver id, or `auto` (PHP only) [default: auto]
+      --lang <LANG>              Language: `auto` (from the project's files), php, python, javascript, typescript, ruby, go, rust, java, elixir, swift, lua, perl, bash, sql [default: auto]
+      --write                    SQL only: allow statements that change data (default: read-only)
       --stream                   Print each event as one JSON line as it happens
       --no-queries               Do not trace SQL queries
       --timeout <TIMEOUT>        Per-run timeout in milliseconds
@@ -1498,6 +1501,23 @@ Options:
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
       --cursor <CURSOR>          Byte offset of the cursor (default: end of code)
+  -h, --help                     Print help
+```
+
+#### `paddock tinker languages`
+
+```text
+List the languages, which one a site would use, and what is installed
+
+Usage: paddock tinker languages [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help
 ```
 
@@ -1666,7 +1686,7 @@ Options:
 #### `paddock tinker trust`
 
 ```text
-Approve a project's paddock-tinker-driver.php (it can then be used with `--driver custom`)
+Trust a project: lets non-PHP runs boot and build it, and approves its paddock-tinker-driver.php for `--driver custom`
 
 Usage: paddock tinker trust [OPTIONS] [SITE]
 
@@ -1674,7 +1694,7 @@ Arguments:
   [SITE]
 
 Options:
-      --driver-file              Accepted for clarity: the driver file is the only thing this trusts
+      --driver-file              Accepted for compatibility
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
       --json                     Emit raw JSON instead of tables (dply commands)
   -y, --yes                      Skip the interactive confirmation

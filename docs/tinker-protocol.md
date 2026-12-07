@@ -1,7 +1,8 @@
 # Paddock Tinker: design and wire protocol
 
-Paddock Tinker is a PHP scratchpad (Tinkerwell-style) that runs code inside a
-real application's context and shows structured results. This document is the
+Paddock Tinker is a scratchpad (Tinkerwell-style) that runs code inside a
+real application's context and shows structured results. It started as PHP;
+other languages speak the same protocol (§12), so no UI renders per language. This document is the
 contract between three workstreams that are built in parallel:
 
 * **Engine** (`paddock-core::tinker`, CLI `paddock tinker …`): the runner script,
@@ -37,6 +38,7 @@ contract between three workstreams that are built in parallel:
   "code": "User::count()",
   "cwd": "/abs/path/to/app",
   "driver": "auto",
+  "language": "php",
   "options": {
     "trace_queries": true,
     "max_depth": 6,
@@ -49,13 +51,14 @@ contract between three workstreams that are built in parallel:
 }
 ```
 
-`driver` is `auto` or an explicit driver id. Unknown option keys are ignored.
+`driver` is `auto` or an explicit driver id (PHP). `language` is a language id
+(§12); a request without one is `php`. Unknown option keys are ignored.
 
 ## 3. Events (stdout, NDJSON; each has `"t"`)
 
 | `t` | Fields | Meaning |
 |---|---|---|
-| `start` | `driver`, `php` (version), `sapi`, `cwd`, `framework_version?` | first event |
+| `start` | `driver`, `php` (version, empty for other languages), `sapi`, `cwd`, `framework_version?`, `language?`, `runtime?` (e.g. `Python 3.14.0`) | first event |
 | `stdout` | `line` (int, 1-based, source line that produced it or `null`), `text` | captured echo/print output |
 | `result` | `line`, `value` (a *value node*, §3.1), `expr` (source text of the expression, optional) | value of the last expression and of each expression statement in "REPL mode" |
 | `dump` | `line`, `value` | `dump()` / `dd()` / `ray()`-style calls |
@@ -260,3 +263,56 @@ and a connected model can never widen it:
     files over 64 KiB (truncated) are refused or skipped.
 * The Tauri `paddock_stream` command gained an optional `stdin` string and a `paddock_cancel`
   command (kills the child by stream id) so the UI can send code on stdin and Cancel a run.
+
+## 12. Languages
+
+`language` is one of `php`, `python`, `javascript`, `typescript`, `ruby`, `go`,
+`rust`, `java`, `elixir`, `swift`, `lua`, `perl`, `bash`, `sql`.
+`paddock tinker run --lang auto` (the default) detects it from marker files only
+(PHP wins ties; a connection means PHP). `paddock tinker languages [SITE] --json`
+returns `{detected, trusted, languages:[{id,label,starter,available}]}`.
+
+| Language | How it runs | Project context | Queries |
+|---|---|---|---|
+| python | runner on stdin; project `.venv`, else the site's Python | Django (`django.setup`, models imported), Flask app context, FastAPI import | Django, SQLAlchemy |
+| javascript, typescript | runner on stdin; bun or deno when the project has their lock/config file, else node | `require`/`import` resolve from the project; top-level await | none |
+| ruby | runner on stdin | Rails (`config/environment`, after `bundler/setup`), Sinatra, `lib/` | ActiveRecord |
+| go | temp module plus a `go.work` that uses the project | import the project's packages (not `main`) | none |
+| rust | temp crate with a path dependency; cached target dir under `~/.paddock/tinker/build` | the project's library target | none |
+| java | `javac` + `java` in a temp dir | `target/classes`, `build/classes`, `lib/*` (build it first) | none |
+| swift | `swiftc` in a temp dir | none | none |
+| elixir | `mix run` or `elixir` | the Mix app | none |
+| lua, perl | runner on stdin | `lib/` (perl) | none |
+| bash | `bash -s` | runs in the project directory | none |
+| sql | `sqlite3`, `psql` or `mysql` against the database in `.env` | none | the statement |
+
+* **Last expression** is the `result`. Compiled languages try wrapping the last
+  statement and fall back to the code as written. `dump(x)` works in Python,
+  JavaScript, Ruby, Go, Lua, Java, Swift; `dump!(x)` in Rust; `dd(x)` in Perl.
+* **Events** from runners carry the nonce. Output without a newline in front of
+  an event is split off; lines from compilers, shells and database clients are
+  never events. A run that streams more than 8 MB is killed.
+* **Errors**: `file` is `tinker` and `line` the user's line when known; a build
+  failure is `CompileError`.
+* **Value nodes** (§3.1) are unchanged. Rust has no reflection: numbers and
+  booleans are typed, everything else is its `{:#?}` text. SQL rows are a
+  `collection` of `array`s.
+* **Remote connections** run PHP only; other languages are refused.
+* **No completions** outside PHP (a `complete` request gets an empty list).
+
+### Trust and safety
+
+* Project code (framework boot, imports, build scripts, a project venv) runs
+  only after `paddock tinker trust <site>`. Until then the run happens in an
+  empty temp directory with a `warning` saying so. PHP is unchanged (§7).
+* While project code may not run, nothing under the project is executed:
+  relative `PATH` entries and entries or tools resolving into the project are
+  dropped, and loader variables (`NODE_PATH`, `RUBYLIB`, `PYTHONPATH`,
+  `BASH_ENV`, ...) are removed.
+* SQL needs no trust because it never runs project code. It runs outside the
+  project, ignores `.psqlrc`/`.sqliterc`, and is **read-only** unless
+  `options.allow_write` (CLI `--write`; a per-visit switch in the UIs).
+  SQLite uses `-readonly -safe`; Postgres and MySQL accept one read statement in
+  a read-only session, and client commands (`\!`, `system`) are refused always.
+* MCP `tinker_run` accepts `language` of `php`, `sql`, `python` (Django only) or
+  `ruby` (ActiveRecord only): the ones that can stay read-only.

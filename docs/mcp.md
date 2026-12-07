@@ -19,7 +19,7 @@ Flags (both opt-in, both can be baked into the client entry at install time):
 |---|---|---|
 | (none) | `paddock mcp install` | read-only tools, plus start/stop/restart of local services |
 | `--allow-actions` | `paddock mcp install --with-actions` (asks you to type `yes`) | tools that **change local state**: they send requests to your sites, write mocks/flags/snapshots and generate load |
-| `--allow-tinker` | `paddock mcp install --with-tinker` (asks) | Tinker tools that **execute PHP** in your sites (see [tinker-protocol.md](tinker-protocol.md)); `--tinker-conn <id>` allows named remote connections |
+| `--allow-tinker` | `paddock mcp install --with-tinker` (asks) | Tinker tools that **execute code** in your sites (see [tinker-protocol.md](tinker-protocol.md)); `--tinker-conn <id>` allows named remote connections |
 
 To change flags, run `paddock mcp install --with-actions` again; it rewrites the entry.
 
