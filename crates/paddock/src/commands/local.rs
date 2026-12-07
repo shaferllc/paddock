@@ -1601,9 +1601,23 @@ pub fn db(
     }
 }
 
+fn refuse_other_home(home: Option<&str>, what: &str) -> Result<()> {
+    if crate::commands::daemon::is_other_home(home) {
+        anyhow::bail!(
+            "`paddock {what}` changes the system service and can't be limited to a config dir."
+        );
+    }
+    Ok(())
+}
+
 /// One-time privileged setup: route `.test`, trust the CA, and (optionally) hand
 /// :80/:443 to the daemon so sites are reachable at clean `http://<name>.test`.
 pub fn setup(home: Option<&str>, ports: bool, as_user: Option<&str>) -> Result<()> {
+    // :80/:443 means installing the one system service.
+    if ports {
+        refuse_other_home(home, "setup (without --no-ports)")?;
+    }
+
     // Guard before anything resolves a path: `--as-user root` would point the CA,
     // the resolver list and the daemon at /var/root. Every code path here is about
     // configuring a *human's* environment.
@@ -1934,6 +1948,7 @@ fn paddockd_path() -> Result<std::path::PathBuf> {
 /// ports 80/443, install paddock's resolver + trusted HTTPS + port redirect, and
 /// restart the daemon. Interactive (uses sudo) — run in a Terminal.
 pub fn takeover(home: Option<&str>) -> Result<()> {
+    refuse_other_home(home, "takeover")?;
     use std::process::Command as Cmd;
     let step = |desc: &str, cmd: &str, args: &[&str]| {
         println!("• {desc}");
@@ -2192,6 +2207,7 @@ fn current_resolution(home: Option<&str>) -> String {
 /// redirect + resolver, re-enables Valet's nginx/dnsmasq daemons, and starts
 /// Valet. paddock keeps working on :8080/:8443. Interactive (sudo).
 pub fn untakeover(home: Option<&str>) -> Result<()> {
+    refuse_other_home(home, "untakeover")?;
     use std::process::Command as Cmd;
     let step = |desc: &str, cmd: &str, args: &[&str]| {
         println!("• {desc}");
@@ -2230,6 +2246,7 @@ pub fn untakeover(home: Option<&str>) -> Result<()> {
 
 /// Undo `paddock setup`.
 pub fn unsetup(home: Option<&str>) -> Result<()> {
+    refuse_other_home(home, "unsetup")?;
     // The CA to untrust lives in the new data dir; make sure an un-migrated
     // install is moved first so it is found. (`remove-portmap` below removes
     // both the new and the pre-rename LaunchDaemon / systemd units.)

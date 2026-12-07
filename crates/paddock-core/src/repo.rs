@@ -944,6 +944,36 @@ mod tests {
     }
 
     #[test]
+    fn no_step_manages_the_daemon() {
+        let d = tmp(
+            "daemon",
+            &[
+                ("artisan", ""),
+                ("package.json", r#"{"scripts":{"dev":"vite"}}"#),
+                (".env", "QUEUE_CONNECTION=redis\nDB_CONNECTION=pgsql\n"),
+            ],
+        );
+        let mut f = facts(&d);
+        (f.dev_on, f.queue_on) = (true, true);
+        for p in [setup(&f, true, true), start(&f), stop(&f, true), update(&f)] {
+            for s in p
+                .unwrap()
+                .steps
+                .iter()
+                .filter(|s| s.command == "/bin/paddock")
+            {
+                let verb = s.args[0].as_str();
+                assert!(
+                    !["start", "stop", "restart", "daemon", "setup", "unsetup", "takeover"]
+                        .contains(&verb),
+                    "{:?}",
+                    s.args
+                );
+            }
+        }
+    }
+
+    #[test]
     fn reset_snapshots_first_and_needs_a_database() {
         let d = tmp(
             "reset",

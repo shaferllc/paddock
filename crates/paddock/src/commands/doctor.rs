@@ -55,7 +55,10 @@ pub fn site(home: Option<&str>, name: &str, json: bool) -> Result<()> {
     let running = matches!(daemon::call(Request::Ping, home), Ok(Response::Pong));
     if !running {
         c.add("site.daemon", cat, "Paddock", Status::Fail, "not running");
-        c.fix("Start", "paddock start");
+        // `start` is the system service: only offered for the default home.
+        if home.is_none() {
+            c.fix("Start", "paddock start");
+        }
     }
     if !dir.is_dir() {
         let detail = format!("{} does not exist", dir.display());
