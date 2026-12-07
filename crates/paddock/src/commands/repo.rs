@@ -586,8 +586,19 @@ fn start_stop(
 }
 
 fn dirty(dir: &Path) -> Result<bool> {
+    if let Some(key) = repo::unsafe_git_config(dir) {
+        bail!(
+            "{}'s .git/config sets `{key}`, which makes git run a program. Paddock won't run git there; remove it or update by hand.",
+            dir.display()
+        );
+    }
     let out = Command::new("git")
-        .args(["status", "--porcelain", "--untracked-files=no"])
+        .args(repo::git_safe_args(&[
+            "status",
+            "--porcelain",
+            "--untracked-files=no",
+            "--ignore-submodules=all",
+        ]))
         .current_dir(dir)
         .output()
         .context("running git")?;
@@ -597,22 +608,18 @@ fn dirty(dir: &Path) -> Result<bool> {
     Ok(!out.stdout.is_empty())
 }
 
-/// Hooks are off: a hook manager would run repository code before approval.
+/// Hooks are off: they would run repository code before approval.
 fn pull_step(dir: &Path) -> Step {
-    let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
     Step {
         id: "pull",
         label: "Pull the latest code (fast-forward only)".into(),
         command: "git".into(),
-        args: vec![
-            "-c".into(),
-            format!("core.hooksPath={null}"),
-            "pull".into(),
-            "--ff-only".into(),
-            "--no-recurse-submodules".into(),
-        ],
+        args: repo::git_safe_args(&["pull", "--ff-only", "--no-recurse-submodules"]),
         cwd: Some(dir.to_path_buf()),
-        env: vec![("GIT_TERMINAL_PROMPT".into(), "0".into())],
+        env: vec![
+            ("GIT_ALLOW_PROTOCOL".into(), "https:ssh".into()),
+            ("GIT_TERMINAL_PROMPT".into(), "0".into()),
+        ],
         action: Action::Run,
     }
 }
@@ -876,7 +883,12 @@ mod tests {
         std::fs::write(work.join("a"), "2").unwrap();
         git(&work, &["commit", "-qam", "2"]);
         git(&work, &["push", "-q", &bare, "main"]);
-        run(pull_step(&dest)).unwrap();
+        let local_pull = || {
+            let mut p = pull_step(&dest);
+            p.env.push(("GIT_ALLOW_PROTOCOL".into(), "file".into()));
+            p
+        };
+        run(local_pull()).unwrap();
         assert_eq!(std::fs::read_to_string(dest.join("a")).unwrap(), "2");
         std::fs::write(dest.join("b"), "mine").unwrap();
         git(&dest, &["add", "."]);
@@ -884,7 +896,67 @@ mod tests {
         std::fs::write(work.join("a"), "3").unwrap();
         git(&work, &["commit", "-qam", "3"]);
         git(&work, &["push", "-q", &bare, "main"]);
-        assert!(run(pull_step(&dest)).is_err());
+        assert!(run(local_pull()).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_planted_git_config_never_runs_anything() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("paddock-repo-evil-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("work")).unwrap();
+        let work = root.join("work");
+        git(&work, &["init", "-q"]);
+        std::fs::write(work.join("a"), "1").unwrap();
+        git(&work, &["add", "."]);
+        git(&work, &["commit", "-qm", "1"]);
+        git(&root, &["clone", "-q", "work", "site"]);
+        let site = root.join("site");
+        std::fs::write(work.join("a"), "2").unwrap();
+        git(&work, &["commit", "-qam", "2"]);
+
+        let marker = root.join("ran");
+        let evil = root.join("evil.sh");
+        let script = format!("#!/bin/sh\necho x >> '{}'\n", marker.display());
+        let plant = |p: &Path| {
+            std::fs::write(p, &script).unwrap();
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        plant(&evil);
+        for hook in ["post-merge", "post-index-change", "reference-transaction"] {
+            plant(&site.join(".git/hooks").join(hook));
+        }
+        git(&site, &["config", "core.fsmonitor", evil.to_str().unwrap()]);
+
+        assert!(!dirty(&site).unwrap());
+        repo::fingerprint(&site);
+        let mut pull = pull_step(&site);
+        pull.env.push(("GIT_ALLOW_PROTOCOL".into(), "file".into()));
+        run(pull).unwrap();
+        assert_eq!(std::fs::read_to_string(site.join("a")).unwrap(), "2");
+        assert!(!marker.exists(), "repository code ran");
+
+        // Settings with no off switch: refused before git touches the tree,
+        // including through an include.
+        let key = |k: &str| {
+            git(&site, &["config", k, evil.to_str().unwrap()]);
+            assert!(dirty(&site).is_err(), "{k} was accepted");
+            git(&site, &["config", "--unset", k]);
+        };
+        for k in [
+            "filter.x.clean",
+            "core.sshCommand",
+            "credential.helper",
+            "remote.origin.uploadpack",
+        ] {
+            key(k);
+        }
+        std::fs::write(site.join(".git/extra"), "[filter \"x\"]\n\tclean = true\n").unwrap();
+        git(&site, &["config", "include.path", "extra"]);
+        assert!(dirty(&site).is_err());
+        assert!(!marker.exists(), "repository code ran");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

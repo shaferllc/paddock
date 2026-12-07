@@ -172,21 +172,129 @@ pub fn commands(dir: &Path, spec: &SiteSpec) -> Vec<RepoCommand> {
     out
 }
 
-/// Hash of the files that define what runs.
+/// Files whose contents decide what runs, committed or not.
+const DECIDES: &[&str] = &[
+    "paddock.toml",
+    "dpl.toml",
+    "composer.json",
+    "composer.lock",
+    "package.json",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "bun.lock",
+    "bun.lockb",
+    "bunfig.toml",
+    ".npmrc",
+    ".yarnrc",
+    ".yarnrc.yml",
+    ".pnpmfile.cjs",
+    "Gemfile",
+    "Gemfile.lock",
+    ".bundle/config",
+    "artisan",
+    "bootstrap/app.php",
+    "manage.py",
+    "pyproject.toml",
+    "requirements.txt",
+    "Makefile",
+    "mix.exs",
+    "mix.lock",
+    "Cargo.toml",
+    "Cargo.lock",
+    "build.rs",
+    ".cargo/config",
+    ".cargo/config.toml",
+    "rust-toolchain",
+    "rust-toolchain.toml",
+    "go.mod",
+    "go.sum",
+];
+
+/// Hash of the checked-out commit (so any pulled change asks again) and of the
+/// working copies of [`DECIDES`] (so an uncommitted edit does too).
 pub fn fingerprint(dir: &Path) -> String {
-    let mut all = Vec::new();
-    for f in [
-        crate::spec::FILE_NAME,
-        crate::spec::LEGACY_FILE_NAME,
-        "composer.json",
-        "package.json",
-    ] {
+    let head = git(dir, &["rev-parse", "--verify", "-q", "HEAD"]).unwrap_or_default();
+    let mut all = format!("HEAD\0{}\0", head.trim()).into_bytes();
+    for f in DECIDES {
         if let Ok(bytes) = std::fs::read(dir.join(f)) {
             all.extend_from_slice(format!("{f}\0{}\0", bytes.len()).as_bytes());
             all.extend(bytes);
         }
     }
     sha256_hex(&all)
+}
+
+// ------------------------------------------------- git in an untrusted folder
+
+/// `.git/config` can name programs for git to run. These switch off the ones
+/// that have an off switch; [`unsafe_git_config`] refuses the rest.
+pub fn git_safe_args(args: &[&str]) -> Vec<String> {
+    let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    let hooks = format!("core.hooksPath={null}");
+    [
+        "core.fsmonitor=false",
+        hooks.as_str(),
+        "protocol.ext.allow=never",
+        "gc.auto=0",
+        "maintenance.auto=false",
+    ]
+    .iter()
+    .flat_map(|kv| ["-c", kv])
+    .chain(args.iter().copied())
+    .map(String::from)
+    .collect()
+}
+
+fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("git")
+        .args(git_safe_args(args))
+        .current_dir(dir)
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The first setting in the repository's own config (includes followed) that
+/// would run a program during `status` or `pull`. `git config` runs nothing.
+pub fn unsafe_git_config(dir: &Path) -> Option<String> {
+    let list = git(
+        dir,
+        &["config", "--list", "--show-scope", "--includes", "-z"],
+    )?;
+    // `-z`: scope NUL key LF value NUL.
+    let mut parts = list.split('\0');
+    while let (Some(scope), Some(entry)) = (parts.next(), parts.next()) {
+        if scope != "local" && scope != "worktree" {
+            continue;
+        }
+        let key = entry.split('\n').next().unwrap_or("").to_lowercase();
+        let section = key.split('.').next().unwrap_or("");
+        let last = key.rsplit('.').next().unwrap_or("");
+        let runs = matches!(
+            section,
+            "filter" | "credential" | "url" | "protocol" | "gpg"
+        ) || matches!(
+            key.as_str(),
+            "core.sshcommand"
+                | "core.gitproxy"
+                | "core.askpass"
+                | "core.alternaterefscommand"
+                | "diff.external"
+        ) || (section == "remote"
+            && matches!(last, "uploadpack" | "receivepack" | "vcs"))
+            || (section == "merge" && last == "driver")
+            || (section == "diff" && matches!(last, "command" | "textconv"));
+        // `-c` above is "command" scope, so it is never reported here.
+        if runs {
+            return Some(printable(&key));
+        }
+    }
+    None
 }
 
 // --------------------------------------------------------------------- trust
@@ -891,6 +999,28 @@ mod tests {
         )
         .unwrap();
         assert!(!is_trusted(&store, &d));
+    }
+
+    #[test]
+    fn lockfiles_scripts_and_new_commits_ask_again() {
+        let d = tmp("bind", &[("composer.json", "{}")]);
+        let mut last = fingerprint(&d);
+        for f in ["composer.lock", "artisan", "Makefile", ".npmrc", "build.rs"] {
+            std::fs::write(d.join(f), "x").unwrap();
+            assert_ne!(last, fingerprint(&d), "{f}");
+            last = fingerprint(&d);
+        }
+        let commit = |msg: &str| {
+            let id = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+            let args = ["-c", "commit.gpgsign=false", "commit", "-qm", msg];
+            git(&d, &[&id[..], &args[..], &["--allow-empty"]].concat()).unwrap();
+        };
+        git(&d, &["init", "-q"]).unwrap();
+        commit("1");
+        let one = fingerprint(&d);
+        // A commit that touches none of the listed files still asks again.
+        commit("2");
+        assert_ne!(one, fingerprint(&d));
     }
 
     #[test]

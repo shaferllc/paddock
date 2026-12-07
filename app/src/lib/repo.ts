@@ -64,7 +64,7 @@ export function repoRun(args: string[], title: string) {
       ...(c.repos as Row[]).flatMap((r) => [h("b", {}, `Defined by ${r.dir}`),
         pre((r.commands as Row[]).map((x) => `${x.source}: ${x.command}`).join("\n") || "No scripts listed. Installed packages can still run their own.", `Commands defined by ${r.dir}`)]),
       ...(c.notes ?? []).map((n: string) => note("info", "info", n)),
-      h("p", { class: "dim" }, "You'll be asked again if paddock.toml, composer.json or package.json change."));
+      h("p", { class: "dim" }, "You'll be asked again after new commits, or if its config, manifests or lockfiles change."));
     setFoot(btn("Don't run", () => d.close(), { kind: "ghost" }), btn("Trust and run", () => start([...c.rerun, "--approve", c.approve]), { kind: "primary" }));
   };
 
