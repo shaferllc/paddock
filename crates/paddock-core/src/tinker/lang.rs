@@ -20,7 +20,7 @@ use anyhow::{bail, Context, Result};
 use serde::Serialize;
 
 use super::events::{Event, Frame};
-use super::transport::{Spawn, REQ_ENV};
+use super::transport::{Spawn, Transport, REQ_ENV};
 use super::{execute, request, sql, trust, ExecOptions, Outcome, Request, Target};
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -146,10 +146,40 @@ pub(super) struct Ctx<'a> {
     pub cancel: Option<Arc<AtomicBool>>,
     pub started: Instant,
     pub req: Request,
+    /// Set when the code runs on a saved connection. `cwd` is then a directory
+    /// *there*, and nothing local is read or searched.
+    pub remote: Option<Box<dyn Transport>>,
 }
 
+/// Run `"$@"` under the target's own `timeout` (`$0` seconds) when it has one:
+/// killing the local client does not stop a process on the other side.
+const REMOTE_LIMIT: &str =
+    r#"command -v timeout >/dev/null 2>&1 && exec timeout "$0" "$@"; exec "$@""#;
+
 impl Ctx<'_> {
+    /// The process for `argv`: here, or on the connection.
+    pub fn launch(&self, argv: Vec<String>, cwd: &Path, env: &[(&str, String)]) -> Result<Spawn> {
+        let Some(remote) = &self.remote else {
+            return Ok(self.spawn(argv, cwd, env));
+        };
+        let t = self.req.options.timeout_ms;
+        if t == 0 {
+            return remote.program(env, &argv);
+        }
+        let mut wrapped = vec![
+            "sh".into(),
+            "-c".into(),
+            REMOTE_LIMIT.into(),
+            (t / 1000 + 3).to_string(),
+        ];
+        wrapped.extend(argv);
+        remote.program(env, &wrapped)
+    }
+
     pub fn tool(&self, name: &str) -> Option<PathBuf> {
+        if self.remote.is_some() {
+            return Some(name.into()); // the target's PATH decides
+        }
         find_tool(&self.path, name, self.guard.as_deref())
     }
 
@@ -423,10 +453,24 @@ pub fn catalogue(home: Option<&str>, dir: Option<&Path>) -> serde_json::Value {
     })
 }
 
-/// Run a non-PHP request locally.
+/// Languages that can run on a connection: their runner (or the code itself)
+/// travels on stdin, so nothing is written or built on the target.
+const REMOTE: &[&str] = &[
+    "python",
+    "javascript",
+    "typescript",
+    "ruby",
+    "lua",
+    "perl",
+    "bash",
+    "sql",
+];
+
+/// Run a non-PHP request, locally or on `remote`.
 pub(super) fn run(
     home: Option<&str>,
     target: &Target,
+    remote: Option<Box<dyn Transport>>,
     mut req: Request,
     cancel: Option<Arc<AtomicBool>>,
     on_event: &mut dyn FnMut(Event, String),
@@ -454,6 +498,12 @@ pub(super) fn run(
             ..Default::default()
         });
     }
+    if remote.is_some() && !REMOTE.contains(&lang.id) {
+        bail!(
+            "{} cannot run over a connection (it would have to be written or built on the target). Run it on this machine.",
+            lang.label
+        );
+    }
     let scratch = TempDir::new()?;
     // Go compares paths textually, and macOS temp dirs are symlinks.
     let scratch_dir = fs::canonicalize(&scratch.0).unwrap_or_else(|_| scratch.0.clone());
@@ -466,16 +516,35 @@ pub(super) fn run(
     } else {
         scratch.0.clone()
     };
+    let mut project = target.dir.clone();
+    let (mut cwd, mut trusted) = (cwd, trusted);
+    let env = match &remote {
+        None => environment(home, &target.dir, trusted, std::env::var_os("PATH")),
+        Some(t) => {
+            // Like PHP: a connection is the user's own choice, so the app in its
+            // directory boots without local trust. Without a directory, nothing
+            // does. Local files and the local environment play no part.
+            let dir = t.remote_cwd();
+            trusted = !sql && dir.is_some();
+            cwd = PathBuf::from(dir.as_deref().unwrap_or("."));
+            project = scratch.0.clone();
+            Environment {
+                set: vec![],
+                remove: vec![],
+                path: vec![],
+                guard: None,
+            }
+        }
+    };
     req.cwd = cwd.to_string_lossy().into_owned();
     req.project = trusted;
-
-    let env = environment(home, &target.dir, trusted, std::env::var_os("PATH"));
 
     let ctx = Ctx {
         home,
         cwd,
-        project: target.dir.clone(),
+        project,
         trusted,
+        remote,
         env: env.set,
         env_remove: env.remove,
         path: env.path,
@@ -486,7 +555,7 @@ pub(super) fn run(
         req,
     };
     // The protocol promises `start` first, so the notice follows it.
-    let mut notice = (!trusted && !sql && detect(&target.dir) != "php").then(|| {
+    let mut notice = (ctx.remote.is_none() && !trusted && !sql && detect(&target.dir) != "php").then(|| {
         let name = target
             .site
             .clone()
@@ -535,10 +604,26 @@ fn script(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Res
         ("PADDOCK_TINKER_NONCE", ctx.nonce.clone()),
         ("PADDOCK_TINKER_CODE", ctx.req.code.clone()),
     ];
+    // Lua's code travels in the script itself: an environment variable would
+    // have to be written into the remote command line.
+    let lua_env = [("PADDOCK_TINKER_NONCE", ctx.nonce.clone())];
     let has = |f: &str| ctx.trusted && ctx.project.join(f).exists();
     let ruby_env;
     let (argv, runner, extra): (Vec<String>, &str, &[(&str, String)]) = match req.language.as_str()
     {
+        "python" if ctx.remote.is_some() => {
+            // Fixed text: the app's own virtualenv when it has one.
+            let pick = if ctx.trusted {
+                "[ -x .venv/bin/python ] && exec .venv/bin/python -; exec python3 -"
+            } else {
+                "exec python3 -"
+            };
+            (
+                vec!["sh".into(), "-c".into(), pick.into()],
+                include_str!("runners/runner.py"),
+                &reqenv,
+            )
+        }
         "python" => {
             let venv = ctx
                 .trusted
@@ -580,7 +665,10 @@ fn script(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Res
         }
         "ruby" => {
             let mut env = reqenv.to_vec();
-            if has("Gemfile") {
+            if ctx.remote.is_some() && ctx.trusted {
+                // The runner looks for the Gemfile on the target.
+                env.push(("PADDOCK_TINKER_BUNDLE", "auto".into()));
+            } else if has("Gemfile") {
                 env.push(("PADDOCK_TINKER_BUNDLE", "1".into()));
             }
             ruby_env = env;
@@ -603,7 +691,7 @@ fn script(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Res
             (
                 vec![s(&lua), "-".into()],
                 include_str!("runners/runner.lua"),
-                &plain,
+                &lua_env,
             )
         }
         "elixir" => {
@@ -626,8 +714,22 @@ fn script(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Res
     {
         bail!("read-only runs are not supported for {}", req.language);
     }
-    let spawn = ctx.spawn(argv, &ctx.cwd, extra);
-    ctx.exec(&spawn, Some(runner.to_string()), false, on_event)
+    let spawn = ctx.launch(argv, &ctx.cwd, extra)?;
+    let script = match req.language.as_str() {
+        "lua" => format!(
+            "local PADDOCK_CODE = {}\n{runner}",
+            lua_string(&ctx.req.code)
+        ),
+        _ => runner.to_string(),
+    };
+    ctx.exec(&spawn, Some(script), false, on_event)
+}
+
+/// A Lua string literal of exactly these bytes: every one a decimal escape, so
+/// no content can end the literal.
+fn lua_string(code: &str) -> String {
+    let body: String = code.bytes().map(|b| format!("\\{b:03}")).collect();
+    format!("\"{body}\"")
 }
 
 fn no_read_only(ctx: &Ctx) -> Result<()> {
@@ -646,7 +748,7 @@ fn first_number_after(text: &str, marker: &str) -> Option<u32> {
 
 fn bash(ctx: &Ctx, on_event: &mut dyn FnMut(Event, String)) -> Result<Outcome> {
     no_read_only(ctx)?;
-    let spawn = ctx.spawn(
+    let spawn = ctx.launch(
         vec![
             s(&ctx.need("bash")?),
             "--noprofile".into(),
@@ -655,7 +757,7 @@ fn bash(ctx: &Ctx, on_event: &mut dyn FnMut(Event, String)) -> Result<Outcome> {
         ],
         &ctx.cwd,
         &[],
-    );
+    )?;
     start(on_event, "bash", "plain", "Bash", &ctx.cwd);
     let out = ctx.exec(&spawn, Some(ctx.req.code.clone()), true, on_event)?;
     let ok = out.exit_code == Some(0) && !out.timed_out && !out.cancelled;
@@ -814,6 +916,103 @@ fn wrap_tail(code: &str, prefix: &str, suffix: &str) -> Option<String> {
     Some(format!("{}{prefix}{line}, {expr}{suffix}", &code[..offset]))
 }
 
+// ---------------------------------------------------------------- build cache
+
+/// Builds kept for the next identical run.
+// ponytail: a count, not a size (Go and Rust binaries are a few MB each).
+const KEPT_BUILDS: usize = 32;
+
+/// Variables of our own environment that change what a compiler produces.
+const BUILD_ENV: &[&str] = &[
+    "CGO_ENABLED",
+    "DEVELOPER_DIR",
+    "GOARCH",
+    "GOOS",
+    "GOROOT",
+    "GOTOOLCHAIN",
+    "JAVA_HOME",
+    "RUSTFLAGS",
+    "RUSTUP_TOOLCHAIN",
+    "SDKROOT",
+];
+
+/// Where the build of exactly these sources by this toolchain is kept. Only for
+/// self-contained programs: one that links the project would go stale silently.
+fn slot(ctx: &Ctx, tool: &str, sources: &[&str]) -> Option<PathBuf> {
+    let tool = fs::canonicalize(tool).ok()?;
+    let meta = fs::metadata(&tool).ok()?;
+    let ours: Vec<_> = BUILD_ENV.iter().map(std::env::var_os).collect();
+    let key = format!(
+        "{:?}",
+        (
+            env!("CARGO_PKG_VERSION"),
+            &tool,
+            meta.modified().ok(),
+            meta.len(),
+            &ctx.env,
+            ours,
+            sources
+        )
+    );
+    let hash = crate::snapshot::sha256_hex(key.as_bytes());
+    let name = format!("{}-{}", ctx.req.language, &hash[..32]);
+    Some(super::dir(ctx.home).ok()?.join("build/cache").join(name))
+}
+
+/// The kept build, marked as recently used.
+fn reuse(slot: Option<&Path>) -> Option<PathBuf> {
+    let slot = slot.filter(|s| s.is_dir())?;
+    let _ = fs::File::open(slot).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    Some(slot.to_path_buf())
+}
+
+/// Keep `outputs` in `slot` and drop the least recently used builds. The slot
+/// appears in one rename, so a concurrent run never sees half of it.
+fn keep(slot: Option<&Path>, outputs: &[PathBuf]) -> Option<PathBuf> {
+    let slot = slot?;
+    let root = slot.parent()?;
+    let part = root.join(format!(".part-{}", request::new_nonce()));
+    // Builds hold the user's code, so the cache is private like the temp dirs.
+    fs::create_dir_all(root).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(root, fs::Permissions::from_mode(0o700)).ok()?;
+    }
+    let copied = fs::create_dir(&part).is_ok()
+        && outputs.iter().all(|f| {
+            f.file_name()
+                .is_some_and(|n| fs::copy(f, part.join(n)).is_ok())
+        });
+    if !copied || fs::rename(&part, slot).is_err() {
+        let _ = fs::remove_dir_all(&part);
+    }
+    let mut all: Vec<_> = fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    all.sort_by(|a, b| b.cmp(a));
+    for (_, old) in all.into_iter().skip(KEPT_BUILDS) {
+        let _ = fs::remove_dir_all(old);
+    }
+    slot.is_dir().then(|| slot.to_path_buf())
+}
+
+/// Held while one run builds in a shared target directory and copies the result
+/// out, so another cannot swap the binary in between. Dropping it unlocks.
+fn lock(dir: &Path) -> Result<fs::File> {
+    fs::create_dir_all(dir)?;
+    let file = fs::File::create(dir.join("paddock.lock"))?;
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: plain syscall on a descriptor we own.
+        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+    }
+    Ok(file)
+}
+
 // ---------------------------------------------------------------- Go
 
 const GO_AUTO: &[(&str, &str)] = &[
@@ -931,6 +1130,19 @@ fn go(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Result<
     let mut attempts: Vec<String> = Vec::new();
     attempts.extend(wrap_tail(&ctx.req.code, "pdResult(", ")"));
     attempts.push(ctx.req.code.clone());
+    let slot = gomod.is_none().then(|| {
+        let source = go_source(&ctx.req.code, &[]);
+        slot(
+            ctx,
+            &compile.argv[0],
+            &[&source, include_str!("runners/rt.go"), &version],
+        )
+    });
+    let slot = slot.flatten();
+    let hit = reuse(slot.as_deref());
+    if hit.is_some() {
+        attempts.clear();
+    }
     let mut failure = None;
     'attempts: for code in &attempts {
         let mut blanks: Vec<String> = Vec::new();
@@ -967,6 +1179,8 @@ fn go(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Result<
     } else {
         "plain"
     };
+    let kept = hit.or_else(|| keep(slot.as_deref(), std::slice::from_ref(&bin)));
+    let bin = kept.map_or(bin, |d| d.join("paddock-bin"));
     let spawn = ctx.spawn(
         vec![s(&bin)],
         &ctx.cwd,
@@ -1015,10 +1229,10 @@ fn rust(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
         let _ = fs::copy(ctx.project.join("Cargo.lock"), tmp.join("Cargo.lock"));
     }
     fs::create_dir_all(tmp.join("src"))?;
-    fs::write(tmp.join("Cargo.toml"), manifest)?;
+    fs::write(tmp.join("Cargo.toml"), &manifest)?;
     fs::write(tmp.join("src/pd.rs"), include_str!("runners/rt.rs.txt"))?;
     // A persistent target dir keeps dependency builds between runs.
-    // ponytail: two simultaneous runs of one project share the binary; per-run
+    // ponytail: runs of one project queue on a lock while they build; per-run
     // target dirs if that ever bites (at the cost of rebuilding dependencies).
     let key = crate::snapshot::sha256_hex(s(&ctx.cwd.clone()).as_bytes());
     let key = if ctx.trusted { &key[..16] } else { "scratch" };
@@ -1055,6 +1269,27 @@ fn rust(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
         ));
     }
     attempts.push(ctx.req.code.clone());
+    // `include!` and `env!` read things the key cannot see.
+    let reads_outside = ["include", "env!"].iter().any(|m| ctx.req.code.contains(m));
+    let slot = (lib.is_none() && !reads_outside)
+        .then(|| {
+            let program = source(&ctx.req.code);
+            let sources = [
+                program.as_str(),
+                &manifest,
+                include_str!("runners/rt.rs.txt"),
+            ];
+            slot(ctx, &compile.argv[0], &sources)
+        })
+        .flatten();
+    let hit = reuse(slot.as_deref());
+    let building = match hit {
+        Some(_) => {
+            attempts.clear();
+            None
+        }
+        None => Some(lock(&target)?),
+    };
     let mut failure = None;
     for code in &attempts {
         fs::write(tmp.join("src/main.rs"), source(code))?;
@@ -1069,8 +1304,20 @@ fn rust(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
             first_number_after(&text, "src/main.rs:").map_or(0, |l| l.saturating_sub(offset));
         return Ok(build_failed(ctx, "rust", &text, out, line, on_event));
     }
+    let built = target.join("debug/paddock_tinker");
+    let kept = hit.or_else(|| keep(slot.as_deref(), std::slice::from_ref(&built)));
+    let bin = match kept {
+        Some(d) => d.join("paddock_tinker"),
+        // Not kept: run a private copy, made while the lock is still held.
+        None => {
+            let own = tmp.join("paddock-bin");
+            fs::copy(&built, &own)?;
+            own
+        }
+    };
+    drop(building);
     let spawn = ctx.spawn(
-        vec![s(&target.join("debug/paddock_tinker"))],
+        vec![s(&bin)],
         &ctx.cwd,
         &[("PADDOCK_TINKER_NONCE", ctx.nonce.clone())],
     );
@@ -1144,9 +1391,22 @@ fn java(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
     let mut attempts: Vec<String> = Vec::new();
     attempts.extend(wrap_tail(&body, "PaddockRt.result(", ");"));
     attempts.push(body.clone());
+    let source = |code: &str| format!("{head}{code}\n}}\n}}\n");
+    let slot = project_cp
+        .is_empty()
+        .then(|| {
+            let program = source(&body);
+            let sources = [program.as_str(), include_str!("runners/PaddockRt.java")];
+            slot(ctx, &compile.argv[0], &sources)
+        })
+        .flatten();
+    let hit = reuse(slot.as_deref());
+    if hit.is_some() {
+        attempts.clear();
+    }
     let mut failure = None;
     for code in &attempts {
-        fs::write(tmp.join("Main.java"), format!("{head}{code}\n}}\n}}\n"))?;
+        fs::write(tmp.join("Main.java"), source(code))?;
         failure = build(ctx, &compile)?;
         match &failure {
             Some((_, out)) if !out.timed_out && !out.cancelled => {}
@@ -1162,6 +1422,17 @@ fn java(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
     } else {
         "classpath"
     };
+    let kept = hit.or_else(|| {
+        let classes: Vec<PathBuf> = fs::read_dir(tmp)
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "class"))
+            .collect();
+        keep(slot.as_deref(), &classes)
+    });
+    // `kept` stands in for the temp directory, which is all a plain run needs.
+    let cp = kept.map_or(cp, |d| s(&d));
     let spawn = ctx.spawn(
         vec![java, "-cp".into(), cp, "Main".into()],
         &ctx.cwd,
@@ -1195,12 +1466,19 @@ fn swift(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resu
     let mut attempts: Vec<String> = Vec::new();
     attempts.extend(wrap_tail(&ctx.req.code, "pdResult(", ")"));
     attempts.push(ctx.req.code.clone());
+    let source = |code: &str| {
+        format!("import Foundation\npdBegin()\n#sourceLocation(file: \"tinker\", line: 1)\n{code}\n#sourceLocation()\npdEnd()\n")
+    };
+    let program = source(&ctx.req.code);
+    let sources = [program.as_str(), include_str!("runners/rt.swift")];
+    let slot = slot(ctx, &compile.argv[0], &sources);
+    let hit = reuse(slot.as_deref());
+    if hit.is_some() {
+        attempts.clear();
+    }
     let mut failure = None;
     for code in &attempts {
-        fs::write(
-            tmp.join("main.swift"),
-            format!("import Foundation\npdBegin()\n#sourceLocation(file: \"tinker\", line: 1)\n{code}\n#sourceLocation()\npdEnd()\n"),
-        )?;
+        fs::write(tmp.join("main.swift"), source(code))?;
         failure = build(ctx, &compile)?;
         match &failure {
             Some((_, out)) if !out.timed_out && !out.cancelled => {}
@@ -1211,6 +1489,8 @@ fn swift(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resu
         let line = first_number_after(&text, "tinker:").unwrap_or(0);
         return Ok(build_failed(ctx, "swift", &text, out, line, on_event));
     }
+    let kept = hit.or_else(|| keep(slot.as_deref(), std::slice::from_ref(&bin)));
+    let bin = kept.map_or(bin, |d| d.join("paddock-bin"));
     let spawn = ctx.spawn(
         vec![s(&bin)],
         &ctx.cwd,
@@ -1222,6 +1502,29 @@ fn swift(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builds_are_kept_whole_and_the_oldest_dropped() {
+        let d = TempDir::new().unwrap();
+        let built = d.0.join("paddock-bin");
+        fs::write(&built, "x").unwrap();
+        let slot = |n: usize| d.0.join("cache").join(n.to_string());
+        assert!(reuse(Some(&slot(0))).is_none());
+        for n in 0..KEPT_BUILDS + 3 {
+            assert_eq!(
+                keep(Some(&slot(n)), std::slice::from_ref(&built)),
+                Some(slot(n))
+            );
+        }
+        assert_eq!(
+            fs::read_dir(d.0.join("cache")).unwrap().count(),
+            KEPT_BUILDS
+        );
+        assert!(reuse(Some(&slot(KEPT_BUILDS + 2))).is_some());
+        // A missing output leaves nothing behind.
+        assert!(keep(Some(&slot(99)), &[d.0.join("absent")]).is_none());
+        assert!(!slot(99).exists());
+    }
 
     #[test]
     fn tail_expression_guess() {

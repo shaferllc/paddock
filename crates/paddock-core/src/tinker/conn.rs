@@ -12,7 +12,9 @@
 //!   in Tinker runs on the target with that host's credentials. The only thing
 //!   Paddock itself ever runs there is the runner pipeline
 //!   (`cd <dir> && PADDOCK_TINKER_REQ=<b64> php … -`); `test` uses the same
-//!   pipeline with a fixed probe script.
+//!   pipeline with a fixed probe script. The non-PHP languages use
+//!   [`Transport::program`]: an interpreter or database client instead of php,
+//!   with user code on stdin or base64 in the request, never in a shell string.
 //! * Every value interpolated into a remote shell string goes through
 //!   [`shell_quote`]. Values that become argv entries (not shell text) are
 //!   validated instead (no leading `-`, restricted charset).
@@ -114,6 +116,37 @@ pub fn remote_command(
     // No trailing `-`: php reads the runner from the piped stdin by itself, and
     // `php -` fails with "Could not open input file: -" on PHP 8.0-8.5.
     Ok(s)
+}
+
+/// `[cd <dir> && ]env K=V … prog args…`, every word quoted.
+fn program_command(dir: Option<&str>, env: &[(&str, String)], argv: &[String]) -> Result<String> {
+    let mut words = vec!["env".to_string()];
+    for (k, v) in env {
+        check_env_name_chars(k)?;
+        words.push(format!("{k}={}", shell_quote(v)));
+    }
+    words.extend(argv.iter().map(|a| shell_quote(a)));
+    let cd = dir.map_or_else(String::new, |d| format!("cd {} && ", shell_quote(d)));
+    Ok(cd + &words.join(" "))
+}
+
+/// The `-e K=V` pairs of `docker exec` (argv entries, no shell involved).
+fn docker_env(argv: &mut Vec<String>, env: &[(&str, String)]) -> Result<()> {
+    for (k, v) in env {
+        check_env_name_chars(k)?;
+        argv.push("-e".into());
+        argv.push(format!("{k}={v}"));
+    }
+    Ok(())
+}
+
+fn piped(argv: Vec<String>, env: Vec<(String, String)>, cwd: Option<PathBuf>) -> Spawn {
+    Spawn {
+        argv,
+        env,
+        cwd,
+        stdin_script: false,
+    }
 }
 
 // ------------------------------------------------------------- validation
@@ -234,6 +267,14 @@ pub fn resolve_identity(raw: &str, home: Option<&Path>) -> Result<PathBuf> {
 }
 
 fn check_env_name(s: &str) -> Result<()> {
+    check_env_name_chars(s)?;
+    if s == REQ_ENV {
+        bail!("env name {REQ_ENV} is reserved");
+    }
+    Ok(())
+}
+
+fn check_env_name_chars(s: &str) -> Result<()> {
     let ok = !s.is_empty()
         && s.chars()
             .next()
@@ -241,9 +282,6 @@ fn check_env_name(s: &str) -> Result<()> {
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     if !ok {
         bail!("env name {s:?} must match [A-Za-z_][A-Za-z0-9_]*");
-    }
-    if s == REQ_ENV {
-        bail!("env name {REQ_ENV} is reserved");
     }
     Ok(())
 }
@@ -511,6 +549,31 @@ impl Transport for Ssh {
     }
 
     fn spawn_plan(&self, req_b64: &str, php_args: &[String]) -> Result<Spawn> {
+        let mut argv = self.client()?;
+        argv.push(remote_command(
+            self.dir.as_deref(),
+            req_b64,
+            &self.php,
+            php_args,
+        )?);
+        Ok(Spawn {
+            argv,
+            env: vec![],
+            cwd: None,
+            stdin_script: true,
+        })
+    }
+
+    fn program(&self, env: &[(&str, String)], program: &[String]) -> Result<Spawn> {
+        let mut argv = self.client()?;
+        argv.push(program_command(self.dir.as_deref(), env, program)?);
+        Ok(piped(argv, vec![], None))
+    }
+}
+
+impl Ssh {
+    /// `ssh <options> -- [user@]host`, ready for the command string.
+    fn client(&self) -> Result<Vec<String>> {
         check_host(&self.host)?;
         if let Some(u) = &self.user {
             check_user(u)?;
@@ -557,18 +620,7 @@ impl Transport for Ssh {
             Some(u) => format!("{u}@{}", self.host),
             None => self.host.clone(),
         });
-        argv.push(remote_command(
-            self.dir.as_deref(),
-            req_b64,
-            &self.php,
-            php_args,
-        )?);
-        Ok(Spawn {
-            argv,
-            env: vec![],
-            cwd: None,
-            stdin_script: true,
-        })
+        Ok(argv)
     }
 }
 
@@ -629,6 +681,21 @@ impl Transport for Docker {
             stdin_script: true,
         })
     }
+
+    fn program(&self, env: &[(&str, String)], program: &[String]) -> Result<Spawn> {
+        check_name("container", &self.container)?;
+        let mut argv: Vec<String> = ["docker", "exec", "-i"].map(String::from).to_vec();
+        if let Some(d) = &self.dir {
+            check_text("path", d)?;
+            argv.extend(["-w".into(), d.clone()]);
+        }
+        docker_env(&mut argv, env)?;
+        let (extra, forwarded) = env_forward(&self.env_names);
+        argv.extend(extra);
+        argv.push(self.container.clone());
+        argv.extend_from_slice(program);
+        Ok(piped(argv, forwarded, None))
+    }
 }
 
 /// Walk up from `start` to the nearest directory holding a compose file.
@@ -683,6 +750,20 @@ impl Transport for Sail {
             stdin_script: true,
         })
     }
+
+    fn program(&self, env: &[(&str, String)], program: &[String]) -> Result<Spawn> {
+        check_name("service", &self.service)?;
+        let cwd = detect_compose_dir(&self.project).unwrap_or_else(|| self.project.clone());
+        let mut argv: Vec<String> = ["docker", "compose", "exec", "-T", "-w", SAIL_WORKDIR]
+            .map(String::from)
+            .to_vec();
+        docker_env(&mut argv, env)?;
+        let (extra, forwarded) = env_forward(&self.env_names);
+        argv.extend(extra);
+        argv.push(self.service.clone());
+        argv.extend_from_slice(program);
+        Ok(piped(argv, forwarded, Some(cwd)))
+    }
 }
 
 /// `kubectl exec -i [-n ns] pod [-c c] -- …`
@@ -701,23 +782,7 @@ impl Transport for Kubectl {
     }
 
     fn spawn_plan(&self, req_b64: &str, php_args: &[String]) -> Result<Spawn> {
-        check_name("pod", &self.pod)?;
-        let mut argv: Vec<String> = ["kubectl", "exec", "-i"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        if let Some(n) = &self.namespace {
-            check_name("namespace", n)?;
-            argv.push("-n".into());
-            argv.push(n.clone());
-        }
-        argv.push(self.pod.clone());
-        if let Some(c) = &self.container {
-            check_name("container", c)?;
-            argv.push("-c".into());
-            argv.push(c.clone());
-        }
-        argv.push("--".into());
+        let mut argv = self.client()?;
         match &self.dir {
             // A directory needs a shell for `cd`.
             Some(d) => {
@@ -741,6 +806,34 @@ impl Transport for Kubectl {
             cwd: None,
             stdin_script: true,
         })
+    }
+
+    fn program(&self, env: &[(&str, String)], program: &[String]) -> Result<Spawn> {
+        let mut argv = self.client()?;
+        let command = program_command(self.dir.as_deref(), env, program)?;
+        argv.extend(["sh".into(), "-c".into(), command]);
+        Ok(piped(argv, vec![], None))
+    }
+}
+
+impl Kubectl {
+    /// `kubectl exec -i [-n ns] pod [-c c] --`
+    fn client(&self) -> Result<Vec<String>> {
+        check_name("pod", &self.pod)?;
+        let mut argv: Vec<String> = ["kubectl", "exec", "-i"].map(String::from).to_vec();
+        if let Some(n) = &self.namespace {
+            check_name("namespace", n)?;
+            argv.push("-n".into());
+            argv.push(n.clone());
+        }
+        argv.push(self.pod.clone());
+        if let Some(c) = &self.container {
+            check_name("container", c)?;
+            argv.push("-c".into());
+            argv.push(c.clone());
+        }
+        argv.push("--".into());
+        Ok(argv)
     }
 }
 

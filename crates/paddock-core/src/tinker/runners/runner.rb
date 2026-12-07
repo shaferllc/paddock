@@ -3,7 +3,8 @@
 # The project's gems must be activated before anything loads a default gem
 # (json): otherwise Bundler refuses the Gemfile's version.
 bundle_error = nil
-if ENV.delete("PADDOCK_TINKER_BUNDLE")
+bundle = ENV.delete("PADDOCK_TINKER_BUNDLE")
+if bundle && (bundle != "auto" || File.file?("Gemfile"))
   begin
     require "bundler/setup"
   rescue Exception => e

@@ -297,8 +297,35 @@ returns `{detected, trusted, languages:[{id,label,starter,available}]}`.
 * **Value nodes** (§3.1) are unchanged. Rust has no reflection: numbers and
   booleans are typed, everything else is its `{:#?}` text. SQL rows are a
   `collection` of `array`s.
-* **Remote connections** run PHP only; other languages are refused.
+* **Connections** run PHP and the interpreted languages; see below.
+* **Repeat runs** of the same Go, Rust, Java or Swift code skip the compiler: the
+  last 32 builds are kept in `~/.paddock/tinker/build/cache`, keyed on the code,
+  the runtime files, the toolchain and the build environment. Not kept: builds
+  that import the project (Go module, Rust library, Java classpath), since the
+  project can change, and Rust code using `include` or `env!`.
 * **No completions** outside PHP (a `complete` request gets an empty list).
+
+### Over a connection
+
+SSH, Docker, Sail and Kubernetes connections run Python, JavaScript, TypeScript,
+Ruby, Lua, Perl, Bash and SQL with the same events. Go, Rust, Java, Swift and
+Elixir are refused (they would have to be written or built on the target), and
+Vapor/Cloud connections run PHP only. `--lang auto` with `--conn` still means PHP.
+
+* The interpreter or database client must already be on the target. Bun and Deno
+  are not used there; Python prefers `./.venv/bin/python`.
+* User code is never part of a shell string: the runner (or the Bash/SQL text)
+  goes on stdin, and the other runners get it base64-encoded in
+  `PADDOCK_TINKER_REQ`. Every other word on a remote command line is quoted.
+* As with PHP, the app in the connection's directory boots without local trust;
+  without a directory nothing boots. Auto-run stays off, and the UI's "Allow
+  writes" switch turns off when the target changes.
+* SQL reads the target's `.env` and `DB_*`/`DATABASE_URL` variables (a directory
+  is required) and is read-only by default with the same guards. The password is
+  sent on stdin, not on a command line. SQLite paths are checked as text only, so
+  a symlink inside the app directory is followed.
+* The target's `timeout`, when it has one, stops the process there; without it a
+  cancelled or timed-out run may keep running on the target.
 
 ### Trust and safety
 

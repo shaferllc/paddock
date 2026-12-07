@@ -1,5 +1,5 @@
 -- Paddock Tinker runner for Lua / LuaJIT. Piped on stdin; code in PADDOCK_TINKER_CODE.
-local NONCE, CODE = os.getenv("PADDOCK_TINKER_NONCE"), os.getenv("PADDOCK_TINKER_CODE") or ""
+local NONCE, CODE = os.getenv("PADDOCK_TINKER_NONCE"), PADDOCK_CODE or ""
 local out = io.stdout
 
 local function q(s)
