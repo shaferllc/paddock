@@ -344,6 +344,44 @@ const INJECTORS: &[&str] = &[
     "DYLD_LIBRARY_PATH",
 ];
 
+/// What an untrusted C# build may inherit. MSBuild turns *every* environment
+/// variable into a property (case-insensitively), and dozens of properties name
+/// a file to import, so a deny list cannot cover it.
+const MSBUILD_ENV: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "DOTNET_ROOT",
+    "DOTNET_CLI_HOME",
+    "DOTNET_CLI_TELEMETRY_OPTOUT",
+    "NUGET_PACKAGES",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "SSL_CERT_FILE",
+    "SystemRoot",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "ProgramFiles",
+];
+
+/// The inherited variables an untrusted C# build must not see.
+fn msbuild_strip(names: impl Iterator<Item = std::ffi::OsString>) -> Vec<String> {
+    names
+        .filter_map(|n| n.into_string().ok())
+        .filter(|n| !MSBUILD_ENV.contains(&n.as_str()))
+        .collect()
+}
+
 /// The canonical directory nothing may be executed from. `None` for `/`, the
 /// home directory and their parents: they are not a project, and excluding them
 /// would exclude every installed tool.
@@ -485,7 +523,11 @@ pub(super) fn run(
     req.cwd = cwd.to_string_lossy().into_owned();
     req.project = trusted;
 
-    let env = environment(home, &target.dir, trusted, std::env::var_os("PATH"));
+    let mut env = environment(home, &target.dir, trusted, std::env::var_os("PATH"));
+    if lang.id == "csharp" && !trusted {
+        env.remove
+            .extend(msbuild_strip(std::env::vars_os().map(|(k, _)| k)));
+    }
 
     let ctx = Ctx {
         home,
@@ -1049,7 +1091,7 @@ fn locked(lock: &toml::Value, name: &str) -> Option<String> {
 /// What the project's lock file lets the runtime do: extra dependencies (pinned
 /// to the project's versions so they unify), source for `pd.rs`, and the calls
 /// that switch query capture on.
-fn rust_extras(lock: &str, trace_queries: bool) -> (String, String, String) {
+fn rust_extras(lock: &str, trace_queries: bool, sqlx: bool) -> (String, String, String) {
     let (mut deps, mut pd, mut hooks) = (String::new(), String::new(), String::new());
     let Ok(lock) = toml::from_str::<toml::Value>(lock) else {
         return (deps, "pub trait ViaSerde {}\n".into(), hooks);
@@ -1077,7 +1119,8 @@ fn rust_extras(lock: &str, trace_queries: bool) -> (String, String, String) {
         pd.push_str(include_str!("runners/rt_diesel.rs.txt"));
         hooks.push_str("pd::watch_diesel();\n");
     }
-    if let (Some(_), Some(v)) = (locked(&lock, "sqlx-core"), locked(&lock, "log")) {
+    let sqlx = sqlx && locked(&lock, "sqlx-core").is_some();
+    if let (true, Some(v)) = (sqlx, locked(&lock, "log")) {
         dep(&mut deps, "log", &v, ", features = [\"std\"]");
         pd.push_str(include_str!("runners/rt_sqlx.rs.txt"));
         hooks.push_str("pd::watch_sqlx();\n");
@@ -1089,6 +1132,18 @@ fn rust(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
     no_read_only(ctx)?;
     let cargo = s(&ctx.need("cargo")?);
     let lib = ctx.trusted.then(|| rust_lib(&ctx.project)).flatten();
+    // The sqlx hook takes the process's one logger; code that installs its own
+    // would panic, so leave it alone then.
+    let own_logger = [
+        "env_logger",
+        "tracing_subscriber",
+        "set_logger",
+        "set_boxed_logger",
+        "log4rs",
+        "fern",
+    ]
+    .iter()
+    .any(|n| ctx.req.code.contains(n));
     let mut manifest = String::from(
         "[package]\nname = \"paddock_tinker\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n\n[dependencies]\n",
     );
@@ -1103,7 +1158,7 @@ fn rust(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
         // Same versions as the project, without touching its lock file.
         let _ = fs::copy(ctx.project.join("Cargo.lock"), tmp.join("Cargo.lock"));
         let lock = fs::read_to_string(ctx.project.join("Cargo.lock")).unwrap_or_default();
-        let (deps, pd, calls) = rust_extras(&lock, ctx.req.options.trace_queries);
+        let (deps, pd, calls) = rust_extras(&lock, ctx.req.options.trace_queries, !own_logger);
         manifest.push_str(&deps);
         (pd_extra, hooks) = (pd, calls);
     }
@@ -1371,6 +1426,22 @@ mod tests {
         let found = find_tool(&env.path, "sqlite3", env.guard.as_deref());
         assert!(found.is_none_or(|f| !f.starts_with(&root.0)));
         assert!(env.remove.iter().any(|k| k == "NODE_PATH"));
+        let stripped = msbuild_strip(
+            [
+                "PATH",
+                "directorybuildpropspath",
+                "CustomBeforeMicrosoftCommonProps",
+            ]
+            .into_iter()
+            .map(Into::into),
+        );
+        assert_eq!(
+            stripped,
+            [
+                "directorybuildpropspath",
+                "CustomBeforeMicrosoftCommonProps"
+            ]
+        );
         // Trusted: the project's own directories stay, relative ones still do not.
         let env = environment(None, &project, true, Some(base));
         assert!(

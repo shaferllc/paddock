@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Elixir in Tinker is now tested: `throw` and `exit` report an error, and a Mix run no longer writes `_build` into the project.
+- Elixir in Tinker is now tested: `throw` and `exit` report an error, and a Mix run builds outside the project (rebar3 dependencies may still cache under `deps/`).
 
 ## [0.6.0] - 2026-12-07
 

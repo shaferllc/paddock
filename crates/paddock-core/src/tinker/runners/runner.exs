@@ -112,7 +112,13 @@ defmodule PaddockTinker do
 
     ok =
       try do
-        watch_ecto(counter)
+        # A repo whose config raises costs its query events, not the run.
+        try do
+          watch_ecto(counter)
+        catch
+          kind, reason ->
+            emit("warning", ~s("severity":"Paddock","message":#{q("query capture unavailable: " <> inspect({kind, reason}))},"file":"","line":0))
+        end
 
         {value, _} = Code.eval_string(code, [], file: "tinker")
         emit("result", ~s("line":null,"value":#{node(value, 0)}))

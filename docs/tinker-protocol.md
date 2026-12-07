@@ -282,7 +282,7 @@ returns `{detected, trusted, languages:[{id,label,starter,available}]}`.
 | java | `javac` + `java` in a temp dir | `target/classes`, `build/classes`, `lib/*` (build it first) | none |
 | csharp | `dotnet build` of a temp console project | the root project's built assemblies in `bin/` (build it first) | none |
 | swift | `swiftc` in a temp dir | none | none |
-| elixir | `mix compile` + `mix run` (build output in `~/.paddock/tinker/build`), or `elixir` | the Mix app | Ecto |
+| elixir | `mix compile` + `mix run` (build output in `~/.paddock/tinker/build`; rebar3 dependencies may still cache under `deps/`), or `elixir` | the Mix app | Ecto |
 | lua, perl | runner on stdin | `lib/` (perl) | none |
 | bash | `bash -s` | in the project directory once trusted | none |
 | sql | `sqlite3`, `psql` or `mysql` against the database in `.env` | none | the statement |
@@ -308,6 +308,9 @@ returns `{detected, trusted, languages:[{id,label,starter,available}]}`.
   (Sequelize on SQLite), `node:sqlite`/`bun:sqlite`, Go `database/sql` (no
   global hook; a driver must be wrapped before `sql.Open`), Java, C# and
   Swift. Hooks load only for a trusted project.
+  The sqlx hook takes the process's `log` logger: it is skipped when the code
+  names a logger setup (`env_logger`, `tracing_subscriber`, ...), but a project
+  function that installs one will panic; use `--no-queries` for that.
 * **Logs** are `log` events from Python `logging`, Ruby `Logger` (so
   `Rails.logger`), Node `console.warn`/`error` and winston. pino and Elixir
   `Logger` show up as plain output.
@@ -319,6 +322,8 @@ returns `{detected, trusted, languages:[{id,label,starter,available}]}`.
 
 ### Trust and safety
 
+* An untrusted C# build inherits only a short list of environment variables,
+  because MSBuild reads every variable as a property.
 * Project code (framework boot, imports, build scripts, a project venv) runs
   only after `paddock tinker trust <site>`. Until then the run happens in an
   empty temp directory with a `warning` saying so. PHP is unchanged (§7).
