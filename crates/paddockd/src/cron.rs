@@ -102,7 +102,9 @@ impl Cron {
             o => o,
         };
         let f: Vec<&str> = e.split_whitespace().collect();
-        let [m, h, dom, mon, dow] = f[..] else { return None };
+        let [m, h, dom, mon, dow] = f[..] else {
+            return None;
+        };
         let mut dow_bits = field(dow, 0, 7)?;
         if dow_bits & 0x80 != 0 {
             dow_bits = (dow_bits | 1) & 0x7f; // 7 is Sunday too
@@ -190,16 +192,40 @@ fn round_min(ts: i64) -> i64 {
 // ---- secrets ----------------------------------------------------------------------------
 
 const SECRET_KEYS: [&str; 12] = [
-    "password", "passwd", "secret", "token", "api_key", "apikey", "api-key", "authorization",
-    "private_key", "access_key", "credential", "dsn",
+    "password",
+    "passwd",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "api-key",
+    "authorization",
+    "private_key",
+    "access_key",
+    "credential",
+    "dsn",
 ];
 
 fn secret_word(w: &str) -> bool {
     let w = w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-');
-    ["sk_live_", "sk_test_", "rk_live_", "ghp_", "gho_", "ghs_", "github_pat_", "xoxb-", "xoxp-", "xoxa-"]
-        .iter()
-        .any(|p| w.starts_with(p))
-        || (w.len() == 20 && w.starts_with("AKIA") && w.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()))
+    [
+        "sk_live_",
+        "sk_test_",
+        "rk_live_",
+        "ghp_",
+        "gho_",
+        "ghs_",
+        "github_pat_",
+        "xoxb-",
+        "xoxp-",
+        "xoxa-",
+    ]
+    .iter()
+    .any(|p| w.starts_with(p))
+        || (w.len() == 20
+            && w.starts_with("AKIA")
+            && w.bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()))
         || (w.len() > 30 && w.starts_with("eyJ") && w.matches('.').count() == 2)
 }
 
@@ -231,7 +257,9 @@ pub(crate) fn mask_line(line: &str) -> String {
                         e += 1;
                     }
                     // `Bearer <token>`: the scheme word is not the secret.
-                    if matches!(&lower[j..e], "bearer" | "basic" | "token") && b.get(e) == Some(&b' ') {
+                    if matches!(&lower[j..e], "bearer" | "basic" | "token")
+                        && b.get(e) == Some(&b' ')
+                    {
                         j = e + 1;
                         e = j;
                         while e < b.len() && !is_stop(b[e]) {
@@ -248,7 +276,10 @@ pub(crate) fn mask_line(line: &str) -> String {
             }
         }
         if lb[i..].starts_with(b"://") {
-            if let Some(at) = line[i + 3..].find('@').filter(|a| !line[i + 3..i + 3 + a].contains('/')) {
+            if let Some(at) = line[i + 3..]
+                .find('@')
+                .filter(|a| !line[i + 3..i + 3 + a].contains('/'))
+            {
                 let cred = &line[i + 3..i + 3 + at];
                 if let Some(colon) = cred.find(':') {
                     out.push_str(&line[i..i + 3 + colon + 1]);
@@ -263,7 +294,10 @@ pub(crate) fn mask_line(line: &str) -> String {
         i += ch.len_utf8();
     }
     // Whole-token shapes.
-    out.split(' ').map(|w| if secret_word(w) { "***" } else { w }).collect::<Vec<_>>().join(" ")
+    out.split(' ')
+        .map(|w| if secret_word(w) { "***" } else { w })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Mask, then keep the last [`TAIL_MAX`] bytes (on a char boundary).
@@ -341,7 +375,11 @@ impl Job {
 
     /// Consecutive non-ok runs, newest first.
     pub fn streak(&self) -> usize {
-        self.runs.iter().rev().take_while(|r| r.status != "ok").count()
+        self.runs
+            .iter()
+            .rev()
+            .take_while(|r| r.status != "ok")
+            .count()
     }
 }
 
@@ -353,7 +391,9 @@ pub enum Ping {
 }
 
 pub fn valid_slug(s: &str) -> bool {
-    (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+    (1..=64).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
 }
 
 /// `slug`, `slug/start`, `slug/fail` (the part after `/cron/ping/`).
@@ -376,12 +416,22 @@ impl Store {
     /// The ping state machine: `/start` opens a run (an unfinished earlier one is
     /// recorded as `lost`), success/`/fail` closes it with a duration, and a bare
     /// success with no start is an instant run.
-    pub fn ping(&mut self, slug: &str, kind: Ping, body: &str, now_ms: i64) -> Result<(), &'static str> {
+    pub fn ping(
+        &mut self,
+        slug: &str,
+        kind: Ping,
+        body: &str,
+        now_ms: i64,
+    ) -> Result<(), &'static str> {
         let id = format!("ping:{slug}");
         if !self.jobs.contains_key(&id) && self.jobs.len() >= MAX_JOBS {
             return Err("too many cron jobs");
         }
-        let job = self.jobs.entry(id).or_insert_with(|| Job { ping: true, armed: now_ms / 1000, ..Default::default() });
+        let job = self.jobs.entry(id).or_insert_with(|| Job {
+            ping: true,
+            armed: now_ms / 1000,
+            ..Default::default()
+        });
         let tail = mask_tail(body);
         let run = |at: i64, duration_ms: Option<u64>, status: &str, tail: String| Run {
             at,
@@ -394,14 +444,24 @@ impl Store {
         match kind {
             Ping::Start => {
                 if let Some(prev) = job.started_ms.replace(now_ms) {
-                    let r = run(prev / 1000, None, "lost", "started, but never reported success or failure".into());
+                    let r = run(
+                        prev / 1000,
+                        None,
+                        "lost",
+                        "started, but never reported success or failure".into(),
+                    );
                     job.record(r);
                 }
             }
             Ping::Ok | Ping::Fail => {
                 let started = job.started_ms.take();
                 let dur = started.map(|s| (now_ms - s).max(0) as u64);
-                let r = run(started.unwrap_or(now_ms) / 1000, dur, if kind == Ping::Ok { "ok" } else { "failed" }, tail);
+                let r = run(
+                    started.unwrap_or(now_ms) / 1000,
+                    dur,
+                    if kind == Ping::Ok { "ok" } else { "failed" },
+                    tail,
+                );
                 job.record(r);
             }
         }
@@ -414,7 +474,8 @@ impl Store {
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
 static SCHED: Mutex<Vec<ScheduleInfo>> = Mutex::new(Vec::new());
 static ARMED: Mutex<BTreeMap<String, i64>> = Mutex::new(BTreeMap::new());
-static TASKS: Mutex<BTreeMap<String, (Vec<ScheduleTask>, Option<String>)>> = Mutex::new(BTreeMap::new());
+static TASKS: Mutex<BTreeMap<String, (Vec<ScheduleTask>, Option<String>)>> =
+    Mutex::new(BTreeMap::new());
 static REQS: Mutex<BTreeSet<(String, bool)>> = Mutex::new(BTreeSet::new());
 static NOTES: Mutex<BTreeMap<String, (i64, String)>> = Mutex::new(BTreeMap::new());
 static BOOT: OnceLock<i64> = OnceLock::new();
@@ -428,7 +489,9 @@ fn file() -> Option<std::path::PathBuf> {
     if cfg!(test) {
         return None;
     }
-    paddock_core::paths::state_dir(None).ok().map(|d| d.join("cron.json"))
+    paddock_core::paths::state_dir(None)
+        .ok()
+        .map(|d| d.join("cron.json"))
 }
 
 /// Run `f` on the store (loaded from disk on first use); `save` rewrites the file after.
@@ -436,7 +499,10 @@ fn locked<T>(save: bool, f: impl FnOnce(&mut Store) -> T) -> T {
     let mut g = STORE.lock().unwrap_or_else(|p| p.into_inner());
     let s = g.get_or_insert_with(|| {
         BOOT.get_or_init(now);
-        file().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        file()
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
     });
     let out = f(s);
     if save {
@@ -468,7 +534,10 @@ pub fn record_scheduler(site: &str, rec: &RunRecord, manual: bool) {
     with_store(|s| {
         s.jobs
             .entry(format!("sched:{site}"))
-            .or_insert_with(|| Job { site: Some(site.to_string()), ..Default::default() })
+            .or_insert_with(|| Job {
+                site: Some(site.to_string()),
+                ..Default::default()
+            })
             .record(run)
     });
 }
@@ -484,17 +553,25 @@ pub fn publish(infos: Vec<ScheduleInfo>) {
 }
 
 pub fn publish_tasks(site: &str, tasks: Vec<ScheduleTask>, err: Option<String>) {
-    TASKS.lock().unwrap_or_else(|p| p.into_inner()).insert(site.to_string(), (tasks, err));
+    TASKS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(site.to_string(), (tasks, err));
 }
 
 pub fn note(site: &str, msg: String) {
-    NOTES.lock().unwrap_or_else(|p| p.into_inner()).insert(site.to_string(), (now(), msg));
+    NOTES
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(site.to_string(), (now(), msg));
 }
 
 /// Pending token-gated requests from the page: `(site, true)` = run now,
 /// `(site, false)` = refresh the task list.
 pub fn take_requests() -> Vec<(String, bool)> {
-    std::mem::take(&mut *REQS.lock().unwrap_or_else(|p| p.into_inner())).into_iter().collect()
+    std::mem::take(&mut *REQS.lock().unwrap_or_else(|p| p.into_inner()))
+        .into_iter()
+        .collect()
 }
 
 // ---- the page's data --------------------------------------------------------------------
@@ -535,7 +612,11 @@ fn view(store: &Store, c: &Ctx) -> Value {
             .iter()
             .map(|t| json!({"expression": t.expression, "command": t.command, "next_due": t.next_due, "next_run": next_run(&t.expression, c.now)}))
             .collect();
-        let note = c.notes.get(&i.site).filter(|(at, _)| c.now - at < 60).map(|(_, m)| m.clone());
+        let note = c
+            .notes
+            .get(&i.site)
+            .filter(|(at, _)| c.now - at < 60)
+            .map(|(_, m)| m.clone());
         jobs.push(json!({
             "id": id, "kind": "scheduler", "site": i.site, "label": format!("{} · schedule:run", i.site),
             "enabled": i.enabled, "running": i.running, "expr": "* * * * *", "next_run": i.next_run,
@@ -559,8 +640,20 @@ fn view(store: &Store, c: &Ctx) -> Value {
         }));
     }
     // Failing and missed first, then by label.
-    let rank = |v: &Value| if v["streak"].as_u64().unwrap_or(0) > 0 { 0 } else if v["missed"].is_null() { 2 } else { 1 };
-    jobs.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a["label"].as_str().cmp(&b["label"].as_str())));
+    let rank = |v: &Value| {
+        if v["streak"].as_u64().unwrap_or(0) > 0 {
+            0
+        } else if v["missed"].is_null() {
+            2
+        } else {
+            1
+        }
+    };
+    jobs.sort_by(|a, b| {
+        rank(a)
+            .cmp(&rank(b))
+            .then_with(|| a["label"].as_str().cmp(&b["label"].as_str()))
+    });
     json!({"jobs": jobs, "now": c.now, "ring": RING, "max_jobs": MAX_JOBS, "sites": c.sched.iter().map(|i| &i.site).collect::<Vec<_>>()})
 }
 
@@ -582,15 +675,28 @@ fn snapshot() -> Value {
 fn param(query: &str, name: &str) -> Option<String> {
     query.split('&').find_map(|kv| {
         let (k, v) = kv.split_once('=')?;
-        (k == name).then(|| percent_encoding::percent_decode_str(v).decode_utf8_lossy().into_owned())
+        (k == name).then(|| {
+            percent_encoding::percent_decode_str(v)
+                .decode_utf8_lossy()
+                .into_owned()
+        })
     })
 }
 
 pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
     let plain = |s: StatusCode, m: &'static str| reply(s, "text/plain", m);
     let j = |v: Value| reply(StatusCode::OK, "application/json", &v.to_string());
-    let (method, path, query) = (req.method().clone(), req.uri().path().to_string(), req.uri().query().unwrap_or("").to_string());
+    let (method, path, query) = (
+        req.method().clone(),
+        req.uri().path().to_string(),
+        req.uri().query().unwrap_or("").to_string(),
+    );
 
     // The ping endpoint: scripts, not browsers. The listener already refused foreign
     // Hosts, `Origin` and cross-site fetches; it only records.
@@ -599,7 +705,10 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
             return plain(StatusCode::METHOD_NOT_ALLOWED, "GET or POST");
         }
         let Some((slug, kind)) = parse_ping(rest) else {
-            return plain(StatusCode::BAD_REQUEST, "slug must be 1-64 of a-z 0-9 - _, optionally followed by /start or /fail");
+            return plain(
+                StatusCode::BAD_REQUEST,
+                "slug must be 1-64 of a-z 0-9 - _, optionally followed by /start or /fail",
+            );
         };
         let slug = slug.to_string();
         let body = match Limited::new(req.into_body(), MAX_BODY).collect().await {
@@ -613,7 +722,11 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
         };
     }
 
-    if !same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    if !same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return plain(StatusCode::FORBIDDEN, "forbidden");
     }
     let token = token_ok(hdr("x-paddock-tinker").as_deref());
@@ -622,16 +735,28 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
         (&Method::GET, "/cron.json") => j(snapshot()),
         (&Method::GET, "/cron/runs.json") => {
             let id = param(&query, "job").unwrap_or_default();
-            match read_store(|s| s.jobs.get(&id).map(|jb| jb.runs.iter().rev().cloned().collect::<Vec<_>>())) {
+            match read_store(|s| {
+                s.jobs
+                    .get(&id)
+                    .map(|jb| jb.runs.iter().rev().cloned().collect::<Vec<_>>())
+            }) {
                 Some(runs) => j(json!({"job": id, "runs": runs})),
-                None => reply(StatusCode::OK, "application/json", &json!({"job": id, "runs": []}).to_string()),
+                None => reply(
+                    StatusCode::OK,
+                    "application/json",
+                    &json!({"job": id, "runs": []}).to_string(),
+                ),
             }
         }
         (&Method::POST, "/cron/run" | "/cron/expect" | "/cron/forget") => {
             if !token {
                 return plain(StatusCode::FORBIDDEN, "forbidden");
             }
-            let Ok(raw) = Limited::new(req.into_body(), 2048).collect().await.map(|c| c.to_bytes()) else {
+            let Ok(raw) = Limited::new(req.into_body(), 2048)
+                .collect()
+                .await
+                .map(|c| c.to_bytes())
+            else {
                 return plain(StatusCode::BAD_REQUEST, "bad body");
             };
             let v: Value = serde_json::from_slice(&raw).unwrap_or_default();
@@ -646,12 +771,18 @@ fn act(path: &str, v: &Value) -> Value {
     match path {
         "/cron/run" => {
             let site = v["site"].as_str().unwrap_or("").to_lowercase();
-            let known = SCHED.lock().unwrap_or_else(|p| p.into_inner()).iter().any(|i| i.site == site);
+            let known = SCHED
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .iter()
+                .any(|i| i.site == site);
             if !known {
                 return err("that site has no scheduler");
             }
             let run = v["what"].as_str() != Some("tasks");
-            REQS.lock().unwrap_or_else(|p| p.into_inner()).insert((site, run));
+            REQS.lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert((site, run));
             json!({"ok": true})
         }
         "/cron/expect" => {
@@ -671,9 +802,11 @@ fn act(path: &str, v: &Value) -> Value {
         }
         _ => {
             let id = v["job"].as_str().unwrap_or("");
-            with_store(|s| match s.jobs.get(id).is_some_and(|j| j.ping) && s.jobs.remove(id).is_some() {
-                true => json!({"ok": true}),
-                false => err("only ping jobs can be forgotten"),
+            with_store(|s| {
+                match s.jobs.get(id).is_some_and(|j| j.ping) && s.jobs.remove(id).is_some() {
+                    true => json!({"ok": true}),
+                    false => err("only ping jobs can be forgotten"),
+                }
             })
         }
     }
@@ -688,7 +821,12 @@ mod tests {
     }
 
     fn next(expr: &str, from: &str) -> String {
-        Cron::parse(expr).unwrap().next_after(dt(from)).unwrap().format("%Y-%m-%d %H:%M").to_string()
+        Cron::parse(expr)
+            .unwrap()
+            .next_after(dt(from))
+            .unwrap()
+            .format("%Y-%m-%d %H:%M")
+            .to_string()
     }
 
     #[test]
@@ -703,11 +841,25 @@ mod tests {
         // Sunday as 0 and 7; day-of-month OR weekday when both are restricted.
         assert_eq!(next("0 0 * * 7", "2026-12-04 00:00"), "2026-12-06 00:00");
         assert_eq!(next("0 0 13 * 5", "2026-12-04 00:00"), "2026-12-11 00:00");
-        assert_eq!(next("5,35 8-9 * * *", "2026-12-04 08:35"), "2026-12-04 09:05");
-        for bad in ["", "* * * *", "61 * * * *", "* 24 * * *", "*/0 * * * *", "a b c d e", "5-1 * * * *"] {
+        assert_eq!(
+            next("5,35 8-9 * * *", "2026-12-04 08:35"),
+            "2026-12-04 09:05"
+        );
+        for bad in [
+            "",
+            "* * * *",
+            "61 * * * *",
+            "* 24 * * *",
+            "*/0 * * * *",
+            "a b c d e",
+            "5-1 * * * *",
+        ] {
             assert!(Cron::parse(bad).is_none(), "{bad}");
         }
-        assert!(Cron::parse("0 0 31 2 *").unwrap().next_after(dt("2026-01-01 00:00")).is_none());
+        assert!(Cron::parse("0 0 31 2 *")
+            .unwrap()
+            .next_after(dt("2026-01-01 00:00"))
+            .is_none());
     }
 
     // Every-5-minutes stepper in plain unix time, independent of the machine's time zone.
@@ -718,7 +870,7 @@ mod tests {
     #[test]
     fn missed_runs_are_detected_after_the_grace_period() {
         let base = 1_000 * 300; // an aligned slot
-        // Next expected is base+300; grace is 90 s, so at +380 it is not yet missed.
+                                // Next expected is base+300; grace is 90 s, so at +380 it is not yet missed.
         assert!(missed(every5, base, base + 380).is_none());
         let m = missed(every5, base, base + 400).unwrap();
         assert_eq!((m.slot, m.count), (base + 300, 1));
@@ -738,14 +890,23 @@ mod tests {
     }
 
     fn run(at: i64, status: &str, tail: &str) -> Run {
-        Run { at, status: status.into(), tail: tail.into(), ..Default::default() }
+        Run {
+            at,
+            status: status.into(),
+            tail: tail.into(),
+            ..Default::default()
+        }
     }
 
     #[test]
     fn run_history_is_a_bounded_ring_with_bounded_tails() {
         let mut j = Job::default();
         for i in 0..(RING as i64 + 20) {
-            j.record(run(i, if i % 10 == 0 { "failed" } else { "ok" }, &"x".repeat(TAIL_MAX)));
+            j.record(run(
+                i,
+                if i % 10 == 0 { "failed" } else { "ok" },
+                &"x".repeat(TAIL_MAX),
+            ));
         }
         assert_eq!(j.runs.len(), RING);
         assert_eq!(j.runs.front().unwrap().at, 20, "oldest are dropped first");
@@ -774,7 +935,10 @@ mod tests {
         // Success closes the run with a duration.
         s.ping("backup", Ping::Ok, "done 42 rows", 12_500).unwrap();
         let r = s.jobs["ping:backup"].runs.back().unwrap().clone();
-        assert_eq!((r.status.as_str(), r.duration_ms, r.at, r.tail.as_str()), ("ok", Some(2500), 10, "done 42 rows"));
+        assert_eq!(
+            (r.status.as_str(), r.duration_ms, r.at, r.tail.as_str()),
+            ("ok", Some(2500), 10, "done 42 rows")
+        );
         assert_eq!(s.jobs["ping:backup"].started_ms, None);
         // Failure with a start.
         s.ping("backup", Ping::Start, "", 20_000).unwrap();
@@ -785,15 +949,22 @@ mod tests {
         s.ping("backup", Ping::Start, "", 30_000).unwrap();
         s.ping("backup", Ping::Start, "", 40_000).unwrap();
         let lost = s.jobs["ping:backup"].runs.back().unwrap();
-        assert_eq!((lost.status.as_str(), lost.at, lost.duration_ms), ("lost", 30, None));
+        assert_eq!(
+            (lost.status.as_str(), lost.at, lost.duration_ms),
+            ("lost", 30, None)
+        );
         assert_eq!(s.jobs["ping:backup"].started_ms, Some(40_000));
         // A bare success with no start is an instant run.
         s.ping("hb", Ping::Ok, "", 50_000).unwrap();
         let r = s.jobs["ping:hb"].runs.back().unwrap();
         assert_eq!((r.status.as_str(), r.duration_ms), ("ok", None));
         // Ping bodies are masked.
-        s.ping("hb", Ping::Fail, "login failed password=hunter2", 51_000).unwrap();
-        assert_eq!(s.jobs["ping:hb"].runs.back().unwrap().tail, "login failed password=***");
+        s.ping("hb", Ping::Fail, "login failed password=hunter2", 51_000)
+            .unwrap();
+        assert_eq!(
+            s.jobs["ping:hb"].runs.back().unwrap().tail,
+            "login failed password=***"
+        );
     }
 
     #[test]
@@ -801,7 +972,18 @@ mod tests {
         assert_eq!(parse_ping("nightly"), Some(("nightly", Ping::Ok)));
         assert_eq!(parse_ping("nightly/start"), Some(("nightly", Ping::Start)));
         assert_eq!(parse_ping("a_b-1/fail"), Some(("a_b-1", Ping::Fail)));
-        for bad in ["", "Up", "a b", "a/b", "a/start/x", "a/ok", "../x", &"x".repeat(65), "a%2fb", "é"] {
+        for bad in [
+            "",
+            "Up",
+            "a b",
+            "a/b",
+            "a/start/x",
+            "a/ok",
+            "../x",
+            &"x".repeat(65),
+            "a%2fb",
+            "é",
+        ] {
             assert!(parse_ping(bad).is_none(), "{bad}");
         }
         let mut s = Store::default();
@@ -817,7 +999,10 @@ mod tests {
     fn secret_looking_values_are_masked() {
         for (i, o) in [
             ("DB_PASSWORD=hunter2 ok", "DB_PASSWORD=*** ok"),
-            ("{\"api_token\":\"abc123\",\"n\":1}", "{\"api_token\":\"***\",\"n\":1}"),
+            (
+                "{\"api_token\":\"abc123\",\"n\":1}",
+                "{\"api_token\":\"***\",\"n\":1}",
+            ),
             ("Authorization: Bearer abc.def", "Authorization: Bearer ***"),
             ("curl https://u:s3cret@host/x", "curl https://u:***@host/x"),
             ("key sk_live_abcdef012345 used", "key *** used"),
@@ -833,18 +1018,46 @@ mod tests {
     fn the_page_data_flags_failures_and_missed_runs() {
         let now = 1_800_000_000;
         let mut store = Store::default();
-        store.ping("nightly", Ping::Ok, "", (now - 300) * 1000).unwrap();
+        store
+            .ping("nightly", Ping::Ok, "", (now - 300) * 1000)
+            .unwrap();
         store.jobs.get_mut("ping:nightly").unwrap().expr = Some("* * * * *".into());
         store.jobs.get_mut("ping:nightly").unwrap().armed = now - 3600;
-        store.ping("broken", Ping::Fail, "boom", (now - 50) * 1000).unwrap();
-        let sched = [ScheduleInfo { site: "blog".into(), enabled: true, ..Default::default() }];
-        let c = Ctx { sched: &sched, boot: now - 3600, now, armed: [("blog".to_string(), now - 3600)].into(), ..Default::default() };
+        store
+            .ping("broken", Ping::Fail, "boom", (now - 50) * 1000)
+            .unwrap();
+        let sched = [ScheduleInfo {
+            site: "blog".into(),
+            enabled: true,
+            ..Default::default()
+        }];
+        let c = Ctx {
+            sched: &sched,
+            boot: now - 3600,
+            now,
+            armed: [("blog".to_string(), now - 3600)].into(),
+            ..Default::default()
+        };
         let v = view(&store, &c);
-        let by = |id: &str| v["jobs"].as_array().unwrap().iter().find(|j| j["id"] == id).unwrap().clone();
+        let by = |id: &str| {
+            v["jobs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|j| j["id"] == id)
+                .unwrap()
+                .clone()
+        };
         assert_eq!(by("ping:broken")["streak"], 1);
         assert_eq!(by("ping:broken")["ping_fed"], true);
-        assert!(!by("ping:nightly")["missed"].is_null(), "last ping 5 min ago on an every-minute cadence");
-        assert!(!by("sched:blog")["missed"].is_null(), "enabled scheduler that never ran for an hour");
+        assert!(
+            !by("ping:nightly")["missed"].is_null(),
+            "last ping 5 min ago on an every-minute cadence"
+        );
+        assert!(
+            !by("sched:blog")["missed"].is_null(),
+            "enabled scheduler that never ran for an hour"
+        );
         assert_eq!(v["jobs"][0]["streak"], 1, "failing jobs sort first");
     }
 }

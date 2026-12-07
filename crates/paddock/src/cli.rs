@@ -650,7 +650,11 @@ pub enum Command {
     /// URLs (serialized data included) to this site's.
     Wp {
         /// `<site> [--] <wp-cli args...>` or `import <site> <dump> [--from URL]`.
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, value_name = "ARGS")]
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            value_name = "ARGS"
+        )]
         args: Vec<String>,
     },
     /// Detect a site's ORM / data tool and print the command (and env) that opens it on the
@@ -1578,9 +1582,17 @@ pub enum LinksCmd {
     List { site: Option<String> },
     /// Set one: production, staging, preview, repo, ci, monitoring, issues,
     /// hosting, health (http/https URLs), or owner / notes (text). Empty clears.
-    Set { site: String, key: String, value: String },
+    Set {
+        site: String,
+        key: String,
+        value: String,
+    },
     /// Add a custom labelled link.
-    Add { site: String, label: String, url: String },
+    Add {
+        site: String,
+        label: String,
+        url: String,
+    },
     /// Clear a link by key, or a custom one by label.
     Unset { site: String, key: String },
     /// Open a link in the browser (default: production).

@@ -33,14 +33,17 @@ fn param(query: &str, name: &str) -> Option<String> {
     query.split('&').find_map(|kv| {
         let (k, v) = kv.split_once('=')?;
         (k == name).then(|| {
-            percent_encoding::percent_decode_str(&v.replace('+', " ")).decode_utf8_lossy().into_owned()
+            percent_encoding::percent_decode_str(&v.replace('+', " "))
+                .decode_utf8_lossy()
+                .into_owned()
         })
     })
 }
 
 /// `port` validated against the known instances.
 fn validated_port(known: &[Instance], port: Option<&str>) -> Option<u16> {
-    port.and_then(|p| p.parse::<u16>().ok()).filter(|p| redis::is_known(known, *p))
+    port.and_then(|p| p.parse::<u16>().ok())
+        .filter(|p| redis::is_known(known, *p))
 }
 
 fn json_reply(status: StatusCode, v: Value) -> Response<DumpsBody> {
@@ -52,8 +55,17 @@ fn err(status: StatusCode, msg: &str) -> Response<DumpsBody> {
 }
 
 pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
-    if !same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    if !same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return reply(StatusCode::FORBIDDEN, "text/plain", "forbidden");
     }
     let token = hdr("x-paddock-tinker");
@@ -66,7 +78,15 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
     if del && !token_ok(token.as_deref()) {
         return reply(StatusCode::FORBIDDEN, "text/plain", "forbidden");
     }
-    let body = if del { req.into_body().collect().await.map(|c| c.to_bytes()).unwrap_or_default() } else { Bytes::new() };
+    let body = if del {
+        req.into_body()
+            .collect()
+            .await
+            .map(|c| c.to_bytes())
+            .unwrap_or_default()
+    } else {
+        Bytes::new()
+    };
 
     // Everything below touches the network or the services config: off the async threads.
     tokio::task::spawn_blocking(move || route(&method, &path, &query, &body))
@@ -90,18 +110,30 @@ fn route(method: &Method, path: &str, query: &str, body: &[u8]) -> Response<Dump
             json_reply(StatusCode::OK, json!(rows))
         }
         (&Method::GET, "/redis/keys.json") => {
-            let Some(port) = validated_port(&known, param(query, "port").as_deref()) else { return bad_port() };
-            let cursor = param(query, "cursor").filter(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_digit()));
+            let Some(port) = validated_port(&known, param(query, "port").as_deref()) else {
+                return bad_port();
+            };
+            let cursor = param(query, "cursor")
+                .filter(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_digit()));
             let found = Client::connect(port).and_then(|mut c| {
-                c.scan(cursor.as_deref().unwrap_or("0"), param(query, "match").as_deref(), redis::MAX_ITEMS)
+                c.scan(
+                    cursor.as_deref().unwrap_or("0"),
+                    param(query, "match").as_deref(),
+                    redis::MAX_ITEMS,
+                )
             });
             match found {
-                Ok((cursor, keys)) => json_reply(StatusCode::OK, json!({"cursor": cursor, "keys": keys})),
+                Ok((cursor, keys)) => {
+                    json_reply(StatusCode::OK, json!({"cursor": cursor, "keys": keys}))
+                }
                 Err(e) => fail(e),
             }
         }
         (&Method::GET, "/redis/key.json") => {
-            let (Some(port), Some(key)) = (validated_port(&known, param(query, "port").as_deref()), param(query, "key")) else {
+            let (Some(port), Some(key)) = (
+                validated_port(&known, param(query, "port").as_deref()),
+                param(query, "key"),
+            ) else {
                 return bad_port();
             };
             match Client::connect(port).and_then(|mut c| c.key(&key)) {
@@ -112,7 +144,9 @@ fn route(method: &Method, path: &str, query: &str, body: &[u8]) -> Response<Dump
         (&Method::POST, "/redis/del") => {
             let v: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
             let port = validated_port(&known, v["port"].as_u64().map(|p| p.to_string()).as_deref());
-            let (Some(port), Some(key)) = (port, v["key"].as_str()) else { return bad_port() };
+            let (Some(port), Some(key)) = (port, v["key"].as_str()) else {
+                return bad_port();
+            };
             match Client::connect(port).and_then(|mut c| c.del(key)) {
                 Ok(n) => json_reply(StatusCode::OK, json!({"deleted": n})),
                 Err(e) => fail(e),
@@ -127,7 +161,11 @@ mod tests {
     use super::*;
 
     fn inst(port: u16) -> Instance {
-        Instance { name: "c".into(), engine: "redis".into(), port }
+        Instance {
+            name: "c".into(),
+            engine: "redis".into(),
+            port,
+        }
     }
 
     #[test]
@@ -143,7 +181,10 @@ mod tests {
 
     #[test]
     fn query_values_are_decoded() {
-        assert_eq!(param("port=1&key=a%3Ab+c&match=u*", "key").as_deref(), Some("a:b c"));
+        assert_eq!(
+            param("port=1&key=a%3Ab+c&match=u*", "key").as_deref(),
+            Some("a:b c")
+        );
         assert_eq!(param("port=1", "key"), None);
     }
 }

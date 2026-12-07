@@ -205,7 +205,8 @@ impl EnvFile {
 
     /// Drop every assignment of `key`.
     pub fn remove(&mut self, key: &str) {
-        self.lines.retain(|l| span(&l.text).is_none_or(|s| s.key != key));
+        self.lines
+            .retain(|l| span(&l.text).is_none_or(|s| s.key != key));
     }
 
     /// Set `key`, editing the effective assignment in place (prefix, quote
@@ -295,8 +296,11 @@ pub enum Target {
 /// Engines `paddock wire <site> <name>` accepts by name, beyond the fixed targets.
 fn extra_engine(name: &str) -> Option<&'static str> {
     let d = catalog::find(name)?;
-    matches!(d.conn, Conn::ClickHouse | Conn::Surreal | Conn::Amqp | Conn::Nats | Conn::Influx | Conn::Cockroach)
-        .then_some(d.name)
+    matches!(
+        d.conn,
+        Conn::ClickHouse | Conn::Surreal | Conn::Amqp | Conn::Nats | Conn::Influx | Conn::Cockroach
+    )
+    .then_some(d.name)
 }
 
 impl Target {
@@ -337,15 +341,30 @@ pub fn parse_target(s: &str, custom: &[CustomService]) -> Result<Vec<Target>, St
         "search" => Ok(vec![Target::Search]),
         "database" | "db" => Ok(vec![Target::Database]),
         "wordpress" | "wp" => Ok(vec![Target::Wordpress]),
-        other if extra_engine(other).is_some() => Ok(vec![Target::Extra(extra_engine(other).unwrap().into())]),
+        other if extra_engine(other).is_some() => {
+            Ok(vec![Target::Extra(extra_engine(other).unwrap().into())])
+        }
         other => custom
             .iter()
             .find(|c| c.name == other)
             .map(|c| vec![Target::Custom(c.name.clone())])
             .ok_or_else(|| {
                 let mut names = vec![
-                    "mail", "sms", "s3", "redis", "cache", "search", "database", "wordpress", "all",
-                    "rabbitmq", "nats", "clickhouse", "surrealdb", "influxdb", "cockroachdb",
+                    "mail",
+                    "sms",
+                    "s3",
+                    "redis",
+                    "cache",
+                    "search",
+                    "database",
+                    "wordpress",
+                    "all",
+                    "rabbitmq",
+                    "nats",
+                    "clickhouse",
+                    "surrealdb",
+                    "influxdb",
+                    "cockroachdb",
                 ]
                 .into_iter()
                 .map(String::from)
@@ -402,7 +421,11 @@ pub fn detect_framework(dir: &Path) -> Framework {
         return Framework::LaravelRust;
     }
     if let Some(l) = crate::wordpress::detect(dir) {
-        return if l.bedrock { Framework::Bedrock } else { Framework::WordPress };
+        return if l.bedrock {
+            Framework::Bedrock
+        } else {
+            Framework::WordPress
+        };
     }
     if dir.join("wp-config-sample.php").exists() {
         return Framework::WordPress;
@@ -741,7 +764,12 @@ pub fn build_plan(
 /// site's URLs, debug logging into `wp-content/debug.log`, and WP's pseudo-cron
 /// handed to the Paddock scheduler. `url` is the browser URL, `host` its host.
 /// A Bedrock plan gets `.env` keys; a classic one gets `wp-config.php` constants.
-pub fn wordpress_plan(plan: &mut Plan, fw: Framework, layout: &crate::wordpress::Layout, url: &str) {
+pub fn wordpress_plan(
+    plan: &mut Plan,
+    fw: Framework,
+    layout: &crate::wordpress::Layout,
+    url: &str,
+) {
     use crate::wordpress::Multisite;
     let mut kv: Vec<(&str, String)> = Vec::new();
     if fw == Framework::Bedrock {
@@ -751,7 +779,14 @@ pub fn wordpress_plan(plan: &mut Plan, fw: Framework, layout: &crate::wordpress:
     }
     if layout.multisite == Multisite::No {
         kv.push(("WP_HOME", url.into()));
-        kv.push(("WP_SITEURL", if fw == Framework::Bedrock { "${WP_HOME}/wp".into() } else { url.into() }));
+        kv.push((
+            "WP_SITEURL",
+            if fw == Framework::Bedrock {
+                "${WP_HOME}/wp".into()
+            } else {
+                url.into()
+            },
+        ));
     } else {
         // A network's sites carry their own URLs in the database; only the main host is pinned.
         kv.push(("DOMAIN_CURRENT_SITE", crate::wordpress::host_of(url).into()));
@@ -1032,21 +1067,49 @@ mod tests {
         ];
         let plan = |t: &str, fw: Framework| {
             let targets = parse_target(t, &[]).unwrap();
-            build_plan("shop", fw, &targets, &services, 1025, &EnvFile::default(), &[])
+            build_plan(
+                "shop",
+                fw,
+                &targets,
+                &services,
+                1025,
+                &EnvFile::default(),
+                &[],
+            )
         };
         let val = |p: &Plan, k: &str| p.keys.iter().find(|x| x.1 == k).map(|x| x.2.clone());
-        assert_eq!(parse_target("amqp", &[]).unwrap(), vec![Target::Extra("rabbitmq".into())]);
-        assert_eq!(val(&plan("rabbitmq", Framework::LaravelPhp), "AMQP_URL").as_deref(), Some("amqp://guest:guest@127.0.0.1:5673"));
-        assert_eq!(val(&plan("nats", Framework::LaravelGo), "NATS_URL").as_deref(), Some("nats://127.0.0.1:4222"));
-        assert_eq!(val(&plan("clickhouse", Framework::Other), "CLICKHOUSE_URL").as_deref(), Some("http://127.0.0.1:8123"));
+        assert_eq!(
+            parse_target("amqp", &[]).unwrap(),
+            vec![Target::Extra("rabbitmq".into())]
+        );
+        assert_eq!(
+            val(&plan("rabbitmq", Framework::LaravelPhp), "AMQP_URL").as_deref(),
+            Some("amqp://guest:guest@127.0.0.1:5673")
+        );
+        assert_eq!(
+            val(&plan("nats", Framework::LaravelGo), "NATS_URL").as_deref(),
+            Some("nats://127.0.0.1:4222")
+        );
+        assert_eq!(
+            val(&plan("clickhouse", Framework::Other), "CLICKHOUSE_URL").as_deref(),
+            Some("http://127.0.0.1:8123")
+        );
         // Elasticsearch is a search engine; KeyDB a Redis.
-        assert_eq!(val(&plan("search", Framework::LaravelPhp), "ELASTICSEARCH_URL").as_deref(), Some("http://127.0.0.1:9201"));
-        assert_eq!(val(&plan("redis", Framework::LaravelPhp), "REDIS_PORT").as_deref(), Some("6381"));
+        assert_eq!(
+            val(&plan("search", Framework::LaravelPhp), "ELASTICSEARCH_URL").as_deref(),
+            Some("http://127.0.0.1:9201")
+        );
+        assert_eq!(
+            val(&plan("redis", Framework::LaravelPhp), "REDIS_PORT").as_deref(),
+            Some("6381")
+        );
         // CockroachDB is a database over the Postgres wire, even for Go/Rust.
         for fw in [Framework::LaravelPhp, Framework::LaravelGo] {
             let p = plan("database", fw);
             assert_eq!(val(&p, "DB_USERNAME").as_deref(), Some("root"), "{fw:?}");
-            assert!(val(&p, "DATABASE_URL").unwrap().ends_with("/shop?sslmode=disable"));
+            assert!(val(&p, "DATABASE_URL")
+                .unwrap()
+                .ends_with("/shop?sslmode=disable"));
             assert!(p.notes.iter().any(|n| n.contains("CREATE DATABASE shop")));
         }
         // `all` is unchanged: none of the new names sneak in.
@@ -1056,7 +1119,15 @@ mod tests {
         }
         // Not running -> a note, no keys.
         let stopped = vec![svc("mq", "rabbitmq", 5672, false)];
-        let p = build_plan("x", Framework::LaravelPhp, &parse_target("rabbitmq", &[]).unwrap(), &stopped, 1025, &EnvFile::default(), &[]);
+        let p = build_plan(
+            "x",
+            Framework::LaravelPhp,
+            &parse_target("rabbitmq", &[]).unwrap(),
+            &stopped,
+            1025,
+            &EnvFile::default(),
+            &[],
+        );
         assert!(p.keys.is_empty() && p.notes.iter().any(|n| n.contains("not running")));
     }
 
@@ -1327,18 +1398,54 @@ mod tests {
 
     #[test]
     fn wordpress_takes_mysql_never_postgres_and_a_real_password() {
-        let services = vec![svc("pg", "postgres", 5432, true), svc("my", "mysql", 3307, true)];
-        let p = build_plan("wp", Framework::WordPress, &[Target::Database], &services, 1025, &EnvFile::default(), &[]);
-        assert!(p.wp_constants.contains(&("DB_HOST".into(), "127.0.0.1:3307".into())), "{:?}", p.wp_constants);
+        let services = vec![
+            svc("pg", "postgres", 5432, true),
+            svc("my", "mysql", 3307, true),
+        ];
+        let p = build_plan(
+            "wp",
+            Framework::WordPress,
+            &[Target::Database],
+            &services,
+            1025,
+            &EnvFile::default(),
+            &[],
+        );
+        assert!(
+            p.wp_constants
+                .contains(&("DB_HOST".into(), "127.0.0.1:3307".into())),
+            "{:?}",
+            p.wp_constants
+        );
         assert!(p.wp_constants.contains(&("DB_USER".into(), "root".into())));
         let only_pg = vec![svc("pg", "postgres", 5432, true)];
-        let p = build_plan("wp", Framework::WordPress, &[Target::Database], &only_pg, 1025, &EnvFile::default(), &[]);
-        assert!(p.wp_constants.is_empty() && p.notes.iter().any(|n| n.contains("no such service")), "{:?}", p.notes);
+        let p = build_plan(
+            "wp",
+            Framework::WordPress,
+            &[Target::Database],
+            &only_pg,
+            1025,
+            &EnvFile::default(),
+            &[],
+        );
+        assert!(
+            p.wp_constants.is_empty() && p.notes.iter().any(|n| n.contains("no such service")),
+            "{:?}",
+            p.notes
+        );
     }
 
     #[test]
     fn wordpress_mail_asks_for_the_mu_plugin_not_a_constant() {
-        let p = build_plan("wp", Framework::WordPress, &[Target::Mail], &[], 1026, &EnvFile::default(), &[]);
+        let p = build_plan(
+            "wp",
+            Framework::WordPress,
+            &[Target::Mail],
+            &[],
+            1026,
+            &EnvFile::default(),
+            &[],
+        );
         assert_eq!(p.wp_mail_port, Some(1026));
         assert!(p.keys.is_empty() && p.wp_constants.is_empty());
     }
@@ -1346,20 +1453,67 @@ mod tests {
     #[test]
     fn bedrock_gets_env_keys_and_classic_gets_constants() {
         use crate::wordpress::{Layout, Multisite};
-        let layout = |bedrock| Layout { docroot: "/s".into(), core: "/s".into(), config: "/s/wp-config.php".into(), content: "/s/wp-content".into(), bedrock, multisite: Multisite::No };
+        let layout = |bedrock| Layout {
+            docroot: "/s".into(),
+            core: "/s".into(),
+            config: "/s/wp-config.php".into(),
+            content: "/s/wp-content".into(),
+            bedrock,
+            multisite: Multisite::No,
+        };
         let services = vec![svc("my", "mysql", 3306, true)];
-        let mut b = build_plan("b", Framework::Bedrock, &[Target::Database], &services, 1025, &EnvFile::default(), &[]);
+        let mut b = build_plan(
+            "b",
+            Framework::Bedrock,
+            &[Target::Database],
+            &services,
+            1025,
+            &EnvFile::default(),
+            &[],
+        );
         wordpress_plan(&mut b, Framework::Bedrock, &layout(true), "https://b.test");
-        let keys: Vec<(&str, &str)> = b.keys.iter().map(|(_, k, v)| (k.as_str(), v.as_str())).collect();
-        for want in [("DB_NAME", "b"), ("DB_HOST", "127.0.0.1:3306"), ("WP_ENV", "development"), ("WP_HOME", "https://b.test"), ("WP_SITEURL", "${WP_HOME}/wp"), ("DISABLE_WP_CRON", "true")] {
+        let keys: Vec<(&str, &str)> = b
+            .keys
+            .iter()
+            .map(|(_, k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        for want in [
+            ("DB_NAME", "b"),
+            ("DB_HOST", "127.0.0.1:3306"),
+            ("WP_ENV", "development"),
+            ("WP_HOME", "https://b.test"),
+            ("WP_SITEURL", "${WP_HOME}/wp"),
+            ("DISABLE_WP_CRON", "true"),
+        ] {
             assert!(keys.contains(&want), "{want:?} in {keys:?}");
         }
         assert!(b.wp_constants.is_empty() && b.wp_cron);
-        let mut c = build_plan("c", Framework::WordPress, &[Target::Database], &services, 1025, &EnvFile::default(), &[]);
-        wordpress_plan(&mut c, Framework::WordPress, &layout(false), "https://c.test");
+        let mut c = build_plan(
+            "c",
+            Framework::WordPress,
+            &[Target::Database],
+            &services,
+            1025,
+            &EnvFile::default(),
+            &[],
+        );
+        wordpress_plan(
+            &mut c,
+            Framework::WordPress,
+            &layout(false),
+            "https://c.test",
+        );
         assert!(c.keys.is_empty());
         let names: Vec<&str> = c.wp_constants.iter().map(|(k, _)| k.as_str()).collect();
-        for want in ["DB_NAME", "WP_HOME", "WP_SITEURL", "WP_DEBUG", "WP_DEBUG_LOG", "DISABLE_WP_CRON", "WP_ENVIRONMENT_TYPE"] {
+        for want in [
+            "DB_NAME",
+            "WP_HOME",
+            "WP_SITEURL",
+            "WP_DEBUG",
+            "WP_DEBUG_LOG",
+            "DISABLE_WP_CRON",
+            "WP_ENVIRONMENT_TYPE",
+        ] {
             assert!(names.contains(&want), "{want} in {names:?}");
         }
     }
@@ -1367,12 +1521,24 @@ mod tests {
     #[test]
     fn a_network_pins_only_its_main_host() {
         use crate::wordpress::{Layout, Multisite};
-        let l = Layout { docroot: "/s".into(), core: "/s".into(), config: "/s/wp-config.php".into(), content: "/s/wp-content".into(), bedrock: false, multisite: Multisite::Subdomain };
+        let l = Layout {
+            docroot: "/s".into(),
+            core: "/s".into(),
+            config: "/s/wp-config.php".into(),
+            content: "/s/wp-content".into(),
+            bedrock: false,
+            multisite: Multisite::Subdomain,
+        };
         let mut p = Plan::default();
         wordpress_plan(&mut p, Framework::WordPress, &l, "https://net.test");
         let names: Vec<&str> = p.wp_constants.iter().map(|(k, _)| k.as_str()).collect();
-        assert!(names.contains(&"DOMAIN_CURRENT_SITE") && !names.contains(&"WP_HOME"), "{names:?}");
-        assert!(p.wp_constants.contains(&("DOMAIN_CURRENT_SITE".into(), "net.test".into())));
+        assert!(
+            names.contains(&"DOMAIN_CURRENT_SITE") && !names.contains(&"WP_HOME"),
+            "{names:?}"
+        );
+        assert!(p
+            .wp_constants
+            .contains(&("DOMAIN_CURRENT_SITE".into(), "net.test".into())));
         assert!(p.notes.iter().any(|n| n.contains("wildcard")));
     }
 

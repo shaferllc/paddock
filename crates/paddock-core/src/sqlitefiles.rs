@@ -13,7 +13,17 @@ use std::path::{Component, Path, PathBuf};
 /// Extensions people give SQLite files.
 pub const EXTS: [&str; 4] = ["sqlite", "sqlite3", "db", "db3"];
 /// Directories never worth walking (dependencies, build output, VCS).
-const SKIP_DIRS: [&str; 9] = ["node_modules", "vendor", ".git", "target", ".venv", "venv", "__pycache__", "dist", "build"];
+const SKIP_DIRS: [&str; 9] = [
+    "node_modules",
+    "vendor",
+    ".git",
+    "target",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "dist",
+    "build",
+];
 const MAX_DEPTH: usize = 4;
 const MAX_FILES: usize = 100;
 const HEADER: &[u8; 16] = b"SQLite format 3\0";
@@ -27,12 +37,17 @@ pub struct Found {
 }
 
 fn has_sqlite_ext(p: &Path) -> bool {
-    p.extension().and_then(|e| e.to_str()).is_some_and(|e| EXTS.contains(&e.to_ascii_lowercase().as_str()))
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| EXTS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 fn has_header(p: &Path) -> bool {
     let mut b = [0u8; 16];
-    std::fs::File::open(p).and_then(|mut f| f.read_exact(&mut b)).is_ok() && &b == HEADER
+    std::fs::File::open(p)
+        .and_then(|mut f| f.read_exact(&mut b))
+        .is_ok()
+        && &b == HEADER
 }
 
 /// The id of `rel` inside `site`.
@@ -46,7 +61,9 @@ pub fn find(sites: &[(String, PathBuf)]) -> Vec<Found> {
     for (site, root) in sites {
         let mut stack = vec![(root.clone(), 0usize)];
         while let Some((dir, depth)) = stack.pop() {
-            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            let Ok(rd) = std::fs::read_dir(&dir) else {
+                continue;
+            };
             let mut entries: Vec<_> = rd.flatten().collect();
             entries.sort_by_key(|e| e.file_name());
             for e in entries {
@@ -64,7 +81,11 @@ pub fn find(sites: &[(String, PathBuf)]) -> Vec<Found> {
                 } else if ft.is_file() && has_sqlite_ext(&path) && has_header(&path) {
                     if let Ok(rel) = path.strip_prefix(root) {
                         let rel = rel.to_string_lossy().into_owned();
-                        out.push(Found { id: id_of(site, &rel), site: site.clone(), rel });
+                        out.push(Found {
+                            id: id_of(site, &rel),
+                            site: site.clone(),
+                            rel,
+                        });
                     }
                 }
             }
@@ -78,9 +99,18 @@ pub fn find(sites: &[(String, PathBuf)]) -> Vec<Found> {
 pub fn resolve(id: &str, sites: &[(String, PathBuf)]) -> Result<PathBuf, String> {
     let rest = id.strip_prefix(PREFIX).ok_or("not a SQLite file id")?;
     let (site, rel) = rest.split_once(':').ok_or("not a SQLite file id")?;
-    let root = sites.iter().find(|(n, _)| n == site).map(|(_, p)| p).ok_or("no such site")?;
+    let root = sites
+        .iter()
+        .find(|(n, _)| n == site)
+        .map(|(_, p)| p)
+        .ok_or("no such site")?;
     let rel_path = Path::new(rel);
-    if rel.is_empty() || rel.contains('\0') || !rel_path.components().all(|c| matches!(c, Component::Normal(_))) {
+    if rel.is_empty()
+        || rel.contains('\0')
+        || !rel_path
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+    {
         return Err("invalid file path".into());
     }
     if !has_sqlite_ext(rel_path) {
@@ -103,7 +133,10 @@ mod tests {
     use std::fs;
 
     fn tmp(label: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("paddock-sqlitefiles-{label}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!(
+            "paddock-sqlitefiles-{label}-{}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
@@ -129,7 +162,13 @@ mod tests {
         sqlite_file(&site.join("a/b/c/d/e/too_deep.sqlite"));
         let found = find(&[("shop".into(), site.clone())]);
         let ids: Vec<_> = found.iter().map(|f| f.id.as_str()).collect();
-        assert_eq!(ids, ["sqlite:shop:data/app.DB", "sqlite:shop:database/database.sqlite"]);
+        assert_eq!(
+            ids,
+            [
+                "sqlite:shop:data/app.DB",
+                "sqlite:shop:database/database.sqlite"
+            ]
+        );
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -140,7 +179,8 @@ mod tests {
         sqlite_file(&outside.join("secret.sqlite"));
         fs::create_dir_all(&site).unwrap();
         std::os::unix::fs::symlink(&outside, site.join("link")).unwrap();
-        std::os::unix::fs::symlink(outside.join("secret.sqlite"), site.join("direct.sqlite")).unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.sqlite"), site.join("direct.sqlite"))
+            .unwrap();
         assert!(find(&[("s".into(), site)]).is_empty());
         let _ = fs::remove_dir_all(&d);
     }

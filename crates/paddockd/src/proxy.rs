@@ -174,7 +174,17 @@ pub(crate) async fn handle_boxed(
                     reg.gate(&name)
                 };
                 let root = reg.site_root(&name);
-                (Some(name), proxy, route, interim, secure, reverb, gate, shared, root)
+                (
+                    Some(name),
+                    proxy,
+                    route,
+                    interim,
+                    secure,
+                    reverb,
+                    gate,
+                    shared,
+                    root,
+                )
             }
             None => (None, None, None, None, false, None, None, false, None),
         }
@@ -206,7 +216,13 @@ pub(crate) async fn handle_boxed(
 
     // Debug bar (`paddock debugbar on <site>`): decided from the request, applied to the response.
     let bar = match site_name.as_deref() {
-        Some(site) if !shared && lan.is_none() && !upgrade && crate::debugbar::wants_request(req.method(), req.headers()) && crate::debugbar::enabled(site) => {
+        Some(site)
+            if !shared
+                && lan.is_none()
+                && !upgrade
+                && crate::debugbar::wants_request(req.method(), req.headers())
+                && crate::debugbar::enabled(site) =>
+        {
             Some(crate::debugbar::Ctx::new(site, &target))
         }
         _ => None,
@@ -215,8 +231,22 @@ pub(crate) async fn handle_boxed(
     // Error page: for a browser navigation on an unshared, loopback site (the page shows source
     // and local paths), unless the site or the daemon opted out.
     let errpage = match site_name.as_deref() {
-        Some(site) if !shared && lan.is_none() && !upgrade && crate::debugbar::wants_request(req.method(), req.headers()) && crate::errorpage::enabled(site) => {
-            Some(Arc::new(crate::errorpage::Req::new(site, &method, if https { "https" } else { "http" }, &host, &target, req.headers(), root)))
+        Some(site)
+            if !shared
+                && lan.is_none()
+                && !upgrade
+                && crate::debugbar::wants_request(req.method(), req.headers())
+                && crate::errorpage::enabled(site) =>
+        {
+            Some(Arc::new(crate::errorpage::Req::new(
+                site,
+                &method,
+                if https { "https" } else { "http" },
+                &host,
+                &target,
+                req.headers(),
+                root,
+            )))
         }
         _ => None,
     };
@@ -556,7 +586,11 @@ async fn serve_site(
     let target = resolve_target(&route.docroot, on_disk.as_deref().unwrap_or(&path));
     let target = match target {
         // Logs, backups and dumps in a WordPress tree are never served.
-        Target::Static(ref f) if route.wp.is_some() && paddock_core::wordpress::is_private_file(f) => Target::NotFound,
+        Target::Static(ref f)
+            if route.wp.is_some() && paddock_core::wordpress::is_private_file(f) =>
+        {
+            Target::NotFound
+        }
         t => t,
     };
 
@@ -886,7 +920,12 @@ fn serve_static(file: &Path, req_headers: &hyper::HeaderMap) -> Response<ProxyBo
         return error_page(StatusCode::NOT_FOUND, "Not found.");
     }
     let len = meta.len();
-    let range = parse_range(req_headers.get(hyper::header::RANGE).and_then(|v| v.to_str().ok()), len);
+    let range = parse_range(
+        req_headers
+            .get(hyper::header::RANGE)
+            .and_then(|v| v.to_str().ok()),
+        len,
+    );
     let (status, start, count) = match range {
         RangeOf::Whole => (StatusCode::OK, 0, len),
         RangeOf::Part(s, e) => (StatusCode::PARTIAL_CONTENT, s, e - s + 1),
@@ -905,11 +944,16 @@ fn serve_static(file: &Path, req_headers: &hyper::HeaderMap) -> Response<ProxyBo
         .header("content-length", count)
         .header("accept-ranges", "bytes");
     if status == StatusCode::PARTIAL_CONTENT {
-        b = b.header("content-range", format!("bytes {start}-{}/{len}", start + count - 1));
+        b = b.header(
+            "content-range",
+            format!("bytes {start}-{}/{len}", start + count - 1),
+        );
     }
     // Hand the open handle to a reader task; chunks flow through a small channel,
     // so a slow client holds back the read instead of the whole file in memory.
-    let (tx, rx) = tokio::sync::mpsc::channel::<Result<hyper::body::Frame<Bytes>, Box<dyn StdError + Send + Sync>>>(4);
+    let (tx, rx) = tokio::sync::mpsc::channel::<
+        Result<hyper::body::Frame<Bytes>, Box<dyn StdError + Send + Sync>>,
+    >(4);
     tokio::spawn(async move {
         let mut f = tokio::fs::File::from_std(f);
         if start > 0 && f.seek(std::io::SeekFrom::Start(start)).await.is_err() {
@@ -923,7 +967,13 @@ fn serve_static(file: &Path, req_headers: &hyper::HeaderMap) -> Response<ProxyBo
                 Ok(0) => break,
                 Ok(n) => {
                     left -= n as u64;
-                    if tx.send(Ok(hyper::body::Frame::data(Bytes::copy_from_slice(&buf[..n])))).await.is_err() {
+                    if tx
+                        .send(Ok(hyper::body::Frame::data(Bytes::copy_from_slice(
+                            &buf[..n],
+                        ))))
+                        .await
+                        .is_err()
+                    {
                         return;
                     }
                 }
@@ -1092,13 +1142,20 @@ fn redirect_to(location: String) -> Response<ProxyBody> {
 }
 
 pub(crate) fn bad_gateway() -> Response<ProxyBody> {
-    fail_page(StatusCode::BAD_GATEWAY, Kind::Upstream, "The response could not be read from the backend.")
+    fail_page(
+        StatusCode::BAD_GATEWAY,
+        Kind::Upstream,
+        "The response could not be read from the backend.",
+    )
 }
 
 /// A proxy-generated failure page, tagged so [`crate::errorpage::apply`] can swap it for the richer one.
 fn fail_page(status: StatusCode, kind: Kind, message: &str) -> Response<ProxyBody> {
     let mut r = error_page(status, message);
-    r.extensions_mut().insert(Failure { kind, detail: message.to_string() });
+    r.extensions_mut().insert(Failure {
+        kind,
+        detail: message.to_string(),
+    });
     r
 }
 
@@ -1506,9 +1563,17 @@ mod tests {
         assert_eq!(parse_range(Some("bytes=0-9"), 100), Part(0, 9));
         assert_eq!(parse_range(Some("bytes=90-"), 100), Part(90, 99));
         assert_eq!(parse_range(Some("bytes=-10"), 100), Part(90, 99));
-        assert_eq!(parse_range(Some("bytes=50-500"), 100), Part(50, 99), "end is clamped");
+        assert_eq!(
+            parse_range(Some("bytes=50-500"), 100),
+            Part(50, 99),
+            "end is clamped"
+        );
         assert_eq!(parse_range(Some("bytes=100-"), 100), Unsatisfiable);
-        assert_eq!(parse_range(Some("bytes=0-1,5-6"), 100), Whole, "multi-range is ignored");
+        assert_eq!(
+            parse_range(Some("bytes=0-1,5-6"), 100),
+            Whole,
+            "multi-range is ignored"
+        );
         assert_eq!(parse_range(Some("items=0-1"), 100), Whole);
         assert_eq!(parse_range(Some("bytes=9-3"), 100), Whole);
         assert_eq!(parse_range(Some("bytes=0-0"), 0), Unsatisfiable);
@@ -1517,11 +1582,19 @@ mod tests {
     #[test]
     fn wordpress_private_files_are_not_served_and_subsite_prefixes_resolve() {
         let root = Docroot::new("wp-private");
-        root.file("index.php").file("wp-content/debug.log").file("wp-admin/x.php");
+        root.file("index.php")
+            .file("wp-content/debug.log")
+            .file("wp-admin/x.php");
         // resolve_target alone serves the log (other sites may want that); the guard lives in serve_site.
-        assert!(matches!(resolve_target(&root.0, "/wp-content/debug.log"), Target::Static(_)));
-        assert!(paddock_core::wordpress::is_private_file(Path::new("/s/wp-content/debug.log")));
-        let p = paddock_core::wordpress::strip_subsite_prefix(&root.0, "/shop/wp-admin/x.php").unwrap();
+        assert!(matches!(
+            resolve_target(&root.0, "/wp-content/debug.log"),
+            Target::Static(_)
+        ));
+        assert!(paddock_core::wordpress::is_private_file(Path::new(
+            "/s/wp-content/debug.log"
+        )));
+        let p =
+            paddock_core::wordpress::strip_subsite_prefix(&root.0, "/shop/wp-admin/x.php").unwrap();
         assert!(matches!(resolve_target(&root.0, &p), Target::Php { .. }));
     }
 }

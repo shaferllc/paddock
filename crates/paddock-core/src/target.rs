@@ -16,7 +16,10 @@ impl Target {
     pub fn parse(url: &str) -> Result<Target, String> {
         let url = url.trim();
         if url.is_empty() || url.len() > 2048 || !url.bytes().all(|b| b.is_ascii_graphic()) {
-            return Err("that isn't a usable URL (no spaces or control characters, under 2048 bytes)".into());
+            return Err(
+                "that isn't a usable URL (no spaces or control characters, under 2048 bytes)"
+                    .into(),
+            );
         }
         let (https, rest) = if let Some(r) = url.strip_prefix("https://") {
             (true, r)
@@ -30,7 +33,9 @@ impl Target {
             None => (rest, ""),
         };
         if auth.contains('@') {
-            return Err("no user:password@ in the URL; send credentials in a header instead".into());
+            return Err(
+                "no user:password@ in the URL; send credentials in a header instead".into(),
+            );
         }
         let (host, port) = if let Some(r) = auth.strip_prefix('[') {
             let (h, p) = r.split_once(']').ok_or("bad IPv6 host")?;
@@ -42,12 +47,20 @@ impl Target {
             }
         };
         let port = match port {
-            Some(p) => p.parse::<u16>().ok().filter(|p| *p != 0).ok_or("bad port")?,
+            Some(p) => p
+                .parse::<u16>()
+                .ok()
+                .filter(|p| *p != 0)
+                .ok_or("bad port")?,
             None if https => 443,
             None => 80,
         };
         let host = host.to_ascii_lowercase();
-        if host.is_empty() || !host.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._:".contains(&b)) {
+        if host.is_empty()
+            || !host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._:".contains(&b))
+        {
             return Err("the URL needs a valid host".into());
         }
         let path = path.split('#').next().unwrap_or("");
@@ -58,7 +71,12 @@ impl Target {
         } else {
             path.to_string()
         };
-        Ok(Target { https, host, port, path })
+        Ok(Target {
+            https,
+            host,
+            port,
+            path,
+        })
     }
 
     /// Loopback, `localhost`, or a `.test`/`.localhost` name: somewhere this machine serves.
@@ -72,12 +90,20 @@ impl Target {
     /// `scheme://host[:port]` for display and logs; never includes the path or query.
     pub fn origin(&self) -> String {
         let default = if self.https { 443 } else { 80 };
-        let h = if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
+        let h = if self.host.contains(':') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
         format!(
             "{}://{}{}",
             if self.https { "https" } else { "http" },
             h,
-            if self.port == default { String::new() } else { format!(":{}", self.port) }
+            if self.port == default {
+                String::new()
+            } else {
+                format!(":{}", self.port)
+            }
         )
     }
 }
@@ -89,15 +115,26 @@ pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
     match ip {
         IpAddr::V4(v) => {
             let o = v.octets();
-            !(v.is_loopback() || v.is_private() || v.is_link_local() || v.is_unspecified() || v.is_broadcast() || v.is_multicast()
-                || v.is_documentation() || (o[0] == 100 && (64..128).contains(&o[1])) || o[0] == 0 || o[0] >= 240 || (o[0] == 198 && (o[1] & 0xfe) == 18))
+            !(v.is_loopback()
+                || v.is_private()
+                || v.is_link_local()
+                || v.is_unspecified()
+                || v.is_broadcast()
+                || v.is_multicast()
+                || v.is_documentation()
+                || (o[0] == 100 && (64..128).contains(&o[1]))
+                || o[0] == 0
+                || o[0] >= 240
+                || (o[0] == 198 && (o[1] & 0xfe) == 18))
         }
         IpAddr::V6(v) => {
             if let Some(m) = v.to_ipv4_mapped() {
                 return is_public_ip(IpAddr::V4(m));
             }
             let s = v.segments();
-            let embedded = |hi: u16, lo: u16| std::net::Ipv4Addr::new((hi >> 8) as u8, hi as u8, (lo >> 8) as u8, lo as u8);
+            let embedded = |hi: u16, lo: u16| {
+                std::net::Ipv4Addr::new((hi >> 8) as u8, hi as u8, (lo >> 8) as u8, lo as u8)
+            };
             // IPv4-compatible (::a.b.c.d), NAT64 (64:ff9b::/96) and 6to4 (2002::/16) carry an IPv4 address: judge that.
             if s[..6] == [0; 6] && s[6..] != [0, 0] && s[6..] != [0, 1] {
                 return is_public_ip(IpAddr::V4(embedded(s[6], s[7])));
@@ -118,7 +155,21 @@ pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
 mod tests {
     #[test]
     fn embedded_and_special_v6_addresses_are_not_public() {
-        for a in ["::ffff:10.0.0.1", "::10.0.0.1", "64:ff9b::7f00:1", "2002:7f00:1::1", "2002:c0a8:1::1", "2001:db8::1", "2001::1", "fec0::1", "100::1", "198.18.0.1", "::1", "fe80::1", "fd00::1"] {
+        for a in [
+            "::ffff:10.0.0.1",
+            "::10.0.0.1",
+            "64:ff9b::7f00:1",
+            "2002:7f00:1::1",
+            "2002:c0a8:1::1",
+            "2001:db8::1",
+            "2001::1",
+            "fec0::1",
+            "100::1",
+            "198.18.0.1",
+            "::1",
+            "fe80::1",
+            "fd00::1",
+        ] {
             assert!(!super::is_public_ip(a.parse().unwrap()), "{a}");
         }
         for a in ["2606:4700::1111", "2002:0808:0808::1", "8.8.8.8"] {
@@ -132,7 +183,23 @@ mod tests {
         for ok in ["8.8.8.8", "93.184.216.34", "2606:4700::1111"] {
             assert!(is_public_ip(ok.parse().unwrap()), "{ok}");
         }
-        for bad in ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "0.0.0.0", "100.64.0.1", "::1", "::", "fe80::1", "fc00::1", "fd12::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "224.0.0.1"] {
+        for bad in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "0.0.0.0",
+            "100.64.0.1",
+            "::1",
+            "::",
+            "fe80::1",
+            "fc00::1",
+            "fd12::1",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1",
+            "224.0.0.1",
+        ] {
             assert!(!is_public_ip(bad.parse().unwrap()), "{bad}");
         }
     }
@@ -142,14 +209,33 @@ mod tests {
     #[test]
     fn parses_and_refuses() {
         let t = Target::parse("https://Staging.Example.com/a?b=1#x").unwrap();
-        assert_eq!((t.https, t.host.as_str(), t.port, t.path.as_str()), (true, "staging.example.com", 443, "/a?b=1"));
+        assert_eq!(
+            (t.https, t.host.as_str(), t.port, t.path.as_str()),
+            (true, "staging.example.com", 443, "/a?b=1")
+        );
         assert_eq!(t.origin(), "https://staging.example.com");
         assert_eq!(Target::parse("http://x.test:8080").unwrap().path, "/");
         assert_eq!(Target::parse("http://x.test?a=1").unwrap().path, "/?a=1");
-        for bad in ["ftp://x.com", "https://u:p@x.com/", "https://", "http://a b.com", "https://x.com:0", "x.com", "http://x.com:99999"] {
+        for bad in [
+            "ftp://x.com",
+            "https://u:p@x.com/",
+            "https://",
+            "http://a b.com",
+            "https://x.com:0",
+            "x.com",
+            "http://x.com:99999",
+        ] {
             assert!(Target::parse(bad).is_err(), "{bad}");
         }
-        assert!(Target::parse("http://demo.test").unwrap().is_local() && Target::parse("http://127.0.0.1:9").unwrap().is_local());
-        assert!(!t.is_local() && !Target::parse("https://localhost.evil.com").unwrap().is_local());
+        assert!(
+            Target::parse("http://demo.test").unwrap().is_local()
+                && Target::parse("http://127.0.0.1:9").unwrap().is_local()
+        );
+        assert!(
+            !t.is_local()
+                && !Target::parse("https://localhost.evil.com")
+                    .unwrap()
+                    .is_local()
+        );
     }
 }

@@ -42,16 +42,36 @@ pub fn handles(path: &str) -> bool {
 
 const PER_SITE: usize = 3;
 const MAX_MERGE: usize = 8;
-const APP_LOG_DIRS: [&str; 7] = ["log", "logs", "storage/logs", "tmp", "wp-content", "web/app", "wordpress/wp-content"];
+const APP_LOG_DIRS: [&str; 7] = [
+    "log",
+    "logs",
+    "storage/logs",
+    "tmp",
+    "wp-content",
+    "web/app",
+    "wordpress/wp-content",
+];
 
 /// `wp-content/debug.log` (Bedrock: `web/app/debug.log`): PHP's error-log format.
 pub(crate) fn is_wp_debug_log(file: &Path, root: &Path) -> bool {
-    let Ok(root) = root.canonicalize() else { return false };
-    let rel = file.strip_prefix(&root).or_else(|_| file.strip_prefix(root.as_path())).unwrap_or(file);
+    let Ok(root) = root.canonicalize() else {
+        return false;
+    };
+    let rel = file
+        .strip_prefix(&root)
+        .or_else(|_| file.strip_prefix(root.as_path()))
+        .unwrap_or(file);
     file.file_name().is_some_and(|n| n == "debug.log")
-        && ["wp-content", "web/app", "wordpress/wp-content"].iter().any(|d| rel.parent().is_some_and(|p| p == Path::new(d)))
+        && ["wp-content", "web/app", "wordpress/wp-content"]
+            .iter()
+            .any(|d| rel.parent().is_some_and(|p| p == Path::new(d)))
 }
-pub(crate) const PROC_LOGS: [(&str, &str); 4] = [("dev", "dev server"), ("queue", "queue worker"), ("schedule", "scheduler"), ("reverb", "Reverb")];
+pub(crate) const PROC_LOGS: [(&str, &str); 4] = [
+    ("dev", "dev server"),
+    ("queue", "queue worker"),
+    ("schedule", "scheduler"),
+    ("reverb", "Reverb"),
+];
 /// Discovery walks a few directories per site; the tail polls reuse it for this long.
 const SOURCES_TTL: Duration = Duration::from_secs(5);
 
@@ -97,7 +117,10 @@ fn fpm_header(line: &str) -> Option<(&str, &str, &str)> {
 /// A timestamp in any of the shapes logs use, as unix milliseconds.
 fn parse_ts(raw: &str) -> Option<i64> {
     use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
-    let s = raw.trim().trim_matches(|c| c == '[' || c == ']').replace(',', ".");
+    let s = raw
+        .trim()
+        .trim_matches(|c| c == '[' || c == ']')
+        .replace(',', ".");
     if s.is_empty() || s.len() > 40 {
         return None;
     }
@@ -107,9 +130,17 @@ fn parse_ts(raw: &str) -> Option<i64> {
     if let Ok(d) = DateTime::parse_from_str(&s, "%Y-%m-%d %H:%M:%S%.f %z") {
         return Some(d.timestamp_millis());
     }
-    for f in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f", "%d-%b-%Y %H:%M:%S", "%Y/%m/%d %H:%M:%S"] {
+    for f in [
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%d-%b-%Y %H:%M:%S",
+        "%Y/%m/%d %H:%M:%S",
+    ] {
         if let Ok(n) = NaiveDateTime::parse_from_str(&s, f) {
-            return Local.from_local_datetime(&n).earliest().map(|d| d.timestamp_millis());
+            return Local
+                .from_local_datetime(&n)
+                .earliest()
+                .map(|d| d.timestamp_millis());
         }
     }
     let n: f64 = s.parse().ok().filter(|n: &f64| n.is_finite())?;
@@ -130,7 +161,9 @@ fn norm_level(s: &str) -> String {
         "notice" => "NOTICE".into(),
         "warn" | "warning" => "WARNING".into(),
         "err" | "error" | "severe" => "ERROR".into(),
-        "fatal" | "crit" | "critical" | "panic" | "emerg" | "emergency" | "alert" => "CRITICAL".into(),
+        "fatal" | "crit" | "critical" | "panic" | "emerg" | "emergency" | "alert" => {
+            "CRITICAL".into()
+        }
         other => other.chars().take(8).collect::<String>().to_uppercase(),
     }
 }
@@ -156,11 +189,29 @@ fn json_line(l: &str) -> Option<Line> {
     }
     let v: serde_json::Value = serde_json::from_str(t).ok()?;
     let o = v.as_object()?;
-    const LEVEL: [&str; 6] = ["level", "severity", "lvl", "levelname", "log_level", "@level"];
+    const LEVEL: [&str; 6] = [
+        "level",
+        "severity",
+        "lvl",
+        "levelname",
+        "log_level",
+        "@level",
+    ];
     const MSG: [&str; 5] = ["msg", "message", "@message", "text", "event"];
-    const TIME: [&str; 7] = ["time", "timestamp", "ts", "@timestamp", "asctime", "datetime", "t"];
+    const TIME: [&str; 7] = [
+        "time",
+        "timestamp",
+        "ts",
+        "@timestamp",
+        "asctime",
+        "datetime",
+        "t",
+    ];
     let pick = |keys: &'static [&'static str]| keys.iter().find_map(|k| o.get(*k).map(|v| (*k, v)));
-    let level = match pick(&LEVEL).map(|(_, v)| v).or_else(|| o.get("log").and_then(|l| l.get("level"))) {
+    let level = match pick(&LEVEL)
+        .map(|(_, v)| v)
+        .or_else(|| o.get("log").and_then(|l| l.get("level")))
+    {
         Some(serde_json::Value::String(s)) => norm_level(s),
         Some(serde_json::Value::Number(n)) => n.as_i64().map_or("LOG", num_level).to_string(),
         _ => "LOG".into(),
@@ -169,7 +220,11 @@ fn json_line(l: &str) -> Option<Line> {
     if let Some((k, v)) = pick(&MSG) {
         used.push(k);
         text = v.as_str().map_or_else(|| v.to_string(), str::to_string);
-    } else if let Some(e) = o.get("error").and_then(|e| e.get("message").and_then(|m| m.as_str()).or_else(|| e.as_str())) {
+    } else if let Some(e) = o.get("error").and_then(|e| {
+        e.get("message")
+            .and_then(|m| m.as_str())
+            .or_else(|| e.as_str())
+    }) {
         used.push("error");
         text = e.to_string();
     }
@@ -180,19 +235,32 @@ fn json_line(l: &str) -> Option<Line> {
         t_ms = parse_ts(&raw);
         ts = match (t_ms, v.is_number()) {
             (Some(ms), true) => chrono::DateTime::from_timestamp_millis(ms)
-                .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string())
+                .map(|d| {
+                    d.with_timezone(&chrono::Local)
+                        .format("%Y-%m-%d %H:%M:%S")
+                        .to_string()
+                })
                 .unwrap_or(raw),
             _ => raw,
         };
     }
     let mut extra = String::new();
     for (k, v) in o {
-        if used.contains(&k.as_str()) || LEVEL.contains(&k.as_str()) || matches!(k.as_str(), "pid" | "hostname" | "v" | "log") || extra.len() > 300 {
+        if used.contains(&k.as_str())
+            || LEVEL.contains(&k.as_str())
+            || matches!(k.as_str(), "pid" | "hostname" | "v" | "log")
+            || extra.len() > 300
+        {
             continue;
         }
         match v {
-            serde_json::Value::String(_) | serde_json::Value::Number(_) | serde_json::Value::Bool(_) => {
-                extra.push_str(&format!(" {k}={}", v.as_str().map_or_else(|| v.to_string(), str::to_string)));
+            serde_json::Value::String(_)
+            | serde_json::Value::Number(_)
+            | serde_json::Value::Bool(_) => {
+                extra.push_str(&format!(
+                    " {k}={}",
+                    v.as_str().map_or_else(|| v.to_string(), str::to_string)
+                ));
             }
             _ => {}
         }
@@ -200,8 +268,18 @@ fn json_line(l: &str) -> Option<Line> {
     if text.is_empty() && extra.is_empty() {
         text = t.to_string();
     }
-    let text: String = format!("{text}{extra}").trim().chars().take(MAX_TEXT).collect();
-    Some(Line { ts, level, text, t: t_ms, json: true })
+    let text: String = format!("{text}{extra}")
+        .trim()
+        .chars()
+        .take(MAX_TEXT)
+        .collect();
+    Some(Line {
+        ts,
+        level,
+        text,
+        t: t_ms,
+        json: true,
+    })
 }
 
 /// A plain-text log line: leading timestamp (ISO, `YYYY-MM-DD HH:MM:SS[,ms]`, ...),
@@ -215,10 +293,17 @@ fn plain_line(l: &str) -> Line {
     let (mut ts, mut t_ms, mut rest) = (String::new(), None, l);
     for (cand, words) in [(t1.to_string(), 1), (format!("{t1} {t2}"), 2)] {
         if let Some(ms) = parse_ts(&cand) {
-            (ts, t_ms) = (cand.trim_matches(|c| c == '[' || c == ']').replace(',', "."), Some(ms));
+            (ts, t_ms) = (
+                cand.trim_matches(|c| c == '[' || c == ']')
+                    .replace(',', "."),
+                Some(ms),
+            );
             let mut r = l.trim_start();
             for _ in 0..words {
-                r = r.trim_start().split_once(char::is_whitespace).map_or("", |(_, x)| x);
+                r = r
+                    .trim_start()
+                    .split_once(char::is_whitespace)
+                    .map_or("", |(_, x)| x);
             }
             rest = r.trim_start();
             break;
@@ -227,14 +312,41 @@ fn plain_line(l: &str) -> Line {
     let head: String = rest.chars().take(120).collect();
     let level = head
         .find("level=")
-        .map(|i| norm_level(head[i + 6..].split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or("")))
+        .map(|i| {
+            norm_level(
+                head[i + 6..]
+                    .split(|c: char| !c.is_ascii_alphabetic())
+                    .next()
+                    .unwrap_or(""),
+            )
+        })
         .or_else(|| {
-            head.split(|c: char| !c.is_ascii_alphabetic()).find_map(|w| {
-                matches!(w, "TRACE" | "DEBUG" | "INFO" | "NOTICE" | "WARN" | "WARNING" | "ERROR" | "FATAL" | "CRITICAL" | "PANIC").then(|| norm_level(w))
-            })
+            head.split(|c: char| !c.is_ascii_alphabetic())
+                .find_map(|w| {
+                    matches!(
+                        w,
+                        "TRACE"
+                            | "DEBUG"
+                            | "INFO"
+                            | "NOTICE"
+                            | "WARN"
+                            | "WARNING"
+                            | "ERROR"
+                            | "FATAL"
+                            | "CRITICAL"
+                            | "PANIC"
+                    )
+                    .then(|| norm_level(w))
+                })
         })
         .unwrap_or_else(|| "LOG".into());
-    Line { ts, level, text: rest.chars().take(MAX_TEXT).collect(), t: t_ms, json: false }
+    Line {
+        ts,
+        level,
+        text: rest.chars().take(MAX_TEXT).collect(),
+        t: t_ms,
+        json: false,
+    }
 }
 
 /// Group raw log text into entries; continuation lines (stack traces) join the
@@ -250,13 +362,25 @@ fn parse(text: &str, kind: Kind) -> Vec<Line> {
         };
         if kind == Kind::Php {
             if let Some((ts, level, rest)) = crate::exceptions::php_header(l) {
-                out.push(Line { t: parse_ts(&ts), ts, level: level.to_string(), text: rest.chars().take(MAX_TEXT).collect(), json: false });
+                out.push(Line {
+                    t: parse_ts(&ts),
+                    ts,
+                    level: level.to_string(),
+                    text: rest.chars().take(MAX_TEXT).collect(),
+                    json: false,
+                });
                 continue;
             }
         }
         let cont = kind == Kind::Plain && l.starts_with(char::is_whitespace) && !out.is_empty();
         if let Some((ts, level, rest)) = head {
-            out.push(Line { ts: ts.to_string(), level: level.to_string(), text: rest.chars().take(MAX_TEXT).collect(), t: parse_ts(ts), json: false });
+            out.push(Line {
+                ts: ts.to_string(),
+                level: level.to_string(),
+                text: rest.chars().take(MAX_TEXT).collect(),
+                t: parse_ts(ts),
+                json: false,
+            });
         } else if kind == Kind::Plain && !cont {
             if !l.trim().is_empty() {
                 out.push(plain_line(l));
@@ -279,11 +403,15 @@ fn parse(text: &str, kind: Kind) -> Vec<Line> {
 /// inside the canonical root count, so a `log -> /var/log` symlink or a symlinked
 /// file contributes nothing.
 pub(crate) fn app_logs(root: &Path, skip: Option<&Path>) -> Vec<(String, PathBuf)> {
-    let Ok(root) = root.canonicalize() else { return vec![] };
+    let Ok(root) = root.canonicalize() else {
+        return vec![];
+    };
     let skip = skip.and_then(|p| p.canonicalize().ok());
     let mut found: Vec<(std::time::SystemTime, String, PathBuf)> = Vec::new();
     for d in APP_LOG_DIRS {
-        let Ok(dir) = root.join(d).canonicalize() else { continue };
+        let Ok(dir) = root.join(d).canonicalize() else {
+            continue;
+        };
         if !dir.starts_with(&root) {
             continue;
         }
@@ -292,17 +420,30 @@ pub(crate) fn app_logs(root: &Path, skip: Option<&Path>) -> Vec<(String, PathBuf
             if !(name.ends_with(".log") || name.ends_with(".jsonl") || name.ends_with(".ndjson")) {
                 continue;
             }
-            let Ok(path) = e.path().canonicalize() else { continue };
+            let Ok(path) = e.path().canonicalize() else {
+                continue;
+            };
             let Ok(meta) = path.metadata() else { continue };
-            if !path.starts_with(&root) || !meta.is_file() || skip.as_ref() == Some(&path) || found.iter().any(|f| f.2 == path) {
+            if !path.starts_with(&root)
+                || !meta.is_file()
+                || skip.as_ref() == Some(&path)
+                || found.iter().any(|f| f.2 == path)
+            {
                 continue;
             }
-            let rel = path.strip_prefix(&root).map(|r| r.to_string_lossy().into_owned()).unwrap_or(name);
+            let rel = path
+                .strip_prefix(&root)
+                .map(|r| r.to_string_lossy().into_owned())
+                .unwrap_or(name);
             found.push((meta.modified().unwrap_or(std::time::UNIX_EPOCH), rel, path));
         }
     }
     found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    found.into_iter().take(PER_SITE).map(|(_, rel, p)| (rel, p)).collect()
+    found
+        .into_iter()
+        .take(PER_SITE)
+        .map(|(_, rel, p)| (rel, p))
+        .collect()
 }
 
 fn sources() -> Vec<Source> {
@@ -315,33 +456,77 @@ fn sources() -> Vec<Source> {
     for s in sites {
         let laravel = crate::exceptions::newest_log(&s.path);
         if let Some(path) = laravel.clone() {
-            out.push(Source { id: format!("site:{}", s.name), label: format!("{} · laravel", s.name), kind: Kind::Laravel, path });
+            out.push(Source {
+                id: format!("site:{}", s.name),
+                label: format!("{} · laravel", s.name),
+                kind: Kind::Laravel,
+                path,
+            });
         }
         for (rel, path) in app_logs(&s.path, laravel.as_deref()) {
-            let kind = if is_wp_debug_log(&path, &s.path) { Kind::Php } else { Kind::Plain };
-            out.push(Source { id: format!("app:{}/{rel}", s.name), label: format!("{} · {rel}", s.name), kind, path });
+            let kind = if is_wp_debug_log(&path, &s.path) {
+                Kind::Php
+            } else {
+                Kind::Plain
+            };
+            out.push(Source {
+                id: format!("app:{}/{rel}", s.name),
+                label: format!("{} · {rel}", s.name),
+                kind,
+                path,
+            });
         }
-        if let (Ok(logs), false) = (paddock_core::paths::logs_dir(None), s.name.contains(['/', '\\'])) {
+        if let (Ok(logs), false) = (
+            paddock_core::paths::logs_dir(None),
+            s.name.contains(['/', '\\']),
+        ) {
             for (suffix, what) in PROC_LOGS {
                 let path = logs.join(format!("{}-{suffix}.log", s.name));
                 if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
-                    out.push(Source { id: format!("proc:{}/{suffix}", s.name), label: format!("{} · {what}", s.name), kind: Kind::Plain, path });
+                    out.push(Source {
+                        id: format!("proc:{}/{suffix}", s.name),
+                        label: format!("{} · {what}", s.name),
+                        kind: Kind::Plain,
+                        path,
+                    });
                 }
             }
         }
     }
     if let Ok(path) = paddock_core::paths::logs_dir(None).map(|d| d.join("paddockd.err.log")) {
         if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
-            out.push(Source { id: "daemon:paddockd".into(), label: "Paddock daemon".into(), kind: Kind::Plain, path });
+            out.push(Source {
+                id: "daemon:paddockd".into(),
+                label: "Paddock daemon".into(),
+                kind: Kind::Plain,
+                path,
+            });
         }
     }
-    let php = paddock_core::paths::paddock_dir(None).map(|d| d.join("php")).ok();
-    for key in php.iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten()) {
-        for pool in std::fs::read_dir(key.path()).into_iter().flatten().flatten() {
-            let (k, p) = (key.file_name().to_string_lossy().into_owned(), pool.file_name().to_string_lossy().into_owned());
+    let php = paddock_core::paths::paddock_dir(None)
+        .map(|d| d.join("php"))
+        .ok();
+    for key in php
+        .iter()
+        .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
+    {
+        for pool in std::fs::read_dir(key.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let (k, p) = (
+                key.file_name().to_string_lossy().into_owned(),
+                pool.file_name().to_string_lossy().into_owned(),
+            );
             let log = pool.path().join("fpm.log");
             if p.starts_with("fpm-") && log.is_file() {
-                out.push(Source { id: format!("fpm:{k}/{p}"), label: format!("php-fpm · {p}"), kind: Kind::Fpm, path: log });
+                out.push(Source {
+                    id: format!("fpm:{k}/{p}"),
+                    label: format!("php-fpm · {p}"),
+                    kind: Kind::Fpm,
+                    path: log,
+                });
             }
         }
     }
@@ -409,7 +594,13 @@ pub(crate) fn push_remote(env: &str, site: &str, body: &Value) -> Result<(usize,
 }
 
 impl RemoteLogs {
-    pub(crate) fn push(&self, env: &str, site: &str, body: &Value, now_ms: i64) -> Result<(usize, usize), String> {
+    pub(crate) fn push(
+        &self,
+        env: &str,
+        site: &str,
+        body: &Value,
+        now_ms: i64,
+    ) -> Result<(usize, usize), String> {
         let list: Vec<&Value> = match body.get("lines") {
             Some(Value::Array(a)) => a.iter().collect(),
             Some(_) => return Err("`lines` must be an array".into()),
@@ -427,12 +618,25 @@ impl RemoteLogs {
         }
         let mut room = REMOTE_LINES_PER_MIN.saturating_sub(b.1);
         // A new site past the cap is filed under `other`, so the list stays bounded.
-        let known = g.lines.iter().map(|l| (l.env.as_str(), l.site.as_str())).collect::<std::collections::HashSet<_>>();
-        let site = if known.contains(&(env, site)) || known.len() < REMOTE_SOURCES { site } else { "other" }.to_string();
+        let known = g
+            .lines
+            .iter()
+            .map(|l| (l.env.as_str(), l.site.as_str()))
+            .collect::<std::collections::HashSet<_>>();
+        let site = if known.contains(&(env, site)) || known.len() < REMOTE_SOURCES {
+            site
+        } else {
+            "other"
+        }
+        .to_string();
         let (mut accepted, mut dropped) = (0, 0);
         let mut taken = vec![];
         for v in list {
-            let msg = ["message", "msg", "text"].iter().find_map(|k| v.get(*k)).map(|m| m.as_str().map_or_else(|| m.to_string(), str::to_string)).unwrap_or_default();
+            let msg = ["message", "msg", "text"]
+                .iter()
+                .find_map(|k| v.get(*k))
+                .map(|m| m.as_str().map_or_else(|| m.to_string(), str::to_string))
+                .unwrap_or_default();
             if msg.trim().is_empty() {
                 continue;
             }
@@ -447,8 +651,24 @@ impl RemoteLogs {
                 Some(Value::Number(n)) => n.as_i64().map_or("LOG", num_level).to_string(),
                 _ => "LOG".into(),
             };
-            let t = v.get("time").and_then(|t| t.as_str().map_or_else(|| Some(t.to_string()), |s| Some(s.to_string()))).and_then(|t| parse_ts(&t)).unwrap_or(now_ms);
-            let logger = v.get("logger").and_then(Value::as_str).map(|l| l.chars().filter(|c| !c.is_control()).take(64).collect::<String>()).filter(|l| !l.is_empty());
+            let t = v
+                .get("time")
+                .and_then(|t| {
+                    t.as_str()
+                        .map_or_else(|| Some(t.to_string()), |s| Some(s.to_string()))
+                })
+                .and_then(|t| parse_ts(&t))
+                .unwrap_or(now_ms);
+            let logger = v
+                .get("logger")
+                .and_then(Value::as_str)
+                .map(|l| {
+                    l.chars()
+                        .filter(|c| !c.is_control())
+                        .take(64)
+                        .collect::<String>()
+                })
+                .filter(|l| !l.is_empty());
             // Bound first, then mask: the secret patterns never see more than MAX_TEXT characters.
             let bounded: String = msg.chars().take(MAX_TEXT).collect();
             // Two maskers with different strengths: key=value / Bearer / long opaque runs, and well-known token shapes (sk_live_, ghp_, AKIA, JWT).
@@ -465,7 +685,14 @@ impl RemoteLogs {
         for (t, level, text) in taken {
             g.next += 1;
             let seq = g.next;
-            g.lines.push_back(RemoteLine { seq, env: env.to_string(), site: site.clone(), t, level, text });
+            g.lines.push_back(RemoteLine {
+                seq,
+                env: env.to_string(),
+                site: site.clone(),
+                t,
+                level,
+                text,
+            });
             if g.lines.len() > REMOTE_RING {
                 g.lines.pop_front();
             }
@@ -476,18 +703,32 @@ impl RemoteLogs {
     /// `(id, label, environment)` of each source currently in the ring, stable order.
     fn sources(&self) -> Vec<(String, String, String)> {
         let g = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let mut v: Vec<(String, String)> = g.lines.iter().map(|l| (l.env.clone(), l.site.clone())).collect();
+        let mut v: Vec<(String, String)> = g
+            .lines
+            .iter()
+            .map(|l| (l.env.clone(), l.site.clone()))
+            .collect();
         v.sort();
         v.dedup();
-        v.into_iter().map(|(e, s)| (format!("remote:{e}/{s}"), format!("{s} · {e} (remote)"), e)).collect()
+        v.into_iter()
+            .map(|(e, s)| (format!("remote:{e}/{s}"), format!("{s} · {e} (remote)"), e))
+            .collect()
     }
 
     /// Lines of `id` after sequence `after` (the last 200 on a first poll) and the new offset.
     fn tail(&self, id: &str, after: Option<u64>) -> Option<(Vec<Value>, u64, bool)> {
         let (env, site) = id.strip_prefix("remote:")?.split_once('/')?;
         let g = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let mine: Vec<&RemoteLine> = g.lines.iter().filter(|l| l.env == env && l.site == site && after.is_none_or(|a| l.seq > a)).collect();
-        let skip = if after.is_none() { mine.len().saturating_sub(REMOTE_BACKFILL) } else { 0 };
+        let mine: Vec<&RemoteLine> = g
+            .lines
+            .iter()
+            .filter(|l| l.env == env && l.site == site && after.is_none_or(|a| l.seq > a))
+            .collect();
+        let skip = if after.is_none() {
+            mine.len().saturating_sub(REMOTE_BACKFILL)
+        } else {
+            0
+        };
         let lines = mine[skip..]
             .iter()
             .map(|l| {
@@ -506,8 +747,17 @@ pub(crate) fn route_for_tests(path: &str, query: &str) -> Option<Value> {
 }
 
 pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
-    if !same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    if !same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return reply(StatusCode::FORBIDDEN, "text/plain", "forbidden");
     }
     let (method, path) = (req.method().clone(), req.uri().path().to_string());
@@ -518,10 +768,16 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
     if path == "/logs" {
         return reply(StatusCode::OK, "text/html; charset=utf-8", PAGE);
     }
-    let body = tokio::task::spawn_blocking(move || route(&path, &query)).await.unwrap_or(None);
+    let body = tokio::task::spawn_blocking(move || route(&path, &query))
+        .await
+        .unwrap_or(None);
     match body {
         Some(v) => reply(StatusCode::OK, "application/json", &v.to_string()),
-        None => reply(StatusCode::NOT_FOUND, "application/json", "{\"error\":\"unknown log source\"}"),
+        None => reply(
+            StatusCode::NOT_FOUND,
+            "application/json",
+            "{\"error\":\"unknown log source\"}",
+        ),
     }
 }
 
@@ -539,15 +795,27 @@ fn route(path: &str, query: &str) -> Option<Value> {
             let param = |n: &str| {
                 query.split('&').find_map(|kv| {
                     let (k, v) = kv.split_once('=')?;
-                    (k == n).then(|| percent_encoding::percent_decode_str(v).decode_utf8_lossy().into_owned())
+                    (k == n).then(|| {
+                        percent_encoding::percent_decode_str(v)
+                            .decode_utf8_lossy()
+                            .into_owned()
+                    })
                 })
             };
             let after = param("after").and_then(|a| a.parse::<u64>().ok());
-            if let Some((lines, next, reset)) = param("source").and_then(|id| remote_logs().tail(&id, after)) {
+            if let Some((lines, next, reset)) =
+                param("source").and_then(|id| remote_logs().tail(&id, after))
+            {
                 return Some(json!({"lines": lines, "next": next, "reset": reset}));
             }
-            let src = srcs.iter().find(|s| Some(s.id.as_str()) == param("source").as_deref())?;
-            let (text, next, _) = crate::exceptions::read_new(&src.path, after).unwrap_or((String::new(), after.unwrap_or(0), false));
+            let src = srcs
+                .iter()
+                .find(|s| Some(s.id.as_str()) == param("source").as_deref())?;
+            let (text, next, _) = crate::exceptions::read_new(&src.path, after).unwrap_or((
+                String::new(),
+                after.unwrap_or(0),
+                false,
+            ));
             let lines: Vec<Value> = parse(&text, src.kind)
                 .into_iter()
                 .map(|l| json!({"ts": l.ts, "level": l.level, "text": crate::cron::mask_tail(&l.text), "t": l.t, "json": l.json}))
@@ -577,13 +845,21 @@ mod tests {
         let text = "[05-Dec-2026 10:12:03 UTC] PHP Fatal error:  Uncaught Exception: boom in /w/p.php:20\nStack trace:\n#0 {main}\n[05-Dec-2026 10:12:04 UTC] PHP Warning:  careful in /w/q.php on line 3\n";
         let lines = parse(text, Kind::Php);
         assert_eq!(lines.len(), 2);
-        assert_eq!((lines[0].level.as_str(), lines[1].level.as_str()), ("CRITICAL", "WARNING"));
+        assert_eq!(
+            (lines[0].level.as_str(), lines[1].level.as_str()),
+            ("CRITICAL", "WARNING")
+        );
         assert!(lines[0].text.contains("Stack trace:") && lines[0].t.is_some());
         let root = std::env::temp_dir().join(format!("pdk-wplog-{}", std::process::id()));
         std::fs::create_dir_all(root.join("wp-content")).unwrap();
         std::fs::write(root.join("wp-content/debug.log"), "x").unwrap();
         let found = app_logs(&root, None);
-        assert!(found.iter().any(|(rel, p)| rel == "wp-content/debug.log" && is_wp_debug_log(p, &root)), "{found:?}");
+        assert!(
+            found
+                .iter()
+                .any(|(rel, p)| rel == "wp-content/debug.log" && is_wp_debug_log(p, &root)),
+            "{found:?}"
+        );
         assert!(!is_wp_debug_log(&root.join("tmp/debug.log"), &root));
     }
 
@@ -599,17 +875,48 @@ mod tests {
     #[test]
     fn json_lines_yield_level_message_and_time() {
         let l = json_line(r#"{"level":"error","message":"db down","timestamp":"2026-12-04T08:00:01.250Z","retries":3,"ctx":{"a":1}}"#).unwrap();
-        assert_eq!((l.level.as_str(), l.text.as_str(), l.ts.as_str()), ("ERROR", "db down retries=3", "2026-12-04T08:00:01.250Z"));
+        assert_eq!(
+            (l.level.as_str(), l.text.as_str(), l.ts.as_str()),
+            ("ERROR", "db down retries=3", "2026-12-04T08:00:01.250Z")
+        );
         assert_eq!(l.t, Some(1_796_371_201_250));
         // pino: numeric level and epoch-ms time.
-        let l = json_line(r#"{"level":50,"time":1796371201250,"pid":9,"hostname":"h","msg":"boom"}"#).unwrap();
-        assert_eq!((l.level.as_str(), l.text.as_str(), l.t), ("ERROR", "boom", Some(1_796_371_201_250)));
-        assert_eq!(json_line(r#"{"level":30,"msg":"hi"}"#).unwrap().level, "INFO");
-        assert_eq!(json_line(r#"{"level":60,"msg":"x"}"#).unwrap().level, "CRITICAL");
+        let l =
+            json_line(r#"{"level":50,"time":1796371201250,"pid":9,"hostname":"h","msg":"boom"}"#)
+                .unwrap();
+        assert_eq!(
+            (l.level.as_str(), l.text.as_str(), l.t),
+            ("ERROR", "boom", Some(1_796_371_201_250))
+        );
+        assert_eq!(
+            json_line(r#"{"level":30,"msg":"hi"}"#).unwrap().level,
+            "INFO"
+        );
+        assert_eq!(
+            json_line(r#"{"level":60,"msg":"x"}"#).unwrap().level,
+            "CRITICAL"
+        );
         // structlog / python-json-logger / zap spellings.
-        assert_eq!(json_line(r#"{"levelname":"WARNING","event":"slow","@timestamp":"2026-12-04T08:00:00+00:00"}"#).unwrap().level, "WARNING");
-        assert_eq!(json_line(r#"{"severity":"fatal","msg":"x"}"#).unwrap().level, "CRITICAL");
-        assert_eq!(json_line(r#"{"log":{"level":"debug"},"message":"m"}"#).unwrap().level, "DEBUG");
+        assert_eq!(
+            json_line(
+                r#"{"levelname":"WARNING","event":"slow","@timestamp":"2026-12-04T08:00:00+00:00"}"#
+            )
+            .unwrap()
+            .level,
+            "WARNING"
+        );
+        assert_eq!(
+            json_line(r#"{"severity":"fatal","msg":"x"}"#)
+                .unwrap()
+                .level,
+            "CRITICAL"
+        );
+        assert_eq!(
+            json_line(r#"{"log":{"level":"debug"},"message":"m"}"#)
+                .unwrap()
+                .level,
+            "DEBUG"
+        );
         // No known keys: level LOG, the record itself is the text.
         let l = json_line(r#"{"a":[1]}"#).unwrap();
         assert_eq!((l.level.as_str(), l.text.as_str()), ("LOG", r#"{"a":[1]}"#));
@@ -623,10 +930,23 @@ mod tests {
         let t = "2026-12-04 08:00:00,123 - app - ERROR - payment failed\n  File \"x.py\", line 3\nTraceback tail\n[2026-12-04T08:00:02Z] [WARN] slow query\nE, [2026-12-04T08:00:03.1 #9] ERROR -- : rails boom\nts=1 level=warn msg=x\n{\"level\":\"info\",\"msg\":\"j\"}\nlistening on :3000\n";
         let l = parse(t, Kind::Plain);
         assert_eq!(l.len(), 7, "{l:?}");
-        assert_eq!((l[0].level.as_str(), l[0].ts.as_str(), l[0].text.as_str()), ("ERROR", "2026-12-04 08:00:00.123", "- app - ERROR - payment failed\n  File \"x.py\", line 3"));
+        assert_eq!(
+            (l[0].level.as_str(), l[0].ts.as_str(), l[0].text.as_str()),
+            (
+                "ERROR",
+                "2026-12-04 08:00:00.123",
+                "- app - ERROR - payment failed\n  File \"x.py\", line 3"
+            )
+        );
         assert!(l[0].t.is_some());
-        assert_eq!((l[1].level.as_str(), l[1].text.as_str()), ("LOG", "Traceback tail"));
-        assert_eq!((l[2].level.as_str(), l[2].ts.as_str()), ("WARNING", "2026-12-04T08:00:02Z"));
+        assert_eq!(
+            (l[1].level.as_str(), l[1].text.as_str()),
+            ("LOG", "Traceback tail")
+        );
+        assert_eq!(
+            (l[2].level.as_str(), l[2].ts.as_str()),
+            ("WARNING", "2026-12-04T08:00:02Z")
+        );
         assert_eq!(l[3].level, "ERROR");
         assert_eq!(l[4].level, "WARNING");
         assert!(l[5].json && l[5].level == "INFO");
@@ -651,11 +971,28 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(outside.join("secret.log"), "TOP SECRET").unwrap();
         // Files: three real ones plus noise, then escapes.
-        for (i, f) in ["log/development.log", "logs/app.log", "tmp/debug.log", "log/old.log", "log/notes.txt", "other/hidden.log", "storage/logs/laravel.log", "log/extra.log"].iter().enumerate() {
+        for (i, f) in [
+            "log/development.log",
+            "logs/app.log",
+            "tmp/debug.log",
+            "log/old.log",
+            "log/notes.txt",
+            "other/hidden.log",
+            "storage/logs/laravel.log",
+            "log/extra.log",
+        ]
+        .iter()
+        .enumerate()
+        {
             let p = root.join(f);
             std::fs::write(&p, "x").unwrap();
             let t = std::time::SystemTime::now() - Duration::from_secs(1000 - 100 * i as u64);
-            std::fs::File::options().write(true).open(&p).unwrap().set_modified(t).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&p)
+                .unwrap()
+                .set_modified(t)
+                .unwrap();
         }
         symlink(outside.join("secret.log"), root.join("log/evil.log")).unwrap();
         symlink(&outside, root.join("logs/linkdir")).unwrap();
@@ -666,7 +1003,14 @@ mod tests {
         assert!(found.len() <= PER_SITE && !found.is_empty(), "{found:?}");
         for (rel, p) in &found {
             assert!(p.starts_with(&root), "{p:?} escaped the root");
-            assert!(!rel.contains("evil") && !rel.contains("secret") && !rel.contains("hidden") && !rel.ends_with(".txt") && !rel.contains("laravel"), "{rel}");
+            assert!(
+                !rel.contains("evil")
+                    && !rel.contains("secret")
+                    && !rel.contains("hidden")
+                    && !rel.ends_with(".txt")
+                    && !rel.contains("laravel"),
+                "{rel}"
+            );
         }
         // Newest three, newest first: extra (7), old (3), app (1); development (0) is cut.
         let rels: Vec<&str> = found.iter().map(|f| f.0.as_str()).collect();
@@ -689,27 +1033,72 @@ mod tests {
         let (lines, next, reset) = r.tail("remote:production/shop", None).unwrap();
         assert_eq!((lines.len(), next, reset), (1, 1, false));
         let l = &lines[0];
-        assert_eq!((l["level"].as_str(), l["environment"].as_str(), l["site"].as_str()), (Some("WARNING"), Some("production"), Some("shop")));
+        assert_eq!(
+            (
+                l["level"].as_str(),
+                l["environment"].as_str(),
+                l["site"].as_str()
+            ),
+            (Some("WARNING"), Some("production"), Some("shop"))
+        );
         let text = l["text"].as_str().unwrap();
-        assert!(text.starts_with("[billing") && !text.contains("hunter2") && !text.contains("abc.def") && !text.contains("sk_live"), "{text}");
+        assert!(
+            text.starts_with("[billing")
+                && !text.contains("hunter2")
+                && !text.contains("abc.def")
+                && !text.contains("sk_live"),
+            "{text}"
+        );
         assert_eq!(l["t"], 1796371921000i64, "the line's own time, not arrival");
         // Time falls back to arrival; numeric levels and a message under `msg` work.
-        r.push("staging", "shop", &json!({"level": 50, "msg": "boom"}), 777).unwrap();
+        r.push("staging", "shop", &json!({"level": 50, "msg": "boom"}), 777)
+            .unwrap();
         let (lines, _, _) = r.tail("remote:staging/shop", None).unwrap();
-        assert_eq!((lines[0]["level"].as_str(), lines[0]["t"].as_i64()), (Some("ERROR"), Some(777)));
+        assert_eq!(
+            (lines[0]["level"].as_str(), lines[0]["t"].as_i64()),
+            (Some("ERROR"), Some(777))
+        );
         // Nothing to say is not a line.
-        assert_eq!(r.push("staging", "shop", &json!({"level": "info", "message": "  "}), 1).unwrap(), (0, 0));
-        assert!(r.push("staging", "shop", &json!([1]), 1).is_err() && r.push("staging", "shop", &json!({"lines": 3}), 1).is_err());
+        assert_eq!(
+            r.push(
+                "staging",
+                "shop",
+                &json!({"level": "info", "message": "  "}),
+                1
+            )
+            .unwrap(),
+            (0, 0)
+        );
+        assert!(
+            r.push("staging", "shop", &json!([1]), 1).is_err()
+                && r.push("staging", "shop", &json!({"lines": 3}), 1).is_err()
+        );
     }
 
     #[test]
     fn remote_logs_are_bounded() {
         let r = rl();
         let many = json!({"lines": (0..REMOTE_PER_POST + 1).map(|i| json!({"message": format!("m{i}")})).collect::<Vec<_>>()});
-        assert!(r.push("production", "a", &many, 1).unwrap_err().contains("per post"));
+        assert!(r
+            .push("production", "a", &many, 1)
+            .unwrap_err()
+            .contains("per post"));
         // One line is cut to MAX_TEXT characters.
-        r.push("production", "a", &json!({"message": "x".repeat(MAX_TEXT * 3)}), 1).unwrap();
-        assert_eq!(r.tail("remote:production/a", None).unwrap().0[0]["text"].as_str().unwrap().chars().count(), MAX_TEXT);
+        r.push(
+            "production",
+            "a",
+            &json!({"message": "x".repeat(MAX_TEXT * 3)}),
+            1,
+        )
+        .unwrap();
+        assert_eq!(
+            r.tail("remote:production/a", None).unwrap().0[0]["text"]
+                .as_str()
+                .unwrap()
+                .chars()
+                .count(),
+            MAX_TEXT
+        );
         // The per-minute budget is per environment: the rest are dropped and counted.
         let batch = json!({"lines": (0..REMOTE_PER_POST).map(|i| json!({"message": format!("m{i}")})).collect::<Vec<_>>()});
         let (mut ok, mut dropped) = (1, 0);
@@ -720,7 +1109,11 @@ mod tests {
         }
         assert_eq!(ok, REMOTE_LINES_PER_MIN, "{ok} accepted, {dropped} dropped");
         assert!(dropped > 0);
-        assert_eq!(r.push("staging", "a", &batch, 1).unwrap(), (REMOTE_PER_POST, 0), "another environment has its own budget");
+        assert_eq!(
+            r.push("staging", "a", &batch, 1).unwrap(),
+            (REMOTE_PER_POST, 0),
+            "another environment has its own budget"
+        );
         // The ring never holds more than REMOTE_RING lines, oldest first out.
         let r = rl();
         for i in 0..(REMOTE_RING / 50 + 40) {
@@ -734,7 +1127,13 @@ mod tests {
     fn site_labels_cannot_mint_unlimited_sources() {
         let r = rl();
         for i in 0..REMOTE_SOURCES + 10 {
-            r.push("production", &format!("site{i}"), &json!({"message": "x"}), 1).unwrap();
+            r.push(
+                "production",
+                &format!("site{i}"),
+                &json!({"message": "x"}),
+                1,
+            )
+            .unwrap();
         }
         let ids: Vec<String> = r.sources().into_iter().map(|s| s.0).collect();
         assert_eq!(ids.len(), REMOTE_SOURCES + 1, "capped, plus `other`");
@@ -745,21 +1144,41 @@ mod tests {
     #[test]
     fn tailing_follows_a_sequence_and_resets_after_a_restart() {
         let r = rl();
-        r.push("staging", "a", &json!({"lines": [{"message": "one"}, {"message": "two"}]}), 1).unwrap();
-        r.push("staging", "b", &json!({"message": "other site"}), 1).unwrap();
+        r.push(
+            "staging",
+            "a",
+            &json!({"lines": [{"message": "one"}, {"message": "two"}]}),
+            1,
+        )
+        .unwrap();
+        r.push("staging", "b", &json!({"message": "other site"}), 1)
+            .unwrap();
         let (l, next, _) = r.tail("remote:staging/a", None).unwrap();
-        assert_eq!((l.len(), next), (2, 3), "backfill, and the offset is the ring's");
-        r.push("staging", "a", &json!({"message": "three"}), 1).unwrap();
+        assert_eq!(
+            (l.len(), next),
+            (2, 3),
+            "backfill, and the offset is the ring's"
+        );
+        r.push("staging", "a", &json!({"message": "three"}), 1)
+            .unwrap();
         let (l, next, reset) = r.tail("remote:staging/a", Some(3)).unwrap();
-        assert_eq!((l.len(), l[0]["text"].as_str(), next, reset), (1, Some("three"), 4, false));
+        assert_eq!(
+            (l.len(), l[0]["text"].as_str(), next, reset),
+            (1, Some("three"), 4, false)
+        );
         assert_eq!(r.tail("remote:staging/a", Some(4)).unwrap().0.len(), 0);
-        assert!(r.tail("remote:staging/a", Some(99)).unwrap().2, "an offset ahead of the ring: start over");
+        assert!(
+            r.tail("remote:staging/a", Some(99)).unwrap().2,
+            "an offset ahead of the ring: start over"
+        );
         assert!(r.tail("site:a", None).is_none() && r.tail("remote:nope", None).is_none());
     }
 
     #[test]
     fn output_is_bounded() {
-        let t: String = (0..2000).map(|i| format!("[04-Dec-2026 08:12:01] NOTICE: n{i}\n")).collect();
+        let t: String = (0..2000)
+            .map(|i| format!("[04-Dec-2026 08:12:01] NOTICE: n{i}\n"))
+            .collect();
         assert_eq!(parse(&t, Kind::Fpm).len(), MAX_ENTRIES);
     }
 }

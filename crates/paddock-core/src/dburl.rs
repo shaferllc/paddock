@@ -137,7 +137,14 @@ impl DbUrl {
     /// This URL as the Laravel `DB_*` value for `key` (a `SHARE_KEYS` entry).
     pub fn share_value(&self, key: &str) -> Option<String> {
         match key {
-            "DB_CONNECTION" => Some(if self.engine() == "mysql" { "mysql" } else { "pgsql" }.into()),
+            "DB_CONNECTION" => Some(
+                if self.engine() == "mysql" {
+                    "mysql"
+                } else {
+                    "pgsql"
+                }
+                .into(),
+            ),
             "DB_HOST" => Some(self.host.clone()).filter(|h| !h.is_empty()),
             "DB_PORT" => self.port.map(|p| p.to_string()),
             "DB_DATABASE" => Some(self.database.clone()),
@@ -154,7 +161,9 @@ fn decode(s: &str) -> Option<String> {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' {
-            let v = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())?;
+            let v = s
+                .get(i + 1..i + 3)
+                .and_then(|h| u8::from_str_radix(h, 16).ok())?;
             out.push(v);
             i += 3;
         } else {
@@ -186,8 +195,22 @@ mod tests {
     fn parses_the_common_shapes() {
         let u = parse("postgres://app:s3cret@127.0.0.1:5433/shop?sslmode=disable").unwrap();
         assert_eq!(
-            (u.user.as_str(), u.password.as_deref(), u.host.as_str(), u.port, u.database.as_str(), u.query.as_str()),
-            ("app", Some("s3cret"), "127.0.0.1", Some(5433), "shop", "sslmode=disable")
+            (
+                u.user.as_str(),
+                u.password.as_deref(),
+                u.host.as_str(),
+                u.port,
+                u.database.as_str(),
+                u.query.as_str()
+            ),
+            (
+                "app",
+                Some("s3cret"),
+                "127.0.0.1",
+                Some(5433),
+                "shop",
+                "sslmode=disable"
+            )
         );
         assert_eq!(u.engine(), "postgres");
         let u = parse("mysql://root@localhost/blog").unwrap();
@@ -204,7 +227,10 @@ mod tests {
         assert_eq!(u.render(), "postgres://me:p%40ss%3Aw%2Frd%25@h:1/d%40b");
         // A raw `@` in the password still lands on the right host.
         let u = parse("mysql://me:a@b@db.local/x").unwrap();
-        assert_eq!((u.password.as_deref(), u.host.as_str()), (Some("a@b"), "db.local"));
+        assert_eq!(
+            (u.password.as_deref(), u.host.as_str()),
+            (Some("a@b"), "db.local")
+        );
     }
 
     #[test]
@@ -241,7 +267,10 @@ mod tests {
         assert_eq!(u.share_value("DB_CONNECTION").unwrap(), "mysql");
         assert_eq!(u.share_value("DB_PASSWORD").unwrap(), "pw!");
         assert_eq!(u.share_value("DB_PORT").unwrap(), "3307");
-        assert_eq!(parse("postgres://h/d").unwrap().share_value("DB_USERNAME"), None);
+        assert_eq!(
+            parse("postgres://h/d").unwrap().share_value("DB_USERNAME"),
+            None
+        );
     }
 
     #[test]

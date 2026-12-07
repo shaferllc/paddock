@@ -1467,18 +1467,30 @@ mod tests {
             .any(|(k, v)| k == "JAVA_HOME" && v.ends_with("java/21.0.5")));
 
         // Elixir: the bundled Erlang leads PATH, Mix and Hex live in the install.
-        let ex = vec![managed_install(&root, Lang::Elixir, "1.18.4", &["elixir", "mix", "iex"])];
+        let ex = vec![managed_install(
+            &root,
+            Lang::Elixir,
+            "1.18.4",
+            &["elixir", "mix", "iex"],
+        )];
         std::fs::write(site.join("mix.exs"), "[elixir: \"~> 1.17\"]").unwrap();
         let p = run_managed(&c, &site, "mix", ex, None).unwrap();
         assert_eq!(p.program, root.join("elixir/1.18.4/bin/mix"));
-        assert!(p.env.iter().any(|(k, v)| k == "MIX_HOME" && v.ends_with("elixir/1.18.4/mix-home")));
+        assert!(p
+            .env
+            .iter()
+            .any(|(k, v)| k == "MIX_HOME" && v.ends_with("elixir/1.18.4/mix-home")));
         let path = &p.env.iter().find(|(k, _)| k == "PATH").unwrap().1;
         assert!(path.contains("elixir/1.18.4/otp/bin"), "{path}");
         assert_eq!(family("iex").and_then(Family::lang), Some(Lang::Elixir));
 
         // .NET: global.json picks the SDK; DOTNET_ROOT follows it.
         let net = vec![managed_install(&root, Lang::Dotnet, "9.0.321", &["dotnet"])];
-        std::fs::write(site.join("global.json"), r#"{"sdk": {"version": "9.0.321"}}"#).unwrap();
+        std::fs::write(
+            site.join("global.json"),
+            r#"{"sdk": {"version": "9.0.321"}}"#,
+        )
+        .unwrap();
         let p = run_managed(&c, &site, "dotnet", net, None).unwrap();
         assert_eq!(p.version.as_deref(), Some("9.0.321"));
         assert!(p.env.iter().any(|(k, _)| k == "DOTNET_ROOT"));

@@ -289,7 +289,10 @@ fn install(home: Option<&str>, lang: &str, version: Option<&str>, json: bool) ->
         plan.url
     ));
     if let Some(x) = &plan.extra {
-        say(&format!("with Erlang/OTP {}: {} (sha256 {})", x.version, x.url, x.sha256));
+        say(&format!(
+            "with Erlang/OTP {}: {} (sha256 {})",
+            x.version, x.url, x.sha256
+        ));
     }
     let progress = |m: &str| say(m);
     let opts = InstallOpts {

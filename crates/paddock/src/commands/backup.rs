@@ -108,7 +108,11 @@ pub(crate) fn pre_import_snapshot(home: Option<&str>, site: &str) -> Result<Stri
     let t = target(home, Some(site))?;
     let m = snapshot::create(
         &root,
-        &snapshot::Site { name: &t.name, project: &t.path, db: t.db.clone() },
+        &snapshot::Site {
+            name: &t.name,
+            project: &t.path,
+            db: t.db.clone(),
+        },
         &snapshot::CreateOpts {
             label: Some("pre-import"),
             include_storage: false,

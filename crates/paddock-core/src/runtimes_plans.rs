@@ -381,7 +381,6 @@ pub fn java_plan(json: &str, version: &str) -> Result<Plan> {
     })
 }
 
-
 // ---- .NET: Microsoft's release metadata ---------------------------------------------
 
 pub const DOTNET_INDEX_URL: &str =
@@ -570,7 +569,10 @@ pub fn elixir_release(json: &str, version: &str) -> Result<ElixirRelease> {
         let Some(rest) = a.name.strip_prefix("elixir-otp-") else {
             continue;
         };
-        if let Some(n) = rest.strip_suffix(".zip").and_then(|n| n.parse::<u32>().ok()) {
+        if let Some(n) = rest
+            .strip_suffix(".zip")
+            .and_then(|n| n.parse::<u32>().ok())
+        {
             majors.push(n);
             if let Some(d) = asset_sha256(a) {
                 digests.push((n, d));
@@ -621,7 +623,11 @@ pub fn otp_pick(json: &str, major: u32, platform: Platform) -> Result<Option<(St
                 return None;
             }
             let want = format!("OTP-{v}-macos-{arch}.tar.gz");
-            let sha = r.assets.iter().find(|a| a.name == want).and_then(asset_sha256)?;
+            let sha = r
+                .assets
+                .iter()
+                .find(|a| a.name == want)
+                .and_then(asset_sha256)?;
             Some((v.to_string(), sha))
         })
         .max_by_key(|(v, _)| version_key(v)))
@@ -639,7 +645,11 @@ pub fn elixir_build(
     let arch = otp_arch(platform)?;
     let sha256 = match sums {
         Some(t) => t.split_whitespace().next().and_then(hex64),
-        None => rel.digests.iter().find(|d| d.0 == major).map(|d| d.1.clone()),
+        None => rel
+            .digests
+            .iter()
+            .find(|d| d.0 == major)
+            .map(|d| d.1.clone()),
     }
     .ok_or_else(|| msg("GitHub has no usable sha256 for that Elixir build"))?;
     let (otp_version, otp_sha) = otp;
@@ -683,7 +693,10 @@ pub fn elixir_plan_for(version: &str, platform: Platform, fetcher: &dyn Fetcher)
                 }
             }
         }
-        if best.as_ref().is_some_and(|b| Some(&b.0) == rel.majors.first()) {
+        if best
+            .as_ref()
+            .is_some_and(|b| Some(&b.0) == rel.majors.first())
+        {
             break;
         }
     }

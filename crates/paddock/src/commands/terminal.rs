@@ -317,8 +317,13 @@ pub fn which(home: Option<&str>, tool: &str, json: bool) -> Result<()> {
                 Some(Family::Php) if tool == "php" => php::version_of(bin),
                 Some(Family::Node) if tool == "node" => probe::output(bin, &["--version"])
                     .map(|v| v.trim().trim_start_matches('v').to_string()),
-                Some(Family::Go) if tool == "go" => probe::output(bin, &["version"])
-                    .and_then(|v| v.split_whitespace().nth(2).map(|s| s.trim_start_matches("go").to_string())),
+                Some(Family::Go) if tool == "go" => {
+                    probe::output(bin, &["version"]).and_then(|v| {
+                        v.split_whitespace()
+                            .nth(2)
+                            .map(|s| s.trim_start_matches("go").to_string())
+                    })
+                }
                 Some(Family::Rust) if tool != "rustup" => probe::output(bin, &["--version"])
                     .and_then(|v| v.split_whitespace().nth(1).map(str::to_string)),
                 Some(Family::Ruby) if tool == "ruby" => probe::output(bin, &["--version"])

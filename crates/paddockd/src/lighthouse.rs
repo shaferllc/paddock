@@ -127,7 +127,9 @@ pub fn parse_html(html: &str) -> Page {
         }
         let closing = rest.starts_with("</");
         let ns = i + 1 + closing as usize;
-        let name_len = low[ns..].find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>').unwrap_or(low.len() - ns);
+        let name_len = low[ns..]
+            .find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
+            .unwrap_or(low.len() - ns);
         let name = &low[ns..ns + name_len];
         if name.is_empty() || !name.as_bytes()[0].is_ascii_alphabetic() {
             i += 1;
@@ -173,7 +175,13 @@ pub fn parse_html(html: &str) -> Page {
                     p.viewport = true;
                 }
             }
-            "link" if get("rel").is_some_and(|r| r.to_ascii_lowercase().split_whitespace().any(|w| w == "stylesheet")) => {
+            "link"
+                if get("rel").is_some_and(|r| {
+                    r.to_ascii_lowercase()
+                        .split_whitespace()
+                        .any(|w| w == "stylesheet")
+                }) =>
+            {
                 if let Some(h) = get("href").filter(|h| !h.is_empty()) {
                     p.styles.push(h.to_string());
                 }
@@ -216,13 +224,26 @@ pub fn classify(host: &str, doc_path: &str, raw: &str) -> Url {
     let raw = raw.trim();
     let raw = raw.split('#').next().unwrap_or("");
     let lower = raw.to_ascii_lowercase();
-    if raw.is_empty() || ["data:", "javascript:", "mailto:", "blob:", "about:"].iter().any(|s| lower.starts_with(s)) {
+    if raw.is_empty()
+        || ["data:", "javascript:", "mailto:", "blob:", "about:"]
+            .iter()
+            .any(|s| lower.starts_with(s))
+    {
         return Url::Skip;
     }
-    let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://")).or_else(|| lower.strip_prefix("//"));
+    let rest = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .or_else(|| lower.strip_prefix("//"));
     let path = if let Some(r) = rest {
         let hostport = r.split('/').next().unwrap_or("");
-        let h = hostport.rsplit_once(':').map_or(hostport, |(h, port)| if port.bytes().all(|b| b.is_ascii_digit()) { h } else { hostport });
+        let h = hostport.rsplit_once(':').map_or(hostport, |(h, port)| {
+            if port.bytes().all(|b| b.is_ascii_digit()) {
+                h
+            } else {
+                hostport
+            }
+        });
         if h != host.to_ascii_lowercase() {
             return Url::External;
         }
@@ -230,14 +251,21 @@ pub fn classify(host: &str, doc_path: &str, raw: &str) -> Url {
         raw[cut..].to_string()
     } else if raw.starts_with('/') {
         raw.to_string()
-    } else if raw.contains(':') && raw.split(':').next().is_some_and(|s| s.bytes().all(|b| b.is_ascii_alphabetic())) {
+    } else if raw.contains(':')
+        && raw
+            .split(':')
+            .next()
+            .is_some_and(|s| s.bytes().all(|b| b.is_ascii_alphabetic()))
+    {
         return Url::Skip; // some other scheme
     } else {
         let dir = doc_path.split(['?', '#']).next().unwrap_or("/");
         format!("{}/{raw}", &dir[..dir.rfind('/').unwrap_or(0)])
     };
     // Normalise ./ and ../ so the result is a plain absolute path.
-    let (pth, query) = path.split_once('?').map_or((path.as_str(), None), |(a, b)| (a, Some(b)));
+    let (pth, query) = path
+        .split_once('?')
+        .map_or((path.as_str(), None), |(a, b)| (a, Some(b)));
     let mut segs: Vec<&str> = vec![];
     for s in pth.split('/') {
         match s {
@@ -294,12 +322,25 @@ pub struct Finding {
     pub points: u32,
 }
 
-fn f(id: &'static str, points: u32, title: impl Into<String>, detail: impl Into<String>) -> Finding {
-    Finding { id, title: title.into(), detail: detail.into(), points }
+fn f(
+    id: &'static str,
+    points: u32,
+    title: impl Into<String>,
+    detail: impl Into<String>,
+) -> Finding {
+    Finding {
+        id,
+        title: title.into(),
+        detail: detail.into(),
+        points,
+    }
 }
 
 pub fn is_cached(h: &HashMap<String, String>) -> bool {
-    let cc = h.get("cache-control").map(|c| c.to_ascii_lowercase()).unwrap_or_default();
+    let cc = h
+        .get("cache-control")
+        .map(|c| c.to_ascii_lowercase())
+        .unwrap_or_default();
     if cc.contains("no-store") || cc.contains("no-cache") || cc.contains("max-age=0") {
         return false;
     }
@@ -314,91 +355,258 @@ fn kb(n: usize) -> String {
 pub fn evaluate(i: &Input) -> Vec<Finding> {
     let mut v = vec![];
     if !(200..300).contains(&i.status) {
-        v.push(f("status", 30, format!("The page answered {}", i.status), "The audit parsed whatever came back; fix the page first."));
+        v.push(f(
+            "status",
+            30,
+            format!("The page answered {}", i.status),
+            "The audit parsed whatever came back; fix the page first.",
+        ));
     }
     if i.ttfb_ms >= 600.0 {
-        v.push(f("ttfb", 15, "Slow server response (TTFB)", format!("{:.0} ms to the first byte; aim for under 200 ms.", i.ttfb_ms)));
+        v.push(f(
+            "ttfb",
+            15,
+            "Slow server response (TTFB)",
+            format!(
+                "{:.0} ms to the first byte; aim for under 200 ms.",
+                i.ttfb_ms
+            ),
+        ));
     } else if i.ttfb_ms >= 200.0 {
-        v.push(f("ttfb", 7, "Server response could be faster (TTFB)", format!("{:.0} ms to the first byte; aim for under 200 ms.", i.ttfb_ms)));
+        v.push(f(
+            "ttfb",
+            7,
+            "Server response could be faster (TTFB)",
+            format!(
+                "{:.0} ms to the first byte; aim for under 200 ms.",
+                i.ttfb_ms
+            ),
+        ));
     }
     if i.html_bytes > 500_000 {
-        v.push(f("html_size", 10, "Very large HTML document", format!("{} of HTML.", kb(i.html_bytes))));
+        v.push(f(
+            "html_size",
+            10,
+            "Very large HTML document",
+            format!("{} of HTML.", kb(i.html_bytes)),
+        ));
     } else if i.html_bytes > 100_000 {
-        v.push(f("html_size", 5, "Large HTML document", format!("{} of HTML; keep it under 100 KB.", kb(i.html_bytes))));
+        v.push(f(
+            "html_size",
+            5,
+            "Large HTML document",
+            format!("{} of HTML; keep it under 100 KB.", kb(i.html_bytes)),
+        ));
     }
     if !i.encoded && i.html_bytes > COMPRESS_MIN {
-        v.push(f("compression", 8, "HTML is not compressed", "No gzip/br Content-Encoding on the document."));
+        v.push(f(
+            "compression",
+            8,
+            "HTML is not compressed",
+            "No gzip/br Content-Encoding on the document.",
+        ));
     }
-    if !(h(i, "cache-control").is_some() || h(i, "etag").is_some() || h(i, "last-modified").is_some()) {
-        v.push(f("doc_cache", 2, "Document has no cache headers", "No Cache-Control, ETag or Last-Modified."));
+    if !(h(i, "cache-control").is_some()
+        || h(i, "etag").is_some()
+        || h(i, "last-modified").is_some())
+    {
+        v.push(f(
+            "doc_cache",
+            2,
+            "Document has no cache headers",
+            "No Cache-Control, ETag or Last-Modified.",
+        ));
     }
     if !i.https {
-        v.push(f("https", 8, "http is not redirected to https", "The proxy served the page over plain http."));
+        v.push(f(
+            "https",
+            8,
+            "http is not redirected to https",
+            "The proxy served the page over plain http.",
+        ));
     }
     // Head metadata
     if i.page.title.is_none() {
-        v.push(f("title", 5, "Missing <title>", "Add a short, unique page title."));
+        v.push(f(
+            "title",
+            5,
+            "Missing <title>",
+            "Add a short, unique page title.",
+        ));
     }
     if !i.page.description {
-        v.push(f("description", 3, "Missing meta description", "Add <meta name=\"description\" content=\"...\">."));
+        v.push(f(
+            "description",
+            3,
+            "Missing meta description",
+            "Add <meta name=\"description\" content=\"...\">.",
+        ));
     }
     if !i.page.viewport {
-        v.push(f("viewport", 8, "Missing viewport meta", "Mobile browsers will render the page at desktop width."));
+        v.push(f(
+            "viewport",
+            8,
+            "Missing viewport meta",
+            "Mobile browsers will render the page at desktop width.",
+        ));
     }
     let n = i.page.blocking_scripts.len() as u32;
     if n > 0 {
-        v.push(f("blocking_scripts", (4 * n).min(12), format!("{n} render-blocking script{} in <head>", plural(n)),
-            format!("Add defer or async: {}", i.page.blocking_scripts.iter().take(3).cloned().collect::<Vec<_>>().join(", "))));
+        v.push(f(
+            "blocking_scripts",
+            (4 * n).min(12),
+            format!("{n} render-blocking script{} in <head>", plural(n)),
+            format!(
+                "Add defer or async: {}",
+                i.page
+                    .blocking_scripts
+                    .iter()
+                    .take(3)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ));
     }
     let noalt = i.page.imgs.iter().filter(|m| !m.alt).count() as u32;
     if noalt > 0 {
-        v.push(f("img_alt", (2 * noalt).min(8), format!("{noalt} image{} without alt", plural(noalt)), "Add alt text (alt=\"\" for decoration)."));
+        v.push(f(
+            "img_alt",
+            (2 * noalt).min(8),
+            format!("{noalt} image{} without alt", plural(noalt)),
+            "Add alt text (alt=\"\" for decoration).",
+        ));
     }
     let nosize = i.page.imgs.iter().filter(|m| !m.sized).count() as u32;
     if nosize > 0 {
-        v.push(f("img_size", nosize.min(5), format!("{nosize} image{} without width and height", plural(nosize)), "Missing dimensions cause layout shift."));
+        v.push(f(
+            "img_size",
+            nosize.min(5),
+            format!("{nosize} image{} without width and height", plural(nosize)),
+            "Missing dimensions cause layout shift.",
+        ));
     }
     // Assets
     let measured: Vec<&Asset> = i.assets.iter().filter(|a| a.status != 0).collect();
     let total: usize = measured.iter().map(|a| a.bytes).sum::<usize>() + i.transfer_bytes;
     let count = i.assets.len() + i.external + 1;
     if count > 60 {
-        v.push(f("requests", 5, format!("{count} requests for one page"), "Bundle or lazy-load to cut the request count."));
+        v.push(f(
+            "requests",
+            5,
+            format!("{count} requests for one page"),
+            "Bundle or lazy-load to cut the request count.",
+        ));
     }
     if total > 5_000_000 {
-        v.push(f("weight", 10, "Page weight over 5 MB", format!("{} transferred (same-host assets).", kb(total))));
+        v.push(f(
+            "weight",
+            10,
+            "Page weight over 5 MB",
+            format!("{} transferred (same-host assets).", kb(total)),
+        ));
     } else if total > 2_000_000 {
-        v.push(f("weight", 5, "Page weight over 2 MB", format!("{} transferred (same-host assets).", kb(total))));
+        v.push(f(
+            "weight",
+            5,
+            "Page weight over 2 MB",
+            format!("{} transferred (same-host assets).", kb(total)),
+        ));
     }
     let bad: Vec<&&Asset> = measured.iter().filter(|a| a.status >= 400).collect();
     if !bad.is_empty() {
         let n = bad.len() as u32;
-        v.push(f("asset_errors", (2 * n).min(10), format!("{n} asset{} failed to load", plural(n)), bad.iter().take(3).map(|a| format!("{} -> {}", a.url, a.status)).collect::<Vec<_>>().join(", ")));
+        v.push(f(
+            "asset_errors",
+            (2 * n).min(10),
+            format!("{n} asset{} failed to load", plural(n)),
+            bad.iter()
+                .take(3)
+                .map(|a| format!("{} -> {}", a.url, a.status))
+                .collect::<Vec<_>>()
+                .join(", "),
+        ));
     }
     let text = |a: &&&Asset| a.status < 400 && (a.kind == "css" || a.kind == "js");
-    let plain: Vec<&&Asset> = measured.iter().filter(|a| text(a) && !a.encoded && a.bytes > COMPRESS_MIN).collect();
+    let plain: Vec<&&Asset> = measured
+        .iter()
+        .filter(|a| text(a) && !a.encoded && a.bytes > COMPRESS_MIN)
+        .collect();
     if !plain.is_empty() {
-        v.push(f("asset_compression", 5, format!("{} CSS/JS file{} not compressed", plain.len(), plural(plain.len() as u32)), plain.iter().take(3).map(|a| a.url.clone()).collect::<Vec<_>>().join(", ")));
+        v.push(f(
+            "asset_compression",
+            5,
+            format!(
+                "{} CSS/JS file{} not compressed",
+                plain.len(),
+                plural(plain.len() as u32)
+            ),
+            plain
+                .iter()
+                .take(3)
+                .map(|a| a.url.clone())
+                .collect::<Vec<_>>()
+                .join(", "),
+        ));
     }
-    let uncached: Vec<&&Asset> = measured.iter().filter(|a| a.status < 400 && !a.cached).collect();
+    let uncached: Vec<&&Asset> = measured
+        .iter()
+        .filter(|a| a.status < 400 && !a.cached)
+        .collect();
     if !uncached.is_empty() {
-        v.push(f("asset_cache", 5, format!("{} asset{} without long-lived cache headers", uncached.len(), plural(uncached.len() as u32)), uncached.iter().take(3).map(|a| a.url.clone()).collect::<Vec<_>>().join(", ")));
+        v.push(f(
+            "asset_cache",
+            5,
+            format!(
+                "{} asset{} without long-lived cache headers",
+                uncached.len(),
+                plural(uncached.len() as u32)
+            ),
+            uncached
+                .iter()
+                .take(3)
+                .map(|a| a.url.clone())
+                .collect::<Vec<_>>()
+                .join(", "),
+        ));
     }
     // Security headers (a dev server, so each is worth a little)
     if i.https && h(i, "strict-transport-security").is_none() {
-        v.push(f("hsts", 3, "No Strict-Transport-Security", "Add an HSTS header."));
+        v.push(f(
+            "hsts",
+            3,
+            "No Strict-Transport-Security",
+            "Add an HSTS header.",
+        ));
     }
     if h(i, "x-content-type-options").is_none() {
         v.push(f("xcto", 2, "No X-Content-Type-Options", "Send `nosniff`."));
     }
-    if h(i, "x-frame-options").is_none() && !h(i, "content-security-policy").is_some_and(|c| c.contains("frame-ancestors")) {
-        v.push(f("framing", 2, "Page can be framed by any site", "Send X-Frame-Options or CSP frame-ancestors."));
+    if h(i, "x-frame-options").is_none()
+        && !h(i, "content-security-policy").is_some_and(|c| c.contains("frame-ancestors"))
+    {
+        v.push(f(
+            "framing",
+            2,
+            "Page can be framed by any site",
+            "Send X-Frame-Options or CSP frame-ancestors.",
+        ));
     }
     if h(i, "content-security-policy").is_none() {
-        v.push(f("csp", 2, "No Content-Security-Policy", "A CSP limits what injected script can do."));
+        v.push(f(
+            "csp",
+            2,
+            "No Content-Security-Policy",
+            "A CSP limits what injected script can do.",
+        ));
     }
     if h(i, "referrer-policy").is_none() {
-        v.push(f("referrer", 1, "No Referrer-Policy", "Send strict-origin-when-cross-origin."));
+        v.push(f(
+            "referrer",
+            1,
+            "No Referrer-Policy",
+            "Send strict-origin-when-cross-origin.",
+        ));
     }
     v
 }
@@ -408,7 +616,11 @@ fn h<'a>(i: &'a Input, k: &str) -> Option<&'a str> {
 }
 
 fn plural<T: PartialEq + From<u8>>(n: T) -> &'static str {
-    if n == T::from(1) { "" } else { "s" }
+    if n == T::from(1) {
+        ""
+    } else {
+        "s"
+    }
 }
 
 pub fn score(findings: &[Finding]) -> u32 {
@@ -416,16 +628,38 @@ pub fn score(findings: &[Finding]) -> u32 {
 }
 
 fn sev(points: u32) -> &'static str {
-    if points >= 8 { "bad" } else if points >= 3 { "warn" } else { "info" }
+    if points >= 8 {
+        "bad"
+    } else if points >= 3 {
+        "warn"
+    } else {
+        "info"
+    }
 }
 
 /// What changed between two runs (newest first in the history).
 pub fn diff(cur: &Value, prev: &Value) -> Value {
-    let ids = |v: &Value| v["findings"].as_array().map(|a| a.iter().filter_map(|f| f["id"].as_str().map(str::to_string)).collect::<Vec<_>>()).unwrap_or_default();
+    let ids = |v: &Value| {
+        v["findings"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|f| f["id"].as_str().map(str::to_string))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
     let (c, p) = (ids(cur), ids(prev));
     let pick = |v: &Value, wanted: &[String], not: &[String]| -> Vec<Value> {
-        v["findings"].as_array().into_iter().flatten()
-            .filter(|f| f["id"].as_str().is_some_and(|id| wanted.iter().any(|w| w == id) && !not.iter().any(|n| n == id)))
+        v["findings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|f| {
+                f["id"].as_str().is_some_and(|id| {
+                    wanted.iter().any(|w| w == id) && !not.iter().any(|n| n == id)
+                })
+            })
             .map(|f| json!({"id": f["id"], "title": f["title"], "points": f["points"]}))
             .collect()
     };
@@ -480,13 +714,22 @@ async fn fetch(t: &Target, path: &str, enc: &str, keep: usize, cap: usize) -> Re
                 }
             }
         }
-        Ok(Resp { status, headers, bytes, body, ttfb_ms })
+        Ok(Resp {
+            status,
+            headers,
+            bytes,
+            body,
+            ttfb_ms,
+        })
     };
-    timeout(REQ_TIMEOUT, go).await.map_err(|_| "timed out".to_string())?
+    timeout(REQ_TIMEOUT, go)
+        .await
+        .map_err(|_| "timed out".to_string())?
 }
 
 fn encoded(h: &HashMap<String, String>) -> bool {
-    h.get("content-encoding").is_some_and(|e| !e.is_empty() && !e.eq_ignore_ascii_case("identity"))
+    h.get("content-encoding")
+        .is_some_and(|e| !e.is_empty() && !e.eq_ignore_ascii_case("identity"))
 }
 
 fn median(mut v: Vec<f64>) -> f64 {
@@ -495,7 +738,9 @@ fn median(mut v: Vec<f64>) -> f64 {
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 fn site_host(site: &str) -> Result<String, String> {
@@ -516,20 +761,42 @@ async fn audit(site: &str, host: &str, path: &str) -> Result<Value, String> {
 /// The audit proper, against a connected [`Target`]: this daemon's proxy, or (`remote`) a real
 /// site at the address [`crate::loadtest::remote_target`] resolved and checked. A remote run never
 /// keeps a query string (asset URLs and redirects can carry signed tokens).
-async fn audit_target(site: &str, host: &str, path: &str, target: Target, https: bool, remote: bool) -> Result<Value, String> {
-    let first = fetch(&target, path, "gzip, br", HTML_PARSE_MAX, 8 << 20).await.map_err(|e| format!("could not fetch the page: {e}"))?;
+async fn audit_target(
+    site: &str,
+    host: &str,
+    path: &str,
+    target: Target,
+    https: bool,
+    remote: bool,
+) -> Result<Value, String> {
+    let first = fetch(&target, path, "gzip, br", HTML_PARSE_MAX, 8 << 20)
+        .await
+        .map_err(|e| format!("could not fetch the page: {e}"))?;
     let mut ttfb = vec![first.ttfb_ms];
     let is_enc = encoded(&first.headers);
     // Parse the identity body: a compressed one can't be read here.
     let body = if is_enc {
-        let r = fetch(&target, path, "identity", HTML_PARSE_MAX, 8 << 20).await.map_err(|e| format!("could not fetch the page: {e}"))?;
+        let r = fetch(&target, path, "identity", HTML_PARSE_MAX, 8 << 20)
+            .await
+            .map_err(|e| format!("could not fetch the page: {e}"))?;
         ttfb.push(r.ttfb_ms);
         r
     } else {
-        Resp { status: first.status, headers: first.headers.clone(), bytes: first.bytes, body: first.body.clone(), ttfb_ms: first.ttfb_ms }
+        Resp {
+            status: first.status,
+            headers: first.headers.clone(),
+            bytes: first.bytes,
+            body: first.body.clone(),
+            ttfb_ms: first.ttfb_ms,
+        }
     };
     while ttfb.len() < 3 {
-        ttfb.push(fetch(&target, path, "gzip, br", 0, 8 << 20).await.map(|r| r.ttfb_ms).unwrap_or(first.ttfb_ms));
+        ttfb.push(
+            fetch(&target, path, "gzip, br", 0, 8 << 20)
+                .await
+                .map(|r| r.ttfb_ms)
+                .unwrap_or(first.ttfb_ms),
+        );
     }
     let page = parse_html(&String::from_utf8_lossy(&body.body));
 
@@ -562,10 +829,28 @@ async fn audit_target(site: &str, host: &str, path: &str, target: Target, https:
     want.truncate(MAX_ASSETS);
     let mut assets = vec![];
     for (kind, url) in want {
-        let shown = if remote { url.split('?').next().unwrap_or("/").to_string() } else { url.clone() };
+        let shown = if remote {
+            url.split('?').next().unwrap_or("/").to_string()
+        } else {
+            url.clone()
+        };
         let a = match fetch(&target, &url, "gzip, br", 0, ASSET_CAP).await {
-            Ok(r) => Asset { kind, url: shown, status: r.status, bytes: r.bytes, encoded: encoded(&r.headers), cached: is_cached(&r.headers) },
-            Err(_) => Asset { kind, url: shown, status: 599, bytes: 0, encoded: false, cached: false },
+            Ok(r) => Asset {
+                kind,
+                url: shown,
+                status: r.status,
+                bytes: r.bytes,
+                encoded: encoded(&r.headers),
+                cached: is_cached(&r.headers),
+            },
+            Err(_) => Asset {
+                kind,
+                url: shown,
+                status: 599,
+                bytes: 0,
+                encoded: false,
+                cached: false,
+            },
         };
         assets.push(a);
     }
@@ -585,7 +870,10 @@ async fn audit_target(site: &str, host: &str, path: &str, target: Target, https:
     let mut findings = evaluate(&input);
     if remote {
         // Redirects are not followed; say where it went (origin and path only).
-        let loc = first.headers.get("location").map(|l| crate::envtarget::strip_queries(l));
+        let loc = first
+            .headers
+            .get("location")
+            .map(|l| crate::envtarget::strip_queries(l));
         for f in findings.iter_mut() {
             f.detail = crate::envtarget::strip_queries(&f.detail);
             if f.id == "status" && (300..400).contains(&input.status) {
@@ -620,17 +908,29 @@ struct State {
 }
 
 fn file() -> Option<std::path::PathBuf> {
-    paddock_core::paths::state_dir(None).ok().map(|d| d.join("lighthouse.json"))
+    paddock_core::paths::state_dir(None)
+        .ok()
+        .map(|d| d.join("lighthouse.json"))
 }
 
 fn state() -> &'static Mutex<State> {
     static S: OnceLock<Mutex<State>> = OnceLock::new();
-    S.get_or_init(|| Mutex::new(file().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()))
+    S.get_or_init(|| {
+        Mutex::new(
+            file()
+                .and_then(|p| std::fs::read(p).ok())
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default(),
+        )
+    })
 }
 
 fn save(s: &State) {
     if let Some(p) = file() {
-        if let Err(e) = serde_json::to_vec(s).map_err(Into::into).and_then(|b| crate::pulse::write_private(&p, &b)) {
+        if let Err(e) = serde_json::to_vec(s)
+            .map_err(Into::into)
+            .and_then(|b| crate::pulse::write_private(&p, &b))
+        {
             tracing::warn!(error = %e, "lighthouse: could not save history");
         }
     }
@@ -640,7 +940,11 @@ impl State {
     fn push_run(&mut self, run: Value) {
         // Local runs are filed under the site name (as they always were); a remote run under
         // `site@environment` (or `host@environment`), so production never diffs against local.
-        let site = run["key"].as_str().or(run["site"].as_str()).unwrap_or("").to_string();
+        let site = run["key"]
+            .as_str()
+            .or(run["site"].as_str())
+            .unwrap_or("")
+            .to_string();
         if !self.runs.contains_key(&site) && self.runs.len() >= MAX_SITES {
             return;
         }
@@ -675,7 +979,9 @@ impl State {
 struct Guard(&'static AtomicBool);
 impl Guard {
     fn take(b: &'static AtomicBool) -> Option<Guard> {
-        b.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).ok().map(|_| Guard(b))
+        b.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| Guard(b))
     }
 }
 impl Drop for Guard {
@@ -691,7 +997,9 @@ pub async fn run_audit(site: &str, path: &str) -> Result<Value, String> {
     let path = validate(path, 1, 1)?;
     let host = site_host(site)?;
     let _g = Guard::take(&AUDITING).ok_or("an audit is already running")?;
-    let run = timeout(AUDIT_TIMEOUT, audit(site, &host, &path)).await.map_err(|_| "the audit took longer than 40 s".to_string())??;
+    let run = timeout(AUDIT_TIMEOUT, audit(site, &host, &path))
+        .await
+        .map_err(|_| "the audit took longer than 40 s".to_string())??;
     let mut s = state().lock().unwrap();
     s.push_run(run.clone());
     save(&s);
@@ -714,7 +1022,13 @@ pub(crate) struct Remote {
 }
 
 impl Remote {
-    pub(crate) fn plan(site: &str, env: &str, url: Option<&str>, path: Option<&str>, confirm: bool) -> Result<Remote, String> {
+    pub(crate) fn plan(
+        site: &str,
+        env: &str,
+        url: Option<&str>,
+        path: Option<&str>,
+        confirm: bool,
+    ) -> Result<Remote, String> {
         let r = crate::envtarget::resolve(site, env, url)?;
         if !confirm {
             return Err(format!(
@@ -745,18 +1059,45 @@ impl Remote {
 }
 
 /// The light audit of a real site: resolve once, public addresses only, connect to that address.
-pub async fn run_remote(site: &str, env: &str, url: Option<&str>, path: Option<&str>, confirm: bool) -> Result<Value, String> {
+pub async fn run_remote(
+    site: &str,
+    env: &str,
+    url: Option<&str>,
+    path: Option<&str>,
+    confirm: bool,
+) -> Result<Value, String> {
     let plan = Remote::plan(site, env, url, path, confirm)?;
     if !REMOTE_WINDOW.allow(REMOTE_PER_MIN, Duration::from_secs(60)) {
-        return Err(format!("at most {REMOTE_PER_MIN} audits of real sites a minute; wait a little"));
+        return Err(format!(
+            "at most {REMOTE_PER_MIN} audits of real sites a minute; wait a little"
+        ));
     }
     let _g = Guard::take(&AUDITING).ok_or("an audit is already running")?;
     let target = crate::loadtest::remote_target(&plan.r.t, &plan.path, 1, 20).await?;
-    let mut run = timeout(REMOTE_AUDIT_TIMEOUT, audit_target(&plan.label(), &plan.r.t.host, &plan.path, target, plan.r.t.https, true))
-        .await
-        .map_err(|_| "the audit took longer than 60 s".to_string())??;
+    let mut run = timeout(
+        REMOTE_AUDIT_TIMEOUT,
+        audit_target(
+            &plan.label(),
+            &plan.r.t.host,
+            &plan.path,
+            target,
+            plan.r.t.https,
+            true,
+        ),
+    )
+    .await
+    .map_err(|_| "the audit took longer than 60 s".to_string())??;
     plan.tag(&mut run);
-    crate::envtarget::audit("lighthouse", &plan.r.env, &plan.r.t.origin(), &format!("path={} score={}", plan.path.split('?').next().unwrap_or("/"), run["score"]));
+    crate::envtarget::audit(
+        "lighthouse",
+        &plan.r.env,
+        &plan.r.t.origin(),
+        &format!(
+            "path={} score={}",
+            plan.path.split('?').next().unwrap_or("/"),
+            run["score"]
+        ),
+    );
     let mut s = state().lock().unwrap();
     s.push_run(run.clone());
     save(&s);
@@ -766,19 +1107,26 @@ pub async fn run_remote(site: &str, env: &str, url: Option<&str>, path: Option<&
 // ---- optional full Lighthouse -----------------------------------------------------------------
 
 fn on_path(name: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
+    std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
 }
 
 /// The command prefix that runs Lighthouse here, found once (a `--version` probe, 20 s cap).
 async fn full_cmd() -> Option<&'static Vec<String>> {
     static CMD: tokio::sync::OnceCell<Option<Vec<String>>> = tokio::sync::OnceCell::const_new();
     CMD.get_or_init(|| async {
-        for c in [vec!["lighthouse"], vec!["npx", "--no-install", "lighthouse"]] {
+        for c in [
+            vec!["lighthouse"],
+            vec!["npx", "--no-install", "lighthouse"],
+        ] {
             if !on_path(c[0]) {
                 continue;
             }
             let mut cmd = tokio::process::Command::new(c[0]);
-            cmd.args(&c[1..]).arg("--version").stdin(std::process::Stdio::null()).kill_on_drop(true);
+            cmd.args(&c[1..])
+                .arg("--version")
+                .stdin(std::process::Stdio::null())
+                .kill_on_drop(true);
             if let Ok(Ok(o)) = timeout(Duration::from_secs(20), cmd.output()).await {
                 if o.status.success() {
                     return Some(c.iter().map(|s| s.to_string()).collect());
@@ -796,7 +1144,12 @@ fn category_scores(out: &[u8]) -> Option<Value> {
     let cats = v["categories"].as_object()?;
     let m: serde_json::Map<String, Value> = cats
         .iter()
-        .filter_map(|(k, c)| Some((k.clone(), json!({"title": c["title"], "score": (c["score"].as_f64()? * 100.0).round()}))))
+        .filter_map(|(k, c)| {
+            Some((
+                k.clone(),
+                json!({"title": c["title"], "score": (c["score"].as_f64()? * 100.0).round()}),
+            ))
+        })
         .collect();
     (!m.is_empty()).then(|| Value::Object(m))
 }
@@ -807,13 +1160,23 @@ pub(crate) fn chrome_flags(pin: Option<(&str, std::net::IpAddr)>) -> String {
     match pin {
         None => "--chrome-flags=--headless=new".into(),
         Some((host, ip)) => {
-            let ip = if ip.is_ipv6() { format!("[{ip}]") } else { ip.to_string() };
+            let ip = if ip.is_ipv6() {
+                format!("[{ip}]")
+            } else {
+                ip.to_string()
+            };
             format!("--chrome-flags=--headless=new --host-resolver-rules=\"MAP {host} {ip},MAP * ~NOTFOUND\"")
         }
     }
 }
 
-async fn run_full(site: String, url: String, cmd: &'static Vec<String>, flags: String, meta: Value) {
+async fn run_full(
+    site: String,
+    url: String,
+    cmd: &'static Vec<String>,
+    flags: String,
+    meta: Value,
+) {
     use tokio::io::AsyncReadExt;
     let outcome = async {
         let mut c = tokio::process::Command::new(&cmd[0]);
@@ -829,12 +1192,23 @@ async fn run_full(site: String, url: String, cmd: &'static Vec<String>, flags: S
         let mut out = child.stdout.take().ok_or("no stdout")?;
         let work = async {
             let mut buf = vec![];
-            let _ = (&mut out).take(FULL_OUT_MAX as u64).read_to_end(&mut buf).await;
+            let _ = (&mut out)
+                .take(FULL_OUT_MAX as u64)
+                .read_to_end(&mut buf)
+                .await;
             let st = child.wait().await.map_err(|e| e.to_string())?;
             Ok::<_, String>((st.success(), buf))
         };
-        let (ok, buf) = timeout(FULL_TIMEOUT, work).await.map_err(|_| "Lighthouse took longer than 90 s and was stopped".to_string())??;
-        category_scores(&buf).ok_or_else(|| if ok { "Lighthouse printed no category scores".to_string() } else { "Lighthouse failed (is Chrome installed?)".to_string() })
+        let (ok, buf) = timeout(FULL_TIMEOUT, work)
+            .await
+            .map_err(|_| "Lighthouse took longer than 90 s and was stopped".to_string())??;
+        category_scores(&buf).ok_or_else(|| {
+            if ok {
+                "Lighthouse printed no category scores".to_string()
+            } else {
+                "Lighthouse failed (is Chrome installed?)".to_string()
+            }
+        })
     }
     .await;
     let mut rec = match outcome {
@@ -856,9 +1230,14 @@ async fn run_full(site: String, url: String, cmd: &'static Vec<String>, flags: S
 }
 
 async fn start_full(site: &str) -> Result<(), String> {
-    let cmd = full_cmd().await.ok_or("Lighthouse is not installed (npm i -g lighthouse)")?;
+    let cmd = full_cmd()
+        .await
+        .ok_or("Lighthouse is not installed (npm i -g lighthouse)")?;
     let host = site_host(site)?;
-    if FULL_BUSY.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+    if FULL_BUSY
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
         return Err("a Lighthouse run is already in progress".into());
     }
     let url = match prepare(&host, "/").await {
@@ -869,17 +1248,30 @@ async fn start_full(site: &str) -> Result<(), String> {
         }
     };
     *FULL_SITE.lock().unwrap() = Some(site.to_string());
-    tokio::spawn(run_full(site.to_string(), url, cmd, chrome_flags(None), json!({})));
+    tokio::spawn(run_full(
+        site.to_string(),
+        url,
+        cmd,
+        chrome_flags(None),
+        json!({}),
+    ));
     Ok(())
 }
 
 /// Real Lighthouse against a real site, with Chrome pinned to the checked address.
 async fn start_full_remote(plan: Remote) -> Result<(), String> {
-    let cmd = full_cmd().await.ok_or("Lighthouse is not installed (npm i -g lighthouse)")?;
+    let cmd = full_cmd()
+        .await
+        .ok_or("Lighthouse is not installed (npm i -g lighthouse)")?;
     if !REMOTE_WINDOW.allow(REMOTE_PER_MIN, Duration::from_secs(60)) {
-        return Err(format!("at most {REMOTE_PER_MIN} runs against real sites a minute; wait a little"));
+        return Err(format!(
+            "at most {REMOTE_PER_MIN} runs against real sites a minute; wait a little"
+        ));
     }
-    if FULL_BUSY.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+    if FULL_BUSY
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
         return Err("a Lighthouse run is already in progress".into());
     }
     let target = match crate::loadtest::remote_target(&plan.r.t, &plan.path, 1, 20).await {
@@ -890,9 +1282,18 @@ async fn start_full_remote(plan: Remote) -> Result<(), String> {
         }
     };
     // No query string reaches the process list, the history file or the audit line.
-    let url = format!("{}{}", plan.r.t.origin(), plan.path.split('?').next().unwrap_or("/"));
+    let url = format!(
+        "{}{}",
+        plan.r.t.origin(),
+        plan.path.split('?').next().unwrap_or("/")
+    );
     let flags = chrome_flags(Some((&plan.r.t.host, target.addr.ip())));
-    crate::envtarget::audit("lighthouse-full", &plan.r.env, &plan.r.t.origin(), &format!("path={}", plan.path.split('?').next().unwrap_or("/")));
+    crate::envtarget::audit(
+        "lighthouse-full",
+        &plan.r.env,
+        &plan.r.t.origin(),
+        &format!("path={}", plan.path.split('?').next().unwrap_or("/")),
+    );
     *FULL_SITE.lock().unwrap() = Some(plan.key.clone());
     let meta = json!({"environment": plan.r.env, "target": plan.r.t.origin()});
     tokio::spawn(run_full(plan.key, url, cmd, flags, meta));
@@ -904,19 +1305,34 @@ async fn start_full_remote(plan: Remote) -> Result<(), String> {
 pub const PAGE: &str = include_str!("lighthouse.html");
 
 pub fn handles(path: &str) -> bool {
-    matches!(path, "/lighthouse" | "/lighthouse.json" | "/lighthouse/run" | "/lighthouse/full")
+    matches!(
+        path,
+        "/lighthouse" | "/lighthouse.json" | "/lighthouse/run" | "/lighthouse/full"
+    )
 }
 
 pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dumps::DumpsBody> {
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
     let plain = |s: StatusCode, m: &'static str| crate::tinker::reply(s, "text/plain", m);
-    if !crate::tinker::same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    if !crate::tinker::same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return plain(StatusCode::FORBIDDEN, "forbidden");
     }
     let token = crate::tinker::token_ok(hdr("x-paddock-tinker").as_deref());
-    let json_reply = |v: Value| crate::tinker::reply(StatusCode::OK, "application/json", &v.to_string());
+    let json_reply =
+        |v: Value| crate::tinker::reply(StatusCode::OK, "application/json", &v.to_string());
     match (req.method().clone(), req.uri().path()) {
-        (Method::GET, "/lighthouse") => crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", PAGE),
+        (Method::GET, "/lighthouse") => {
+            crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", PAGE)
+        }
         (Method::GET, "/lighthouse.json") => {
             let mut v = state().lock().unwrap().view();
             v["sites"] = json!(crate::tinker::site_names());
@@ -933,7 +1349,11 @@ pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dump
                 return plain(StatusCode::FORBIDDEN, "forbidden");
             }
             let full = p.ends_with("full");
-            let Ok(raw) = http_body_util::Limited::new(req.into_body(), 4096).collect().await.map(|c| c.to_bytes()) else {
+            let Ok(raw) = http_body_util::Limited::new(req.into_body(), 4096)
+                .collect()
+                .await
+                .map(|c| c.to_bytes())
+            else {
                 return plain(StatusCode::BAD_REQUEST, "bad body");
             };
             let v: Value = serde_json::from_slice(&raw).unwrap_or_default();
@@ -944,15 +1364,19 @@ pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dump
             let url = v["url"].as_str().map(str::trim).filter(|u| !u.is_empty());
             if url.is_some() || !(env.is_empty() || env == "local") {
                 let (path, confirm) = (v["path"].as_str(), v["confirm"].as_bool() == Some(true));
-                return json_reply(if full {
-                    match Remote::plan(&site, &env, url, path, confirm) {
-                        Ok(plan) => start_full_remote(plan).await.map(|()| json!({"ok": true})),
-                        Err(e) => Err(e),
+                return json_reply(
+                    if full {
+                        match Remote::plan(&site, &env, url, path, confirm) {
+                            Ok(plan) => start_full_remote(plan).await.map(|()| json!({"ok": true})),
+                            Err(e) => Err(e),
+                        }
+                    } else {
+                        run_remote(&site, &env, url, path, confirm)
+                            .await
+                            .map(|run| json!({"ok": true, "run": run}))
                     }
-                } else {
-                    run_remote(&site, &env, url, path, confirm).await.map(|run| json!({"ok": true, "run": run}))
-                }
-                .unwrap_or_else(|e| json!({"ok": false, "error": e})));
+                    .unwrap_or_else(|e| json!({"ok": false, "error": e})),
+                );
             }
             json_reply(if full {
                 match start_full(&site).await {
@@ -998,12 +1422,46 @@ mod tests {
         assert_eq!(p.title.as_deref(), Some("Hello"));
         assert!(p.viewport && p.description);
         assert_eq!(p.styles, ["/app.css?v=3", "theme.css"]);
-        assert_eq!(p.scripts, ["/blocking.js", "/a.js", "/b.js", "/m.js", "https://cdn.example.com/lib.js"]);
+        assert_eq!(
+            p.scripts,
+            [
+                "/blocking.js",
+                "/a.js",
+                "/b.js",
+                "/m.js",
+                "https://cdn.example.com/lib.js"
+            ]
+        );
         assert_eq!(p.blocking_scripts, ["/blocking.js"]); // defer/async/module and body scripts are fine
-        assert_eq!(p.imgs.len(), 3, "script/style bodies and comments are skipped");
-        assert_eq!(p.imgs[0], Img { src: "/logo.png".into(), alt: true, sized: true });
-        assert_eq!(p.imgs[1], Img { src: "hero.jpg".into(), alt: true, sized: false }); // alt="" counts
-        assert_eq!(p.imgs[2], Img { src: "/raw.png".into(), alt: false, sized: false }); // '>' inside a quoted value
+        assert_eq!(
+            p.imgs.len(),
+            3,
+            "script/style bodies and comments are skipped"
+        );
+        assert_eq!(
+            p.imgs[0],
+            Img {
+                src: "/logo.png".into(),
+                alt: true,
+                sized: true
+            }
+        );
+        assert_eq!(
+            p.imgs[1],
+            Img {
+                src: "hero.jpg".into(),
+                alt: true,
+                sized: false
+            }
+        ); // alt="" counts
+        assert_eq!(
+            p.imgs[2],
+            Img {
+                src: "/raw.png".into(),
+                alt: false,
+                sized: false
+            }
+        ); // '>' inside a quoted value
         let empty = parse_html("<html><head><title></title></head>");
         assert!(empty.title.is_none() && !empty.viewport && !empty.description);
         // Truncated and hostile input never panics or loops.
@@ -1019,13 +1477,28 @@ mod tests {
         assert_eq!(classify("a.test", "/", "/x.css"), l("/x.css"));
         assert_eq!(classify("a.test", "/", "x.css"), l("/x.css"));
         assert_eq!(classify("a.test", "/blog/post", "x.css"), l("/blog/x.css"));
-        assert_eq!(classify("a.test", "/blog/post/", "../x.css?v=1"), l("/blog/x.css?v=1"));
-        assert_eq!(classify("a.test", "/", "https://A.test/build/app.js#x"), l("/build/app.js"));
+        assert_eq!(
+            classify("a.test", "/blog/post/", "../x.css?v=1"),
+            l("/blog/x.css?v=1")
+        );
+        assert_eq!(
+            classify("a.test", "/", "https://A.test/build/app.js#x"),
+            l("/build/app.js")
+        );
         assert_eq!(classify("a.test", "/", "//a.test:8443/x.js"), l("/x.js"));
-        assert_eq!(classify("a.test", "/", "https://cdn.example.com/x.js"), Url::External);
+        assert_eq!(
+            classify("a.test", "/", "https://cdn.example.com/x.js"),
+            Url::External
+        );
         assert_eq!(classify("a.test", "/", "//evil.test/x.js"), Url::External);
-        assert_eq!(classify("a.test", "/", "https://a.test.evil.com/x.js"), Url::External);
-        assert_eq!(classify("a.test", "/", "data:image/png;base64,AAA"), Url::Skip);
+        assert_eq!(
+            classify("a.test", "/", "https://a.test.evil.com/x.js"),
+            Url::External
+        );
+        assert_eq!(
+            classify("a.test", "/", "data:image/png;base64,AAA"),
+            Url::Skip
+        );
         assert_eq!(classify("a.test", "/", "javascript:void(0)"), Url::Skip);
         assert_eq!(classify("a.test", "/", ""), Url::Skip);
         assert_eq!(classify("a.test", "/", "/a b.css"), Url::Skip);
@@ -1033,7 +1506,14 @@ mod tests {
 
     fn base() -> Input {
         let mut headers = HashMap::new();
-        for k in ["cache-control", "strict-transport-security", "x-content-type-options", "x-frame-options", "content-security-policy", "referrer-policy"] {
+        for k in [
+            "cache-control",
+            "strict-transport-security",
+            "x-content-type-options",
+            "x-frame-options",
+            "content-security-policy",
+            "referrer-policy",
+        ] {
             headers.insert(k.to_string(), "x".to_string());
         }
         Input {
@@ -1044,7 +1524,12 @@ mod tests {
             transfer_bytes: 1500,
             encoded: true,
             https: true,
-            page: Page { title: Some("t".into()), description: true, viewport: true, ..Default::default() },
+            page: Page {
+                title: Some("t".into()),
+                description: true,
+                viewport: true,
+                ..Default::default()
+            },
             assets: vec![],
             external: 0,
         }
@@ -1052,8 +1537,22 @@ mod tests {
     fn ids(i: &Input) -> Vec<&'static str> {
         evaluate(i).iter().map(|f| f.id).collect()
     }
-    fn asset(kind: &'static str, url: &str, status: u16, bytes: usize, encoded: bool, cached: bool) -> Asset {
-        Asset { kind, url: url.into(), status, bytes, encoded, cached }
+    fn asset(
+        kind: &'static str,
+        url: &str,
+        status: u16,
+        bytes: usize,
+        encoded: bool,
+        cached: bool,
+    ) -> Asset {
+        Asset {
+            kind,
+            url: url.into(),
+            status,
+            bytes,
+            encoded,
+            cached,
+        }
     }
 
     #[test]
@@ -1065,7 +1564,11 @@ mod tests {
             let mut i = base();
             m(&mut i);
             let fs = evaluate(&i);
-            assert_eq!(fs.iter().map(|f| f.id).collect::<Vec<_>>(), [want], "{want}");
+            assert_eq!(
+                fs.iter().map(|f| f.id).collect::<Vec<_>>(),
+                [want],
+                "{want}"
+            );
             assert_eq!(fs[0].points, pts, "{want}");
         };
         case(|i| i.status = 500, "status", 30);
@@ -1077,7 +1580,10 @@ mod tests {
         let mut tiny = base();
         tiny.encoded = false;
         tiny.html_bytes = 800;
-        assert!(evaluate(&tiny).is_empty(), "under 1400 B is not worth compressing");
+        assert!(
+            evaluate(&tiny).is_empty(),
+            "under 1400 B is not worth compressing"
+        );
     }
 
     #[test]
@@ -1087,15 +1593,56 @@ mod tests {
             m(&mut i);
             assert_eq!(ids(&i), want);
         };
-        case(|i| { i.headers.clear(); i.https = false; }, &["doc_cache", "https", "xcto", "framing", "csp", "referrer"]);
-        case(|i| { i.headers.remove("strict-transport-security"); }, &["hsts"]);
-        case(|i| { i.headers.remove("x-frame-options"); i.headers.insert("content-security-policy".into(), "frame-ancestors 'none'".into()); }, &[]);
+        case(
+            |i| {
+                i.headers.clear();
+                i.https = false;
+            },
+            &["doc_cache", "https", "xcto", "framing", "csp", "referrer"],
+        );
+        case(
+            |i| {
+                i.headers.remove("strict-transport-security");
+            },
+            &["hsts"],
+        );
+        case(
+            |i| {
+                i.headers.remove("x-frame-options");
+                i.headers.insert(
+                    "content-security-policy".into(),
+                    "frame-ancestors 'none'".into(),
+                );
+            },
+            &[],
+        );
         case(|i| i.page.title = None, &["title"]);
         case(|i| i.page.description = false, &["description"]);
         case(|i| i.page.viewport = false, &["viewport"]);
-        case(|i| i.page.blocking_scripts = vec!["/a.js".into(); 5], &["blocking_scripts"]);
-        case(|i| i.page.imgs = vec![Img { src: "/a".into(), alt: false, sized: true }], &["img_alt"]);
-        case(|i| i.page.imgs = vec![Img { src: "/a".into(), alt: true, sized: false }], &["img_size"]);
+        case(
+            |i| i.page.blocking_scripts = vec!["/a.js".into(); 5],
+            &["blocking_scripts"],
+        );
+        case(
+            |i| {
+                i.page.imgs = vec![Img {
+                    src: "/a".into(),
+                    alt: false,
+                    sized: true,
+                }]
+            },
+            &["img_alt"],
+        );
+        case(
+            |i| {
+                i.page.imgs = vec![Img {
+                    src: "/a".into(),
+                    alt: true,
+                    sized: false,
+                }]
+            },
+            &["img_size"],
+        );
         let mut i = base();
         i.page.blocking_scripts = vec!["/a.js".into(); 5];
         assert_eq!(evaluate(&i)[0].points, 12, "capped");
@@ -1113,13 +1660,21 @@ mod tests {
         let fs = evaluate(&i);
         let by = |id: &str| fs.iter().find(|f| f.id == id).map(|f| f.detail.clone());
         assert!(by("asset_compression").unwrap().contains("/big.js"));
-        assert!(!by("asset_compression").unwrap().contains("nocache"), "under 1400 B is not worth compressing");
+        assert!(
+            !by("asset_compression").unwrap().contains("nocache"),
+            "under 1400 B is not worth compressing"
+        );
         assert!(by("asset_cache").unwrap().contains("/nocache.js"));
-        assert!(!by("asset_cache").unwrap().contains("gone"), "a 404 is reported once, as an error");
+        assert!(
+            !by("asset_cache").unwrap().contains("gone"),
+            "a 404 is reported once, as an error"
+        );
         assert!(by("asset_errors").unwrap().contains("/gone.png -> 404"));
         i.assets = vec![asset("js", "/huge.js", 200, 3_000_000, true, true)];
         assert_eq!(ids(&i), ["weight"]);
-        i.assets = (0..61).map(|n| asset("img", &format!("/{n}.png"), 200, 10, true, true)).collect();
+        i.assets = (0..61)
+            .map(|n| asset("img", &format!("/{n}.png"), 200, 10, true, true))
+            .collect();
         assert_eq!(ids(&i), ["requests"]);
         i.assets.clear();
         i.external = 61;
@@ -1129,7 +1684,10 @@ mod tests {
     #[test]
     fn cache_header_parsing() {
         let h = |k: &str, v: &str| HashMap::from([(k.to_string(), v.to_string())]);
-        assert!(is_cached(&h("cache-control", "public, max-age=31536000, immutable")));
+        assert!(is_cached(&h(
+            "cache-control",
+            "public, max-age=31536000, immutable"
+        )));
         assert!(is_cached(&h("expires", "Wed, 21 Oct 2037 07:28:00 GMT")));
         assert!(!is_cached(&h("cache-control", "no-cache, private")));
         assert!(!is_cached(&h("cache-control", "max-age=0")));
@@ -1164,7 +1722,10 @@ mod tests {
         assert_eq!(r[0]["diff"]["score"], 90.0 - 74.0);
         assert_eq!(r[0]["diff"]["new"][0]["id"], "title");
         assert_eq!(r[0]["diff"]["resolved"][0]["id"], "viewport");
-        assert!(r[KEEP - 1]["diff"].is_null(), "the oldest run has nothing to diff against");
+        assert!(
+            r[KEEP - 1]["diff"].is_null(),
+            "the oldest run has nothing to diff against"
+        );
         for n in 0..(MAX_SITES + 5) {
             s.push_run(run(&format!("s{n}"), 1, &[]));
         }
@@ -1178,7 +1739,9 @@ mod tests {
         let addr = l.local_addr().unwrap();
         tokio::spawn(async move {
             loop {
-                let Ok((mut s, _)) = l.accept().await else { return };
+                let Ok((mut s, _)) = l.accept().await else {
+                    return;
+                };
                 tokio::spawn(async move {
                     let mut buf = vec![0u8; 4096];
                     let n = s.read(&mut buf).await.unwrap_or(0);
@@ -1193,7 +1756,13 @@ mod tests {
     }
 
     fn pinned(addr: std::net::SocketAddr, host: &str, path: &str) -> Target {
-        Target { addr, host: host.into(), path: path.into(), tls: None, gap: None }
+        Target {
+            addr,
+            host: host.into(),
+            path: path.into(),
+            tls: None,
+            gap: None,
+        }
     }
 
     #[tokio::test]
@@ -1203,59 +1772,198 @@ mod tests {
             _ => (404, "", "no".into()),
         })
         .await;
-        let run = audit_target("shop", "staging.example.com", "/page?token=SECRETTOKEN", pinned(addr, "staging.example.com", "/page"), false, true).await.unwrap();
+        let run = audit_target(
+            "shop",
+            "staging.example.com",
+            "/page?token=SECRETTOKEN",
+            pinned(addr, "staging.example.com", "/page"),
+            false,
+            true,
+        )
+        .await
+        .unwrap();
         let text = run.to_string();
-        assert!(!text.contains("SECRET"), "no query string reaches a run record: {text}");
+        assert!(
+            !text.contains("SECRET"),
+            "no query string reaches a run record: {text}"
+        );
         assert_eq!(run["path"], "/page");
-        assert_eq!(run["assets"]["js"]["count"], 1, "same-host assets are measured through the pinned address");
-        assert!(run["findings"].as_array().unwrap().iter().any(|f| f["id"] == "asset_errors" && f["detail"].as_str().unwrap().contains("/gone.png -> 404")));
+        assert_eq!(
+            run["assets"]["js"]["count"], 1,
+            "same-host assets are measured through the pinned address"
+        );
+        assert!(run["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["id"] == "asset_errors"
+                && f["detail"].as_str().unwrap().contains("/gone.png -> 404")));
         // The record is tagged by the caller and filed under site@environment.
-        let plan = Remote::plan("shop", "prod", Some("https://staging.example.com/page"), None, true).unwrap();
+        let plan = Remote::plan(
+            "shop",
+            "prod",
+            Some("https://staging.example.com/page"),
+            None,
+            true,
+        )
+        .unwrap();
         let mut run = run;
         plan.tag(&mut run);
-        assert_eq!((run["environment"].as_str(), run["key"].as_str(), run["target"].as_str()), (Some("production"), Some("shop@production"), Some("https://staging.example.com")));
+        assert_eq!(
+            (
+                run["environment"].as_str(),
+                run["key"].as_str(),
+                run["target"].as_str()
+            ),
+            (
+                Some("production"),
+                Some("shop@production"),
+                Some("https://staging.example.com")
+            )
+        );
         let mut s = State::default();
         s.push_run(run);
         s.push_run(json!({"site": "shop", "score": 1}));
-        assert_eq!(s.runs.keys().map(String::as_str).collect::<Vec<_>>(), ["shop", "shop@production"], "production never diffs against local");
+        assert_eq!(
+            s.runs.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["shop", "shop@production"],
+            "production never diffs against local"
+        );
     }
 
     #[tokio::test]
     async fn a_redirect_is_reported_not_followed() {
-        let addr = serve(|_| (301, "location: https://www.example.com/home?utm=SECRET\r\n", String::new())).await;
-        let run = audit_target("s", "example.com", "/", pinned(addr, "example.com", "/"), false, true).await.unwrap();
-        let f = run["findings"].as_array().unwrap().iter().find(|f| f["id"] == "status").unwrap();
-        assert!(f["detail"].as_str().unwrap().contains("https://www.example.com/home ") && !run.to_string().contains("SECRET"), "{f}");
+        let addr = serve(|_| {
+            (
+                301,
+                "location: https://www.example.com/home?utm=SECRET\r\n",
+                String::new(),
+            )
+        })
+        .await;
+        let run = audit_target(
+            "s",
+            "example.com",
+            "/",
+            pinned(addr, "example.com", "/"),
+            false,
+            true,
+        )
+        .await
+        .unwrap();
+        let f = run["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == "status")
+            .unwrap();
+        assert!(
+            f["detail"]
+                .as_str()
+                .unwrap()
+                .contains("https://www.example.com/home ")
+                && !run.to_string().contains("SECRET"),
+            "{f}"
+        );
     }
 
     #[tokio::test]
     async fn remote_runs_need_confirmation_a_real_url_and_a_public_address() {
         let no = |r: Result<Remote, String>| r.err().unwrap();
-        assert!(no(Remote::plan("", "staging", Some("https://x.example.com/"), None, false)).contains("--i-own-this"));
-        assert!(no(Remote::plan("", "staging", Some("http://127.0.0.1:8080/"), None, true)).contains("local"));
-        assert!(no(Remote::plan("", "staging", Some("https://u:p@x.example.com/"), None, true)).contains("user:password"));
-        assert!(no(Remote::plan("", "staging", Some("https://x.example.com/"), Some("//evil"), true)).contains("path"));
-        let p = Remote::plan("", "staging", Some("https://x.example.com:8443/a?b=1"), None, true).unwrap();
-        assert_eq!((p.key.as_str(), p.path.as_str()), ("x.example.com@staging", "/a?b=1"), "a typed URL is filed under its host");
-        assert_eq!(Remote::plan("shop", "staging", Some("https://x.example.com/a"), Some("/b"), true).unwrap().path, "/b");
+        assert!(no(Remote::plan(
+            "",
+            "staging",
+            Some("https://x.example.com/"),
+            None,
+            false
+        ))
+        .contains("--i-own-this"));
+        assert!(no(Remote::plan(
+            "",
+            "staging",
+            Some("http://127.0.0.1:8080/"),
+            None,
+            true
+        ))
+        .contains("local"));
+        assert!(no(Remote::plan(
+            "",
+            "staging",
+            Some("https://u:p@x.example.com/"),
+            None,
+            true
+        ))
+        .contains("user:password"));
+        assert!(no(Remote::plan(
+            "",
+            "staging",
+            Some("https://x.example.com/"),
+            Some("//evil"),
+            true
+        ))
+        .contains("path"));
+        let p = Remote::plan(
+            "",
+            "staging",
+            Some("https://x.example.com:8443/a?b=1"),
+            None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            (p.key.as_str(), p.path.as_str()),
+            ("x.example.com@staging", "/a?b=1"),
+            "a typed URL is filed under its host"
+        );
+        assert_eq!(
+            Remote::plan(
+                "shop",
+                "staging",
+                Some("https://x.example.com/a"),
+                Some("/b"),
+                true
+            )
+            .unwrap()
+            .path,
+            "/b"
+        );
         // A name that is not a public address is refused at connect time, before any request.
         for host in ["10.0.0.1", "169.254.169.254", "[::1]", "192.168.1.5"] {
             let t = paddock_core::target::Target::parse(&format!("https://{host}/")).unwrap();
             if t.is_local() {
                 continue;
             }
-            let e = crate::loadtest::remote_target(&t, "/", 1, 20).await.err().expect(host);
+            let e = crate::loadtest::remote_target(&t, "/", 1, 20)
+                .await
+                .err()
+                .expect(host);
             assert!(e.contains("private, loopback or link-local"), "{host}: {e}");
         }
-        assert!(crate::loadtest::remote_target(&paddock_core::target::Target::parse("https://8.8.8.8/").unwrap(), "/", 1, 20).await.is_ok(), "a public literal is fine (no request is made)");
+        assert!(
+            crate::loadtest::remote_target(
+                &paddock_core::target::Target::parse("https://8.8.8.8/").unwrap(),
+                "/",
+                1,
+                20
+            )
+            .await
+            .is_ok(),
+            "a public literal is fine (no request is made)"
+        );
     }
 
     #[test]
     fn full_lighthouse_is_pinned_to_the_checked_address() {
         assert_eq!(chrome_flags(None), "--chrome-flags=--headless=new");
-        let f = chrome_flags(Some(("staging.example.com", "93.184.216.34".parse().unwrap())));
+        let f = chrome_flags(Some((
+            "staging.example.com",
+            "93.184.216.34".parse().unwrap(),
+        )));
         assert_eq!(f, "--chrome-flags=--headless=new --host-resolver-rules=\"MAP staging.example.com 93.184.216.34,MAP * ~NOTFOUND\"");
-        assert!(chrome_flags(Some(("a.example.com", "2606:4700::1111".parse().unwrap()))).contains("MAP a.example.com [2606:4700::1111],MAP * ~NOTFOUND"));
+        assert!(
+            chrome_flags(Some(("a.example.com", "2606:4700::1111".parse().unwrap())))
+                .contains("MAP a.example.com [2606:4700::1111],MAP * ~NOTFOUND")
+        );
     }
 
     #[test]

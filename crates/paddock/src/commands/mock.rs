@@ -18,7 +18,18 @@ pub fn run(home: Option<&str>, cmd: MockCmd, json: bool) -> Result<()> {
     match cmd {
         MockCmd::List => list(home, &dir, json),
         MockCmd::Add {
-            name, method, path, status, body, headers, delay_ms, delay_max_ms, fail_pct, fail_mode, fail_status, template,
+            name,
+            method,
+            path,
+            status,
+            body,
+            headers,
+            delay_ms,
+            delay_max_ms,
+            fail_pct,
+            fail_mode,
+            fail_status,
+            template,
         } => {
             if !mock::valid_name(&name) {
                 bail!("`{name}` is not a valid mock name (a-z, 0-9, `-`)");
@@ -26,7 +37,10 @@ pub fn run(home: Option<&str>, cmd: MockCmd, json: bool) -> Result<()> {
             let file = dir.join(format!("{name}.toml"));
             let mut m = match std::fs::read_to_string(&file) {
                 Ok(t) => Mock::parse(&name, &t).map_err(anyhow::Error::msg)?,
-                Err(_) => Mock { name: name.clone(), ..Default::default() },
+                Err(_) => Mock {
+                    name: name.clone(),
+                    ..Default::default()
+                },
             };
             let mut route = Route {
                 method: method.to_uppercase(),
@@ -38,10 +52,14 @@ pub fn run(home: Option<&str>, cmd: MockCmd, json: bool) -> Result<()> {
             };
             for h in headers {
                 let (k, v) = h.split_once(':').context("--header wants `Name: value`")?;
-                route.headers.insert(k.trim().to_string(), v.trim().to_string());
+                route
+                    .headers
+                    .insert(k.trim().to_string(), v.trim().to_string());
             }
             // Same method+path replaces the old route rather than shadowing it.
-            m.routes.retain(|r| !(r.method == route.method && r.path == route.path && r.when == route.when));
+            m.routes.retain(|r| {
+                !(r.method == route.method && r.path == route.path && r.when == route.when)
+            });
             m.routes.push(route);
             // Mock-wide settings change only when given.
             if delay_ms.is_some() {
@@ -62,8 +80,11 @@ pub fn run(home: Option<&str>, cmd: MockCmd, json: bool) -> Result<()> {
             save(home, &dir, &m)
         }
         MockCmd::Import { file, name } => {
-            let text = std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
-            let name = name.unwrap_or_else(|| slug(file.file_stem().and_then(|s| s.to_str()).unwrap_or("mock")));
+            let text = std::fs::read_to_string(&file)
+                .with_context(|| format!("reading {}", file.display()))?;
+            let name = name.unwrap_or_else(|| {
+                slug(file.file_stem().and_then(|s| s.to_str()).unwrap_or("mock"))
+            });
             let m = mock::import_openapi(&name, &text).map_err(anyhow::Error::msg)?;
             save(home, &dir, &m)
         }
@@ -81,11 +102,20 @@ pub fn run(home: Option<&str>, cmd: MockCmd, json: bool) -> Result<()> {
         MockCmd::Open => {
             // The token rides in the URL fragment, which the browser never sends anywhere.
             let file = paddock_core::paths::runtime_dir(home)?.join("tinker-token");
-            let token = std::fs::read_to_string(&file)
-                .with_context(|| format!("no access token at {} — is the daemon running?", file.display()))?;
-            let port: u16 = paddock_core::env::var("PADDOCK_DUMPS_PORT").and_then(|s| s.parse().ok()).unwrap_or(9912);
+            let token = std::fs::read_to_string(&file).with_context(|| {
+                format!(
+                    "no access token at {} — is the daemon running?",
+                    file.display()
+                )
+            })?;
+            let port: u16 = paddock_core::env::var("PADDOCK_DUMPS_PORT")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(9912);
             let url = format!("http://127.0.0.1:{port}/mocks#{}", token.trim());
-            std::process::Command::new("open").arg(&url).status().context("opening the browser")?;
+            std::process::Command::new("open")
+                .arg(&url)
+                .status()
+                .context("opening the browser")?;
             println!("Opened the mocks page.");
             Ok(())
         }
@@ -105,7 +135,10 @@ fn slug(s: &str) -> String {
 fn save(home: Option<&str>, dir: &Path, m: &Mock) -> Result<()> {
     m.validate().map_err(anyhow::Error::msg)?;
     std::fs::create_dir_all(dir)?;
-    std::fs::write(dir.join(format!("{}.toml", m.name)), m.to_toml().map_err(anyhow::Error::msg)?)?;
+    std::fs::write(
+        dir.join(format!("{}.toml", m.name)),
+        m.to_toml().map_err(anyhow::Error::msg)?,
+    )?;
     println!("Saved mock `{}` ({} route(s)).", m.name, m.routes.len());
     reload(home);
     Ok(())
@@ -157,20 +190,29 @@ fn list(home: Option<&str>, dir: &Path, json: bool) -> Result<()> {
 
 /// Read `/mocks.json` from the daemon's viewer (loopback, plain HTTP).
 fn log(name: &str, json: bool) -> Result<()> {
-    let port: u16 = paddock_core::env::var("PADDOCK_DUMPS_PORT").and_then(|s| s.parse().ok()).unwrap_or(9912);
+    let port: u16 = paddock_core::env::var("PADDOCK_DUMPS_PORT")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(9912);
     let mut s = TcpStream::connect(("127.0.0.1", port))
         .context("the daemon's viewer isn't reachable — is paddockd running?")?;
     s.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
-    write!(s, "GET /mocks.json HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n")?;
+    write!(
+        s,
+        "GET /mocks.json HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+    )?;
     let mut raw = String::new();
     s.read_to_string(&mut raw)?;
     let body = raw.split_once("\r\n\r\n").map(|x| x.1).unwrap_or("");
-    let rows: Vec<serde_json::Value> = serde_json::from_str(body).context("unexpected reply from the daemon")?;
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(body).context("unexpected reply from the daemon")?;
     let Some(row) = rows.iter().find(|r| r["name"] == name) else {
         bail!("`{name}` isn't running. See `paddock mock list`.");
     };
     // The daemon sends newest first; print oldest first like a log.
-    let entries: Vec<&serde_json::Value> = row["log"].as_array().map(|a| a.iter().rev().collect()).unwrap_or_default();
+    let entries: Vec<&serde_json::Value> = row["log"]
+        .as_array()
+        .map(|a| a.iter().rev().collect())
+        .unwrap_or_default();
     if json {
         println!("{}", serde_json::to_string_pretty(&entries)?);
         return Ok(());
@@ -179,7 +221,11 @@ fn log(name: &str, json: bool) -> Result<()> {
         println!("No requests yet. Point your app at http://{name}.mock.test");
     }
     for e in entries {
-        let miss = if e["matched"].is_null() { "  (no route matched)" } else { "" };
+        let miss = if e["matched"].is_null() {
+            "  (no route matched)"
+        } else {
+            ""
+        };
         println!(
             "{:<7} {}  {}  {} ms{miss}",
             e["method"].as_str().unwrap_or("?"),

@@ -56,15 +56,24 @@ pub type Result<T> = std::result::Result<T, String>;
 /// the buffer never needs to grow past `MAX_PACKET + MAX_LEN_DIGITS + 2` bytes.
 pub fn take_frame(buf: &mut Vec<u8>) -> Result<Option<Vec<u8>>> {
     let Some(nul) = buf.iter().take(MAX_LEN_DIGITS + 1).position(|&b| b == 0) else {
-        return if buf.len() > MAX_LEN_DIGITS { Err("length prefix too long".into()) } else { Ok(None) };
+        return if buf.len() > MAX_LEN_DIGITS {
+            Err("length prefix too long".into())
+        } else {
+            Ok(None)
+        };
     };
     let digits = &buf[..nul];
     if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
         return Err("malformed length prefix".into());
     }
-    let len: usize = std::str::from_utf8(digits).unwrap_or("").parse().map_err(|_| "bad length")?;
+    let len: usize = std::str::from_utf8(digits)
+        .unwrap_or("")
+        .parse()
+        .map_err(|_| "bad length")?;
     if len > MAX_PACKET {
-        return Err(format!("packet of {len} bytes exceeds the {MAX_PACKET} byte limit"));
+        return Err(format!(
+            "packet of {len} bytes exceeds the {MAX_PACKET} byte limit"
+        ));
     }
     let end = nul + 1 + len;
     if buf.len() < end + 1 {
@@ -90,7 +99,10 @@ pub struct Node {
 
 impl Node {
     pub fn attr(&self, k: &str) -> Option<&str> {
-        self.attrs.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
+        self.attrs
+            .iter()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.as_str())
     }
     pub fn child(&self, name: &str) -> Option<&Node> {
         self.children.iter().find(|c| c.name == name)
@@ -121,13 +133,17 @@ impl<'a> Reader<'a> {
     }
     fn until(&mut self, end: &str) -> Result<&'a str> {
         let r = self.rest();
-        let i = r.find(end).ok_or_else(|| format!("unterminated, expected `{end}`"))?;
+        let i = r
+            .find(end)
+            .ok_or_else(|| format!("unterminated, expected `{end}`"))?;
         self.pos += i + end.len();
         Ok(&r[..i])
     }
     fn name(&mut self) -> Result<String> {
         let r = self.rest();
-        let n = r.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '-' | '.'))).unwrap_or(r.len());
+        let n = r
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '-' | '.')))
+            .unwrap_or(r.len());
         if n == 0 || n > 64 {
             return Err("bad XML name".into());
         }
@@ -156,7 +172,10 @@ fn decode_entities(raw: &str, out: &mut String) -> Result<()> {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         let tail = &rest[i + 1..];
-        let semi = tail.find(';').filter(|&n| n <= 10).ok_or("bad entity reference")?;
+        let semi = tail
+            .find(';')
+            .filter(|&n| n <= 10)
+            .ok_or("bad entity reference")?;
         match &tail[..semi] {
             "lt" => out.push('<'),
             "gt" => out.push('>'),
@@ -190,7 +209,10 @@ fn element(r: &mut Reader, depth: usize) -> Result<Node> {
     if r.nodes > MAX_NODES {
         return Err("too many XML elements".into());
     }
-    let mut node = Node { name: r.name()?, ..Node::default() };
+    let mut node = Node {
+        name: r.name()?,
+        ..Node::default()
+    };
     loop {
         r.ws();
         if r.eat("/>") {
@@ -208,7 +230,13 @@ fn element(r: &mut Reader, depth: usize) -> Result<Node> {
             return Err("attribute without a value".into());
         }
         r.ws();
-        let q = if r.eat("\"") { "\"" } else if r.eat("'") { "'" } else { return Err("unquoted attribute".into()) };
+        let q = if r.eat("\"") {
+            "\""
+        } else if r.eat("'") {
+            "'"
+        } else {
+            return Err("unquoted attribute".into());
+        };
         let raw = r.until(q)?;
         if raw.contains('<') {
             return Err("`<` in an attribute value".into());
@@ -230,7 +258,11 @@ fn element(r: &mut Reader, depth: usize) -> Result<Node> {
             if close != node.name || !r.eat(">") {
                 return Err("mismatched end tag".into());
             }
-            node.text = if node.children.is_empty() { node.text } else { node.text.trim().to_string() };
+            node.text = if node.children.is_empty() {
+                node.text
+            } else {
+                node.text.trim().to_string()
+            };
             return Ok(node);
         }
         if r.eat("<![CDATA[") {
@@ -259,7 +291,11 @@ fn element_after_lt(r: &mut Reader, depth: usize) -> Result<Node> {
 pub fn parse_xml(input: &[u8]) -> Result<Node> {
     let s = std::str::from_utf8(input).map_err(|_| "packet is not UTF-8")?;
     let s = s.strip_prefix('\u{feff}').unwrap_or(s);
-    let mut r = Reader { s, pos: 0, nodes: 0 };
+    let mut r = Reader {
+        s,
+        pos: 0,
+        nodes: 0,
+    };
     r.ws();
     if r.rest().starts_with("<?xml") {
         r.until("?>")?;
@@ -280,8 +316,14 @@ fn arg_value(v: &str) -> Result<String> {
     if v.bytes().any(|b| b == 0 || b == b'\r' || b == b'\n') {
         return Err("control character in a command argument".into());
     }
-    if v.is_empty() || v.bytes().any(|b| b == b' ' || b == b'\t' || b == b'"' || b == b'\\') {
-        Ok(format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\"")))
+    if v.is_empty()
+        || v.bytes()
+            .any(|b| b == b' ' || b == b'\t' || b == b'"' || b == b'\\')
+    {
+        Ok(format!(
+            "\"{}\"",
+            v.replace('\\', "\\\\").replace('"', "\\\"")
+        ))
     } else {
         Ok(v.to_string())
     }
@@ -313,7 +355,8 @@ pub fn encode(name: &str, txid: u32, args: &[(char, &str)], data: Option<&str>) 
 
 fn is_ident(s: &str) -> bool {
     let mut c = s.chars();
-    c.next().is_some_and(|f| f.is_ascii_alphabetic() || f == '_' || !f.is_ascii())
+    c.next()
+        .is_some_and(|f| f.is_ascii_alphabetic() || f == '_' || !f.is_ascii())
         && c.all(|f| f.is_ascii_alphanumeric() || f == '_' || !f.is_ascii())
 }
 
@@ -328,7 +371,9 @@ pub fn valid_var_name(name: &str) -> bool {
     let mut i = 0;
     let ident_end = |from: usize| {
         let rest = &name[from..];
-        from + rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || !c.is_ascii())).unwrap_or(rest.len())
+        from + rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || !c.is_ascii()))
+            .unwrap_or(rest.len())
     };
     if b[0] == b'$' {
         i = 1;
@@ -346,14 +391,20 @@ pub fn valid_var_name(name: &str) -> bool {
             }
             i = e;
         } else if name[i..].starts_with("::") {
-            let s = if name[i + 2..].starts_with('$') { i + 3 } else { i + 2 };
+            let s = if name[i + 2..].starts_with('$') {
+                i + 3
+            } else {
+                i + 2
+            };
             let e = ident_end(s);
             if !is_ident(&name[s..e]) {
                 return false;
             }
             i = e;
         } else if b[i] == b'[' {
-            let Some(close) = name[i..].find(']').map(|n| n + i) else { return false };
+            let Some(close) = name[i..].find(']').map(|n| n + i) else {
+                return false;
+            };
             let key = &name[i + 1..close];
             let ok = if key.is_empty() {
                 false
@@ -364,7 +415,9 @@ pub fn valid_var_name(name: &str) -> bool {
                 key.len() >= 2
                     && (q == b'\'' || q == b'"')
                     && key.as_bytes()[key.len() - 1] == q
-                    && !key[1..key.len() - 1].chars().any(|c| c.is_control() || "$(){}\\'\"[]".contains(c))
+                    && !key[1..key.len() - 1]
+                        .chars()
+                        .any(|c| c.is_control() || "$(){}\\'\"[]".contains(c))
             };
             if !ok {
                 return false;
@@ -382,7 +435,9 @@ pub fn valid_var_name(name: &str) -> bool {
 /// int, float, `true`/`false`/`null` or a plain quoted string on the right.
 pub fn condition_expr(raw: &str) -> Result<String> {
     let raw = raw.trim();
-    let bad = || "a condition is `$variable <op> value` with ==, !=, ===, !==, <, <=, > or >=".to_string();
+    let bad = || {
+        "a condition is `$variable <op> value` with ==, !=, ===, !==, <, <=, > or >=".to_string()
+    };
     let (lhs, rest) = raw.split_once(char::is_whitespace).ok_or_else(bad)?;
     let rest = rest.trim_start();
     let (op, rhs) = rest.split_once(char::is_whitespace).ok_or_else(bad)?;
@@ -392,12 +447,15 @@ pub fn condition_expr(raw: &str) -> Result<String> {
     }
     let lit_ok = matches!(rhs, "true" | "false" | "null")
         || rhs.parse::<i64>().is_ok()
-        || (rhs.parse::<f64>().is_ok_and(f64::is_finite) && !rhs.contains(['e', 'E', 'n', 'i', 'N', 'I']))
+        || (rhs.parse::<f64>().is_ok_and(f64::is_finite)
+            && !rhs.contains(['e', 'E', 'n', 'i', 'N', 'I']))
         || (rhs.len() >= 2
             && matches!(rhs.as_bytes()[0], b'\'' | b'"')
             && rhs.as_bytes()[rhs.len() - 1] == rhs.as_bytes()[0]
             && rhs.len() <= 130
-            && !rhs[1..rhs.len() - 1].chars().any(|c| c.is_control() || "$(){}\\'\"`".contains(c)));
+            && !rhs[1..rhs.len() - 1]
+                .chars()
+                .any(|c| c.is_control() || "$(){}\\'\"`".contains(c)));
     if !lit_ok {
         return Err(bad());
     }
@@ -409,8 +467,16 @@ pub fn condition_expr(raw: &str) -> Result<String> {
 /// `Some(message)` when a response is a DBGp error.
 pub fn response_error(resp: &Node) -> Option<String> {
     let e = resp.child("error")?;
-    let msg = e.child("message").map(|m| m.text.trim()).filter(|m| !m.is_empty()).unwrap_or("error");
-    Some(format!("{} (code {})", cut(msg, 200), e.attr("code").unwrap_or("?")))
+    let msg = e
+        .child("message")
+        .map(|m| m.text.trim())
+        .filter(|m| !m.is_empty())
+        .unwrap_or("error");
+    Some(format!(
+        "{} (code {})",
+        cut(msg, 200),
+        e.attr("code").unwrap_or("?")
+    ))
 }
 
 pub fn cut(s: &str, max: usize) -> String {
@@ -422,10 +488,16 @@ pub fn cut(s: &str, max: usize) -> String {
 
 fn decode_text(n: &Node) -> String {
     let raw = if n.attr("encoding") == Some("base64") {
-        let clean: String = n.text.chars().filter(|c| c.is_ascii_alphanumeric() || "+/=".contains(*c)).collect();
+        let clean: String = n
+            .text
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || "+/=".contains(*c))
+            .collect();
         // Never decode more than the cap needs (4 base64 chars per 3 bytes, whole groups only).
         let take = clean.len().min(MAX_STR * 2) / 4 * 4;
-        let bytes = base64::engine::general_purpose::STANDARD.decode(&clean[..take]).unwrap_or_default();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(&clean[..take])
+            .unwrap_or_default();
         String::from_utf8_lossy(&bytes).into_owned()
     } else {
         n.text.clone()
@@ -441,14 +513,30 @@ pub fn props_json(nodes: &[Node]) -> Vec<Value> {
 
 fn walk(nodes: &[Node], budget: &mut usize, depth: usize) -> Vec<Value> {
     let mut out = Vec::new();
-    for n in nodes.iter().filter(|n| n.name == "property").take(MAX_CHILDREN) {
+    for n in nodes
+        .iter()
+        .filter(|n| n.name == "property")
+        .take(MAX_CHILDREN)
+    {
         if *budget == 0 {
             break;
         }
         *budget -= 1;
-        let kids: Vec<Node> = n.children.iter().filter(|c| c.name == "property").cloned().collect();
-        let num: usize = n.attr("numchildren").and_then(|v| v.parse().ok()).unwrap_or(kids.len());
-        let children = if depth < 4 { walk(&kids, budget, depth + 1) } else { vec![] };
+        let kids: Vec<Node> = n
+            .children
+            .iter()
+            .filter(|c| c.name == "property")
+            .cloned()
+            .collect();
+        let num: usize = n
+            .attr("numchildren")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(kids.len());
+        let children = if depth < 4 {
+            walk(&kids, budget, depth + 1)
+        } else {
+            vec![]
+        };
         out.push(json!({
             "name": cut(n.attr("name").unwrap_or("?"), 120),
             "full": n.attr("fullname").filter(|f| valid_var_name(f)).unwrap_or(""),
@@ -486,8 +574,19 @@ mod tests {
 
     #[test]
     fn hostile_frames_are_refused_without_buffering() {
-        for bad in [&b"abc\0<x/>\0"[..], b"\0<x/>\0", b"99999999\0", b"12345678901234567890", b"-5\0<x/>\0", b"4\0<a/>X"] {
-            assert!(take_frame(&mut bad.to_vec()).is_err(), "{:?}", String::from_utf8_lossy(bad));
+        for bad in [
+            &b"abc\0<x/>\0"[..],
+            b"\0<x/>\0",
+            b"99999999\0",
+            b"12345678901234567890",
+            b"-5\0<x/>\0",
+            b"4\0<a/>X",
+        ] {
+            assert!(
+                take_frame(&mut bad.to_vec()).is_err(),
+                "{:?}",
+                String::from_utf8_lossy(bad)
+            );
         }
         // Declared over the cap: refused from the prefix alone, before any payload arrives.
         assert!(take_frame(&mut format!("{}\0", MAX_PACKET + 1).into_bytes()).is_err());
@@ -535,7 +634,11 @@ mod tests {
 
     #[test]
     fn xml_limits_depth_nodes_and_attributes() {
-        let deep = format!("{}{}", "<a>".repeat(MAX_DEPTH + 2), "</a>".repeat(MAX_DEPTH + 2));
+        let deep = format!(
+            "{}{}",
+            "<a>".repeat(MAX_DEPTH + 2),
+            "</a>".repeat(MAX_DEPTH + 2)
+        );
         assert!(parse_xml(deep.as_bytes()).is_err());
         let ok = format!("{}{}", "<a>".repeat(MAX_DEPTH), "</a>".repeat(MAX_DEPTH));
         assert!(parse_xml(ok.as_bytes()).is_ok());
@@ -549,7 +652,9 @@ mod tests {
 
     #[test]
     fn entities_cdata_and_comments() {
-        let n = parse_xml(b"<a x=\"&lt;&amp;&#65;&#x42;\"><!-- hi -->t&gt;<![CDATA[<raw>&amp;]]></a>").unwrap();
+        let n =
+            parse_xml(b"<a x=\"&lt;&amp;&#65;&#x42;\"><!-- hi -->t&gt;<![CDATA[<raw>&amp;]]></a>")
+                .unwrap();
         assert_eq!(n.attr("x"), Some("<&AB"));
         assert_eq!(n.text, "t><raw>&amp;");
     }
@@ -561,7 +666,16 @@ mod tests {
             encode("property_get", 4, &[('n', "$a['x']"), ('c', "0")], None).unwrap(),
             b"property_get -i 4 -n $a['x'] -c 0\0"
         );
-        let e = String::from_utf8(encode("breakpoint_set", 5, &[('f', "file:///a b/\"c\".php")], Some("$x == 1")).unwrap()).unwrap();
+        let e = String::from_utf8(
+            encode(
+                "breakpoint_set",
+                5,
+                &[('f', "file:///a b/\"c\".php")],
+                Some("$x == 1"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
         assert!(e.contains("-f \"file:///a b/\\\"c\\\".php\""), "{e}");
         assert!(e.ends_with("-- JHggPT0gMQ==\0"), "{e}");
         for name in ["eval", "property_set", "expr", "source", "run; eval", ""] {
@@ -575,12 +689,40 @@ mod tests {
 
     #[test]
     fn variable_names_are_read_only_paths() {
-        for ok in ["$a", "$this->items", "$a['k']", "$a[3]", "$a->b[0]['x y']", "$_GET", "$a::$b", "Foo::BAR", "$a[\"k\"]->c"] {
+        for ok in [
+            "$a",
+            "$this->items",
+            "$a['k']",
+            "$a[3]",
+            "$a->b[0]['x y']",
+            "$_GET",
+            "$a::$b",
+            "Foo::BAR",
+            "$a[\"k\"]->c",
+        ] {
             assert!(valid_var_name(ok), "{ok}");
         }
         for bad in [
-            "", "$", "$a b", "$a()", "system('id')", "$a;phpinfo()", "$a->b()", "`ls`", "$a['x'.phpinfo()]", "$a[$b]", "$a['$b']", "$a['{$b}']",
-            "$a\n", "$a['\\']", "$a[]", "$a->", "$a[1", "$a + 1", "${a}", "$a['x']['y",
+            "",
+            "$",
+            "$a b",
+            "$a()",
+            "system('id')",
+            "$a;phpinfo()",
+            "$a->b()",
+            "`ls`",
+            "$a['x'.phpinfo()]",
+            "$a[$b]",
+            "$a['$b']",
+            "$a['{$b}']",
+            "$a\n",
+            "$a['\\']",
+            "$a[]",
+            "$a->",
+            "$a[1",
+            "$a + 1",
+            "${a}",
+            "$a['x']['y",
         ] {
             assert!(!valid_var_name(bad), "{bad}");
         }
@@ -590,11 +732,25 @@ mod tests {
     #[test]
     fn conditions_are_one_safe_comparison() {
         assert_eq!(condition_expr("$i == 3").unwrap(), "$i == 3");
-        assert_eq!(condition_expr("$user->name !== 'bob'").unwrap(), "$user->name !== 'bob'");
+        assert_eq!(
+            condition_expr("$user->name !== 'bob'").unwrap(),
+            "$user->name !== 'bob'"
+        );
         assert_eq!(condition_expr("$a['k'] >= 1.5").unwrap(), "$a['k'] >= 1.5");
         for bad in [
-            "system('id') == 1", "$i == phpinfo()", "$i == 3 && exit()", "$i = 3", "$i == $j", "$i == 'a'.'b'", "$i == 'a$b'", "$i", "", "$i == 1e999", "$i == NAN",
-            "$i == 'x\\'", "$i == `ls`",
+            "system('id') == 1",
+            "$i == phpinfo()",
+            "$i == 3 && exit()",
+            "$i = 3",
+            "$i == $j",
+            "$i == 'a'.'b'",
+            "$i == 'a$b'",
+            "$i",
+            "",
+            "$i == 1e999",
+            "$i == NAN",
+            "$i == 'x\\'",
+            "$i == `ls`",
         ] {
             assert!(condition_expr(bad).is_err(), "{bad}");
         }
@@ -615,15 +771,22 @@ mod tests {
         assert!(props[0]["value"].as_str().unwrap().chars().count() <= MAX_STR + 1);
         assert_eq!(props[1]["children"].as_array().unwrap().len(), MAX_CHILDREN);
         assert_eq!(props[1]["num"], 100);
-        assert_eq!(props[2]["full"], "", "an unsafe fullname is never handed back for expansion");
+        assert_eq!(
+            props[2]["full"], "",
+            "an unsafe fullname is never handed back for expansion"
+        );
         // Garbage base64 decodes to nothing, never panics.
-        let n = parse_xml(b"<r><property name=\"a\" encoding=\"base64\">!!!</property></r>").unwrap();
+        let n =
+            parse_xml(b"<r><property name=\"a\" encoding=\"base64\">!!!</property></r>").unwrap();
         assert_eq!(props_json(&n.children)[0]["value"], "");
     }
 
     #[test]
     fn dbgp_errors_surface() {
-        let n = parse_xml(b"<response><error code=\"5\"><message><![CDATA[bad]]></message></error></response>").unwrap();
+        let n = parse_xml(
+            b"<response><error code=\"5\"><message><![CDATA[bad]]></message></error></response>",
+        )
+        .unwrap();
         assert_eq!(response_error(&n).unwrap(), "bad (code 5)");
         assert!(response_error(&parse_xml(b"<response/>").unwrap()).is_none());
     }

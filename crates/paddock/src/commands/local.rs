@@ -805,11 +805,21 @@ pub fn php_fix(version: &str) -> Result<()> {
 /// fragment (never sent to the server).
 pub fn tinker_web(home: Option<&str>) -> Result<()> {
     let file = paddock_core::paths::runtime_dir(home)?.join("tinker-token");
-    let token = std::fs::read_to_string(&file)
-        .with_context(|| format!("no Web Tinker token at {} — is the daemon running?", file.display()))?;
-    let port = std::env::var("PADDOCK_DUMPS_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(9912u16);
+    let token = std::fs::read_to_string(&file).with_context(|| {
+        format!(
+            "no Web Tinker token at {} — is the daemon running?",
+            file.display()
+        )
+    })?;
+    let port = std::env::var("PADDOCK_DUMPS_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(9912u16);
     let url = format!("http://127.0.0.1:{port}/tinker#{}", token.trim());
-    std::process::Command::new("open").arg(&url).status().context("opening the browser")?;
+    std::process::Command::new("open")
+        .arg(&url)
+        .status()
+        .context("opening the browser")?;
     println!("Opened Web Tinker.");
     Ok(())
 }
@@ -1208,7 +1218,12 @@ fn service_install(spec: &str) -> Result<()> {
     // The version lands in a Homebrew formula name or a download URL: only a version the
     // catalog lists, or a plain dotted one, gets that far.
     if let Some(v) = &version {
-        anyhow::ensure!(valid_install_version(def, v), "unknown version `{v}` for {} (known: {})", def.name, def.versions.join(", "));
+        anyhow::ensure!(
+            valid_install_version(def, v),
+            "unknown version `{v}` for {} (known: {})",
+            def.name,
+            def.versions.join(", ")
+        );
     }
     let has_brew = which("brew").is_some();
     let source = def
@@ -1526,7 +1541,14 @@ pub fn db(
     file: Option<String>,
     database: Option<String>,
 ) -> Result<()> {
-    const BRANCH_ACTIONS: [&str; 6] = ["attach", "detach", "switch", "branches", "drop-branch", "prune"];
+    const BRANCH_ACTIONS: [&str; 6] = [
+        "attach",
+        "detach",
+        "switch",
+        "branches",
+        "drop-branch",
+        "prune",
+    ];
     let request = if BRANCH_ACTIONS.contains(&action.as_str()) {
         let site = name.context(
             "usage: paddock db <attach|detach|switch|branches|drop-branch|prune> <site> [branch]",
@@ -2437,7 +2459,17 @@ mod install_tests {
         for ok in ["17", "16", "9.4", "1.15.0"] {
             assert!(super::valid_install_version(pg, ok), "{ok}");
         }
-        for bad in ["", "--cask", "17 --force", "../x", "17;rm", "latest/../x", "-1", "1e5", "9999999999999999999"] {
+        for bad in [
+            "",
+            "--cask",
+            "17 --force",
+            "../x",
+            "17;rm",
+            "latest/../x",
+            "-1",
+            "1e5",
+            "9999999999999999999",
+        ] {
             assert!(!super::valid_install_version(pg, bad), "{bad}");
         }
         let ch = paddock_core::catalog::find("clickhouse").unwrap();

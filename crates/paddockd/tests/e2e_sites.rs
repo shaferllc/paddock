@@ -356,14 +356,44 @@ fn schedule_on_off_run_now_and_status() {
             .unwrap_or(Value::Null)
     };
     let j = job();
-    assert_eq!((j["last"]["status"].as_str(), j["last"]["source"].as_str(), j["total"].as_u64()), (Some("ok"), Some("manual"), Some(1)), "{j}");
+    assert_eq!(
+        (
+            j["last"]["status"].as_str(),
+            j["last"]["source"].as_str(),
+            j["total"].as_u64()
+        ),
+        (Some("ok"), Some("manual"), Some(1)),
+        "{j}"
+    );
     let (_, body) = viewer_req(&sb, "GET", "/cron/runs.json?job=sched%3Asapp", None, "");
     assert!(body.contains("fake-task"), "{body}");
-    assert!(wait_until(30, || job()["tasks"].to_string().contains("fake-task")), "tasks never listed: {}", job());
-    assert_eq!(viewer_req(&sb, "POST", "/cron/run", None, r#"{"site":"sapp"}"#).0, 403);
-    let token = std::fs::read_to_string(sb.root.join("r/paddock/tinker-token")).expect("token file");
-    assert_eq!(viewer_req(&sb, "POST", "/cron/run", Some(token.trim()), r#"{"site":"sapp"}"#).0, 200);
-    assert!(wait_until(30, || job()["total"] == 2), "run-now from the page never ran: {}", job());
+    assert!(
+        wait_until(30, || job()["tasks"].to_string().contains("fake-task")),
+        "tasks never listed: {}",
+        job()
+    );
+    assert_eq!(
+        viewer_req(&sb, "POST", "/cron/run", None, r#"{"site":"sapp"}"#).0,
+        403
+    );
+    let token =
+        std::fs::read_to_string(sb.root.join("r/paddock/tinker-token")).expect("token file");
+    assert_eq!(
+        viewer_req(
+            &sb,
+            "POST",
+            "/cron/run",
+            Some(token.trim()),
+            r#"{"site":"sapp"}"#
+        )
+        .0,
+        200
+    );
+    assert!(
+        wait_until(30, || job()["total"] == 2),
+        "run-now from the page never ran: {}",
+        job()
+    );
     assert_eq!(runs(&app), before + 2, "{:?}", app.artisan_log());
 
     sb.paddock_ok(&["schedule", "off", "sapp"]);
@@ -372,11 +402,19 @@ fn schedule_on_off_run_now_and_status() {
 }
 
 /// One request to the viewer listener as the page would send it: (status, body).
-fn viewer_req(sb: &Sandbox, method: &str, path: &str, token: Option<&str>, body: &str) -> (u16, String) {
+fn viewer_req(
+    sb: &Sandbox,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    body: &str,
+) -> (u16, String) {
     use std::io::{Read, Write};
     let mut s = std::net::TcpStream::connect(("127.0.0.1", sb.ports.dumps)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
-    let tok = token.map(|t| format!("x-paddock-tinker: {t}\r\n")).unwrap_or_default();
+    let tok = token
+        .map(|t| format!("x-paddock-tinker: {t}\r\n"))
+        .unwrap_or_default();
     write!(
         s,
         "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nSec-Fetch-Site: same-origin\r\n{tok}Content-Length: {}\r\n\r\n{body}",
@@ -387,8 +425,15 @@ fn viewer_req(sb: &Sandbox, method: &str, path: &str, token: Option<&str>, body:
     let mut raw = Vec::new();
     let _ = s.read_to_end(&mut raw);
     let text = String::from_utf8_lossy(&raw).into_owned();
-    let status = text.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
-    (status, text.split("\r\n\r\n").nth(1).unwrap_or("").to_string())
+    let status = text
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
+    (
+        status,
+        text.split("\r\n\r\n").nth(1).unwrap_or("").to_string(),
+    )
 }
 
 /// An HTTP/1.1 WebSocket-style Upgrade through the proxy. Returns the stream
@@ -1285,13 +1330,36 @@ fn projects_groups_and_links_round_trip_and_clean_up() {
     a.paddock_ok(&["project", "add", "Acme Corp", "alpha", "beta"]);
     a.paddock_ok(&["group", "add", "Internal", "beta"]);
     a.paddock_ok(&["links", "set", "alpha", "prod", "https://acme.example"]);
-    a.paddock_ok(&["links", "set", "alpha", "staging", "https://stg.acme.example"]);
+    a.paddock_ok(&[
+        "links",
+        "set",
+        "alpha",
+        "staging",
+        "https://stg.acme.example",
+    ]);
     a.paddock_ok(&["links", "add", "alpha", "Figma", "https://figma.com/f"]);
     // Hostile or malformed input is refused, and nothing is stored.
-    for bad in ["javascript:alert(1)", "data:text/html,x", "https://u:p@evil.test"] {
-        assert!(!a.paddock(&["links", "set", "alpha", "repo", bad]).status.success(), "{bad}");
+    for bad in [
+        "javascript:alert(1)",
+        "data:text/html,x",
+        "https://u:p@evil.test",
+    ] {
+        assert!(
+            !a.paddock(&["links", "set", "alpha", "repo", bad])
+                .status
+                .success(),
+            "{bad}"
+        );
     }
-    let find = |sites: &Value, n: &str| sites.as_array().unwrap().iter().find(|s| s["name"] == n).cloned().unwrap();
+    let find = |sites: &Value, n: &str| {
+        sites
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == n)
+            .cloned()
+            .unwrap()
+    };
     let alpha = find(&a.json(&["sites"]), "alpha");
     assert_eq!(alpha["project"], "acme-corp");
     assert_eq!(alpha["links"]["production"], "https://acme.example");
@@ -1306,7 +1374,10 @@ fn projects_groups_and_links_round_trip_and_clean_up() {
     // Unlinking a site takes its project/group/links with it.
     a.paddock_ok(&["unlink", "alpha"]);
     let cfg = std::fs::read_to_string(a.home.join(".paddock/config.toml")).unwrap();
-    assert!(!cfg.contains("stg.acme.example"), "links left behind: {cfg}");
+    assert!(
+        !cfg.contains("stg.acme.example"),
+        "links left behind: {cfg}"
+    );
     assert!(cfg.contains("beta"), "{cfg}");
     a.paddock_ok(&["project", "delete", "acme"]);
     assert!(find(&a.json(&["sites"]), "beta")["project"].is_null());

@@ -544,7 +544,11 @@ impl Dev {
         );
         // A Node that Paddock installed itself and that satisfies the pin wins
         // over the user's fnm/nvm: its `bin` leads PATH, so run the agent as is.
-        if rt.chosen.iter().any(|c| c.lang == paddock_core::runtimes::Lang::Node) {
+        if rt
+            .chosen
+            .iter()
+            .any(|c| c.lang == paddock_core::runtimes::Lang::Node)
+        {
             inv.program = agent.as_str().to_string();
             inv.args = args.clone();
         }
@@ -612,7 +616,10 @@ impl Dev {
             spec.command.clone()
         };
         let mut cmd = crate::proc::shell(&line);
-        cmd.env("PADDOCK_SITE_PATH", rt.path.clone().unwrap_or_else(path_with_toolchains));
+        cmd.env(
+            "PADDOCK_SITE_PATH",
+            rt.path.clone().unwrap_or_else(path_with_toolchains),
+        );
         cmd.current_dir(&self.project)
             .envs(rt.set.iter().map(|(k, v)| (k, v)))
             .envs(&spec.env)

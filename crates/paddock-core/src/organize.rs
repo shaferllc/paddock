@@ -127,7 +127,11 @@ impl SiteLinks {
         let key = canonical_key(key);
         let value = value.trim();
         if key == "owner" || key == "notes" {
-            let (max, what) = if key == "owner" { (MAX_OWNER, "owner") } else { (MAX_TEXT, "notes") };
+            let (max, what) = if key == "owner" {
+                (MAX_OWNER, "owner")
+            } else {
+                (MAX_TEXT, "notes")
+            };
             let v = text(value, max, what)?;
             let v = (!v.is_empty()).then_some(v);
             if key == "owner" {
@@ -138,9 +142,16 @@ impl SiteLinks {
             return Ok(());
         }
         let Some(slot) = self.url_slot(&key) else {
-            return Err(format!("unknown link `{key}` (one of: {}, owner, notes)", URL_KEYS.join(", ")));
+            return Err(format!(
+                "unknown link `{key}` (one of: {}, owner, notes)",
+                URL_KEYS.join(", ")
+            ));
         };
-        *slot = if value.is_empty() { None } else { Some(validate_url(value).map_err(|e| format!("{key}: {e}"))?) };
+        *slot = if value.is_empty() {
+            None
+        } else {
+            Some(validate_url(value).map_err(|e| format!("{key}: {e}"))?)
+        };
         Ok(())
     }
 
@@ -151,7 +162,11 @@ impl SiteLinks {
             return Err("a custom link needs a one-line label".into());
         }
         let url = validate_url(url).map_err(|e| format!("{label}: {e}"))?;
-        match self.custom.iter_mut().find(|c| c.label.eq_ignore_ascii_case(&label)) {
+        match self
+            .custom
+            .iter_mut()
+            .find(|c| c.label.eq_ignore_ascii_case(&label))
+        {
             Some(c) => c.url = url,
             None => {
                 if self.custom.len() >= MAX_CUSTOM {
@@ -174,7 +189,8 @@ impl SiteLinks {
         } else if let Some(slot) = self.url_slot(&canon) {
             *slot = None
         }
-        self.custom.retain(|c| !c.label.eq_ignore_ascii_case(key.trim()));
+        self.custom
+            .retain(|c| !c.label.eq_ignore_ascii_case(key.trim()));
         *self != before
     }
 
@@ -286,7 +302,10 @@ mod tests {
         assert_eq!(clean.production.as_deref(), Some("https://ok.com"));
         let many = SiteLinks {
             custom: (0..30)
-                .map(|i| CustomLink { label: format!("l{i}"), url: "https://x.com".into() })
+                .map(|i| CustomLink {
+                    label: format!("l{i}"),
+                    url: "https://x.com".into(),
+                })
                 .collect(),
             ..Default::default()
         };

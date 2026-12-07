@@ -66,7 +66,11 @@ pub async fn request(
     stream.set_nodelay(true).ok();
     let mut out = Vec::with_capacity(512 + body.len());
     // BEGIN_REQUEST: role=RESPONDER, flags=0 (close after request).
-    push_record(&mut out, FCGI_BEGIN_REQUEST, &[0u8, FCGI_RESPONDER, 0, 0, 0, 0, 0, 0])?;
+    push_record(
+        &mut out,
+        FCGI_BEGIN_REQUEST,
+        &[0u8, FCGI_RESPONDER, 0, 0, 0, 0, 0, 0],
+    )?;
     // PARAMS (chunked if large), then an empty PARAMS to terminate.
     let mut param_bytes = Vec::new();
     for (k, v) in params {
@@ -165,10 +169,17 @@ mod framing_tests {
         push_stream(&mut out, FCGI_STDIN, &vec![7u8; 32 * 1024 + 5]).unwrap();
         assert_eq!(out.len(), 2 * 8 + 32 * 1024 + 5);
         assert_eq!(u16::from_be_bytes([out[4], out[5]]) as usize, 32 * 1024);
-        assert_eq!(out[8 + 32 * 1024 + 5], 5, "second record carries the remainder");
+        assert_eq!(
+            out[8 + 32 * 1024 + 5],
+            5,
+            "second record carries the remainder"
+        );
         out.clear();
         push_stream(&mut out, FCGI_STDIN, &[]).unwrap();
-        assert!(out.is_empty(), "an empty body writes nothing; the terminator is separate");
+        assert!(
+            out.is_empty(),
+            "an empty body writes nothing; the terminator is separate"
+        );
         assert!(push_record(&mut out, FCGI_STDIN, &vec![0u8; 65536]).is_err());
     }
 }

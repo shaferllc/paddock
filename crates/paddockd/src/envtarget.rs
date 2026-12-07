@@ -29,19 +29,30 @@ pub struct Resolved {
 
 fn site_links(site: &str) -> Option<paddock_core::organize::SiteLinks> {
     let p = paddock_core::paths::local_config(None).ok()?;
-    paddock_core::config::LocalConfig::load(&p).ok()?.site_links.get(site).cloned()
+    paddock_core::config::LocalConfig::load(&p)
+        .ok()?
+        .site_links
+        .get(site)
+        .cloned()
 }
 
 /// The origin of each site's staging and production link (never the path or query), for pages.
 pub fn links_overview() -> Value {
-    let Some(cfg) = paddock_core::paths::local_config(None).ok().and_then(|p| paddock_core::config::LocalConfig::load(&p).ok()) else {
+    let Some(cfg) = paddock_core::paths::local_config(None)
+        .ok()
+        .and_then(|p| paddock_core::config::LocalConfig::load(&p).ok())
+    else {
         return json!({});
     };
     let mut out = serde_json::Map::new();
     for (site, l) in &cfg.site_links {
         let mut m = serde_json::Map::new();
         for env in ["staging", "production"] {
-            if let Some(t) = l.url(env).and_then(|u| Target::parse(u).ok()).filter(|t| !t.is_local()) {
+            if let Some(t) = l
+                .url(env)
+                .and_then(|u| Target::parse(u).ok())
+                .filter(|t| !t.is_local())
+            {
                 m.insert(env.into(), json!(t.origin()));
             }
         }
@@ -57,7 +68,9 @@ pub fn links_overview() -> Value {
 pub fn resolve(site: &str, env: &str, url: Option<&str>) -> Result<Resolved, String> {
     let env = normalize_env(env);
     if !valid_remote_env(&env) {
-        return Err("name the environment: staging, production or a short custom name (not local)".into());
+        return Err(
+            "name the environment: staging, production or a short custom name (not local)".into(),
+        );
     }
     let site = site.trim().to_lowercase();
     let (t, from_link) = match url.map(str::trim).filter(|u| !u.is_empty()) {
@@ -76,9 +89,17 @@ pub fn resolve(site: &str, env: &str, url: Option<&str>) -> Result<Resolved, Str
         }
     };
     if t.is_local() {
-        return Err(format!("{} is a local address; use the local mode (the default) for sites this machine serves", t.origin()));
+        return Err(format!(
+            "{} is a local address; use the local mode (the default) for sites this machine serves",
+            t.origin()
+        ));
     }
-    Ok(Resolved { env, t, site: (!site.is_empty()).then_some(site), from_link })
+    Ok(Resolved {
+        env,
+        t,
+        site: (!site.is_empty()).then_some(site),
+        from_link,
+    })
 }
 
 /// At most `max` hits in any `within` window.
@@ -136,17 +157,37 @@ mod tests {
     #[test]
     fn typed_urls_need_a_remote_environment_and_must_not_be_local() {
         let r = resolve("", "prod", Some("https://Staging.Example.com/a?x=1")).unwrap();
-        assert_eq!((r.env.as_str(), r.t.host.as_str(), r.from_link), ("production", "staging.example.com", false));
+        assert_eq!(
+            (r.env.as_str(), r.t.host.as_str(), r.from_link),
+            ("production", "staging.example.com", false)
+        );
         assert_eq!(r.t.origin(), "https://staging.example.com");
         assert!(resolve("", "local", Some("https://x.example.com")).is_err());
         assert!(resolve("", "", Some("https://x.example.com")).is_err());
-        assert!(resolve("", "staging", Some("https://u:p@x.example.com")).is_err(), "credentials in the URL");
+        assert!(
+            resolve("", "staging", Some("https://u:p@x.example.com")).is_err(),
+            "credentials in the URL"
+        );
         assert!(resolve("", "staging", Some("ftp://x.example.com")).is_err());
-        for local in ["http://127.0.0.1:8080/", "http://demo.test/", "http://localhost/"] {
-            assert!(resolve("", "staging", Some(local)).unwrap_err().contains("local"), "{local}");
+        for local in [
+            "http://127.0.0.1:8080/",
+            "http://demo.test/",
+            "http://localhost/",
+        ] {
+            assert!(
+                resolve("", "staging", Some(local))
+                    .unwrap_err()
+                    .contains("local"),
+                "{local}"
+            );
         }
-        assert!(resolve("", "staging", None).is_err(), "neither a site nor a URL");
-        assert!(resolve("nosuchsite", "qa", None).unwrap_err().contains("give a URL"));
+        assert!(
+            resolve("", "staging", None).is_err(),
+            "neither a site nor a URL"
+        );
+        assert!(resolve("nosuchsite", "qa", None)
+            .unwrap_err()
+            .contains("give a URL"));
     }
 
     #[test]
@@ -154,13 +195,24 @@ mod tests {
         let w = Window::new();
         assert!([(); 3].iter().all(|_| w.allow(3, Duration::from_secs(60))));
         assert!(!w.allow(3, Duration::from_secs(60)));
-        assert!(w.allow(3, Duration::ZERO), "old hits fall out of the window");
+        assert!(
+            w.allow(3, Duration::ZERO),
+            "old hits fall out of the window"
+        );
     }
 
     #[test]
     fn queries_and_secrets_stay_out_of_text_and_audit_lines() {
-        assert_eq!(strip_queries("Add defer: /a.js?sig=SECRET&x=1, /b.js (was /c.css?t=1)"), "Add defer: /a.js, /b.js (was /c.css)");
-        let l = audit_line("replay", "production", "https://shop.example.com", "capture=7 status=200");
+        assert_eq!(
+            strip_queries("Add defer: /a.js?sig=SECRET&x=1, /b.js (was /c.css?t=1)"),
+            "Add defer: /a.js, /b.js (was /c.css)"
+        );
+        let l = audit_line(
+            "replay",
+            "production",
+            "https://shop.example.com",
+            "capture=7 status=200",
+        );
         assert!(l.contains("production") && l.contains("shop.example.com") && !l.contains('?'));
     }
 }

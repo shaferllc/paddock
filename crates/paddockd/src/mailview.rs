@@ -34,7 +34,16 @@ const RAW_MAX: usize = 512 * 1024;
 const LINKS_MAX: usize = 50;
 
 pub fn handles(path: &str) -> bool {
-    matches!(path, "/mail" | "/mail.json" | "/mail/html" | "/mail/attachment" | "/mail/delete" | "/mail/clear" | "/mail/links")
+    matches!(
+        path,
+        "/mail"
+            | "/mail.json"
+            | "/mail/html"
+            | "/mail/attachment"
+            | "/mail/delete"
+            | "/mail/clear"
+            | "/mail/links"
+    )
 }
 
 fn dir() -> Option<PathBuf> {
@@ -47,13 +56,19 @@ fn valid_id(id: &str) -> bool {
 }
 
 fn path_of(id: &str) -> Option<PathBuf> {
-    valid_id(id).then(|| dir().map(|d| d.join(format!("{id}.eml")))).flatten()
+    valid_id(id)
+        .then(|| dir().map(|d| d.join(format!("{id}.eml"))))
+        .flatten()
 }
 
 fn read_capped(path: &Path, cap: usize) -> Option<Vec<u8>> {
     use std::io::Read;
     let mut buf = Vec::new();
-    std::fs::File::open(path).ok()?.take(cap as u64).read_to_end(&mut buf).ok()?;
+    std::fs::File::open(path)
+        .ok()?
+        .take(cap as u64)
+        .read_to_end(&mut buf)
+        .ok()?;
     Some(buf)
 }
 
@@ -76,7 +91,10 @@ fn ids(dir: &Path) -> Vec<String> {
     // Names are `<millis>-<seq>`; compare numerically so 9-... < 10-... .
     let key = |s: &str| {
         let (a, b) = s.split_once('-').unwrap_or((s, "0"));
-        (a.parse::<u128>().unwrap_or(0), b.parse::<u64>().unwrap_or(0))
+        (
+            a.parse::<u128>().unwrap_or(0),
+            b.parse::<u64>().unwrap_or(0),
+        )
     };
     v.sort_by(|a, b| key(b).cmp(&key(a)));
     v
@@ -88,13 +106,27 @@ pub(crate) fn since(since_ms: u64, cap: usize) -> Vec<crate::timeline::MailHit> 
     let Some(dir) = dir() else { return Vec::new() };
     let mut out = Vec::new();
     for id in ids(&dir).into_iter().take(cap * 3) {
-        let at_ms = id.split('-').next().and_then(|m| m.parse::<u64>().ok()).unwrap_or(0);
+        let at_ms = id
+            .split('-')
+            .next()
+            .and_then(|m| m.parse::<u64>().ok())
+            .unwrap_or(0);
         if at_ms < since_ms || out.len() >= cap {
             break; // newest first
         }
-        let Some(raw) = read_capped(&dir.join(format!("{id}.eml")), HEAD_READ) else { continue };
-        let subject = MessageParser::default().parse(&raw).and_then(|m| m.subject().map(str::to_string)).unwrap_or_default();
-        out.push(crate::timeline::MailHit { mailbox: mailbox_of(&raw), subject, id, at_ms });
+        let Some(raw) = read_capped(&dir.join(format!("{id}.eml")), HEAD_READ) else {
+            continue;
+        };
+        let subject = MessageParser::default()
+            .parse(&raw)
+            .and_then(|m| m.subject().map(str::to_string))
+            .unwrap_or_default();
+        out.push(crate::timeline::MailHit {
+            mailbox: mailbox_of(&raw),
+            subject,
+            id,
+            at_ms,
+        });
     }
     out
 }
@@ -117,15 +149,27 @@ fn mailbox_of(raw: &[u8]) -> String {
 }
 
 fn addrs(a: Option<&mail_parser::Address<'_>>) -> String {
-    a.map(|a| a.iter().filter_map(|x| x.address.as_deref()).collect::<Vec<_>>().join(", ")).unwrap_or_default()
+    a.map(|a| {
+        a.iter()
+            .filter_map(|x| x.address.as_deref())
+            .collect::<Vec<_>>()
+            .join(", ")
+    })
+    .unwrap_or_default()
 }
 
 /// Real HTML part only: `body_html` fabricates one from plain text.
 fn html_of(m: &mail_parser::Message<'_>) -> Option<String> {
-    m.html_part(0).filter(|p| matches!(p.body, PartType::Html(_))).and_then(|_| m.body_html(0)).map(|c| c.into_owned())
+    m.html_part(0)
+        .filter(|p| matches!(p.body, PartType::Html(_)))
+        .and_then(|_| m.body_html(0))
+        .map(|c| c.into_owned())
 }
 fn text_of(m: &mail_parser::Message<'_>) -> Option<String> {
-    m.text_part(0).filter(|p| matches!(p.body, PartType::Text(_))).and_then(|_| m.body_text(0)).map(|c| c.into_owned())
+    m.text_part(0)
+        .filter(|p| matches!(p.body, PartType::Text(_)))
+        .and_then(|_| m.body_text(0))
+        .map(|c| c.into_owned())
 }
 
 fn strip_tags(html: &str) -> String {
@@ -142,7 +186,9 @@ fn strip_tags(html: &str) -> String {
 }
 
 fn mime_of(a: &mail_parser::MessagePart<'_>) -> String {
-    a.content_type().map(|c| format!("{}/{}", c.ctype(), c.subtype().unwrap_or("octet-stream"))).unwrap_or_default()
+    a.content_type()
+        .map(|c| format!("{}/{}", c.ctype(), c.subtype().unwrap_or("octet-stream")))
+        .unwrap_or_default()
 }
 
 fn matches(m: &mail_parser::Message<'_>, mailbox: &str, q: &str) -> bool {
@@ -160,15 +206,25 @@ fn matches(m: &mail_parser::Message<'_>, mailbox: &str, q: &str) -> bool {
 /// The list. A search opens up to [`SEARCH_SCAN`] newest messages (first 1 MB each);
 /// a plain listing reads only each head.
 fn list_json(q: &str, mailbox: &str) -> Value {
-    let Some(dir) = dir() else { return json!({"rows": [], "mailboxes": {}, "total": 0}) };
+    let Some(dir) = dir() else {
+        return json!({"rows": [], "mailboxes": {}, "total": 0});
+    };
     let all = ids(&dir);
     let q = q.trim().to_lowercase();
-    let (read, scan) = if q.is_empty() { (HEAD_READ, all.len().min(LIST_MAX * 5)) } else { (SEARCH_READ, all.len().min(SEARCH_SCAN)) };
+    let (read, scan) = if q.is_empty() {
+        (HEAD_READ, all.len().min(LIST_MAX * 5))
+    } else {
+        (SEARCH_READ, all.len().min(SEARCH_SCAN))
+    };
     let (mut rows, mut boxes) = (Vec::new(), std::collections::BTreeMap::<String, u64>::new());
     for id in &all[..scan] {
         let p = dir.join(format!("{id}.eml"));
-        let Some(raw) = read_capped(&p, read) else { continue };
-        let Some(m) = MessageParser::default().parse(&raw) else { continue };
+        let Some(raw) = read_capped(&p, read) else {
+            continue;
+        };
+        let Some(m) = MessageParser::default().parse(&raw) else {
+            continue;
+        };
         let mb = mailbox_of(&raw);
         if !mailbox.is_empty() && mb != mailbox {
             continue;
@@ -178,7 +234,9 @@ fn list_json(q: &str, mailbox: &str) -> Value {
         }
         *boxes.entry(mb.clone()).or_default() += 1;
         if rows.len() < LIST_MAX {
-            let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(raw.len() as u64);
+            let size = std::fs::metadata(&p)
+                .map(|m| m.len())
+                .unwrap_or(raw.len() as u64);
             rows.push(json!({"id": id, "mailbox": mb, "from": addrs(m.from()), "to": addrs(m.to()),
                 "subject": m.subject().unwrap_or_default(), "date": m.date().map(|d| d.to_rfc3339()), "size": size,
                 "environment": paddock_core::ingest::normalize_env(
@@ -202,7 +260,9 @@ fn remote_resources(html: &str) -> usize {
         .match_indices("http")
         .filter(|(i, _)| {
             let b = lower[..*i].trim_end_matches(['"', '\'', '(', ' ', '=']);
-            ["src", "background", "poster", "url", "srcset"].iter().any(|a| b.ends_with(a))
+            ["src", "background", "poster", "url", "srcset"]
+                .iter()
+                .any(|a| b.ends_with(a))
         })
         .count()
 }
@@ -223,7 +283,9 @@ fn extract_links(html: Option<&str>, text: Option<&str>) -> Vec<String> {
                 Some(q @ ('"' | '\'')) => (q, &rest[1..]),
                 _ => (' ', rest),
             };
-            let end = rest.find(quote).unwrap_or_else(|| rest.find('>').unwrap_or(rest.len()));
+            let end = rest
+                .find(quote)
+                .unwrap_or_else(|| rest.find('>').unwrap_or(rest.len()));
             let u = rest[..end].trim().replace("&amp;", "&");
             if u.starts_with("http://") || u.starts_with("https://") {
                 push(u);
@@ -252,7 +314,10 @@ fn html_checks(html: Option<&str>, text: Option<&str>) -> Vec<String> {
                 continue;
             }
             let end = lower[i..].find('>').map_or(lower.len(), |e| i + e);
-            if !lower[i..end].split_whitespace().any(|a| a == "alt" || a.starts_with("alt=")) {
+            if !lower[i..end]
+                .split_whitespace()
+                .any(|a| a == "alt" || a.starts_with("alt="))
+            {
                 missing += 1;
             }
         }
@@ -264,11 +329,20 @@ fn html_checks(html: Option<&str>, text: Option<&str>) -> Vec<String> {
 }
 
 fn detail_json(id: &str) -> Value {
-    let Some(p) = path_of(id) else { return json!({"error": "bad id"}) };
-    let Some(raw) = read_capped(&p, FULL_READ) else { return json!({"error": "not found"}) };
-    let Some(m) = MessageParser::default().parse(&raw) else { return json!({"error": "not a parsable message"}) };
+    let Some(p) = path_of(id) else {
+        return json!({"error": "bad id"});
+    };
+    let Some(raw) = read_capped(&p, FULL_READ) else {
+        return json!({"error": "not found"});
+    };
+    let Some(m) = MessageParser::default().parse(&raw) else {
+        return json!({"error": "not a parsable message"});
+    };
     let (text, html) = (text_of(&m), html_of(&m));
-    let headers: Vec<_> = m.headers_raw().map(|(n, v)| json!([n.to_string(), v.trim()])).collect();
+    let headers: Vec<_> = m
+        .headers_raw()
+        .map(|(n, v)| json!([n.to_string(), v.trim()]))
+        .collect();
     let attachments: Vec<_> = m
         .attachments()
         .enumerate()
@@ -300,7 +374,10 @@ fn html_body(id: &str) -> Option<String> {
             let mime = mime_of(a);
             // Only image types become data: URIs; anything else stays a dead cid:.
             if mime.starts_with("image/") && !mime.contains(['"', '\'', ';', ' ']) {
-                html = html.replace(&format!("cid:{cid}"), &format!("data:{mime};base64,{}", B64.encode(a.contents())));
+                html = html.replace(
+                    &format!("cid:{cid}"),
+                    &format!("data:{mime};base64,{}", B64.encode(a.contents())),
+                );
             }
         }
     }
@@ -311,14 +388,23 @@ fn attachment(id: &str, n: usize) -> Option<(String, Vec<u8>)> {
     let raw = read_capped(&path_of(id)?, FULL_READ)?;
     let m = MessageParser::default().parse(&raw)?;
     let a = m.attachments().nth(n)?;
-    Some((a.attachment_name().unwrap_or("attachment").to_string(), a.contents().to_vec()))
+    Some((
+        a.attachment_name().unwrap_or("attachment").to_string(),
+        a.contents().to_vec(),
+    ))
 }
 
 /// A header-safe download name: no path, quotes, or control characters.
 fn safe_filename(name: &str) -> String {
     let s: String = name
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') {
+                c
+            } else {
+                '_'
+            }
+        })
         .take(100)
         .collect();
     let s = s.trim_matches(['.', ' ']);
@@ -339,18 +425,30 @@ fn body_csp(remote: bool) -> &'static str {
 }
 
 fn resp(status: StatusCode, headers: &[(&str, String)], body: Vec<u8>) -> Response<DumpsBody> {
-    let mut b = Response::builder().status(status).header("cache-control", "no-store").header("x-content-type-options", "nosniff");
+    let mut b = Response::builder()
+        .status(status)
+        .header("cache-control", "no-store")
+        .header("x-content-type-options", "nosniff");
     for (k, v) in headers {
         b = b.header(*k, v.as_str());
     }
-    b.body(Full::new(Bytes::from(body)).map_err(|e: std::convert::Infallible| match e {}).boxed()).unwrap()
+    b.body(
+        Full::new(Bytes::from(body))
+            .map_err(|e: std::convert::Infallible| match e {})
+            .boxed(),
+    )
+    .unwrap()
 }
 
 fn plain(s: StatusCode, m: &str) -> Response<DumpsBody> {
     resp(s, &[("content-type", "text/plain".into())], m.into())
 }
 fn jreply(v: Value) -> Response<DumpsBody> {
-    resp(StatusCode::OK, &[("content-type", "application/json".into())], v.to_string().into_bytes())
+    resp(
+        StatusCode::OK,
+        &[("content-type", "application/json".into())],
+        v.to_string().into_bytes(),
+    )
 }
 
 /// `(host, path)` when `url` points at one of our sites on a default port; only
@@ -375,20 +473,37 @@ fn local_target(url: &str, hosts: &[String]) -> Option<(String, String)> {
         return None;
     }
     let tail = tail.split('#').next().unwrap_or("");
-    let path = if tail.starts_with('/') { tail.to_string() } else { format!("/{tail}") };
-    path.bytes().all(|b| b.is_ascii_graphic()).then_some((host, path))
+    let path = if tail.starts_with('/') {
+        tail.to_string()
+    } else {
+        format!("/{tail}")
+    };
+    path.bytes()
+        .all(|b| b.is_ascii_graphic())
+        .then_some((host, path))
 }
 
 fn site_hosts() -> Vec<String> {
-    let Ok(p) = paddock_core::paths::local_config(None) else { return vec![] };
-    let Ok(cfg) = paddock_core::config::LocalConfig::load(&p) else { return vec![] };
-    paddock_core::sites::resolve(&cfg).into_iter().map(|s| s.host().to_ascii_lowercase()).collect()
+    let Ok(p) = paddock_core::paths::local_config(None) else {
+        return vec![];
+    };
+    let Ok(cfg) = paddock_core::config::LocalConfig::load(&p) else {
+        return vec![];
+    };
+    paddock_core::sites::resolve(&cfg)
+        .into_iter()
+        .map(|s| s.host().to_ascii_lowercase())
+        .collect()
 }
 
 /// HEAD through this daemon's own proxy as `host`, so it can only reach a local site.
 async fn head(host: String, path: String) -> Value {
     let run = async {
-        let req = Request::builder().method("HEAD").uri(&path).header("host", &host).body(Full::new(Bytes::new()))?;
+        let req = Request::builder()
+            .method("HEAD")
+            .uri(&path)
+            .header("host", &host)
+            .body(Full::new(Bytes::new()))?;
         let addr = std::net::SocketAddr::from(([127, 0, 0, 1], crate::webhooks::http_port()));
         let io = hyper_util::rt::TokioIo::new(tokio::net::TcpStream::connect(addr).await?);
         let (mut tx, conn) = hyper::client::conn::http1::handshake(io).await?;
@@ -406,14 +521,26 @@ async fn head(host: String, path: String) -> Value {
 async fn check_links(id: &str) -> Value {
     let d = detail_json(id);
     let hosts = site_hosts();
-    let urls: Vec<String> = d["links"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
-    let jobs: Vec<_> = urls.iter().map(|u| local_target(u, &hosts).map(|(h, p)| tokio::spawn(head(h, p)))).collect();
+    let urls: Vec<String> = d["links"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let jobs: Vec<_> = urls
+        .iter()
+        .map(|u| local_target(u, &hosts).map(|(h, p)| tokio::spawn(head(h, p))))
+        .collect();
     let mut out = Vec::new();
     for (u, j) in urls.into_iter().zip(jobs) {
         out.push(match j {
             None => json!({"url": u, "local": false}),
             Some(j) => {
-                let mut r = j.await.unwrap_or_else(|_| json!({"error": "failed", "broken": true}));
+                let mut r = j
+                    .await
+                    .unwrap_or_else(|_| json!({"error": "failed", "broken": true}));
                 r["url"] = u.into();
                 r["local"] = true.into();
                 r
@@ -428,7 +555,10 @@ fn clear(mailbox: &str) -> usize {
     let mut n = 0;
     for id in ids(&dir) {
         let p = dir.join(format!("{id}.eml"));
-        if (mailbox.is_empty() || read_capped(&p, HEAD_READ).is_some_and(|r| mailbox_of(&r) == mailbox)) && std::fs::remove_file(&p).is_ok() {
+        if (mailbox.is_empty()
+            || read_capped(&p, HEAD_READ).is_some_and(|r| mailbox_of(&r) == mailbox))
+            && std::fs::remove_file(&p).is_ok()
+        {
             n += 1;
         }
     }
@@ -436,8 +566,17 @@ fn clear(mailbox: &str) -> usize {
 }
 
 pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<DumpsBody> {
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
-    if !crate::tinker::same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    if !crate::tinker::same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return plain(StatusCode::FORBIDDEN, "forbidden");
     }
     let token = crate::tinker::token_ok(hdr("x-paddock-tinker").as_deref());
@@ -447,7 +586,11 @@ pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<DumpsBody> 
         req.uri()
             .query()
             .and_then(|q| q.split('&').find_map(|p| p.strip_prefix(pre.as_str())))
-            .map(|v| percent_encoding::percent_decode_str(&v.replace('+', " ")).decode_utf8_lossy().into_owned())
+            .map(|v| {
+                percent_encoding::percent_decode_str(&v.replace('+', " "))
+                    .decode_utf8_lossy()
+                    .into_owned()
+            })
     };
     match (&method, path.as_str()) {
         (&Method::GET, "/mail") => resp(
@@ -548,12 +691,20 @@ Content-Type: multipart/mixed; boundary=B\n\n--B\nContent-Type: text/html\n\n<p>
         assert_eq!(mailbox_of(MIME.as_bytes()), "blog");
         assert_eq!(m.attachments().count(), 2);
         let (html, text) = (html_of(&m), text_of(&m));
-        assert_eq!(extract_links(html.as_deref(), text.as_deref()), vec!["http://blog.test/reset?a=1&b=2"]);
+        assert_eq!(
+            extract_links(html.as_deref(), text.as_deref()),
+            vec!["http://blog.test/reset?a=1&b=2"]
+        );
         let checks = html_checks(html.as_deref(), text.as_deref());
         // The cid image has no alt; the tracker has alt="" (valid).
-        assert!(checks.iter().any(|c| c.starts_with("1 image")), "{checks:?}");
+        assert!(
+            checks.iter().any(|c| c.starts_with("1 image")),
+            "{checks:?}"
+        );
         assert_eq!(remote_resources(html.as_deref().unwrap()), 1);
-        assert!(html_checks(Some("<p>x</p>"), None).iter().any(|c| c.contains("No plain-text")));
+        assert!(html_checks(Some("<p>x</p>"), None)
+            .iter()
+            .any(|c| c.contains("No plain-text")));
     }
 
     #[test]
@@ -566,9 +717,18 @@ Content-Type: multipart/mixed; boundary=B\n\n--B\nContent-Type: text/html\n\n<p>
     #[test]
     fn only_default_port_local_hosts_are_checked() {
         let hosts = vec!["blog.test".to_string()];
-        assert_eq!(local_target("https://Blog.test/a?b=1#f", &hosts), Some(("blog.test".into(), "/a?b=1".into())));
-        assert_eq!(local_target("http://blog.test", &hosts), Some(("blog.test".into(), "/".into())));
-        assert_eq!(local_target("http://blog.test:80/x", &hosts).map(|t| t.1), Some("/x".into()));
+        assert_eq!(
+            local_target("https://Blog.test/a?b=1#f", &hosts),
+            Some(("blog.test".into(), "/a?b=1".into()))
+        );
+        assert_eq!(
+            local_target("http://blog.test", &hosts),
+            Some(("blog.test".into(), "/".into()))
+        );
+        assert_eq!(
+            local_target("http://blog.test:80/x", &hosts).map(|t| t.1),
+            Some("/x".into())
+        );
         for bad in [
             "http://evil.com/",
             "http://blog.test:9912/x",

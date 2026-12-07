@@ -25,7 +25,10 @@ const IDLE_TICK_MS: u64 = 10_000;
 const POINTS_OUT: usize = 90;
 
 fn now_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 // ---- ps / proc parsing ---------------------------------------------------------------------
@@ -100,7 +103,10 @@ pub fn parse_ps(text: &str) -> Vec<Row> {
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn parse_threads_linux(status: &str) -> Option<u32> {
-    status.lines().find_map(|l| l.strip_prefix("Threads:")).and_then(|v| v.trim().parse().ok())
+    status
+        .lines()
+        .find_map(|l| l.strip_prefix("Threads:"))
+        .and_then(|v| v.trim().parse().ok())
 }
 
 #[cfg(target_os = "macos")]
@@ -112,9 +118,18 @@ fn threads(pid: u32) -> Option<u32> {
         counters: [i32; 12], // [9] is pti_threadnum
     }
     unsafe extern "C" {
-        fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, buffer: *mut std::ffi::c_void, size: i32) -> i32;
+        fn proc_pidinfo(
+            pid: i32,
+            flavor: i32,
+            arg: u64,
+            buffer: *mut std::ffi::c_void,
+            size: i32,
+        ) -> i32;
     }
-    let mut ti = TaskInfo { sizes_and_times: [0; 6], counters: [0; 12] };
+    let mut ti = TaskInfo {
+        sizes_and_times: [0; 6],
+        counters: [0; 12],
+    };
     let size = std::mem::size_of::<TaskInfo>() as i32;
     // SAFETY: `ti` is a live, correctly sized and aligned #[repr(C)] buffer for the call.
     let n = unsafe { proc_pidinfo(pid as i32, 4, 0, (&mut ti as *mut TaskInfo).cast(), size) };
@@ -140,7 +155,9 @@ pub fn tree(rows: &[Row], root: u32) -> Vec<(usize, &Row)> {
     for v in kids.values_mut() {
         v.sort_by_key(|r| r.pid);
     }
-    let Some(r0) = rows.iter().find(|r| r.pid == root) else { return vec![] };
+    let Some(r0) = rows.iter().find(|r| r.pid == root) else {
+        return vec![];
+    };
     let (mut out, mut seen, mut stack) = (vec![], HashSet::new(), vec![(0usize, r0)]);
     while let Some((d, r)) = stack.pop() {
         if d > 24 || !seen.insert(r.pid) {
@@ -155,32 +172,85 @@ pub fn tree(rows: &[Row], root: u32) -> Vec<(usize, &Row)> {
 }
 
 fn basename(arg0: &str) -> &str {
-    arg0.trim_end_matches(':').rsplit('/').next().unwrap_or(arg0)
+    arg0.trim_end_matches(':')
+        .rsplit('/')
+        .next()
+        .unwrap_or(arg0)
 }
 
 /// (kind, short display name) from a command line.
 pub fn classify(args: &str) -> (&'static str, String) {
     let first = basename(args.split_whitespace().next().unwrap_or(""));
     let lower = args.to_lowercase();
-    let word = |w: &str| lower.split_whitespace().any(|a| a == w || a.ends_with(&format!("/{w}")));
+    let word = |w: &str| {
+        lower
+            .split_whitespace()
+            .any(|a| a == w || a.ends_with(&format!("/{w}")))
+    };
     let script = || {
-        args.split_whitespace().skip(1).find(|a| !a.starts_with('-')).map(|a| basename(a).to_string()).unwrap_or_default()
+        args.split_whitespace()
+            .skip(1)
+            .find(|a| !a.starts_with('-'))
+            .map(|a| basename(a).to_string())
+            .unwrap_or_default()
     };
     if lower.contains("php-fpm: pool") {
         ("fpm", "php-fpm worker".into())
     } else if lower.contains("php-fpm") {
         ("fpm", "php-fpm master".into())
-    } else if lower.contains("queue:work") || lower.contains("queue:listen") || lower.contains("horizon") || lower.contains("schedule:work") {
+    } else if lower.contains("queue:work")
+        || lower.contains("queue:listen")
+        || lower.contains("horizon")
+        || lower.contains("schedule:work")
+    {
         ("queue", format!("queue worker ({})", script()))
-    } else if lower.contains("octane:") || lower.contains("swoole") || lower.contains("frankenphp") || lower.contains("rr serve") {
+    } else if lower.contains("octane:")
+        || lower.contains("swoole")
+        || lower.contains("frankenphp")
+        || lower.contains("rr serve")
+    {
         ("octane", format!("octane ({first})"))
-    } else if matches!(first, "mysqld" | "mariadbd" | "mysqld_safe" | "postgres" | "redis-server" | "valkey-server" | "memcached" | "minio" | "meilisearch" | "mailpit" | "typesense-server" | "clickhouse" | "keydb-server" | "nats-server" | "cockroach" | "surreal" | "influxd" | "rabbitmq-server") {
+    } else if matches!(
+        first,
+        "mysqld"
+            | "mariadbd"
+            | "mysqld_safe"
+            | "postgres"
+            | "redis-server"
+            | "valkey-server"
+            | "memcached"
+            | "minio"
+            | "meilisearch"
+            | "mailpit"
+            | "typesense-server"
+            | "clickhouse"
+            | "keydb-server"
+            | "nats-server"
+            | "cockroach"
+            | "surreal"
+            | "influxd"
+            | "rabbitmq-server"
+    ) {
         ("service", first.to_string())
     } else if first.starts_with("python") {
         ("python", format!("python {}", script()).trim().to_string())
     } else if first.starts_with("ruby") || matches!(first, "puma" | "rails" | "sidekiq") {
         ("ruby", format!("{first} {}", script()).trim().to_string())
-    } else if matches!(first, "node" | "npm" | "npx" | "pnpm" | "yarn" | "bun" | "deno" | "tsx" | "vite" | "next" | "nuxt") || word("vite") {
+    } else if matches!(
+        first,
+        "node"
+            | "npm"
+            | "npx"
+            | "pnpm"
+            | "yarn"
+            | "bun"
+            | "deno"
+            | "tsx"
+            | "vite"
+            | "next"
+            | "nuxt"
+    ) || word("vite")
+    {
         ("node", format!("{first} {}", script()).trim().to_string())
     } else if first == "paddockd" {
         ("daemon", "paddockd".into())
@@ -192,7 +262,15 @@ pub fn classify(args: &str) -> (&'static str, String) {
 /// Command lines can carry credentials: mask `key=value` for secret-looking keys, the value after a
 /// bare `--password`-style flag, and `user:pass@` in URLs. Truncated to 300 chars.
 pub fn mask_args(args: &str) -> String {
-    const SECRET: [&str; 7] = ["pass", "secret", "token", "key", "auth", "dsn", "credential"];
+    const SECRET: [&str; 7] = [
+        "pass",
+        "secret",
+        "token",
+        "key",
+        "auth",
+        "dsn",
+        "credential",
+    ];
     let secret = |k: &str| SECRET.iter().any(|s| k.to_lowercase().contains(s));
     let mut out: Vec<String> = vec![];
     let mut mask_next = false;
@@ -216,18 +294,33 @@ pub fn mask_args(args: &str) -> String {
         out.push(w);
     }
     let s = out.join(" ");
-    if s.chars().count() > 300 { s.chars().take(300).collect::<String>() + "..." } else { s }
+    if s.chars().count() > 300 {
+        s.chars().take(300).collect::<String>() + "..."
+    } else {
+        s
+    }
 }
 
 /// Which site a working directory belongs to: the longest site root that contains it.
 pub fn site_for(cwd: &Path, sites: &[(String, PathBuf)]) -> Option<String> {
-    sites.iter().filter(|(_, p)| cwd.starts_with(p)).max_by_key(|(_, p)| p.components().count()).map(|(n, _)| n.clone())
+    sites
+        .iter()
+        .filter(|(_, p)| cwd.starts_with(p))
+        .max_by_key(|(_, p)| p.components().count())
+        .map(|(n, _)| n.clone())
 }
 
 fn site_paths() -> Vec<(String, PathBuf)> {
-    let Ok(path) = paddock_core::paths::local_config(None) else { return vec![] };
-    let Ok(cfg) = paddock_core::config::LocalConfig::load(&path) else { return vec![] };
-    paddock_core::sites::resolve(&cfg).into_iter().map(|s| (s.name, s.path)).collect()
+    let Ok(path) = paddock_core::paths::local_config(None) else {
+        return vec![];
+    };
+    let Ok(cfg) = paddock_core::config::LocalConfig::load(&path) else {
+        return vec![];
+    };
+    paddock_core::sites::resolve(&cfg)
+        .into_iter()
+        .map(|s| (s.name, s.path))
+        .collect()
 }
 
 /// Working directories of some pids: `/proc/<pid>/cwd` on Linux, one `lsof` elsewhere.
@@ -244,8 +337,17 @@ fn cwds(pids: &[u32]) -> HashMap<u32, PathBuf> {
         }
         return out;
     }
-    let list = pids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-    if let Ok(o) = std::process::Command::new("lsof").args(["-a", "-d", "cwd", "-Fpn", "-p", &list]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output() {
+    let list = pids
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    if let Ok(o) = std::process::Command::new("lsof")
+        .args(["-a", "-d", "cwd", "-Fpn", "-p", &list])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+    {
         out = parse_lsof_cwd(&String::from_utf8_lossy(&o.stdout));
     }
     out
@@ -316,9 +418,16 @@ impl Ring {
         for o in obs {
             let r = &o.row;
             // CPU% from the CPU-time delta since the last tick (ps's own %cpu is a decaying average).
-            let prev = self.series.get(&r.pid).filter(|s| s.alive).map(|s| (s.cpu_secs, s.last_ms));
+            let prev = self
+                .series
+                .get(&r.pid)
+                .filter(|s| s.alive)
+                .map(|s| (s.cpu_secs, s.last_ms));
             let cpu = match prev {
-                Some((c0, t0)) if now > t0 + 500 => ((r.cpu_secs - c0).max(0.0) / ((now - t0) as f64 / 1000.0) * 100.0).min(100.0 * 256.0),
+                Some((c0, t0)) if now > t0 + 500 => {
+                    ((r.cpu_secs - c0).max(0.0) / ((now - t0) as f64 / 1000.0) * 100.0)
+                        .min(100.0 * 256.0)
+                }
                 _ => r.pcpu,
             } as f32;
             if !self.series.contains_key(&r.pid) {
@@ -327,18 +436,39 @@ impl Ring {
                 }
                 let (kind, name) = classify(&r.args);
                 let args = mask_args(&r.args);
-                let key = format!("{kind}|{}|{}", o.site.as_deref().unwrap_or(""), args.chars().take(160).collect::<String>());
+                let key = format!(
+                    "{kind}|{}|{}",
+                    o.site.as_deref().unwrap_or(""),
+                    args.chars().take(160).collect::<String>()
+                );
                 if o.depth == 1 {
                     if let Some(old) = self.last_pid.insert(key.clone(), r.pid) {
-                        if old != r.pid && (self.restarts.contains_key(&key) || self.restarts.len() < MAX_RESTART_KEYS) {
+                        if old != r.pid
+                            && (self.restarts.contains_key(&key)
+                                || self.restarts.len() < MAX_RESTART_KEYS)
+                        {
                             *self.restarts.entry(key.clone()).or_insert(0) += 1;
                         }
                     }
                 }
-                self.series.insert(r.pid, Series {
-                    pid: r.pid, ppid: r.ppid, depth: o.depth, kind, name, key, args, site: o.site.clone(),
-                    started_ms: now.saturating_sub(r.etime * 1000), last_ms: now, alive: true, cpu_secs: r.cpu_secs, samples: VecDeque::new(),
-                });
+                self.series.insert(
+                    r.pid,
+                    Series {
+                        pid: r.pid,
+                        ppid: r.ppid,
+                        depth: o.depth,
+                        kind,
+                        name,
+                        key,
+                        args,
+                        site: o.site.clone(),
+                        started_ms: now.saturating_sub(r.etime * 1000),
+                        last_ms: now,
+                        alive: true,
+                        cpu_secs: r.cpu_secs,
+                        samples: VecDeque::new(),
+                    },
+                );
             }
             let s = self.series.get_mut(&r.pid).unwrap();
             s.alive = true;
@@ -349,8 +479,15 @@ impl Ring {
             }
             s.last_ms = now;
             s.cpu_secs = r.cpu_secs;
-            s.samples.push_back(Sample { t: now, cpu, rss_kb: r.rss_kb, threads: o.threads.unwrap_or(0) });
-            while s.samples.len() > MAX_SAMPLES || s.samples.front().is_some_and(|x| x.t + WINDOW_MS < now) {
+            s.samples.push_back(Sample {
+                t: now,
+                cpu,
+                rss_kb: r.rss_kb,
+                threads: o.threads.unwrap_or(0),
+            });
+            while s.samples.len() > MAX_SAMPLES
+                || s.samples.front().is_some_and(|x| x.t + WINDOW_MS < now)
+            {
                 s.samples.pop_front();
             }
         }
@@ -359,14 +496,21 @@ impl Ring {
                 s.alive = false;
             }
         }
-        self.series.retain(|_, s| s.alive || s.last_ms + WINDOW_MS >= now);
+        self.series
+            .retain(|_, s| s.alive || s.last_ms + WINDOW_MS >= now);
         let keep: HashSet<u32> = self.series.keys().copied().chain(live).collect();
         self.site_cache.retain(|p, _| keep.contains(p));
     }
 
     /// Make room for a new process by dropping the longest-dead series.
     fn evict_dead(&mut self) -> bool {
-        match self.series.values().filter(|s| !s.alive).min_by_key(|s| s.last_ms).map(|s| s.pid) {
+        match self
+            .series
+            .values()
+            .filter(|s| !s.alive)
+            .min_by_key(|s| s.last_ms)
+            .map(|s| s.pid)
+        {
             Some(p) => self.series.remove(&p).is_some(),
             None => false,
         }
@@ -378,8 +522,16 @@ impl Ring {
 
     pub fn view(&self, now: u64) -> Value {
         let cols = |s: &Series| {
-            (stride(&s.samples.iter().map(|x| r1(x.cpu)).collect::<Vec<_>>(), POINTS_OUT),
-             stride(&s.samples.iter().map(|x| x.rss_kb).collect::<Vec<_>>(), POINTS_OUT))
+            (
+                stride(
+                    &s.samples.iter().map(|x| r1(x.cpu)).collect::<Vec<_>>(),
+                    POINTS_OUT,
+                ),
+                stride(
+                    &s.samples.iter().map(|x| x.rss_kb).collect::<Vec<_>>(),
+                    POINTS_OUT,
+                ),
+            )
         };
         let procs: Vec<Value> = self.series.values().map(|s| {
             let last = s.samples.back();
@@ -400,7 +552,11 @@ impl Ring {
                 *counts.entry(name.clone()).or_default() += 1;
             }
             for x in &s.samples {
-                let e = by_site.entry(name.clone()).or_default().entry(x.t).or_default();
+                let e = by_site
+                    .entry(name.clone())
+                    .or_default()
+                    .entry(x.t)
+                    .or_default();
                 e.0 += x.cpu;
                 e.1 += x.rss_kb;
                 e.2 += x.threads;
@@ -422,7 +578,9 @@ pub fn stride<T: Copy>(v: &[T], max: usize) -> Vec<T> {
         return v.to_vec();
     }
     let step = v.len() as f64 / max as f64;
-    let mut out: Vec<T> = (0..max - 1).map(|i| v[(i as f64 * step) as usize]).collect();
+    let mut out: Vec<T> = (0..max - 1)
+        .map(|i| v[(i as f64 * step) as usize])
+        .collect();
     out.push(v[v.len() - 1]);
     out
 }
@@ -446,12 +604,24 @@ fn collect() -> Option<(Vec<Obs>, HashMap<u32, Option<String>>)> {
     let rows = parse_ps(&String::from_utf8_lossy(&out.stdout));
     let mut tr = tree(&rows, std::process::id());
     // The sampler's own helpers are children of the daemon too; they are not what it supervises.
-    tr.retain(|(_, r)| !(r.args.starts_with("ps -Ao pid=,ppid=") || r.args.starts_with("lsof -a -d cwd")));
+    tr.retain(|(_, r)| {
+        !(r.args.starts_with("ps -Ao pid=,ppid=") || r.args.starts_with("lsof -a -d cwd"))
+    });
     if tr.is_empty() {
         return None;
     }
     let known = ring().lock().unwrap().site_cache.clone();
-    let need: Vec<u32> = tr.iter().filter(|(_, r)| !known.contains_key(&r.pid) && matches!(classify(&r.args).0, "node" | "queue" | "octane" | "python" | "ruby" | "other")).map(|(_, r)| r.pid).collect();
+    let need: Vec<u32> = tr
+        .iter()
+        .filter(|(_, r)| {
+            !known.contains_key(&r.pid)
+                && matches!(
+                    classify(&r.args).0,
+                    "node" | "queue" | "octane" | "python" | "ruby" | "other"
+                )
+        })
+        .map(|(_, r)| r.pid)
+        .collect();
     let mut resolved = known;
     if !need.is_empty() {
         let (dirs, sites) = (cwds(&need), site_paths());
@@ -460,11 +630,23 @@ fn collect() -> Option<(Vec<Obs>, HashMap<u32, Option<String>>)> {
         }
     }
     let mut site_of: HashMap<u32, Option<String>> = HashMap::new();
-    let obs = tr.iter().map(|(d, r)| {
-        let site = resolved.get(&r.pid).cloned().flatten().or_else(|| site_of.get(&r.ppid).cloned().flatten());
-        site_of.insert(r.pid, site.clone());
-        Obs { row: (*r).clone(), depth: *d, threads: threads(r.pid), site }
-    }).collect();
+    let obs = tr
+        .iter()
+        .map(|(d, r)| {
+            let site = resolved
+                .get(&r.pid)
+                .cloned()
+                .flatten()
+                .or_else(|| site_of.get(&r.ppid).cloned().flatten());
+            site_of.insert(r.pid, site.clone());
+            Obs {
+                row: (*r).clone(),
+                depth: *d,
+                threads: threads(r.pid),
+                site,
+            }
+        })
+        .collect();
     Some((obs, resolved))
 }
 
@@ -474,7 +656,9 @@ pub async fn run() {
     loop {
         tokio::time::sleep(Duration::from_secs(1)).await;
         let now = now_ms();
-        if now.saturating_sub(LAST_VIEW.load(Ordering::Relaxed)) > OPEN_MS && now.saturating_sub(last) < IDLE_TICK_MS {
+        if now.saturating_sub(LAST_VIEW.load(Ordering::Relaxed)) > OPEN_MS
+            && now.saturating_sub(last) < IDLE_TICK_MS
+        {
             continue;
         }
         last = now;
@@ -502,7 +686,11 @@ pub struct Metric {
 
 impl Metric {
     pub fn key(&self) -> String {
-        let l: Vec<String> = self.labels.iter().map(|(k, v)| format!("{k}={v:?}")).collect();
+        let l: Vec<String> = self
+            .labels
+            .iter()
+            .map(|(k, v)| format!("{k}={v:?}"))
+            .collect();
         format!("{}{{{}}}", self.name, l.join(","))
     }
 }
@@ -552,7 +740,8 @@ fn parse_labels(s: &str) -> Option<(Vec<(String, String)>, &str)> {
 /// Parse the text exposition format. Lenient (bad lines are skipped), bounded in lines and samples.
 /// Returns the samples and whether a bound cut the input short.
 pub fn parse_prom(text: &str) -> (Vec<Metric>, bool) {
-    let (mut types, mut helps): (HashMap<String, String>, HashMap<String, String>) = Default::default();
+    let (mut types, mut helps): (HashMap<String, String>, HashMap<String, String>) =
+        Default::default();
     let mut raw: Vec<(String, Vec<(String, String)>, f64)> = vec![];
     let mut truncated = false;
     for (n, line) in text.lines().enumerate() {
@@ -577,7 +766,9 @@ pub fn parse_prom(text: &str) -> (Vec<Metric>, bool) {
             }
             continue;
         }
-        let end = l.find(|c: char| c == '{' || c.is_whitespace()).unwrap_or(l.len());
+        let end = l
+            .find(|c: char| c == '{' || c.is_whitespace())
+            .unwrap_or(l.len());
         let name = &l[..end];
         if name.is_empty() || name.len() > 200 {
             continue;
@@ -590,18 +781,31 @@ pub fn parse_prom(text: &str) -> (Vec<Metric>, bool) {
         } else {
             (vec![], &l[end..])
         };
-        let Some(v) = rest.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()) else { continue };
+        let Some(v) = rest
+            .split_whitespace()
+            .next()
+            .and_then(|v| v.parse::<f64>().ok())
+        else {
+            continue;
+        };
         raw.push((name.to_string(), labels, v));
     }
     let lookup = |m: &HashMap<String, String>, name: &str| {
-        let base = ["_bucket", "_sum", "_count", "_total", "_created"].iter().find_map(|s| name.strip_suffix(s));
+        let base = ["_bucket", "_sum", "_count", "_total", "_created"]
+            .iter()
+            .find_map(|s| name.strip_suffix(s));
         m.get(name).or_else(|| base.and_then(|b| m.get(b))).cloned()
     };
-    let metrics = raw.into_iter().map(|(name, labels, value)| Metric {
-        kind: lookup(&types, &name).unwrap_or_else(|| "untyped".into()),
-        help: lookup(&helps, &name).unwrap_or_default(),
-        name, labels, value,
-    }).collect();
+    let metrics = raw
+        .into_iter()
+        .map(|(name, labels, value)| Metric {
+            kind: lookup(&types, &name).unwrap_or_else(|| "untyped".into()),
+            help: lookup(&helps, &name).unwrap_or_default(),
+            name,
+            labels,
+            value,
+        })
+        .collect();
     (metrics, truncated)
 }
 
@@ -635,7 +839,14 @@ impl Scrape {
             }
             next.insert(k, q);
         }
-        (self.at_ms, self.took_ms, self.path, self.truncated, self.metrics, self.series) = (now, took, path.to_string(), truncated, metrics, next);
+        (
+            self.at_ms,
+            self.took_ms,
+            self.path,
+            self.truncated,
+            self.metrics,
+            self.series,
+        ) = (now, took, path.to_string(), truncated, metrics, next);
     }
 
     fn view(&self, target: &str) -> Value {
@@ -657,14 +868,23 @@ fn scrapes() -> &'static Mutex<BTreeMap<String, Scrape>> {
 fn site_host(site: &str) -> Result<String, String> {
     let p = paddock_core::paths::local_config(None).map_err(|e| e.to_string())?;
     let cfg = paddock_core::config::LocalConfig::load(&p).map_err(|e| e.to_string())?;
-    paddock_core::sites::resolve(&cfg).into_iter().find(|s| s.name == site).map(|s| s.host()).ok_or_else(|| format!("no site named `{site}` (see `paddock sites`)"))
+    paddock_core::sites::resolve(&cfg)
+        .into_iter()
+        .find(|s| s.name == site)
+        .map(|s| s.host())
+        .ok_or_else(|| format!("no site named `{site}` (see `paddock sites`)"))
 }
 
 /// GET `path` from `t`, keeping at most `cap` body bytes. Returns (status, body, ms).
 async fn get(t: &Target, cap: usize, limit: Duration) -> Result<(u16, Vec<u8>, u64), String> {
     let go = async {
         let mut tx = connect(t).await.map_err(|e| e.to_string())?;
-        let req = Request::builder().uri(&t.path).header("host", &t.host).header("user-agent", "paddock-processes").body(Empty::<Bytes>::new()).map_err(|e| e.to_string())?;
+        let req = Request::builder()
+            .uri(&t.path)
+            .header("host", &t.host)
+            .header("user-agent", "paddock-processes")
+            .body(Empty::<Bytes>::new())
+            .map_err(|e| e.to_string())?;
         tx.ready().await.map_err(|e| e.to_string())?;
         let t0 = std::time::Instant::now();
         let resp = tx.send_request(req).await.map_err(|e| e.to_string())?;
@@ -680,7 +900,9 @@ async fn get(t: &Target, cap: usize, limit: Duration) -> Result<(u16, Vec<u8>, u
         }
         Ok((status, body, t0.elapsed().as_millis() as u64))
     };
-    timeout(limit, go).await.map_err(|_| "timed out".to_string())?
+    timeout(limit, go)
+        .await
+        .map_err(|_| "timed out".to_string())?
 }
 
 /// Where to point a request: a registry site through the proxy, or a loopback port directly.
@@ -690,7 +912,13 @@ async fn target(site: &str, port: u64, path: &str) -> Result<(String, Target), S
         if !(1..=65535).contains(&port) {
             return Err("port must be 1-65535".into());
         }
-        let t = Target { addr: std::net::SocketAddr::from(([127, 0, 0, 1], port as u16)), host: format!("127.0.0.1:{port}"), path, tls: None, gap: None };
+        let t = Target {
+            addr: std::net::SocketAddr::from(([127, 0, 0, 1], port as u16)),
+            host: format!("127.0.0.1:{port}"),
+            path,
+            tls: None,
+            gap: None,
+        };
         return Ok((format!("port {port}"), t));
     }
     let host = site_host(site)?;
@@ -709,7 +937,9 @@ async fn do_scrape(site: &str, port: u64, path: &str) -> Result<Value, String> {
     }
     let mut s = scrapes().lock().unwrap();
     if !s.contains_key(&name) && s.len() >= MAX_SCRAPE_TARGETS {
-        return Err(format!("at most {MAX_SCRAPE_TARGETS} scrape targets are kept"));
+        return Err(format!(
+            "at most {MAX_SCRAPE_TARGETS} scrape targets are kept"
+        ));
     }
     let e = s.entry(name.clone()).or_default();
     e.push(now_ms(), ms, &t.path, metrics, truncated);
@@ -737,12 +967,18 @@ pub struct Tools {
 
 pub fn find_on_path(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
-    std::env::split_paths(path).map(|d| d.join(name)).find(|p| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+    std::env::split_paths(path).map(|d| d.join(name)).find(|p| {
+        p.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    })
 }
 
 fn root_needed() -> bool {
     if cfg!(target_os = "linux") {
-        std::fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").ok().and_then(|s| s.trim().parse::<u8>().ok()).is_some_and(|n| n >= 2)
+        std::fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope")
+            .ok()
+            .and_then(|s| s.trim().parse::<u8>().ok())
+            .is_some_and(|n| n >= 2)
     } else {
         true
     }
@@ -752,17 +988,39 @@ fn root_needed() -> bool {
 pub fn parse_php_probe(out: &str) -> (bool, bool, bool, String) {
     let (exts, mode) = out.trim().split_once('|').unwrap_or((out.trim(), ""));
     let has = |n: &str| exts.split(',').any(|e| e.trim().eq_ignore_ascii_case(n));
-    (has("xdebug"), has("spx"), has("xhprof") || has("tideways_xhprof"), mode.trim().to_string())
+    (
+        has("xdebug"),
+        has("spx"),
+        has("xhprof") || has("tideways_xhprof"),
+        mode.trim().to_string(),
+    )
 }
 
 /// Find the profilers on `path`. `probe_php` runs the found `php` once to read its extensions.
 pub fn discover(path: &std::ffi::OsStr, probe_php: bool) -> Tools {
     let f = |n: &str| find_on_path(n, path);
-    let mut t = Tools { py_spy: f("py-spy"), rbspy: f("rbspy"), node: f("node"), go: f("go"), sample: f("sample"), perf: f("perf"), php: f("php"), root_needed: root_needed(), ..Default::default() };
+    let mut t = Tools {
+        py_spy: f("py-spy"),
+        rbspy: f("rbspy"),
+        node: f("node"),
+        go: f("go"),
+        sample: f("sample"),
+        perf: f("perf"),
+        php: f("php"),
+        root_needed: root_needed(),
+        ..Default::default()
+    };
     if let (true, Some(php)) = (probe_php, &t.php) {
-        let probe = r#"echo implode(",",get_loaded_extensions()),"|",(string)ini_get("xdebug.mode");"#;
-        if let Ok(o) = std::process::Command::new(php).args(["-r", probe]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output() {
-            (t.xdebug, t.spx, t.xhprof, t.xdebug_mode) = parse_php_probe(&String::from_utf8_lossy(&o.stdout));
+        let probe =
+            r#"echo implode(",",get_loaded_extensions()),"|",(string)ini_get("xdebug.mode");"#;
+        if let Ok(o) = std::process::Command::new(php)
+            .args(["-r", probe])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+        {
+            (t.xdebug, t.spx, t.xhprof, t.xdebug_mode) =
+                parse_php_probe(&String::from_utf8_lossy(&o.stdout));
         }
     }
     t
@@ -777,29 +1035,84 @@ pub struct Hint {
     pub note: String,
 }
 
-fn hint(tool: &'static str, installed: bool, runnable: bool, cmd: impl Into<String>, note: impl Into<String>) -> Hint {
-    Hint { tool, installed, runnable, cmd: cmd.into(), note: note.into() }
+fn hint(
+    tool: &'static str,
+    installed: bool,
+    runnable: bool,
+    cmd: impl Into<String>,
+    note: impl Into<String>,
+) -> Hint {
+    Hint {
+        tool,
+        installed,
+        runnable,
+        cmd: cmd.into(),
+        note: note.into(),
+    }
 }
 
 /// The exact commands to profile process `pid` of `kind`. `runnable` marks the ones the page can
 /// run for you (bounded, unprivileged); everything else is instructions only.
 pub fn hints(kind: &str, pid: u32, t: &Tools) -> Vec<Hint> {
     let sudo = if t.root_needed { "sudo " } else { "" };
-    let root_note = |s: &str| if t.root_needed { format!("{s} needs root on this machine, so run it in a terminal.") } else { s.to_string() };
+    let root_note = |s: &str| {
+        if t.root_needed {
+            format!("{s} needs root on this machine, so run it in a terminal.")
+        } else {
+            s.to_string()
+        }
+    };
     let mut v = vec![];
     match kind {
         "python" => {
-            v.push(hint("py-spy", t.py_spy.is_some(), t.py_spy.is_some() && !t.root_needed, format!("{sudo}py-spy record -d 30 -f raw -o py-{pid}.folded -p {pid}"),
-                if t.py_spy.is_none() { "Not installed: pipx install py-spy".to_string() } else { root_note("Collapsed stacks; import the file here for a flame graph. Attaching") }));
-            v.push(hint("py-spy dump", t.py_spy.is_some(), false, format!("{sudo}py-spy dump -p {pid}"), "One-off stack of every thread, to see what it is stuck on."));
+            v.push(hint(
+                "py-spy",
+                t.py_spy.is_some(),
+                t.py_spy.is_some() && !t.root_needed,
+                format!("{sudo}py-spy record -d 30 -f raw -o py-{pid}.folded -p {pid}"),
+                if t.py_spy.is_none() {
+                    "Not installed: pipx install py-spy".to_string()
+                } else {
+                    root_note("Collapsed stacks; import the file here for a flame graph. Attaching")
+                },
+            ));
+            v.push(hint(
+                "py-spy dump",
+                t.py_spy.is_some(),
+                false,
+                format!("{sudo}py-spy dump -p {pid}"),
+                "One-off stack of every thread, to see what it is stuck on.",
+            ));
         }
-        "ruby" => v.push(hint("rbspy", t.rbspy.is_some(), false, format!("{sudo}rbspy record --pid {pid} --duration 30"), if t.rbspy.is_none() { "Not installed: brew install rbspy".to_string() } else { root_note("Writes a flamegraph SVG. Attaching") })),
+        "ruby" => v.push(hint(
+            "rbspy",
+            t.rbspy.is_some(),
+            false,
+            format!("{sudo}rbspy record --pid {pid} --duration 30"),
+            if t.rbspy.is_none() {
+                "Not installed: brew install rbspy".to_string()
+            } else {
+                root_note("Writes a flamegraph SVG. Attaching")
+            },
+        )),
         "node" => {
             v.push(hint("node inspector", t.node.is_some(), false, format!("kill -USR1 {pid}   # then open chrome://inspect and press inspect"), "Turns the V8 inspector on in the running process (port 9229); record a CPU profile in DevTools."));
-            v.push(hint("node --cpu-prof", t.node.is_some(), false, "node --cpu-prof --cpu-prof-dir=./prof server.js", "Restart the app this way; load the .cpuprofile in DevTools."));
+            v.push(hint(
+                "node --cpu-prof",
+                t.node.is_some(),
+                false,
+                "node --cpu-prof --cpu-prof-dir=./prof server.js",
+                "Restart the app this way; load the .cpuprofile in DevTools.",
+            ));
         }
         "fpm" | "octane" | "queue" => {
-            let ph = |s: &str| if t.php.is_none() { "php is not on PATH".to_string() } else { s.to_string() };
+            let ph = |s: &str| {
+                if t.php.is_none() {
+                    "php is not on PATH".to_string()
+                } else {
+                    s.to_string()
+                }
+            };
             v.push(hint("xdebug profiler", t.xdebug, false, "XDEBUG_MODE=profile XDEBUG_TRIGGER=1 php artisan queue:work --once   # web: Cookie: XDEBUG_TRIGGER=1 with xdebug.mode=profile",
                 if t.xdebug { format!("Loaded (mode: {}). Writes cachegrind.out.* for QCacheGrind/PhpStorm.", if t.xdebug_mode.is_empty() { "unset" } else { &t.xdebug_mode }) } else { ph("Extension xdebug is not loaded.") }));
             v.push(hint("SPX", t.spx, false, "SPX_ENABLED=1 SPX_REPORT=full php artisan ...   # web: open /?SPX_KEY=dev&SPX_UI_URI=/",
@@ -811,10 +1124,22 @@ pub fn hints(kind: &str, pid: u32, t: &Tools) -> Vec<Hint> {
     }
     if kind != "daemon" {
         if cfg!(target_os = "macos") || t.sample.is_some() {
-            v.push(hint("sample", t.sample.is_some(), t.sample.is_some(), format!("sample {pid} 10 -file sample-{pid}.txt"), "macOS call-tree sampling of your own processes; no sudo. Text, not a flame graph."));
+            v.push(hint(
+                "sample",
+                t.sample.is_some(),
+                t.sample.is_some(),
+                format!("sample {pid} 10 -file sample-{pid}.txt"),
+                "macOS call-tree sampling of your own processes; no sudo. Text, not a flame graph.",
+            ));
         }
         if cfg!(target_os = "linux") || t.perf.is_some() {
-            v.push(hint("perf", t.perf.is_some(), false, format!("{sudo}perf record -F 99 -g -p {pid} -- sleep 30"), "Linux sampling profiler; needs root unless perf_event_paranoid allows it."));
+            v.push(hint(
+                "perf",
+                t.perf.is_some(),
+                false,
+                format!("{sudo}perf record -F 99 -g -p {pid} -- sleep 30"),
+                "Linux sampling profiler; needs root unless perf_event_paranoid allows it.",
+            ));
         }
     }
     v
@@ -841,7 +1166,14 @@ async fn tools() -> Tools {
         }
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let found = timeout(Duration::from_secs(8), tokio::task::spawn_blocking(move || discover(&path, true))).await.ok().and_then(Result::ok).unwrap_or_default();
+    let found = timeout(
+        Duration::from_secs(8),
+        tokio::task::spawn_blocking(move || discover(&path, true)),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .unwrap_or_default();
     *CACHE.lock().unwrap() = Some((now_ms(), found.clone()));
     found
 }
@@ -853,16 +1185,31 @@ const MAX_DIR_BYTES: u64 = 64 << 20;
 const MAX_FILE_BYTES: usize = 8 << 20;
 
 fn profiles_dir() -> Option<PathBuf> {
-    paddock_core::paths::state_dir(None).ok().map(|d| d.join("profiles"))
+    paddock_core::paths::state_dir(None)
+        .ok()
+        .map(|d| d.join("profiles"))
 }
 
 /// Safe single path component: letters, digits, `.`, `_`, `-`; no leading dot.
 pub fn valid_name(n: &str) -> bool {
-    !n.is_empty() && n.len() <= 100 && !n.starts_with('.') && n.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    !n.is_empty()
+        && n.len() <= 100
+        && !n.starts_with('.')
+        && n.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 fn clean(s: &str) -> String {
-    s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).take(40).collect()
+    s.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(40)
+        .collect()
 }
 
 fn store(name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -874,7 +1221,13 @@ fn store(name: &str, bytes: &[u8]) -> Result<(), String> {
     let dir = profiles_dir().ok_or("no state directory")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(dir.join(name)).map_err(|e| e.to_string())?;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(dir.join(name))
+        .map_err(|e| e.to_string())?;
     f.write_all(bytes).map_err(|e| e.to_string())?;
     prune(&dir, MAX_FILES, MAX_DIR_BYTES);
     Ok(())
@@ -882,8 +1235,20 @@ fn store(name: &str, bytes: &[u8]) -> Result<(), String> {
 
 /// Keep the newest `max_files` files and at most `max_bytes` in total.
 pub fn prune(dir: &Path, max_files: usize, max_bytes: u64) {
-    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = std::fs::read_dir(dir).into_iter().flatten().flatten()
-        .filter_map(|e| e.metadata().ok().filter(|m| m.is_file()).map(|m| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len(), e.path()))).collect();
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            e.metadata().ok().filter(|m| m.is_file()).map(|m| {
+                (
+                    m.modified().unwrap_or(std::time::UNIX_EPOCH),
+                    m.len(),
+                    e.path(),
+                )
+            })
+        })
+        .collect();
     files.sort_by(|a, b| b.0.cmp(&a.0));
     let mut total = 0u64;
     for (i, (_, len, p)) in files.iter().enumerate() {
@@ -895,7 +1260,9 @@ pub fn prune(dir: &Path, max_files: usize, max_bytes: u64) {
 }
 
 fn list_profiles() -> Vec<Value> {
-    let Some(dir) = profiles_dir() else { return vec![] };
+    let Some(dir) = profiles_dir() else {
+        return vec![];
+    };
     let mut v: Vec<(u64, Value)> = std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| {
         let (m, name) = (e.metadata().ok()?, e.file_name().to_string_lossy().into_owned());
         if !m.is_file() || !valid_name(&name) {
@@ -913,7 +1280,10 @@ static CAPTURING: AtomicBool = AtomicBool::new(false);
 struct Busy;
 impl Busy {
     fn take() -> Option<Busy> {
-        CAPTURING.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).ok().map(|_| Busy)
+        CAPTURING
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| Busy)
     }
 }
 impl Drop for Busy {
@@ -927,35 +1297,86 @@ async fn capture(pid: u32, tool: &str, secs: u64) -> Result<String, String> {
     if !(1..=30).contains(&secs) {
         return Err("duration must be 1-30 seconds".into());
     }
-    let kind = ring().lock().unwrap().is_live(pid).ok_or("that process is not one Paddock supervises (any more)")?;
+    let kind = ring()
+        .lock()
+        .unwrap()
+        .is_live(pid)
+        .ok_or("that process is not one Paddock supervises (any more)")?;
     let t = tools().await;
     let (name, bin, args): (String, PathBuf, Vec<String>) = match tool {
         "py-spy" if kind == "python" => {
-            hints(kind, pid, &t).iter().find(|h| h.tool == "py-spy" && h.runnable).ok_or("py-spy is missing, or needs root here: run the command in a terminal")?;
+            hints(kind, pid, &t)
+                .iter()
+                .find(|h| h.tool == "py-spy" && h.runnable)
+                .ok_or("py-spy is missing, or needs root here: run the command in a terminal")?;
             let name = format!("py-spy-{pid}-{}.folded", now_ms() / 1000);
             let out = profiles_dir().ok_or("no state directory")?.join(&name);
-            let a = ["record", "-d", &secs.to_string(), "-f", "raw", "-o", &out.display().to_string(), "-p", &pid.to_string()].map(String::from).to_vec();
+            let a = [
+                "record",
+                "-d",
+                &secs.to_string(),
+                "-f",
+                "raw",
+                "-o",
+                &out.display().to_string(),
+                "-p",
+                &pid.to_string(),
+            ]
+            .map(String::from)
+            .to_vec();
             (name, t.py_spy.clone().unwrap(), a)
         }
         "sample" => {
-            let bin = t.sample.clone().ok_or("`sample` is not available (macOS only)")?;
+            let bin = t
+                .sample
+                .clone()
+                .ok_or("`sample` is not available (macOS only)")?;
             let name = format!("sample-{pid}-{}.txt", now_ms() / 1000);
             let out = profiles_dir().ok_or("no state directory")?.join(&name);
-            (name, bin, [&pid.to_string(), &secs.to_string(), "-file", &out.display().to_string()].map(String::from).to_vec())
+            (
+                name,
+                bin,
+                [
+                    &pid.to_string(),
+                    &secs.to_string(),
+                    "-file",
+                    &out.display().to_string(),
+                ]
+                .map(String::from)
+                .to_vec(),
+            )
         }
-        _ => return Err("nothing runnable for that tool and process; copy the command instead".into()),
+        _ => {
+            return Err(
+                "nothing runnable for that tool and process; copy the command instead".into(),
+            )
+        }
     };
     let _busy = Busy::take().ok_or("a capture is already running")?;
     let dir = profiles_dir().ok_or("no state directory")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut cmd = tokio::process::Command::new(bin);
-    cmd.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
-    let out = timeout(Duration::from_secs(secs + 15), cmd.output()).await.map_err(|_| "the profiler did not finish in time".to_string())?.map_err(|e| e.to_string())?;
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    let out = timeout(Duration::from_secs(secs + 15), cmd.output())
+        .await
+        .map_err(|_| "the profiler did not finish in time".to_string())?
+        .map_err(|e| e.to_string())?;
     let file = dir.join(&name);
     let len = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
     if !out.status.success() || len == 0 {
         let _ = std::fs::remove_file(&file);
-        return Err(format!("{tool} failed: {}", String::from_utf8_lossy(&out.stderr).trim().chars().take(300).collect::<String>()));
+        return Err(format!(
+            "{tool} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+                .trim()
+                .chars()
+                .take(300)
+                .collect::<String>()
+        ));
     }
     use std::os::unix::fs::PermissionsExt;
     let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600));
@@ -977,7 +1398,10 @@ async fn pprof(site: &str, port: u64, kind: &str, secs: u64) -> Result<String, S
     let _busy = Busy::take().ok_or("a capture is already running")?;
     let (status, body, _) = get(&t, MAX_FILE_BYTES, Duration::from_secs(secs + 15)).await?;
     if status != 200 || body.is_empty() {
-        return Err(format!("{} answered HTTP {status}; is net/http/pprof mounted?", t.path));
+        return Err(format!(
+            "{} answered HTTP {status}; is net/http/pprof mounted?",
+            t.path
+        ));
     }
     let name = format!("pprof-{}-{kind}-{}.pb.gz", clean(&label), now_ms() / 1000);
     store(&name, &body)?;
@@ -1012,20 +1436,35 @@ pub fn flame(text: &str) -> Flame {
         w: u64,
         kids: BTreeMap<String, usize>,
     }
-    let mut nodes = vec![Node { name: "all".into(), w: 0, kids: BTreeMap::new() }];
+    let mut nodes = vec![Node {
+        name: "all".into(),
+        w: 0,
+        kids: BTreeMap::new(),
+    }];
     for line in text.lines() {
-        let Some((stack, n)) = line.trim_end().rsplit_once(' ') else { continue };
+        let Some((stack, n)) = line.trim_end().rsplit_once(' ') else {
+            continue;
+        };
         let Ok(n) = n.parse::<u64>() else { continue };
         if n == 0 {
             continue;
         }
         nodes[0].w += n;
         let mut cur = 0;
-        for f in stack.split(';').map(str::trim).filter(|f| !f.is_empty()).take(MAX_DEPTH) {
+        for f in stack
+            .split(';')
+            .map(str::trim)
+            .filter(|f| !f.is_empty())
+            .take(MAX_DEPTH)
+        {
             cur = match nodes[cur].kids.get(f) {
                 Some(&i) => i,
                 None if nodes.len() < MAX_NODES => {
-                    nodes.push(Node { name: f.chars().take(200).collect(), w: 0, kids: BTreeMap::new() });
+                    nodes.push(Node {
+                        name: f.chars().take(200).collect(),
+                        w: 0,
+                        kids: BTreeMap::new(),
+                    });
                     let i = nodes.len() - 1;
                     nodes[cur].kids.insert(f.to_string(), i);
                     i
@@ -1036,7 +1475,10 @@ pub fn flame(text: &str) -> Flame {
         }
     }
     let total = nodes[0].w;
-    let mut out = Flame { total, rects: vec![] };
+    let mut out = Flame {
+        total,
+        rects: vec![],
+    };
     if total == 0 {
         return out;
     }
@@ -1046,7 +1488,12 @@ pub fn flame(text: &str) -> Flame {
         if out.rects.len() >= MAX_RECTS {
             break;
         }
-        out.rects.push(Rect { depth, x, w: nodes[i].w, name: nodes[i].name.clone() });
+        out.rects.push(Rect {
+            depth,
+            x,
+            w: nodes[i].w,
+            name: nodes[i].name.clone(),
+        });
         let mut kids: Vec<(u64, usize)> = vec![];
         let mut cx = x;
         for &k in nodes[i].kids.values() {
@@ -1071,32 +1518,67 @@ pub fn handles(path: &str) -> bool {
 }
 
 fn query(req: &Request<hyper::body::Incoming>, key: &str) -> Option<String> {
-    req.uri().query()?.split('&').find_map(|kv| kv.strip_prefix(key)?.strip_prefix('=')).map(|v| percent_encoding::percent_decode_str(v).decode_utf8_lossy().into_owned())
+    req.uri()
+        .query()?
+        .split('&')
+        .find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
+        .map(|v| {
+            percent_encoding::percent_decode_str(v)
+                .decode_utf8_lossy()
+                .into_owned()
+        })
 }
 
-fn raw(status: StatusCode, ctype: &str, name: &str, body: Vec<u8>) -> Response<crate::dumps::DumpsBody> {
+fn raw(
+    status: StatusCode,
+    ctype: &str,
+    name: &str,
+    body: Vec<u8>,
+) -> Response<crate::dumps::DumpsBody> {
     Response::builder()
         .status(status)
         .header("content-type", ctype)
-        .header("content-disposition", format!("attachment; filename=\"{name}\""))
+        .header(
+            "content-disposition",
+            format!("attachment; filename=\"{name}\""),
+        )
         .header("cache-control", "no-store")
         .header("x-content-type-options", "nosniff")
-        .header("content-security-policy", "default-src 'none'; frame-ancestors 'none'; sandbox")
-        .body(Full::new(Bytes::from(body)).map_err(|e: std::convert::Infallible| match e {}).boxed())
+        .header(
+            "content-security-policy",
+            "default-src 'none'; frame-ancestors 'none'; sandbox",
+        )
+        .body(
+            Full::new(Bytes::from(body))
+                .map_err(|e: std::convert::Infallible| match e {})
+                .boxed(),
+        )
         .unwrap()
 }
 
 pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dumps::DumpsBody> {
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
     let plain = |s: StatusCode, m: &'static str| crate::tinker::reply(s, "text/plain", m);
-    if !crate::tinker::same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    if !crate::tinker::same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return plain(StatusCode::FORBIDDEN, "forbidden");
     }
     let token = crate::tinker::token_ok(hdr("x-paddock-tinker").as_deref());
-    let json_reply = |v: Value| crate::tinker::reply(StatusCode::OK, "application/json", &v.to_string());
+    let json_reply =
+        |v: Value| crate::tinker::reply(StatusCode::OK, "application/json", &v.to_string());
     let path = req.uri().path().to_string();
     match (req.method().clone(), path.as_str()) {
-        (Method::GET, "/processes") => crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", PAGE),
+        (Method::GET, "/processes") => {
+            crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", PAGE)
+        }
         (Method::GET, "/processes.json") => {
             LAST_VIEW.store(now_ms(), Ordering::Relaxed);
             json_reply(ring().lock().unwrap().view(now_ms()))
@@ -1119,18 +1601,35 @@ pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dump
                 Some(p) => format!("port {p}"),
                 None => query(&req, "site").unwrap_or_default(),
             };
-            json_reply(scrapes().lock().unwrap().get(&key).map(|s| s.view(&key)).unwrap_or(json!({"target": key, "metrics": []})))
+            json_reply(
+                scrapes()
+                    .lock()
+                    .unwrap()
+                    .get(&key)
+                    .map(|s| s.view(&key))
+                    .unwrap_or(json!({"target": key, "metrics": []})),
+            )
         }
         (Method::GET, p @ ("/processes/profile/dl" | "/processes/profile/flame")) => {
             let name = query(&req, "name").unwrap_or_default();
-            let file = profiles_dir().filter(|_| valid_name(&name)).map(|d| d.join(&name));
-            let Some(bytes) = file.and_then(|f| std::fs::read(f).ok()) else { return plain(StatusCode::NOT_FOUND, "not found") };
+            let file = profiles_dir()
+                .filter(|_| valid_name(&name))
+                .map(|d| d.join(&name));
+            let Some(bytes) = file.and_then(|f| std::fs::read(f).ok()) else {
+                return plain(StatusCode::NOT_FOUND, "not found");
+            };
             if p.ends_with("dl") {
-                let ct = if name.ends_with(".gz") { "application/gzip" } else { "text/plain; charset=utf-8" };
+                let ct = if name.ends_with(".gz") {
+                    "application/gzip"
+                } else {
+                    "text/plain; charset=utf-8"
+                };
                 return raw(StatusCode::OK, ct, &name, bytes);
             }
             let f = flame(&String::from_utf8_lossy(&bytes));
-            json_reply(json!({"name": name, "total": f.total, "rects": f.rects.iter().map(|r| json!([r.depth, r.x, r.w, r.name])).collect::<Vec<_>>()}))
+            json_reply(
+                json!({"name": name, "total": f.total, "rects": f.rects.iter().map(|r| json!([r.depth, r.x, r.w, r.name])).collect::<Vec<_>>()}),
+            )
         }
         (Method::POST, "/processes/profile/import") => {
             if !token {
@@ -1138,8 +1637,16 @@ pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dump
             }
             let base = clean(&query(&req, "name").unwrap_or_default());
             let base = base.trim_matches('-').trim_end_matches("-folded");
-            let name = format!("{}-{}.folded", if base.is_empty() { "import" } else { base }, now_ms() / 1000);
-            let Ok(body) = http_body_util::Limited::new(req.into_body(), MAX_FILE_BYTES).collect().await.map(|c| c.to_bytes()) else {
+            let name = format!(
+                "{}-{}.folded",
+                if base.is_empty() { "import" } else { base },
+                now_ms() / 1000
+            );
+            let Ok(body) = http_body_util::Limited::new(req.into_body(), MAX_FILE_BYTES)
+                .collect()
+                .await
+                .map(|c| c.to_bytes())
+            else {
                 return plain(StatusCode::PAYLOAD_TOO_LARGE, "too large (8 MB max)");
             };
             json_reply(match store(&name, &body) {
@@ -1147,21 +1654,40 @@ pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dump
                 Err(e) => json!({"ok": false, "error": e}),
             })
         }
-        (Method::POST, p @ ("/processes/scrape" | "/processes/profile/run" | "/processes/profile/pprof")) => {
+        (
+            Method::POST,
+            p @ ("/processes/scrape" | "/processes/profile/run" | "/processes/profile/pprof"),
+        ) => {
             if !token {
                 return plain(StatusCode::FORBIDDEN, "forbidden");
             }
-            let Ok(body) = http_body_util::Limited::new(req.into_body(), 4096).collect().await.map(|c| c.to_bytes()) else {
+            let Ok(body) = http_body_util::Limited::new(req.into_body(), 4096)
+                .collect()
+                .await
+                .map(|c| c.to_bytes())
+            else {
                 return plain(StatusCode::BAD_REQUEST, "bad body");
             };
             let v: Value = serde_json::from_slice(&body).unwrap_or_default();
-            let (s, port, secs) = (v["site"].as_str().unwrap_or("").to_lowercase(), v["port"].as_u64().unwrap_or(0), v["secs"].as_u64().unwrap_or(10));
+            let (s, port, secs) = (
+                v["site"].as_str().unwrap_or("").to_lowercase(),
+                v["port"].as_u64().unwrap_or(0),
+                v["secs"].as_u64().unwrap_or(10),
+            );
             json_reply(match p {
-                "/processes/scrape" => match do_scrape(&s, port, v["path"].as_str().unwrap_or("")).await {
-                    Ok(view) => json!({"ok": true, "scrape": view}),
-                    Err(e) => json!({"ok": false, "error": e}),
-                },
-                "/processes/profile/run" => match capture(v["pid"].as_u64().unwrap_or(0) as u32, v["tool"].as_str().unwrap_or(""), secs).await {
+                "/processes/scrape" => {
+                    match do_scrape(&s, port, v["path"].as_str().unwrap_or("")).await {
+                        Ok(view) => json!({"ok": true, "scrape": view}),
+                        Err(e) => json!({"ok": false, "error": e}),
+                    }
+                }
+                "/processes/profile/run" => match capture(
+                    v["pid"].as_u64().unwrap_or(0) as u32,
+                    v["tool"].as_str().unwrap_or(""),
+                    secs,
+                )
+                .await
+                {
                     Ok(name) => json!({"ok": true, "name": name}),
                     Err(e) => json!({"ok": false, "error": e}),
                 },
@@ -1210,11 +1736,25 @@ garbage line
     #[test]
     fn walks_the_daemon_subtree_only() {
         let rows = parse_ps(MAC);
-        let t: Vec<(usize, u32)> = tree(&rows, 98001).iter().map(|(d, r)| (*d, r.pid)).collect();
-        assert_eq!(t, vec![(0, 98001), (1, 98078), (2, 98079), (1, 98100), (1, 98200)]);
+        let t: Vec<(usize, u32)> = tree(&rows, 98001)
+            .iter()
+            .map(|(d, r)| (*d, r.pid))
+            .collect();
+        assert_eq!(
+            t,
+            vec![(0, 98001), (1, 98078), (2, 98079), (1, 98100), (1, 98200)]
+        );
         assert!(tree(&rows, 424242).is_empty());
         // A pid that is its own parent cannot loop forever.
-        let cyc = vec![Row { pid: 5, ppid: 5, pcpu: 0.0, rss_kb: 0, etime: 0, cpu_secs: 0.0, args: "x".into() }];
+        let cyc = vec![Row {
+            pid: 5,
+            ppid: 5,
+            pcpu: 0.0,
+            rss_kb: 0,
+            etime: 0,
+            cpu_secs: 0.0,
+            args: "x".into(),
+        }];
         assert_eq!(tree(&cyc, 5).len(), 1);
     }
 
@@ -1227,19 +1767,40 @@ garbage line
         assert_eq!(k("/opt/homebrew/bin/mysqld --port 1"), "service");
         assert_eq!(k("node /a/node_modules/.bin/vite"), "node");
         assert_eq!(k("/usr/bin/python3 app.py"), "python");
-        assert_eq!(k("/Applications/Paddock.app/Contents/MacOS/paddockd"), "daemon");
+        assert_eq!(
+            k("/Applications/Paddock.app/Contents/MacOS/paddockd"),
+            "daemon"
+        );
         assert_eq!(k("sleep 5"), "other");
-        assert_eq!(mask_args("mysqld --password=hunter2 --port 3306"), "mysqld --password=*** --port 3306");
-        assert_eq!(mask_args("tool --api-key abc123 --x 1"), "tool --api-key *** --x 1");
-        assert_eq!(mask_args("app postgres://bob:pw@localhost/db"), "app postgres://***@localhost/db");
+        assert_eq!(
+            mask_args("mysqld --password=hunter2 --port 3306"),
+            "mysqld --password=*** --port 3306"
+        );
+        assert_eq!(
+            mask_args("tool --api-key abc123 --x 1"),
+            "tool --api-key *** --x 1"
+        );
+        assert_eq!(
+            mask_args("app postgres://bob:pw@localhost/db"),
+            "app postgres://***@localhost/db"
+        );
         assert!(mask_args(&"a ".repeat(400)).ends_with("..."));
     }
 
     #[test]
     fn maps_working_directories_to_sites() {
-        let sites = vec![("blog".to_string(), PathBuf::from("/w/blog")), ("api".to_string(), PathBuf::from("/w/blog/api"))];
-        assert_eq!(site_for(Path::new("/w/blog/api/src"), &sites).as_deref(), Some("api"));
-        assert_eq!(site_for(Path::new("/w/blog/resources"), &sites).as_deref(), Some("blog"));
+        let sites = vec![
+            ("blog".to_string(), PathBuf::from("/w/blog")),
+            ("api".to_string(), PathBuf::from("/w/blog/api")),
+        ];
+        assert_eq!(
+            site_for(Path::new("/w/blog/api/src"), &sites).as_deref(),
+            Some("api")
+        );
+        assert_eq!(
+            site_for(Path::new("/w/blog/resources"), &sites).as_deref(),
+            Some("blog")
+        );
         assert_eq!(site_for(Path::new("/w/blogger"), &sites), None);
         let m = parse_lsof_cwd("p100\nfcwd\nn/w/blog\np101\nfcwd\nn/w/other dir\n");
         assert_eq!(m[&100], PathBuf::from("/w/blog"));
@@ -1248,7 +1809,10 @@ garbage line
 
     #[test]
     fn reads_linux_thread_counts() {
-        assert_eq!(parse_threads_linux("Name:\tphp\nThreads:\t7\nVmRSS: 1 kB\n"), Some(7));
+        assert_eq!(
+            parse_threads_linux("Name:\tphp\nThreads:\t7\nVmRSS: 1 kB\n"),
+            Some(7)
+        );
         assert_eq!(parse_threads_linux("Name:\tphp\n"), None);
     }
 
@@ -1259,7 +1823,20 @@ garbage line
     }
 
     fn obs(pid: u32, ppid: u32, depth: usize, cpu_secs: f64, args: &str) -> Obs {
-        Obs { row: Row { pid, ppid, pcpu: 7.0, rss_kb: 1000 + pid as u64, etime: 10, cpu_secs, args: args.into() }, depth, threads: Some(3), site: None }
+        Obs {
+            row: Row {
+                pid,
+                ppid,
+                pcpu: 7.0,
+                rss_kb: 1000 + pid as u64,
+                etime: 10,
+                cpu_secs,
+                args: args.into(),
+            },
+            depth,
+            threads: Some(3),
+            site: None,
+        }
     }
 
     #[test]
@@ -1276,7 +1853,9 @@ garbage line
         r.record(now, &[obs(1, 0, 0, 5000.0, "paddockd")]);
         assert_eq!(r.series[&1].samples.len(), 1);
         // Many processes: never more than MAX_SERIES while they live.
-        let many: Vec<Obs> = (100..100 + MAX_SERIES as u32 + 40).map(|p| obs(p, 1, 1, 0.0, &format!("sleep {p}"))).collect();
+        let many: Vec<Obs> = (100..100 + MAX_SERIES as u32 + 40)
+            .map(|p| obs(p, 1, 1, 0.0, &format!("sleep {p}")))
+            .collect();
         r.record(now + 1000, &many);
         assert!(r.series.len() <= MAX_SERIES);
     }
@@ -1284,13 +1863,30 @@ garbage line
     #[test]
     fn dead_processes_age_out_and_restarts_are_counted() {
         let mut r = Ring::default();
-        r.record(1000, &[obs(1, 0, 0, 0.0, "paddockd"), obs(10, 1, 1, 0.0, "node vite")]);
+        r.record(
+            1000,
+            &[
+                obs(1, 0, 0, 0.0, "paddockd"),
+                obs(10, 1, 1, 0.0, "node vite"),
+            ],
+        );
         r.record(2000, &[obs(1, 0, 0, 0.0, "paddockd")]);
         assert_eq!(r.is_live(10), None);
         // Same command, new pid under the daemon: one restart.
-        r.record(3000, &[obs(1, 0, 0, 0.0, "paddockd"), obs(11, 1, 1, 0.0, "node vite")]);
+        r.record(
+            3000,
+            &[
+                obs(1, 0, 0, 0.0, "paddockd"),
+                obs(11, 1, 1, 0.0, "node vite"),
+            ],
+        );
         let v = r.view(3000);
-        let p11 = v["procs"].as_array().unwrap().iter().find(|p| p["pid"] == 11).unwrap();
+        let p11 = v["procs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["pid"] == 11)
+            .unwrap();
         assert_eq!(p11["restarts"], 1);
         assert_eq!(p11["kind"], "node");
         // The dead one is still listed (alive: false) until the window passes, then gone.
@@ -1308,7 +1904,12 @@ garbage line
         b.site = Some("blog".into());
         r.record(1000, &[a, b]);
         let v = r.view(1000);
-        let blog = v["sites"].as_array().unwrap().iter().find(|s| s["site"] == "blog").unwrap();
+        let blog = v["sites"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["site"] == "blog")
+            .unwrap();
         assert_eq!(blog["rss_kb"], 1010 + 1011);
         assert_eq!(blog["procs"], 2);
     }
@@ -1344,7 +1945,10 @@ demo_inf +Inf
         assert_eq!(m.len(), 9, "{m:?}");
         assert_eq!(m[0].kind, "counter");
         assert_eq!(m[0].help, "Requests served.");
-        assert_eq!(m[0].labels, vec![("path".into(), "/".into()), ("code".into(), "200".into())]);
+        assert_eq!(
+            m[0].labels,
+            vec![("path".into(), "/".into()), ("code".into(), "200".into())]
+        );
         assert_eq!(m[1].labels[0].1, "/a \"b\"\\x");
         assert_eq!(m[1].value, 3.0);
         assert_eq!(m[2].kind, "histogram");
@@ -1356,7 +1960,9 @@ demo_inf +Inf
 
     #[test]
     fn the_prometheus_parser_is_bounded() {
-        let big: String = (0..MAX_PROM_SAMPLES + 10).map(|i| format!("m_{i} {i}\n")).collect();
+        let big: String = (0..MAX_PROM_SAMPLES + 10)
+            .map(|i| format!("m_{i} {i}\n"))
+            .collect();
         let (m, cut) = parse_prom(&big);
         assert_eq!(m.len(), MAX_PROM_SAMPLES);
         assert!(cut);
@@ -1369,26 +1975,60 @@ demo_inf +Inf
     #[test]
     fn scrape_history_is_bounded_and_drops_vanished_series() {
         let mut s = Scrape::default();
-        let m = |n: &str, v: f64| Metric { name: n.into(), kind: "gauge".into(), help: String::new(), labels: vec![], value: v };
+        let m = |n: &str, v: f64| Metric {
+            name: n.into(),
+            kind: "gauge".into(),
+            help: String::new(),
+            labels: vec![],
+            value: v,
+        };
         for i in 0..(MAX_POINTS as u64 + 20) {
-            s.push(i, 1, "/metrics", vec![m("a", i as f64), m("b", f64::NAN)], false);
+            s.push(
+                i,
+                1,
+                "/metrics",
+                vec![m("a", i as f64), m("b", f64::NAN)],
+                false,
+            );
         }
         assert_eq!(s.series["a{}"].len(), MAX_POINTS);
-        assert!(s.series["b{}"].is_empty(), "non-finite values are not graphed");
+        assert!(
+            s.series["b{}"].is_empty(),
+            "non-finite values are not graphed"
+        );
         s.push(999, 1, "/metrics", vec![m("a", 1.0)], false);
         assert!(!s.series.contains_key("b{}"));
-        let many: Vec<Metric> = (0..MAX_SERIES_PER_TARGET + 50).map(|i| m(&format!("m{i}"), 1.0)).collect();
+        let many: Vec<Metric> = (0..MAX_SERIES_PER_TARGET + 50)
+            .map(|i| m(&format!("m{i}"), 1.0))
+            .collect();
         s.push(1000, 1, "/metrics", many, false);
         assert_eq!(s.series.len(), MAX_SERIES_PER_TARGET);
-        assert_eq!(s.view("x")["metrics"].as_array().unwrap().len(), MAX_SERIES_PER_TARGET + 50);
+        assert_eq!(
+            s.view("x")["metrics"].as_array().unwrap().len(),
+            MAX_SERIES_PER_TARGET + 50
+        );
     }
 
     #[test]
     fn flame_layout_nests_children_inside_parents() {
         let f = flame("main;a;x 3\nmain;a;y 2\nmain;b 5\nbad line\nmain;c nope\n");
         assert_eq!(f.total, 10);
-        let r: Vec<(u32, u64, u64, &str)> = f.rects.iter().map(|r| (r.depth, r.x, r.w, r.name.as_str())).collect();
-        assert_eq!(r, vec![(0, 0, 10, "all"), (1, 0, 10, "main"), (2, 0, 5, "a"), (3, 0, 3, "x"), (3, 3, 2, "y"), (2, 5, 5, "b")]);
+        let r: Vec<(u32, u64, u64, &str)> = f
+            .rects
+            .iter()
+            .map(|r| (r.depth, r.x, r.w, r.name.as_str()))
+            .collect();
+        assert_eq!(
+            r,
+            vec![
+                (0, 0, 10, "all"),
+                (1, 0, 10, "main"),
+                (2, 0, 5, "a"),
+                (3, 0, 3, "x"),
+                (3, 3, 2, "y"),
+                (2, 5, 5, "b")
+            ]
+        );
         assert_eq!(flame("").total, 0);
         // A tiny frame is dropped from the layout but still counts toward its parent.
         let big = format!("m;hot 100000\nm;cold 1\n");
@@ -1396,7 +2036,13 @@ demo_inf +Inf
         assert_eq!(f.total, 100_001);
         assert!(f.rects.iter().all(|r| r.name != "cold"));
         // Depth is capped.
-        let deep = format!("{} 1\n", (0..500).map(|i| format!("f{i}")).collect::<Vec<_>>().join(";"));
+        let deep = format!(
+            "{} 1\n",
+            (0..500)
+                .map(|i| format!("f{i}"))
+                .collect::<Vec<_>>()
+                .join(";")
+        );
         assert!(flame(&deep).rects.len() <= MAX_DEPTH + 1);
     }
 
@@ -1427,28 +2073,55 @@ demo_inf +Inf
 
     #[test]
     fn hints_say_what_is_runnable() {
-        let installed = Tools { py_spy: Some("/x/py-spy".into()), node: Some("/x/node".into()), xdebug: true, php: Some("/x/php".into()), ..Default::default() };
+        let installed = Tools {
+            py_spy: Some("/x/py-spy".into()),
+            node: Some("/x/node".into()),
+            xdebug: true,
+            php: Some("/x/php".into()),
+            ..Default::default()
+        };
         let py = hints("python", 42, &installed);
-        assert_eq!(py[0].cmd, "py-spy record -d 30 -f raw -o py-42.folded -p 42");
+        assert_eq!(
+            py[0].cmd,
+            "py-spy record -d 30 -f raw -o py-42.folded -p 42"
+        );
         assert!(py[0].runnable);
         // With root required, the command carries sudo and the page will not run it.
-        let rooted = Tools { root_needed: true, ..installed.clone() };
+        let rooted = Tools {
+            root_needed: true,
+            ..installed.clone()
+        };
         let py = hints("python", 42, &rooted);
-        assert!(py[0].cmd.starts_with("sudo py-spy") && !py[0].runnable && py[0].note.contains("needs root"));
+        assert!(
+            py[0].cmd.starts_with("sudo py-spy")
+                && !py[0].runnable
+                && py[0].note.contains("needs root")
+        );
         // Missing tool: the note says how to get it.
         let none = hints("python", 42, &Tools::default());
         assert!(!none[0].installed && none[0].note.contains("pipx install py-spy"));
         let node = hints("node", 7, &installed);
         assert!(node[0].cmd.contains("kill -USR1 7") && !node[0].runnable);
         let php = hints("fpm", 7, &installed);
-        assert!(php.iter().find(|h| h.tool == "xdebug profiler").unwrap().installed);
+        assert!(
+            php.iter()
+                .find(|h| h.tool == "xdebug profiler")
+                .unwrap()
+                .installed
+        );
         assert!(!php.iter().find(|h| h.tool == "SPX").unwrap().installed);
         assert!(hints("daemon", 1, &installed).is_empty());
     }
 
     #[test]
     fn profile_names_and_pruning() {
-        assert!(valid_name("py-spy-1-2.folded") && !valid_name("../x") && !valid_name(".hidden") && !valid_name("a/b") && !valid_name(""));
+        assert!(
+            valid_name("py-spy-1-2.folded")
+                && !valid_name("../x")
+                && !valid_name(".hidden")
+                && !valid_name("a/b")
+                && !valid_name("")
+        );
         let dir = std::env::temp_dir().join(format!("paddock-prune-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for i in 0..6 {

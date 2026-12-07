@@ -122,13 +122,21 @@ fn text(p: &Value, k: &str) -> String {
 }
 
 fn num(p: &Value, keys: &[&str]) -> Option<f64> {
-    keys.iter().find_map(|k| p[*k].as_f64()).filter(|v| v.is_finite() && *v >= 0.0)
+    keys.iter()
+        .find_map(|k| p[*k].as_f64())
+        .filter(|v| v.is_finite() && *v >= 0.0)
 }
 
 /// Request URLs may be absolute; keep path and query.
 fn target_of(url: &str) -> String {
-    let rest = url.split_once("://").map_or(url, |(_, r)| r.find('/').map_or("/", |i| &r[i..]));
-    let t = if rest.starts_with('/') { rest.to_string() } else { format!("/{rest}") };
+    let rest = url
+        .split_once("://")
+        .map_or(url, |(_, r)| r.find('/').map_or("/", |i| &r[i..]));
+    let t = if rest.starts_with('/') {
+        rest.to_string()
+    } else {
+        format!("/{rest}")
+    };
     reqlog::redact_target(&clip(&t, 500))
 }
 
@@ -138,7 +146,18 @@ fn bare(target: &str) -> &str {
 
 /// Keys travel in a URL: keep them to unreserved characters. `~` separates site from id.
 fn key_of(site: &str, tag: char, id: &str) -> String {
-    let safe = |s: &str| clip(s, 64).chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).collect::<String>();
+    let safe = |s: &str| {
+        clip(s, 64)
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect::<String>()
+    };
     format!("{}~{tag}{}", safe(site), safe(id))
 }
 
@@ -192,22 +211,55 @@ impl Req {
     /// The whole request as Markdown for pasting into an AI chat. Query bindings, headers and
     /// bodies are left out on purpose; dump values pass through the secret redactor.
     pub fn ai(&self) -> String {
-        let when = chrono::DateTime::from_timestamp_millis(self.start as i64).map(|d| d.to_rfc3339()).unwrap_or_default();
-        let mut o = format!("# Request timeline: {} {} (site {})\n\nStatus {}, {} ms, started {when}.", self.method, self.path, self.site, self.status, self.end - self.start);
+        let when = chrono::DateTime::from_timestamp_millis(self.start as i64)
+            .map(|d| d.to_rfc3339())
+            .unwrap_or_default();
+        let mut o = format!(
+            "# Request timeline: {} {} (site {})\n\nStatus {}, {} ms, started {when}.",
+            self.method,
+            self.path,
+            self.site,
+            self.status,
+            self.end - self.start
+        );
         if let Some(id) = &self.request_id {
             o.push_str(&format!(" Request id {id}."));
         }
         o.push('\n');
-        for (kind, label) in [("query", "Queries"), ("exception", "Exceptions"), ("job", "Jobs"), ("mail", "Mail"), ("dump", "Dumps"), ("timer", "Timers")] {
+        for (kind, label) in [
+            ("query", "Queries"),
+            ("exception", "Exceptions"),
+            ("job", "Jobs"),
+            ("mail", "Mail"),
+            ("dump", "Dumps"),
+            ("timer", "Timers"),
+        ] {
             let total = self.counts.get(kind).copied().unwrap_or(0);
             if total == 0 {
                 continue;
             }
-            o.push_str(&format!("\n## {label} ({total}{})\n", if kind == "query" && self.dup > 0 { format!(", {} duplicate executions", self.dup) } else { String::new() }));
+            o.push_str(&format!(
+                "\n## {label} ({total}{})\n",
+                if kind == "query" && self.dup > 0 {
+                    format!(", {} duplicate executions", self.dup)
+                } else {
+                    String::new()
+                }
+            ));
             let mine: Vec<&Item> = self.items.iter().filter(|i| i.kind == kind).collect();
             for i in mine.iter().take(40) {
                 let off = i.start() as i64 - self.start as i64;
-                o.push_str(&format!("- +{off} ms ({} ms){} {}{}\n", i.dur, if i.dup { " [repeated]" } else { "" }, i.title, if i.sub.is_empty() { String::new() } else { format!(" | {}", i.sub) }));
+                o.push_str(&format!(
+                    "- +{off} ms ({} ms){} {}{}\n",
+                    i.dur,
+                    if i.dup { " [repeated]" } else { "" },
+                    i.title,
+                    if i.sub.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" | {}", i.sub)
+                    }
+                ));
             }
             if total > 40 {
                 o.push_str(&format!("- ... and {} more\n", total - 40));
@@ -227,68 +279,197 @@ fn ring_item(kind: &'static str, p: &Value, at: u64) -> Item {
             // only used after literals are stripped (shape), never verbatim.
             let sql = {
                 let s = text(p, "sql");
-                if s.is_empty() { paddock_core::querydetect::shape(&text(p, "raw_sql")) } else { s }
+                if s.is_empty() {
+                    paddock_core::querydetect::shape(&text(p, "raw_sql"))
+                } else {
+                    s
+                }
             };
             let shape = text(p, "shape");
-            Item { kind, at, dur: num(p, &["time_ms", "duration_ms"]).unwrap_or(0.0).round() as u64, q: clip(&sql, 60), title: clip(&sql, 200),
-                sub: String::new(), id, shape: if shape.is_empty() { clip(&sql, 200) } else { shape }, dup: false }
+            Item {
+                kind,
+                at,
+                dur: num(p, &["time_ms", "duration_ms"]).unwrap_or(0.0).round() as u64,
+                q: clip(&sql, 60),
+                title: clip(&sql, 200),
+                sub: String::new(),
+                id,
+                shape: if shape.is_empty() {
+                    clip(&sql, 200)
+                } else {
+                    shape
+                },
+                dup: false,
+            }
         }
         "timer" => {
             let name = text(p, "name");
-            Item { kind, at, dur: p["elapsed_ms"].as_f64().unwrap_or(0.0).max(0.0).round() as u64, q: name.clone(), title: name, sub: String::new(), id, shape: String::new(), dup: false }
+            Item {
+                kind,
+                at,
+                dur: p["elapsed_ms"].as_f64().unwrap_or(0.0).max(0.0).round() as u64,
+                q: name.clone(),
+                title: name,
+                sub: String::new(),
+                id,
+                shape: String::new(),
+                dup: false,
+            }
         }
         "job" => {
             let name = text(p, "name");
-            Item { kind, at, dur: 0, q: name.clone(), title: name, sub: clip(&text(p, "status"), 60), id, shape: String::new(), dup: false }
+            Item {
+                kind,
+                at,
+                dur: 0,
+                q: name.clone(),
+                title: name,
+                sub: clip(&text(p, "status"), 60),
+                id,
+                shape: String::new(),
+                dup: false,
+            }
         }
         _ => {
             let label = text(p, "label");
             let v = p["value"].to_string();
-            let sub = clip(&reqlog::redact_body("application/json", &clip(&v, 2000)), 200);
-            let title = if label.is_empty() { "dump".to_string() } else { label };
-            Item { kind, at, dur: 0, q: if title == "dump" { site } else { title.clone() }, title, sub, id, shape: String::new(), dup: false }
+            let sub = clip(
+                &reqlog::redact_body("application/json", &clip(&v, 2000)),
+                200,
+            );
+            let title = if label.is_empty() {
+                "dump".to_string()
+            } else {
+                label
+            };
+            Item {
+                kind,
+                at,
+                dur: 0,
+                q: if title == "dump" { site } else { title.clone() },
+                title,
+                sub,
+                id,
+                shape: String::new(),
+                dup: false,
+            }
         }
     }
 }
 
 /// Stitch everything into requests, newest first, at most `limit`. Pure: all inputs are passed in.
-pub fn build(ring: &[Value], caps: &[CapRow], exc: &[ExcHit], mail: &[MailHit], limit: usize) -> Vec<Req> {
-    let mk = |key: String, site: String, method: String, path: String, status: u16, end: u64, dur: u64, rid: Option<String>, cap: Option<u64>| Req {
-        key, site, method, path, status, start: end.saturating_sub(dur), end, request_id: rid, capture_id: cap, items: Vec::new(), counts: BTreeMap::new(), dup: 0,
+pub fn build(
+    ring: &[Value],
+    caps: &[CapRow],
+    exc: &[ExcHit],
+    mail: &[MailHit],
+    limit: usize,
+) -> Vec<Req> {
+    let mk = |key: String,
+              site: String,
+              method: String,
+              path: String,
+              status: u16,
+              end: u64,
+              dur: u64,
+              rid: Option<String>,
+              cap: Option<u64>| Req {
+        key,
+        site,
+        method,
+        path,
+        status,
+        start: end.saturating_sub(dur),
+        end,
+        request_id: rid,
+        capture_id: cap,
+        items: Vec::new(),
+        counts: BTreeMap::new(),
+        dup: 0,
     };
     let mut reqs: Vec<Req> = Vec::new();
     let mut seen = HashSet::new();
     for p in ring.iter().filter(|p| p["type"] == "request") {
         let (site, rid) = (text(p, "site"), text(p, "request"));
-        let Some(end) = p["received_at"].as_u64() else { continue };
-        let key = if rid.is_empty() { key_of(&site, 'n', &text(p, "id")) } else { key_of(&site, 'r', &rid) };
+        let Some(end) = p["received_at"].as_u64() else {
+            continue;
+        };
+        let key = if rid.is_empty() {
+            key_of(&site, 'n', &text(p, "id"))
+        } else {
+            key_of(&site, 'r', &rid)
+        };
         if !seen.insert(key.clone()) {
             continue;
         }
-        let method = { let m = text(p, "method"); if m.is_empty() { "GET".into() } else { m.to_uppercase() } };
-        let dur = num(p, &["time_ms", "duration_ms", "duration"]).unwrap_or(0.0).round() as u64;
+        let method = {
+            let m = text(p, "method");
+            if m.is_empty() {
+                "GET".into()
+            } else {
+                m.to_uppercase()
+            }
+        };
+        let dur = num(p, &["time_ms", "duration_ms", "duration"])
+            .unwrap_or(0.0)
+            .round() as u64;
         let status = p["status"].as_u64().unwrap_or(0) as u16;
-        reqs.push(mk(key, site, method, target_of(&text(p, "url")), status, end, dur, (!rid.is_empty()).then_some(rid), None));
+        reqs.push(mk(
+            key,
+            site,
+            method,
+            target_of(&text(p, "url")),
+            status,
+            end,
+            dur,
+            (!rid.is_empty()).then_some(rid),
+            None,
+        ));
     }
     let ring_n = reqs.len();
     let mut merged = vec![false; ring_n];
     for c in caps {
         let hit = (0..ring_n)
-            .filter(|&i| !merged[i] && reqs[i].site == c.site && reqs[i].method == c.method && bare(&reqs[i].path) == bare(&c.target) && reqs[i].end.abs_diff(c.end_ms) <= MATCH_MS)
+            .filter(|&i| {
+                !merged[i]
+                    && reqs[i].site == c.site
+                    && reqs[i].method == c.method
+                    && bare(&reqs[i].path) == bare(&c.target)
+                    && reqs[i].end.abs_diff(c.end_ms) <= MATCH_MS
+            })
             .min_by_key(|&i| reqs[i].end.abs_diff(c.end_ms));
         match hit {
             Some(i) => {
                 merged[i] = true;
                 let r = &mut reqs[i];
-                (r.capture_id, r.status, r.end, r.start) = (Some(c.id), c.status, c.end_ms, c.end_ms.saturating_sub(c.dur_ms));
+                (r.capture_id, r.status, r.end, r.start) = (
+                    Some(c.id),
+                    c.status,
+                    c.end_ms,
+                    c.end_ms.saturating_sub(c.dur_ms),
+                );
             }
-            None => reqs.push(mk(key_of(&c.site, 'c', &c.id.to_string()), c.site.clone(), c.method.clone(), c.target.clone(), c.status, c.end_ms, c.dur_ms, None, Some(c.id))),
+            None => reqs.push(mk(
+                key_of(&c.site, 'c', &c.id.to_string()),
+                c.site.clone(),
+                c.method.clone(),
+                c.target.clone(),
+                c.status,
+                c.end_ms,
+                c.dur_ms,
+                None,
+                Some(c.id),
+            )),
         }
     }
     reqs.sort_by_key(|r| std::cmp::Reverse(r.end));
     reqs.truncate(limit);
 
-    let by_id: HashMap<(String, String), usize> = reqs.iter().enumerate().filter_map(|(i, r)| Some(((r.site.clone(), r.request_id.clone()?), i))).collect();
+    let by_id: HashMap<(String, String), usize> = reqs
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| Some(((r.site.clone(), r.request_id.clone()?), i)))
+        .collect();
     for p in ring {
         let kind = match p["type"].as_str().unwrap_or("") {
             "query" => "query",
@@ -298,20 +479,51 @@ pub fn build(ring: &[Value], caps: &[CapRow], exc: &[ExcHit], mail: &[MailHit], 
             _ => continue,
         };
         let (site, rid) = (text(p, "site"), text(p, "request"));
-        let Some(at) = p["received_at"].as_u64() else { continue };
-        let target = if rid.is_empty() { window(&reqs, |r| r.site == site, at, SLACK_MS) } else { by_id.get(&(site, rid)).copied() };
+        let Some(at) = p["received_at"].as_u64() else {
+            continue;
+        };
+        let target = if rid.is_empty() {
+            window(&reqs, |r| r.site == site, at, SLACK_MS)
+        } else {
+            by_id.get(&(site, rid)).copied()
+        };
         if let Some(i) = target {
             reqs[i].add(ring_item(kind, p, at));
         }
     }
     for h in exc {
         if let Some(i) = window(&reqs, |r| r.site == h.site, h.at_ms, EXC_SLACK_MS) {
-            reqs[i].add(Item { kind: "exception", at: h.at_ms, dur: 0, title: clip(&h.class, 200), sub: clip(&h.message, 200), id: h.id.clone(), q: clip(&h.class, 60), shape: String::new(), dup: false });
+            reqs[i].add(Item {
+                kind: "exception",
+                at: h.at_ms,
+                dur: 0,
+                title: clip(&h.class, 200),
+                sub: clip(&h.message, 200),
+                id: h.id.clone(),
+                q: clip(&h.class, 60),
+                shape: String::new(),
+                dup: false,
+            });
         }
     }
     for m in mail {
-        if let Some(i) = window(&reqs, |r| r.site == m.mailbox || m.mailbox == UNATTRIBUTED, m.at_ms, SLACK_MS) {
-            reqs[i].add(Item { kind: "mail", at: m.at_ms, dur: 0, title: clip(&m.subject, 200), sub: format!("mailbox {}", m.mailbox), id: m.id.clone(), q: clip(&m.subject, 60), shape: String::new(), dup: false });
+        if let Some(i) = window(
+            &reqs,
+            |r| r.site == m.mailbox || m.mailbox == UNATTRIBUTED,
+            m.at_ms,
+            SLACK_MS,
+        ) {
+            reqs[i].add(Item {
+                kind: "mail",
+                at: m.at_ms,
+                dur: 0,
+                title: clip(&m.subject, 200),
+                sub: format!("mailbox {}", m.mailbox),
+                id: m.id.clone(),
+                q: clip(&m.subject, 60),
+                shape: String::new(),
+                dup: false,
+            });
         }
     }
     for r in &mut reqs {
@@ -319,7 +531,11 @@ pub fn build(ring: &[Value], caps: &[CapRow], exc: &[ExcHit], mail: &[MailHit], 
         for i in r.items.iter().filter(|i| i.kind == "query") {
             *n.entry(i.shape.as_str()).or_default() += 1;
         }
-        let rep: HashSet<String> = n.iter().filter(|(_, c)| **c > 1).map(|(s, _)| s.to_string()).collect();
+        let rep: HashSet<String> = n
+            .iter()
+            .filter(|(_, c)| **c > 1)
+            .map(|(s, _)| s.to_string())
+            .collect();
         r.dup = n.values().filter(|c| **c > 1).map(|c| c - 1).sum();
         for i in r.items.iter_mut().filter(|i| i.kind == "query") {
             i.dup = rep.contains(&i.shape);
@@ -330,7 +546,10 @@ pub fn build(ring: &[Value], caps: &[CapRow], exc: &[ExcHit], mail: &[MailHit], 
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 pub fn handles(path: &str) -> bool {
@@ -338,9 +557,18 @@ pub fn handles(path: &str) -> bool {
 }
 
 pub async fn handle(req: Request<hyper::body::Incoming>, dumps: &Dumps) -> Response<DumpsBody> {
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
     let plain = |s: StatusCode, m: &'static str| crate::tinker::reply(s, "text/plain", m);
-    if !crate::tinker::same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    if !crate::tinker::same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return plain(StatusCode::FORBIDDEN, "forbidden");
     }
     if req.method() != Method::GET {
@@ -349,7 +577,11 @@ pub async fn handle(req: Request<hyper::body::Incoming>, dumps: &Dumps) -> Respo
     if req.uri().path() == "/timeline" {
         return crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", PAGE);
     }
-    let key = req.uri().query().and_then(|q| q.split('&').find_map(|p| p.strip_prefix("key="))).map(str::to_string);
+    let key = req
+        .uri()
+        .query()
+        .and_then(|q| q.split('&').find_map(|p| p.strip_prefix("key=")))
+        .map(str::to_string);
     let since = now_ms().saturating_sub(LOOKBACK_MS);
     let found = build(
         &dumps.snapshot(),
@@ -398,16 +630,30 @@ mod tests {
             query("a", "r3", "select 2", 10_400, 1),
         ];
         let out = build(&ring, &[], &[], &[], 10);
-        let r1 = out.iter().find(|r| r.request_id.as_deref() == Some("r1")).unwrap();
-        let r2 = out.iter().find(|r| r.request_id.as_deref() == Some("r2")).unwrap();
+        let r1 = out
+            .iter()
+            .find(|r| r.request_id.as_deref() == Some("r1"))
+            .unwrap();
+        let r2 = out
+            .iter()
+            .find(|r| r.request_id.as_deref() == Some("r2"))
+            .unwrap();
         assert_eq!((n(r1, "query"), n(r2, "query")), (1, 0));
     }
 
     #[test]
     fn window_match_respects_site_and_both_bounds() {
-        let caps = [CapRow { site: "a".into(), id: 1, end_ms: 10_000, dur_ms: 1000, method: "GET".into(), target: "/p".into(), status: 200 }];
+        let caps = [CapRow {
+            site: "a".into(),
+            id: 1,
+            end_ms: 10_000,
+            dur_ms: 1000,
+            method: "GET".into(),
+            target: "/p".into(),
+            status: 200,
+        }];
         let ring = vec![
-            query("a", "", "in", 9_500, 1),                  // inside
+            query("a", "", "in", 9_500, 1),                     // inside
             query("a", "", "just before", 9_000 - SLACK_MS, 1), // start 9000, slack edge: in
             query("a", "", "too early", 9_000 - SLACK_MS - 1, 1),
             query("a", "", "just after", 10_000 + SLACK_MS, 1), // edge: in
@@ -418,14 +664,34 @@ mod tests {
         let r = only(&out);
         let titles: Vec<_> = r.items.iter().map(|i| i.title.as_str()).collect();
         assert_eq!(titles.len(), 3, "{titles:?}");
-        assert!(titles.contains(&"in") && titles.contains(&"just before") && titles.contains(&"just after"));
+        assert!(
+            titles.contains(&"in")
+                && titles.contains(&"just before")
+                && titles.contains(&"just after")
+        );
     }
 
     #[test]
     fn overlapping_windows_pick_the_request_that_started_last() {
         let caps = [
-            CapRow { site: "a".into(), id: 1, end_ms: 10_000, dur_ms: 5000, method: "GET".into(), target: "/slow".into(), status: 200 },
-            CapRow { site: "a".into(), id: 2, end_ms: 9_000, dur_ms: 500, method: "GET".into(), target: "/fast".into(), status: 200 },
+            CapRow {
+                site: "a".into(),
+                id: 1,
+                end_ms: 10_000,
+                dur_ms: 5000,
+                method: "GET".into(),
+                target: "/slow".into(),
+                status: 200,
+            },
+            CapRow {
+                site: "a".into(),
+                id: 2,
+                end_ms: 9_000,
+                dur_ms: 500,
+                method: "GET".into(),
+                target: "/fast".into(),
+                status: 200,
+            },
         ];
         let out = build(&[query("a", "", "q", 8_800, 1)], &caps, &[], &[], 10);
         let fast = out.iter().find(|r| r.path == "/fast").unwrap();
@@ -435,43 +701,134 @@ mod tests {
 
     #[test]
     fn capture_merges_with_the_ring_request_within_bounds_only() {
-        let ring = vec![request("a", "r1", "https://a.test/orders?id=5&token=abc", 10_000, 800)];
-        let cap = |end, path: &str, id| CapRow { site: "a".into(), id, end_ms: end, dur_ms: 900, method: "GET".into(), target: path.into(), status: 500 };
+        let ring = vec![request(
+            "a",
+            "r1",
+            "https://a.test/orders?id=5&token=abc",
+            10_000,
+            800,
+        )];
+        let cap = |end, path: &str, id| CapRow {
+            site: "a".into(),
+            id,
+            end_ms: end,
+            dur_ms: 900,
+            method: "GET".into(),
+            target: path.into(),
+            status: 500,
+        };
         // Same site/method/path, 1.5 s apart: merged, capture supplies status and timing.
         let out = build(&ring, &[cap(11_500, "/orders?id=5", 7)], &[], &[], 10);
         let r = only(&out);
-        assert_eq!((r.capture_id, r.request_id.as_deref(), r.status, r.end, r.start), (Some(7), Some("r1"), 500, 11_500, 10_600));
-        assert!(r.path.contains("token=%5BREDACTED%5D") || r.path.contains("[REDACTED]"), "{}", r.path);
+        assert_eq!(
+            (
+                r.capture_id,
+                r.request_id.as_deref(),
+                r.status,
+                r.end,
+                r.start
+            ),
+            (Some(7), Some("r1"), 500, 11_500, 10_600)
+        );
+        assert!(
+            r.path.contains("token=%5BREDACTED%5D") || r.path.contains("[REDACTED]"),
+            "{}",
+            r.path
+        );
         // Too far apart, or a different path: two separate requests.
-        assert_eq!(build(&ring, &[cap(10_000 + MATCH_MS + 1, "/orders", 8)], &[], &[], 10).len(), 2);
-        assert_eq!(build(&ring, &[cap(10_000, "/other", 9)], &[], &[], 10).len(), 2);
+        assert_eq!(
+            build(
+                &ring,
+                &[cap(10_000 + MATCH_MS + 1, "/orders", 8)],
+                &[],
+                &[],
+                10
+            )
+            .len(),
+            2
+        );
+        assert_eq!(
+            build(&ring, &[cap(10_000, "/other", 9)], &[], &[], 10).len(),
+            2
+        );
     }
 
     #[test]
     fn exceptions_and_mail_match_by_time_and_site() {
         let ring = vec![request("a", "r1", "/x", 10_000, 1000)];
         let exc = vec![
-            ExcHit { site: "a".into(), id: "g1".into(), class: "Boom".into(), message: "bad".into(), at_ms: 9_500 },
-            ExcHit { site: "a".into(), id: "g2".into(), class: "Old".into(), message: "x".into(), at_ms: 9_000 - EXC_SLACK_MS - 1 },
-            ExcHit { site: "b".into(), id: "g3".into(), class: "Other".into(), message: "x".into(), at_ms: 9_500 },
+            ExcHit {
+                site: "a".into(),
+                id: "g1".into(),
+                class: "Boom".into(),
+                message: "bad".into(),
+                at_ms: 9_500,
+            },
+            ExcHit {
+                site: "a".into(),
+                id: "g2".into(),
+                class: "Old".into(),
+                message: "x".into(),
+                at_ms: 9_000 - EXC_SLACK_MS - 1,
+            },
+            ExcHit {
+                site: "b".into(),
+                id: "g3".into(),
+                class: "Other".into(),
+                message: "x".into(),
+                at_ms: 9_500,
+            },
         ];
         let mail = vec![
-            MailHit { id: "1-1".into(), mailbox: "a".into(), subject: "Receipt".into(), at_ms: 9_900 },
-            MailHit { id: "2-1".into(), mailbox: UNATTRIBUTED.into(), subject: "Loose".into(), at_ms: 9_900 },
-            MailHit { id: "3-1".into(), mailbox: "b".into(), subject: "Not mine".into(), at_ms: 9_900 },
-            MailHit { id: "4-1".into(), mailbox: "a".into(), subject: "Later".into(), at_ms: 10_000 + SLACK_MS + 1 },
+            MailHit {
+                id: "1-1".into(),
+                mailbox: "a".into(),
+                subject: "Receipt".into(),
+                at_ms: 9_900,
+            },
+            MailHit {
+                id: "2-1".into(),
+                mailbox: UNATTRIBUTED.into(),
+                subject: "Loose".into(),
+                at_ms: 9_900,
+            },
+            MailHit {
+                id: "3-1".into(),
+                mailbox: "b".into(),
+                subject: "Not mine".into(),
+                at_ms: 9_900,
+            },
+            MailHit {
+                id: "4-1".into(),
+                mailbox: "a".into(),
+                subject: "Later".into(),
+                at_ms: 10_000 + SLACK_MS + 1,
+            },
         ];
         let out = build(&ring, &[], &exc, &mail, 10);
         let r = only(&out);
         assert_eq!((n(r, "exception"), n(r, "mail")), (1, 2));
-        assert_eq!(r.items.iter().find(|i| i.kind == "exception").unwrap().title, "Boom");
+        assert_eq!(
+            r.items
+                .iter()
+                .find(|i| i.kind == "exception")
+                .unwrap()
+                .title,
+            "Boom"
+        );
     }
 
     #[test]
     fn queries_count_duplicates_by_shape_and_timers_use_elapsed() {
         let mut ring = vec![request("a", "r1", "/x", 10_000, 1000)];
         for i in 0..4 {
-            ring.push(query("a", "r1", "select * from users where id = ?", 9_000 + i, 2));
+            ring.push(query(
+                "a",
+                "r1",
+                "select * from users where id = ?",
+                9_000 + i,
+                2,
+            ));
         }
         ring.push(query("a", "r1", "select 1", 9_100, 1));
         ring.push(json!({"type": "measure", "site": "a", "request": "r1", "name": "import", "action": "start", "received_at": 8_000}));
@@ -479,7 +836,10 @@ mod tests {
         ring.push(json!({"type": "job", "site": "a", "request": "r1", "name": "SendMail", "status": "queued", "received_at": 9_700}));
         let out = build(&ring, &[], &[], &[], 10);
         let r = only(&out);
-        assert_eq!((n(r, "query"), r.dup, n(r, "timer"), n(r, "job")), (5, 3, 1, 1));
+        assert_eq!(
+            (n(r, "query"), r.dup, n(r, "timer"), n(r, "job")),
+            (5, 3, 1, 1)
+        );
         assert_eq!(r.items.iter().filter(|i| i.dup).count(), 4);
         let t = r.items.iter().find(|i| i.kind == "timer").unwrap();
         assert_eq!((t.start(), t.dur), (9_550, 250));
@@ -501,7 +861,11 @@ mod tests {
 
     #[test]
     fn limit_keeps_the_newest_and_ids_missing_from_ring_are_ignored() {
-        let ring = vec![request("a", "old", "/o", 1_000, 10), request("a", "new", "/n", 9_000, 10), json!({"type": "query", "site": "a", "sql": "no time"})];
+        let ring = vec![
+            request("a", "old", "/o", 1_000, 10),
+            request("a", "new", "/n", 9_000, 10),
+            json!({"type": "query", "site": "a", "sql": "no time"}),
+        ];
         let out = build(&ring, &[], &[], &[], 1);
         assert_eq!(only(&out).request_id.as_deref(), Some("new"));
     }
@@ -521,14 +885,26 @@ mod tests {
         ring.push(q.clone());
         ring.push(q);
         ring.push(json!({"type": "dump", "site": "a", "request": "r1", "label": "cfg", "value": {"api_key": "sk_live_123", "n": 1}, "received_at": 9_500}));
-        let exc = [ExcHit { site: "a".into(), id: "g".into(), class: "QueryException".into(), message: "boom".into(), at_ms: 9_900 }];
+        let exc = [ExcHit {
+            site: "a".into(),
+            id: "g".into(),
+            class: "QueryException".into(),
+            message: "boom".into(),
+            at_ms: 9_900,
+        }];
         let out = build(&ring, &[], &exc, &[], 10);
         let ai = only(&out).ai();
-        assert!(ai.starts_with("# Request timeline: GET /orders (site a)"), "{ai}");
+        assert!(
+            ai.starts_with("# Request timeline: GET /orders (site a)"),
+            "{ai}"
+        );
         assert!(ai.contains("Status 200, 812 ms") && ai.contains("Request id r1"));
         assert!(ai.contains("## Queries (2, 1 duplicate executions)") && ai.contains("[repeated]"));
         assert!(ai.contains("QueryException | boom"));
-        assert!(!ai.contains("s3cret-binding") && !ai.contains("sk_live_123"), "{ai}");
+        assert!(
+            !ai.contains("s3cret-binding") && !ai.contains("sk_live_123"),
+            "{ai}"
+        );
         let d = only(&out).detail();
         assert_eq!(d["items"].as_array().unwrap().len(), 4);
         assert!(d["items"][0]["page"].as_str().is_some());

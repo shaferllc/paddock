@@ -122,7 +122,10 @@ impl Dumps {
             crate::dumpview::enrich(map, now);
             // The Query inspector groups duplicates by the same shape the N+1 detector uses.
             if map.get("type").and_then(Value::as_str) == Some("query") {
-                let sql = ["sql", "raw_sql"].iter().find_map(|k| map.get(*k)?.as_str()).unwrap_or("");
+                let sql = ["sql", "raw_sql"]
+                    .iter()
+                    .find_map(|k| map.get(*k)?.as_str())
+                    .unwrap_or("");
                 let shape = paddock_core::querydetect::shape(sql);
                 map.insert("shape".into(), Value::from(shape));
             }
@@ -140,7 +143,11 @@ impl Dumps {
         // the detector (it ignores `type:"alert"`).
         self.perf.lock().unwrap().observe(&payload);
         crate::pulse::observe(&payload);
-        let alerts = self.detector.lock().unwrap().observe(&payload, std::time::Instant::now());
+        let alerts = self
+            .detector
+            .lock()
+            .unwrap()
+            .observe(&payload, std::time::Instant::now());
         for alert in alerts {
             self.push(alert);
         }
@@ -177,10 +184,21 @@ pub(crate) fn global() -> Option<&'static Arc<Dumps>> {
 /// payload wins over `fallback` (the `X-Paddock-Env` header); `release` and `host` are
 /// kept only when they are short strings.
 pub(crate) fn stamp_env(map: &mut serde_json::Map<String, Value>, fallback: Option<&str>) {
-    let claimed = map.get("environment").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).or(fallback).unwrap_or("");
-    map.insert("environment".into(), Value::from(paddock_core::ingest::normalize_env(claimed)));
+    let claimed = map
+        .get("environment")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .or(fallback)
+        .unwrap_or("");
+    map.insert(
+        "environment".into(),
+        Value::from(paddock_core::ingest::normalize_env(claimed)),
+    );
     for k in ["release", "host"] {
-        if map.get(k).is_some_and(|v| v.as_str().is_none_or(|s| s.len() > 128)) {
+        if map
+            .get(k)
+            .is_some_and(|v| v.as_str().is_none_or(|s| s.len() > 128))
+        {
             map.remove(k);
         }
     }
@@ -188,7 +206,11 @@ pub(crate) fn stamp_env(map: &mut serde_json::Map<String, Value>, fallback: Opti
 
 /// Fill `environment` from the header only when the payload did not say.
 fn stamp_env_default(map: &mut serde_json::Map<String, Value>, header: &str) {
-    if map.get("environment").and_then(Value::as_str).is_none_or(|s| s.trim().is_empty()) {
+    if map
+        .get("environment")
+        .and_then(Value::as_str)
+        .is_none_or(|s| s.trim().is_empty())
+    {
         map.insert("environment".into(), Value::from(header));
     }
 }
@@ -249,8 +271,7 @@ fn is_viewer_path(path: &str, method: &Method) -> bool {
         || (method == Method::GET
             && matches!(
                 path,
-                "/"
-                    | "/queries"
+                "/" | "/queries"
                     | "/exceptions"
                     | "/exceptions.json"
                     | "/performance"
@@ -286,7 +307,8 @@ async fn handle(
         && method == Method::GET
         && header("sec-fetch-mode") == Some("navigate")
         && header("sec-fetch-dest") == Some("document");
-    let fetch_site = header("sec-fetch-site").filter(|v| !(viewer && *v == "same-origin") && !navigation);
+    let fetch_site =
+        header("sec-fetch-site").filter(|v| !(viewer && *v == "same-origin") && !navigation);
     if let Some(why) = guard(
         header("host"),
         header("origin").is_some() && !viewer,
@@ -398,7 +420,11 @@ async fn handle(
         (&Method::GET, "/queries") => {
             let host = req.headers().get("host").and_then(|v| v.to_str().ok());
             if crate::tinker::same_origin(host, None, port()) {
-                crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", include_str!("queries.html"))
+                crate::tinker::reply(
+                    StatusCode::OK,
+                    "text/html; charset=utf-8",
+                    include_str!("queries.html"),
+                )
             } else {
                 text(StatusCode::FORBIDDEN, "forbidden")
             }
@@ -408,7 +434,11 @@ async fn handle(
             if !crate::tinker::same_origin(host, None, port()) {
                 text(StatusCode::FORBIDDEN, "forbidden")
             } else if path == "/mocks" {
-                crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", crate::mocks::PAGE)
+                crate::tinker::reply(
+                    StatusCode::OK,
+                    "text/html; charset=utf-8",
+                    crate::mocks::PAGE,
+                )
             } else {
                 crate::tinker::reply(StatusCode::OK, "application/json", &crate::mocks::json())
             }
@@ -418,7 +448,11 @@ async fn handle(
             if !crate::tinker::same_origin(host, None, port()) {
                 text(StatusCode::FORBIDDEN, "forbidden")
             } else if path == "/performance" {
-                crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", crate::perf::PAGE)
+                crate::tinker::reply(
+                    StatusCode::OK,
+                    "text/html; charset=utf-8",
+                    crate::perf::PAGE,
+                )
             } else {
                 let body = dumps.perf.lock().unwrap().json().to_string();
                 crate::tinker::reply(StatusCode::OK, "application/json", &body)
@@ -431,15 +465,25 @@ async fn handle(
         }
         // Browsers stamp every cross-site POST with an Origin; PHP clients
         // don't. Refusing it keeps a web page from planting payloads here.
-        (&Method::POST, "/") | (&Method::POST, "/dumps") if req.headers().contains_key("origin") => {
+        (&Method::POST, "/") | (&Method::POST, "/dumps")
+            if req.headers().contains_key("origin") =>
+        {
             text(StatusCode::FORBIDDEN, "cross-site ingest refused")
         }
         (&Method::POST, "/") | (&Method::POST, "/dumps") => ingest(req, dumps).await,
         // A browser asking for `/` gets the tools hub; health probes keep "dumps ok".
         (&Method::GET, "/")
-            if req.headers().get("accept").and_then(|v| v.to_str().ok()).is_some_and(|a| a.contains("text/html")) =>
+            if req
+                .headers()
+                .get("accept")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|a| a.contains("text/html")) =>
         {
-            crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", include_str!("hub.html"))
+            crate::tinker::reply(
+                StatusCode::OK,
+                "text/html; charset=utf-8",
+                include_str!("hub.html"),
+            )
         }
         (&Method::GET, "/") | (&Method::GET, "/health") => text(StatusCode::OK, "dumps ok"),
         _ => text(StatusCode::NOT_FOUND, "not found"),
@@ -485,7 +529,12 @@ fn guard(
 }
 
 #[cfg(test)]
-pub(crate) fn guard_for_tests(host: Option<&str>, has_origin: bool, site: Option<&str>, ingest: bool) -> Option<&'static str> {
+pub(crate) fn guard_for_tests(
+    host: Option<&str>,
+    has_origin: bool,
+    site: Option<&str>,
+    ingest: bool,
+) -> Option<&'static str> {
     guard(host, has_origin, site, &Method::POST, ingest)
 }
 
@@ -504,7 +553,11 @@ async fn pause(token: String, dumps: Arc<Dumps>) -> Response<DumpsBody> {
 }
 
 async fn ingest(req: Request<Incoming>, dumps: Arc<Dumps>) -> Response<DumpsBody> {
-    let env = req.headers().get("x-paddock-env").and_then(|v| v.to_str().ok()).map(str::to_string);
+    let env = req
+        .headers()
+        .get("x-paddock-env")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let body = match req.into_body().collect().await {
         Ok(c) => c.to_bytes(),
         Err(_) => return text(StatusCode::BAD_REQUEST, "bad body"),
@@ -647,11 +700,24 @@ mod viewer_guard_tests {
 
     /// Mirrors how `handle` applies the guard: viewer pages may send their own
     /// same-origin fetches; nothing else browser-shaped gets through.
-    fn gate(path: &str, method: &Method, host: &str, origin: bool, site: Option<&str>) -> Option<&'static str> {
+    fn gate(
+        path: &str,
+        method: &Method,
+        host: &str,
+        origin: bool,
+        site: Option<&str>,
+    ) -> Option<&'static str> {
         gate_nav(path, method, host, origin, site, false)
     }
 
-    fn gate_nav(path: &str, method: &Method, host: &str, origin: bool, site: Option<&str>, nav: bool) -> Option<&'static str> {
+    fn gate_nav(
+        path: &str,
+        method: &Method,
+        host: &str,
+        origin: bool,
+        site: Option<&str>,
+        nav: bool,
+    ) -> Option<&'static str> {
         let viewer = is_viewer_path(path, method);
         let navigation = viewer && nav && method == Method::GET;
         guard(
@@ -666,22 +732,135 @@ mod viewer_guard_tests {
     #[test]
     fn viewer_pages_work_in_a_browser_but_nothing_else_does() {
         let (get, post, h) = (Method::GET, Method::POST, "127.0.0.1:9912");
-        for p in ["/queries", "/exceptions.json", "/exceptions/tinker.json", "/performance.json", "/dumps/stream", "/tinker/sites", "/webhooks.json", "/redis/keys.json", "/mocks", "/mocks.json", "/requests", "/requests.json", "/queues", "/queues/overview.json", "/dumps-view", "/dumps-view/holds", "/mail", "/mail.json", "/mail/html", "/frontend", "/frontend.json", "/frontend/bundle.json", "/loadtest", "/loadtest.json", "/flags", "/flags.json", "/snapshots", "/snapshots.json", "/timeline", "/timeline.json", "/traces", "/traces.json", "/debugger", "/debugger.json", "/debugger/source", "/database", "/database/instances.json", "/storage", "/storage/instances.json", "/storage/objects.json", "/storage/object", "/pulse", "/pulse.json", "/lighthouse", "/lighthouse.json", "/logs", "/logs/sources.json", "/logs/tail.json", "/outbound", "/outbound.json", "/api", "/api.json", "/cron", "/cron.json", "/cron/runs.json", "/processes", "/processes.json", "/processes/profile.json", "/processes/scrape.json"] {
+        for p in [
+            "/queries",
+            "/exceptions.json",
+            "/exceptions/tinker.json",
+            "/performance.json",
+            "/dumps/stream",
+            "/tinker/sites",
+            "/webhooks.json",
+            "/redis/keys.json",
+            "/mocks",
+            "/mocks.json",
+            "/requests",
+            "/requests.json",
+            "/queues",
+            "/queues/overview.json",
+            "/dumps-view",
+            "/dumps-view/holds",
+            "/mail",
+            "/mail.json",
+            "/mail/html",
+            "/frontend",
+            "/frontend.json",
+            "/frontend/bundle.json",
+            "/loadtest",
+            "/loadtest.json",
+            "/flags",
+            "/flags.json",
+            "/snapshots",
+            "/snapshots.json",
+            "/timeline",
+            "/timeline.json",
+            "/traces",
+            "/traces.json",
+            "/debugger",
+            "/debugger.json",
+            "/debugger/source",
+            "/database",
+            "/database/instances.json",
+            "/storage",
+            "/storage/instances.json",
+            "/storage/objects.json",
+            "/storage/object",
+            "/pulse",
+            "/pulse.json",
+            "/lighthouse",
+            "/lighthouse.json",
+            "/logs",
+            "/logs/sources.json",
+            "/logs/tail.json",
+            "/outbound",
+            "/outbound.json",
+            "/api",
+            "/api.json",
+            "/cron",
+            "/cron.json",
+            "/cron/runs.json",
+            "/processes",
+            "/processes.json",
+            "/processes/profile.json",
+            "/processes/scrape.json",
+        ] {
             assert_eq!(gate(p, &get, h, false, Some("same-origin")), None, "{p}");
         }
-        assert_eq!(gate("/tinker/run", &post, h, true, Some("same-origin")), None);
-        for p in ["/dumps-view/continue", "/mocks/record", "/lighthouse/run", "/lighthouse/full", "/webhooks/verify", "/webhooks/replay", "/webhooks/trigger", "/traces/clear", "/debugger/listen", "/debugger/action", "/debugger/breakpoint", "/debugger/prop", "/api/send", "/api/save", "/api/mock"] {
+        assert_eq!(
+            gate("/tinker/run", &post, h, true, Some("same-origin")),
+            None
+        );
+        for p in [
+            "/dumps-view/continue",
+            "/mocks/record",
+            "/lighthouse/run",
+            "/lighthouse/full",
+            "/webhooks/verify",
+            "/webhooks/replay",
+            "/webhooks/trigger",
+            "/traces/clear",
+            "/debugger/listen",
+            "/debugger/action",
+            "/debugger/breakpoint",
+            "/debugger/prop",
+            "/api/send",
+            "/api/save",
+            "/api/mock",
+        ] {
             assert_eq!(gate(p, &post, h, true, Some("same-origin")), None, "{p}");
             assert!(gate(p, &post, h, true, Some("cross-site")).is_some(), "{p}");
         }
         // A cross-site page, or a rebound hostname, is refused even on viewer paths.
         assert!(gate("/exceptions.json", &get, h, false, Some("cross-site")).is_some());
-        assert!(gate("/queries", &get, "evil.example:9912", false, Some("same-origin")).is_some());
+        assert!(gate(
+            "/queries",
+            &get,
+            "evil.example:9912",
+            false,
+            Some("same-origin")
+        )
+        .is_some());
         // A top-level page load from another app/site is fine; a fetch is not.
-        assert_eq!(gate_nav("/exceptions", &get, h, false, Some("cross-site"), true), None);
-        assert!(gate_nav("/exceptions.json", &get, h, false, Some("cross-site"), false).is_some());
-        assert!(gate_nav("/dumps/clear", &Method::POST, h, false, Some("cross-site"), true).is_some());
-        assert!(gate_nav("/exceptions", &get, "evil.example:9912", false, Some("cross-site"), true).is_some());
+        assert_eq!(
+            gate_nav("/exceptions", &get, h, false, Some("cross-site"), true),
+            None
+        );
+        assert!(gate_nav(
+            "/exceptions.json",
+            &get,
+            h,
+            false,
+            Some("cross-site"),
+            false
+        )
+        .is_some());
+        assert!(gate_nav(
+            "/dumps/clear",
+            &Method::POST,
+            h,
+            false,
+            Some("cross-site"),
+            true
+        )
+        .is_some());
+        assert!(gate_nav(
+            "/exceptions",
+            &get,
+            "evil.example:9912",
+            false,
+            Some("cross-site"),
+            true
+        )
+        .is_some());
         // Ingest and everything non-viewer keep refusing browser requests.
         assert!(gate("/dumps/clear", &post, h, true, Some("same-origin")).is_some());
         assert!(gate("/", &post, h, true, Some("cross-site")).is_some());
@@ -691,7 +870,10 @@ mod viewer_guard_tests {
     #[test]
     fn query_page_inlines_bindings_safely() {
         let html = include_str!("queries.html");
-        let (a, b) = (html.find("// <pure>").unwrap(), html.find("// </pure>").unwrap());
+        let (a, b) = (
+            html.find("// <pure>").unwrap(),
+            html.find("// </pure>").unwrap(),
+        );
         let js = format!(
             "{}\nconst eq=(a,b)=>{{if(a!==b)throw new Error(a+' != '+b)}};\n\
              eq(inlineSql('select * from t where a = ? and b = ? and c = ?',[1,\"o'brien\",null]),\"select * from t where a = 1 and b = 'o''brien' and c = NULL\");\n\
@@ -700,7 +882,10 @@ mod viewer_guard_tests {
              eq(inlineSql('select ?',['a\\\\\\'||x']),\"select 'a\\\\\\\\''||x'\");",
             &html[a..b]
         );
-        match std::process::Command::new("node").args(["-e", &js]).output() {
+        match std::process::Command::new("node")
+            .args(["-e", &js])
+            .output()
+        {
             Ok(o) => assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr)),
             Err(_) => eprintln!("node not installed; skipped"),
         }

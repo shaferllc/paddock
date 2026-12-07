@@ -34,7 +34,10 @@ fn clip(s: &str) -> String {
 /// N+1 alerts are keyed by query *shape*, so the same N+1 reported by the
 /// pure detector and by the app package (`type:"n1"`) shares one cooldown.
 fn n1_key(site: &str, sql: &str) -> String {
-    format!("n1:{site}:{}", shape(sql).chars().take(120).collect::<String>())
+    format!(
+        "n1:{site}:{}",
+        shape(sql).chars().take(120).collect::<String>()
+    )
 }
 
 pub struct Detector {
@@ -59,19 +62,30 @@ struct Route {
 /// Which environments may raise alerts: `PADDOCK_ALERT_ENVS=production,staging` (default: all).
 pub(crate) fn env_alerts(env: &str) -> bool {
     match paddock_core::env::var("PADDOCK_ALERT_ENVS") {
-        Some(list) if !list.trim().is_empty() => list.split(',').any(|e| paddock_core::ingest::normalize_env(e) == env),
+        Some(list) if !list.trim().is_empty() => list
+            .split(',')
+            .any(|e| paddock_core::ingest::normalize_env(e) == env),
         _ => true,
     }
 }
 
 /// `Title · site` becomes `Title · site [production]` for anything not local.
 pub(crate) fn tag_title(title: String, env: &str) -> String {
-    if env == paddock_core::ingest::LOCAL { title } else { format!("{title} [{env}]") }
+    if env == paddock_core::ingest::LOCAL {
+        title
+    } else {
+        format!("{title} [{env}]")
+    }
 }
 
 impl Detector {
     pub fn new(th: Thresholds) -> Self {
-        Detector { th, queries: QueryDetector::new(th), routes: HashMap::new(), last_alert: HashMap::new() }
+        Detector {
+            th,
+            queries: QueryDetector::new(th),
+            routes: HashMap::new(),
+            last_alert: HashMap::new(),
+        }
     }
 
     /// Look at one received payload; return the alerts it triggers (usually none).
@@ -81,12 +95,16 @@ impl Detector {
         let env = paddock_core::ingest::normalize_env(p["environment"].as_str().unwrap_or(""));
         let mut out = Vec::new();
         let mut alert = |this: &mut Self, key: String, kind: &str, title: String, body: String| {
-            let fresh = this.last_alert.get(&key).map_or(true, |t| now.duration_since(*t) >= COOLDOWN);
+            let fresh = this
+                .last_alert
+                .get(&key)
+                .map_or(true, |t| now.duration_since(*t) >= COOLDOWN);
             if fresh {
                 if this.last_alert.len() >= MAX_ALERT_KEYS {
                     // Expired entries carry no information; drop them, and if
                     // that isn't enough, start over rather than grow.
-                    this.last_alert.retain(|_, t| now.duration_since(*t) < COOLDOWN);
+                    this.last_alert
+                        .retain(|_, t| now.duration_since(*t) < COOLDOWN);
                     if this.last_alert.len() >= MAX_ALERT_KEYS {
                         this.last_alert.clear();
                     }
@@ -98,38 +116,84 @@ impl Detector {
             }
         };
         match p["type"].as_str().unwrap_or("") {
-            "job" if p["status"].as_str().is_some_and(|s| s.to_lowercase().contains("fail")) => {
+            "job"
+                if p["status"]
+                    .as_str()
+                    .is_some_and(|s| s.to_lowercase().contains("fail")) =>
+            {
                 let name = str_of("name");
-                alert(self, format!("job:{site}:{name}"), "job-failed", format!("Job failed · {site}"), name);
+                alert(
+                    self,
+                    format!("job:{site}:{name}"),
+                    "job-failed",
+                    format!("Job failed · {site}"),
+                    name,
+                );
             }
             "n1" => {
                 let sql: String = str_of("sql").chars().take(120).collect();
                 let n = p["count"].as_u64().unwrap_or(0);
-                alert(self, n1_key(&site, &sql), "n1", format!("N+1 query · {site}"), format!("{n}× {sql}"));
+                alert(
+                    self,
+                    n1_key(&site, &sql),
+                    "n1",
+                    format!("N+1 query · {site}"),
+                    format!("{n}× {sql}"),
+                );
             }
             "query" => {
                 for f in self.queries.observe_event(p) {
                     if let Finding::N1 { shape, count, .. } = f {
-                        alert(self, n1_key(&site, &shape), "n1", format!("N+1 query · {site}"), format!("{count}× {shape}"));
+                        alert(
+                            self,
+                            n1_key(&site, &shape),
+                            "n1",
+                            format!("N+1 query · {site}"),
+                            format!("{count}× {shape}"),
+                        );
                     }
                 }
             }
             "request" => {
-                let ms = ["time_ms", "duration_ms", "duration"].iter().find_map(|k| p[*k].as_f64());
-                let route = if p["route"].as_str().is_some_and(|r| !r.is_empty()) { str_of("route") } else { str_of("url") };
+                let ms = ["time_ms", "duration_ms", "duration"]
+                    .iter()
+                    .find_map(|k| p[*k].as_f64());
+                let route = if p["route"].as_str().is_some_and(|r| !r.is_empty()) {
+                    str_of("route")
+                } else {
+                    str_of("url")
+                };
                 // `/users?page=2` and `/users?page=3` are one route.
                 let route = route.split(['?', '#']).next().unwrap_or("").to_string();
                 let known = self.routes.contains_key(&(site.clone(), route.clone()));
-                if let (Some(ms), false) = (ms, route.is_empty() || (!known && self.routes.len() >= MAX_ROUTES)) {
-                    let r = self.routes.entry((site.clone(), route.clone())).or_default();
+                if let (Some(ms), false) = (
+                    ms,
+                    route.is_empty() || (!known && self.routes.len() >= MAX_ROUTES),
+                ) {
+                    let r = self
+                        .routes
+                        .entry((site.clone(), route.clone()))
+                        .or_default();
                     let (mean, trusted) = (r.mean_ms, r.samples >= MIN_SAMPLES);
-                    r.mean_ms = if r.samples == 0 { ms } else { mean + EWMA * (ms - mean) };
+                    r.mean_ms = if r.samples == 0 {
+                        ms
+                    } else {
+                        mean + EWMA * (ms - mean)
+                    };
                     r.samples += 1;
-                    if trusted && ms >= self.th.slow_route_floor_ms && ms > mean * self.th.slow_route_factor {
+                    if trusted
+                        && ms >= self.th.slow_route_floor_ms
+                        && ms > mean * self.th.slow_route_factor
+                    {
                         // Alert *before* the slow sample drags the baseline up
                         // far enough to hide the next one — it moved only by EWMA.
-                        alert(self, format!("slow:{site}:{route}"), "slow-route", format!("Slow route · {site}"),
-                            format!("{route} took {ms:.0} ms (usually {mean:.0} ms)"));
+                        alert(
+                            self,
+                            format!("slow:{site}:{route}"),
+                            "slow-route",
+                            format!("Slow route · {site}"),
+                            format!("{route} took {ms:.0} ms (usually {mean:.0} ms)"),
+                        );
                     }
                 }
             }
@@ -175,7 +239,9 @@ mod tests {
         assert_eq!(d.observe(&job, t).len(), 1);
         assert!(d.observe(&job, t).is_empty());
         assert_eq!(d.observe(&job, t + COOLDOWN).len(), 1);
-        assert!(d.observe(&json!({"type": "job", "status": "processed"}), t).is_empty());
+        assert!(d
+            .observe(&json!({"type": "job", "status": "processed"}), t)
+            .is_empty());
         let n1 = json!({"type": "n1", "site": "app", "sql": "select * from users where id = ?", "count": 40});
         assert_eq!(d.observe(&n1, t).len(), 1);
     }
@@ -190,7 +256,10 @@ mod tests {
         let alerts: Vec<_> = (0..30).flat_map(|i| d.observe(&q(i, "r1"), t)).collect();
         assert_eq!(alerts.len(), 1);
         assert_eq!(alerts[0]["kind"], "n1");
-        assert!(alerts[0]["body"].as_str().unwrap().starts_with("10× select * from users where id = ?"));
+        assert!(alerts[0]["body"]
+            .as_str()
+            .unwrap()
+            .starts_with("10× select * from users where id = ?"));
         // The package reporting the same N+1 (raw SQL, different literals) stays quiet.
         let pkg = json!({"type": "n1", "site": "app", "sql": "select * from users where id = 5", "count": 30});
         assert!(d.observe(&pkg, t).is_empty());
@@ -202,7 +271,12 @@ mod tests {
 
     #[test]
     fn thresholds_come_from_config() {
-        let th = Thresholds { n1_min_repeats: 3, slow_route_floor_ms: 50.0, slow_route_factor: 2.0, ..Default::default() };
+        let th = Thresholds {
+            n1_min_repeats: 3,
+            slow_route_floor_ms: 50.0,
+            slow_route_factor: 2.0,
+            ..Default::default()
+        };
         let (mut d, t) = (Detector::new(th), Instant::now());
         assert_eq!((0..3).flat_map(|i| d.observe(&q(i, "r"), t)).count(), 1);
         for _ in 0..12 {
@@ -215,8 +289,14 @@ mod tests {
     fn state_stays_bounded_and_query_strings_collapse() {
         let (mut d, t) = (Detector::default(), Instant::now());
         for i in 0..(MAX_ROUTES + 500) {
-            d.observe(&json!({"type": "request", "site": "a", "url": format!("/r{i}"), "time_ms": 1.0}), t);
-            d.observe(&json!({"type": "job", "site": "a", "name": format!("J{i}"), "status": "failed"}), t);
+            d.observe(
+                &json!({"type": "request", "site": "a", "url": format!("/r{i}"), "time_ms": 1.0}),
+                t,
+            );
+            d.observe(
+                &json!({"type": "job", "site": "a", "name": format!("J{i}"), "status": "failed"}),
+                t,
+            );
         }
         assert!(d.routes.len() <= MAX_ROUTES);
         assert!(d.last_alert.len() <= MAX_ALERT_KEYS);
@@ -230,15 +310,23 @@ mod tests {
     #[test]
     fn alerts_never_trigger_alerts() {
         let mut d = Detector::default();
-        assert!(d.observe(&json!({"type": "alert", "kind": "n1"}), Instant::now()).is_empty());
+        assert!(d
+            .observe(&json!({"type": "alert", "kind": "n1"}), Instant::now())
+            .is_empty());
     }
 
     #[test]
     fn alerts_name_a_non_local_environment() {
         let mut d = Detector::default();
         let a = d.observe(&json!({"type": "job", "site": "shop", "name": "J", "status": "failed", "environment": "Prod"}), Instant::now());
-        assert_eq!((a[0]["environment"].as_str(), a[0]["title"].as_str()), (Some("production"), Some("Job failed · shop [production]")));
-        let a = d.observe(&json!({"type": "job", "site": "shop", "name": "K", "status": "failed"}), Instant::now());
+        assert_eq!(
+            (a[0]["environment"].as_str(), a[0]["title"].as_str()),
+            (Some("production"), Some("Job failed · shop [production]"))
+        );
+        let a = d.observe(
+            &json!({"type": "job", "site": "shop", "name": "K", "status": "failed"}),
+            Instant::now(),
+        );
         assert_eq!(a[0]["title"], "Job failed · shop");
     }
 }

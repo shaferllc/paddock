@@ -21,7 +21,9 @@ const DEFAULT_DUMPS: u16 = 9912;
 const DEFAULT_NAME: &str = "inbox";
 
 fn port_of(var: &str, default: u16) -> u16 {
-    paddock_core::env::var(var).and_then(|s| s.parse().ok()).unwrap_or(default)
+    paddock_core::env::var(var)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(default)
 }
 
 fn hooks_port() -> u16 {
@@ -30,7 +32,10 @@ fn hooks_port() -> u16 {
 
 /// Same rule as the daemon: 1..=64 of `[A-Za-z0-9_-]`.
 fn valid_name(n: &str) -> bool {
-    !n.is_empty() && n.len() <= 64 && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    !n.is_empty()
+        && n.len() <= 64
+        && n.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 fn name_or_default(name: Option<String>) -> Result<String> {
@@ -50,12 +55,42 @@ pub fn run(home: Option<&str>, cmd: Option<WebhooksCmd>, json: bool) -> Result<(
             Ok(())
         }
         Some(WebhooksCmd::Open) => open(home),
-        Some(WebhooksCmd::Trigger { site, provider, event, secret, path }) => {
-            trigger(home, &site, &provider, &event, secret.as_deref().unwrap_or(""), &path, json)
-        }
-        Some(WebhooksCmd::Replay { id, site, env, url, path, confirm_host, keep_signatures, preview }) => {
-            replay(home, id, site, env, url, path, confirm_host, keep_signatures, preview, json)
-        }
+        Some(WebhooksCmd::Trigger {
+            site,
+            provider,
+            event,
+            secret,
+            path,
+        }) => trigger(
+            home,
+            &site,
+            &provider,
+            &event,
+            secret.as_deref().unwrap_or(""),
+            &path,
+            json,
+        ),
+        Some(WebhooksCmd::Replay {
+            id,
+            site,
+            env,
+            url,
+            path,
+            confirm_host,
+            keep_signatures,
+            preview,
+        }) => replay(
+            home,
+            id,
+            site,
+            env,
+            url,
+            path,
+            confirm_host,
+            keep_signatures,
+            preview,
+            json,
+        ),
         Some(WebhooksCmd::Share { name, label }) => share(name, label),
     }
 }
@@ -73,16 +108,27 @@ pub(crate) fn get_json(path: &str) -> Result<serde_json::Value> {
     let text = String::from_utf8_lossy(&raw);
     let (head, body) = text.split_once("\r\n\r\n").context("malformed response")?;
     if !head.starts_with("HTTP/1.0 200") && !head.starts_with("HTTP/1.1 200") {
-        anyhow::bail!("the daemon refused the request ({})", head.lines().next().unwrap_or(""))
+        anyhow::bail!(
+            "the daemon refused the request ({})",
+            head.lines().next().unwrap_or("")
+        )
     }
     Ok(serde_json::from_str(body)?)
 }
 
 /// POST a JSON body to the viewer listener with the access token.
-pub(crate) fn post_json(home: Option<&str>, path: &str, body: &serde_json::Value) -> Result<serde_json::Value> {
+pub(crate) fn post_json(
+    home: Option<&str>,
+    path: &str,
+    body: &serde_json::Value,
+) -> Result<serde_json::Value> {
     let file = paddock_core::paths::runtime_dir(home)?.join("tinker-token");
-    let token = std::fs::read_to_string(&file)
-        .with_context(|| format!("no access token at {} — is the daemon running?", file.display()))?;
+    let token = std::fs::read_to_string(&file).with_context(|| {
+        format!(
+            "no access token at {} — is the daemon running?",
+            file.display()
+        )
+    })?;
     let port = port_of("PADDOCK_DUMPS_PORT", DEFAULT_DUMPS);
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
@@ -100,12 +146,23 @@ pub(crate) fn post_json(home: Option<&str>, path: &str, body: &serde_json::Value
     let text = String::from_utf8_lossy(&raw);
     let (head, rest) = text.split_once("\r\n\r\n").context("malformed response")?;
     if !head.starts_with("HTTP/1.0 200") && !head.starts_with("HTTP/1.1 200") {
-        anyhow::bail!("the daemon refused the request ({}) — is it recent enough?", head.lines().next().unwrap_or(""))
+        anyhow::bail!(
+            "the daemon refused the request ({}) — is it recent enough?",
+            head.lines().next().unwrap_or("")
+        )
     }
     Ok(serde_json::from_str(rest)?)
 }
 
-fn trigger(home: Option<&str>, site: &str, provider: &str, event: &str, secret: &str, path: &str, json: bool) -> Result<()> {
+fn trigger(
+    home: Option<&str>,
+    site: &str,
+    provider: &str,
+    event: &str,
+    secret: &str,
+    path: &str,
+    json: bool,
+) -> Result<()> {
     let v = post_json(
         home,
         "/webhooks/trigger",
@@ -116,7 +173,11 @@ fn trigger(home: Option<&str>, site: &str, provider: &str, event: &str, secret: 
     } else if v["ok"] == true {
         println!(
             "Sent {provider} {event} ({}) to {} -> HTTP {}",
-            if v["signed"] == true { "signed" } else { "unsigned: pass --secret to sign it" },
+            if v["signed"] == true {
+                "signed"
+            } else {
+                "unsigned: pass --secret to sign it"
+            },
             v["to"].as_str().unwrap_or(""),
             v["status"]
         );
@@ -133,10 +194,26 @@ fn trigger(home: Option<&str>, site: &str, provider: &str, event: &str, secret: 
 /// `paddock webhooks replay`: local by default; `--env`/`--url` aim it at a real site, which the
 /// daemon only sends after the typed host matches (`--confirm-host`).
 #[allow(clippy::too_many_arguments)]
-fn replay(home: Option<&str>, id: u64, site: Option<String>, env: Option<String>, url: Option<String>, path: Option<String>, confirm_host: Option<String>, keep_signatures: bool, preview: bool, json: bool) -> Result<()> {
-    let real = url.is_some() || env.as_deref().is_some_and(|e| !e.is_empty() && e != "local");
+fn replay(
+    home: Option<&str>,
+    id: u64,
+    site: Option<String>,
+    env: Option<String>,
+    url: Option<String>,
+    path: Option<String>,
+    confirm_host: Option<String>,
+    keep_signatures: bool,
+    preview: bool,
+    json: bool,
+) -> Result<()> {
+    let real = url.is_some()
+        || env
+            .as_deref()
+            .is_some_and(|e| !e.is_empty() && e != "local");
     if url.is_some() && env.is_none() {
-        anyhow::bail!("--url needs --env to say which environment it is (staging, production, ...)");
+        anyhow::bail!(
+            "--url needs --env to say which environment it is (staging, production, ...)"
+        );
     }
     if !real && (confirm_host.is_some() || keep_signatures || preview) {
         anyhow::bail!("--confirm-host, --keep-signatures and --preview are for a real site: add --env staging|production (or --url)");
@@ -148,23 +225,67 @@ fn replay(home: Option<&str>, id: u64, site: Option<String>, env: Option<String>
     let v = post_json(home, "/webhooks/replay", &body)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&v)?);
-        return if v["ok"] == true { Ok(()) } else { anyhow::bail!("{}", v["error"].as_str().unwrap_or("the replay failed")) };
+        return if v["ok"] == true {
+            Ok(())
+        } else {
+            anyhow::bail!("{}", v["error"].as_str().unwrap_or("the replay failed"))
+        };
     }
     if v["ok"] != true {
         anyhow::bail!("{}", v["error"].as_str().unwrap_or("the replay failed"));
     }
     if let Some(p) = v.get("preview") {
-        println!("{} {}   [{}]", p["method"].as_str().unwrap_or(""), p["url"].as_str().unwrap_or(""), p["env"].as_str().unwrap_or(""));
+        println!(
+            "{} {}   [{}]",
+            p["method"].as_str().unwrap_or(""),
+            p["url"].as_str().unwrap_or(""),
+            p["env"].as_str().unwrap_or("")
+        );
         for h in p["headers"].as_array().into_iter().flatten() {
-            println!("{}: {}", h[0].as_str().unwrap_or(""), h[1].as_str().unwrap_or(""));
+            println!(
+                "{}: {}",
+                h[0].as_str().unwrap_or(""),
+                h[1].as_str().unwrap_or("")
+            );
         }
-        let dropped: Vec<&str> = p["dropped"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        println!("\n{}", if p["binary"] == true { format!("[binary body, {} bytes]", p["body_len"]) } else { p["body"].as_str().unwrap_or("").to_string() });
-        println!("\nDropped headers: {}", if dropped.is_empty() { "none".to_string() } else { dropped.join(", ") });
-        println!("Nothing was sent. To send it for real, add --confirm-host {}", p["host"].as_str().unwrap_or(""));
+        let dropped: Vec<&str> = p["dropped"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        println!(
+            "\n{}",
+            if p["binary"] == true {
+                format!("[binary body, {} bytes]", p["body_len"])
+            } else {
+                p["body"].as_str().unwrap_or("").to_string()
+            }
+        );
+        println!(
+            "\nDropped headers: {}",
+            if dropped.is_empty() {
+                "none".to_string()
+            } else {
+                dropped.join(", ")
+            }
+        );
+        println!(
+            "Nothing was sent. To send it for real, add --confirm-host {}",
+            p["host"].as_str().unwrap_or("")
+        );
         return Ok(());
     }
-    println!("HTTP {} from {}{}", v["status"], v["to"].as_str().unwrap_or(""), if v["resigned"].is_string() { " (re-signed)" } else { "" });
+    println!(
+        "HTTP {} from {}{}",
+        v["status"],
+        v["to"].as_str().unwrap_or(""),
+        if v["resigned"].is_string() {
+            " (re-signed)"
+        } else {
+            ""
+        }
+    );
     let body = v["body"].as_str().unwrap_or("").trim();
     if !body.is_empty() {
         println!("{}", body.chars().take(500).collect::<String>());
@@ -183,7 +304,10 @@ fn list(json: bool) -> Result<()> {
         println!("No webhooks captured yet. Send one to: paddock webhooks url");
         return Ok(());
     }
-    println!("{:<6} {:<7} {:<16} {:>8}  PATH", "ID", "METHOD", "HOOK", "BYTES");
+    println!(
+        "{:<6} {:<7} {:<16} {:>8}  PATH",
+        "ID", "METHOD", "HOOK", "BYTES"
+    );
     for r in rows.iter().take(50) {
         println!(
             "{:<6} {:<7} {:<16} {:>8}  {}{}{}",
@@ -192,23 +316,37 @@ fn list(json: bool) -> Result<()> {
             r["hook"].as_str().unwrap_or(""),
             r["body_len"],
             r["path"].as_str().unwrap_or(""),
-            if r["query"].as_str().is_some_and(|q| !q.is_empty()) { "?" } else { "" },
+            if r["query"].as_str().is_some_and(|q| !q.is_empty()) {
+                "?"
+            } else {
+                ""
+            },
             r["query"].as_str().unwrap_or(""),
         );
     }
     if rows.len() > 50 {
-        println!("... {} more (newest first); `paddock webhooks open` shows them all", rows.len() - 50);
+        println!(
+            "... {} more (newest first); `paddock webhooks open` shows them all",
+            rows.len() - 50
+        );
     }
     Ok(())
 }
 
 fn open(home: Option<&str>) -> Result<()> {
     let file = paddock_core::paths::runtime_dir(home)?.join("tinker-token");
-    let token = std::fs::read_to_string(&file)
-        .with_context(|| format!("no access token at {} — is the daemon running?", file.display()))?;
+    let token = std::fs::read_to_string(&file).with_context(|| {
+        format!(
+            "no access token at {} — is the daemon running?",
+            file.display()
+        )
+    })?;
     let port = port_of("PADDOCK_DUMPS_PORT", DEFAULT_DUMPS);
     let url = format!("http://127.0.0.1:{port}/webhooks#{}", token.trim());
-    std::process::Command::new("open").arg(&url).status().context("opening the browser")?;
+    std::process::Command::new("open")
+        .arg(&url)
+        .status()
+        .context("opening the browser")?;
     println!("Opened the webhook inbox.");
     Ok(())
 }
@@ -226,7 +364,12 @@ fn tunnel_args(port: u16, label: Option<&str>) -> Vec<String> {
             "--delete-on-exit".into(),
             "--no-health-check".into(),
         ],
-        None => vec!["tunnel".into(), "--no-autoupdate".into(), "--url".into(), format!("http://127.0.0.1:{port}")],
+        None => vec![
+            "tunnel".into(),
+            "--no-autoupdate".into(),
+            "--url".into(),
+            format!("http://127.0.0.1:{port}"),
+        ],
     }
 }
 
@@ -240,8 +383,15 @@ fn share(name: Option<String>, label: Option<String>) -> Result<()> {
     if port == port_of("PADDOCK_DUMPS_PORT", DEFAULT_DUMPS) {
         anyhow::bail!("refusing to tunnel port {port}: it is the dumps/viewer port, not the webhook capture port")
     }
-    TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_secs(1))
-        .with_context(|| format!("nothing is listening on 127.0.0.1:{port} — is the daemon running (and recent enough)?"))?;
+    TcpStream::connect_timeout(
+        &SocketAddr::from(([127, 0, 0, 1], port)),
+        Duration::from_secs(1),
+    )
+    .with_context(|| {
+        format!(
+            "nothing is listening on 127.0.0.1:{port} — is the daemon running (and recent enough)?"
+        )
+    })?;
 
     let home = paddock_core::paths::home(None).ok();
     let under = |rel: &str| home.as_ref().map(|h| h.join(rel));
@@ -276,7 +426,10 @@ fn share(name: Option<String>, label: Option<String>) -> Result<()> {
                 .map(PathBuf::from)
                 .into_iter()
                 .chain(paddock_core::tools::which("cloudflared"))
-                .chain([PathBuf::from("/opt/homebrew/bin/cloudflared"), PathBuf::from("/usr/local/bin/cloudflared")]);
+                .chain([
+                    PathBuf::from("/opt/homebrew/bin/cloudflared"),
+                    PathBuf::from("/usr/local/bin/cloudflared"),
+                ]);
             let b = first_file(cands)
                 .context("cloudflared isn't installed (`brew install cloudflared`); or pass --label to use Jetty")?;
             (b, vec![])
@@ -288,7 +441,10 @@ fn share(name: Option<String>, label: Option<String>) -> Result<()> {
     println!("Anyone who learns the URL can post to it, so keep the hook name hard to guess.");
     println!("Your public capture URL is the tunnel URL printed below plus /h/{n}");
     println!("Running in the foreground; Ctrl-C stops sharing.\n");
-    let status = std::process::Command::new(&bin).args(&args).status().with_context(|| format!("running {}", bin.display()))?;
+    let status = std::process::Command::new(&bin)
+        .args(&args)
+        .status()
+        .with_context(|| format!("running {}", bin.display()))?;
     if !status.success() {
         anyhow::bail!("the tunnel agent exited with {status}")
     }

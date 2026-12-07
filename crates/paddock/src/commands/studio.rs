@@ -26,7 +26,13 @@ fn read_capped(dir: &Path, rel: &str) -> Option<String> {
     Some(buf)
 }
 
-pub fn run(home: Option<&str>, site: Option<&str>, tool: Option<&str>, run: bool, json: bool) -> Result<()> {
+pub fn run(
+    home: Option<&str>,
+    site: Option<&str>,
+    tool: Option<&str>,
+    run: bool,
+    json: bool,
+) -> Result<()> {
     let t = backup::target(home, site)?;
     let db = t.db.clone().with_context(|| {
         format!(
@@ -35,12 +41,19 @@ pub fn run(home: Option<&str>, site: Option<&str>, tool: Option<&str>, run: bool
         )
     })?;
     if db.engine == "sqlite" {
-        bail!("`{}` uses SQLite (a file: {}); open it directly with your tool", t.name, db.name);
+        bail!(
+            "`{}` uses SQLite (a file: {}); open it directly with your tool",
+            t.name,
+            db.name
+        );
     }
     let dir = t.path.clone();
     let has = |p: &str| dir.join(p).exists();
     let read = |p: &str| read_capped(&dir, p);
-    let mut tools = studio::detect(&Files { has: &has, read: &read });
+    let mut tools = studio::detect(&Files {
+        has: &has,
+        read: &read,
+    });
     if tools.is_empty() {
         bail!(
             "no known ORM or data tool found in {} (looked for Prisma, Drizzle, Django, Rails, Laravel, Diesel, SeaORM, sqlx, Go and Ecto projects)",
@@ -54,7 +67,9 @@ pub fn run(home: Option<&str>, site: Option<&str>, tool: Option<&str>, run: bool
             bail!("`{want}` was not detected in `{}`", t.name);
         }
     }
-    let env = std::fs::read_to_string(dir.join(".env")).map(|s| EnvFile::parse(&s)).unwrap_or_default();
+    let env = std::fs::read_to_string(dir.join(".env"))
+        .map(|s| EnvFile::parse(&s))
+        .unwrap_or_default();
     let conn = studio::connection(&db.engine, &db.name, db.port, |k| env.get(k));
     let plans: Vec<Plan> = tools.iter().map(|&x| studio::plan(x, &conn)).collect();
 
@@ -81,7 +96,16 @@ pub fn run(home: Option<&str>, site: Option<&str>, tool: Option<&str>, run: bool
     }
     println!(
         "{}: {} {} database `{}` at {}:{}",
-        t.name, conn.engine, if conn.engine == "postgres" { "(Postgres)" } else { "(MySQL)" }, conn.database, conn.host, conn.port
+        t.name,
+        conn.engine,
+        if conn.engine == "postgres" {
+            "(Postgres)"
+        } else {
+            "(MySQL)"
+        },
+        conn.database,
+        conn.host,
+        conn.port
     );
     for p in &plans {
         println!("\n# {}", p.tool.label());
@@ -93,10 +117,17 @@ pub fn run(home: Option<&str>, site: Option<&str>, tool: Option<&str>, run: bool
             println!("  note: {n}");
         }
         if p.commands.is_empty() {
-            println!("  (nothing to run: set DATABASE_URL={} in your code)", p.env.first().map(|e| e.1.as_str()).unwrap_or(""));
+            println!(
+                "  (nothing to run: set DATABASE_URL={} in your code)",
+                p.env.first().map(|e| e.1.as_str()).unwrap_or("")
+            );
         }
         if p.run_argv().is_some() {
-            println!("  run it with: paddock studio {} --tool {} --run", t.name, p.tool.id());
+            println!(
+                "  run it with: paddock studio {} --tool {} --run",
+                t.name,
+                p.tool.id()
+            );
         } else {
             println!("  (print only: Paddock does not run this one for you)");
         }
@@ -107,7 +138,10 @@ pub fn run(home: Option<&str>, site: Option<&str>, tool: Option<&str>, run: bool
 fn run_plan(site: &str, dir: &Path, plans: &[Plan]) -> Result<()> {
     let [plan] = plans else {
         let ids: Vec<_> = plans.iter().map(|p| p.tool.id()).collect();
-        bail!("`{site}` has several tools ({}); pick one with --tool", ids.join(", "));
+        bail!(
+            "`{site}` has several tools ({}); pick one with --tool",
+            ids.join(", ")
+        );
     };
     let Some(argv) = plan.run_argv() else {
         bail!(
@@ -115,7 +149,11 @@ fn run_plan(site: &str, dir: &Path, plans: &[Plan]) -> Result<()> {
             plan.tool.label()
         );
     };
-    println!("running in {}: {}", dir.display(), studio::shell_line(&plan.env, argv));
+    println!(
+        "running in {}: {}",
+        dir.display(),
+        studio::shell_line(&plan.env, argv)
+    );
     // argv array, explicit env, the site directory: no shell is involved.
     let status = Command::new(&argv[0])
         .args(&argv[1..])

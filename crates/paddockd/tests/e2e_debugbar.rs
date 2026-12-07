@@ -23,7 +23,11 @@ fn raw(port: u16, head: &str, body: &[u8]) -> (u16, String, String) {
     let _ = s.read_to_end(&mut out);
     let text = String::from_utf8_lossy(&out).into_owned();
     let (h, b) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    let status = h.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+    let status = h
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
     (status, h.to_lowercase(), b.to_string())
 }
 
@@ -31,7 +35,9 @@ fn raw(port: u16, head: &str, body: &[u8]) -> (u16, String, String) {
 fn page(sb: &Sandbox, host: &str, path: &str, accept: &str) -> (u16, String, String) {
     raw(
         sb.ports.http,
-        &format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nAccept: {accept}\r\nConnection: close\r\n\r\n"),
+        &format!(
+            "GET {path} HTTP/1.1\r\nHost: {host}\r\nAccept: {accept}\r\nConnection: close\r\n\r\n"
+        ),
         b"",
     )
 }
@@ -78,7 +84,11 @@ fn wait_until(secs: u64, mut f: impl FnMut() -> bool) -> bool {
 }
 
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
 }
 
 /// A backend that answers every connection with `response`, forever.
@@ -101,7 +111,10 @@ fn backend(response: String) -> u16 {
 }
 
 fn http_response(status: &str, headers: &str, body: &str) -> String {
-    format!("HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+    format!(
+        "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
 }
 
 #[test]
@@ -122,13 +135,22 @@ fn the_bar_appears_only_when_on_only_on_html_navigations_and_lengths_stay_right(
     let (st, headers, body) = nav(&sb, "bar.test", "/");
     assert_eq!(st, 200, "{}", sb.log_tail());
     assert!(body.contains(MARK) && body.contains("hello bar"), "{body}");
-    assert!(body.trim_end().ends_with("</script></body></html>"), "{body}");
-    assert_eq!(content_length(&headers), body.len(), "Content-Length matches the injected body");
+    assert!(
+        body.trim_end().ends_with("</script></body></html>"),
+        "{body}"
+    );
+    assert_eq!(
+        content_length(&headers),
+        body.len(),
+        "Content-Length matches the injected body"
+    );
     assert!(body.contains("/timeline?q=/"), "{body}");
 
     // Not a navigation: fetch()/XHR defaults, JSON accepted, non-HTML files, other methods.
     assert!(!page(&sb, "bar.test", "/", "*/*").2.contains(MARK));
-    assert!(!page(&sb, "bar.test", "/", "application/json").2.contains(MARK));
+    assert!(!page(&sb, "bar.test", "/", "application/json")
+        .2
+        .contains(MARK));
     let (_, _, json_body) = nav(&sb, "bar.test", "/data.json");
     assert_eq!(json_body, "{\"a\":\"</body>\"}");
     let (_, _, xhr) = raw(
@@ -157,7 +179,9 @@ fn the_bar_appears_only_when_on_only_on_html_navigations_and_lengths_stay_right(
     sb.paddock_ok(&["debugbar", "off", "--all"]);
     assert!(!nav(&sb, "bar.test", "/").2.contains(MARK));
     assert!(!nav(&sb, "other.test", "/").2.contains(MARK));
-    assert!(sb.paddock_ok(&["debugbar", "status"]).contains("off for every site"));
+    assert!(sb
+        .paddock_ok(&["debugbar", "status"])
+        .contains("off for every site"));
 }
 
 #[test]
@@ -176,48 +200,114 @@ fn a_backend_in_any_language_gets_query_counts_by_request_id_and_unsafe_response
     let sb = Sandbox::new("dbarproxy");
     sb.start_daemon();
     let html = "<!doctype html><html><body><p>app</p></body></html>";
-    let ok = backend(http_response("200 OK", "Content-Type: text/html; charset=utf-8\r\nX-Request-Id: rq1\r\nETag: \"abc\"\r\n", html));
-    let redirect = backend(http_response("302 Found", "Content-Type: text/html\r\nLocation: /x\r\n", html));
-    let gz = backend(http_response("200 OK", "Content-Type: text/html\r\nContent-Encoding: gzip\r\n", html));
-    let csp = backend(http_response("200 OK", "Content-Type: text/html\r\nContent-Security-Policy: default-src 'self'\r\n", html));
-    let sse = backend(http_response("200 OK", "Content-Type: text/event-stream\r\n", "data: <body></body>\n\n"));
+    let ok = backend(http_response(
+        "200 OK",
+        "Content-Type: text/html; charset=utf-8\r\nX-Request-Id: rq1\r\nETag: \"abc\"\r\n",
+        html,
+    ));
+    let redirect = backend(http_response(
+        "302 Found",
+        "Content-Type: text/html\r\nLocation: /x\r\n",
+        html,
+    ));
+    let gz = backend(http_response(
+        "200 OK",
+        "Content-Type: text/html\r\nContent-Encoding: gzip\r\n",
+        html,
+    ));
+    let csp = backend(http_response(
+        "200 OK",
+        "Content-Type: text/html\r\nContent-Security-Policy: default-src 'self'\r\n",
+        html,
+    ));
+    let sse = backend(http_response(
+        "200 OK",
+        "Content-Type: text/event-stream\r\n",
+        "data: <body></body>\n\n",
+    ));
     let chunked = backend(format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{html}\r\n0\r\n\r\n",
         html.len()
     ));
-    let huge = backend(http_response("200 OK", "Content-Type: text/html\r\n", &format!("<body>{}</body>", "x".repeat(1_100_000))));
-    let sites = [("ok", ok), ("redir", redirect), ("gz", gz), ("csp", csp), ("sse", sse), ("chunk", chunked), ("huge", huge)];
+    let huge = backend(http_response(
+        "200 OK",
+        "Content-Type: text/html\r\n",
+        &format!("<body>{}</body>", "x".repeat(1_100_000)),
+    ));
+    let sites = [
+        ("ok", ok),
+        ("redir", redirect),
+        ("gz", gz),
+        ("csp", csp),
+        ("sse", sse),
+        ("chunk", chunked),
+        ("huge", huge),
+    ];
     for (name, port) in sites {
         sb.paddock_ok(&["proxy", name, &port.to_string()]);
         sb.paddock_ok(&["debugbar", "on", name]);
     }
 
     // Three queries for request rq1 (two of them the same shape), and one for someone else.
-    for sql in ["select * from users where id = 1", "select * from users where id = 2", "select 1"] {
-        post_dump(&sb, &json!({"type": "query", "site": "ok", "request": "rq1", "sql": sql, "time_ms": 2.5}));
+    for sql in [
+        "select * from users where id = 1",
+        "select * from users where id = 2",
+        "select 1",
+    ] {
+        post_dump(
+            &sb,
+            &json!({"type": "query", "site": "ok", "request": "rq1", "sql": sql, "time_ms": 2.5}),
+        );
     }
-    post_dump(&sb, &json!({"type": "query", "site": "ok", "request": "rq2", "sql": "select 9", "time_ms": 1.0}));
+    post_dump(
+        &sb,
+        &json!({"type": "query", "site": "ok", "request": "rq2", "sql": "select 9", "time_ms": 1.0}),
+    );
 
     let (st, headers, body) = nav(&sb, "ok.test", "/page?token=secret");
     assert_eq!(st, 200, "{}", sb.log_tail());
     assert!(body.contains(MARK) && body.contains("<p>app</p>"), "{body}");
     assert_eq!(content_length(&headers), body.len());
-    assert!(!headers.contains("etag:"), "a rewritten body must not keep the old ETag: {headers}");
-    assert!(!body.contains("secret"), "query strings never reach the bar's links");
+    assert!(
+        !headers.contains("etag:"),
+        "a rewritten body must not keep the old ETag: {headers}"
+    );
+    assert!(
+        !body.contains("secret"),
+        "query strings never reach the bar's links"
+    );
     let cfg = body.split(&format!("({{")).last().unwrap();
     let cfg = &cfg[..cfg.find("});").unwrap()];
-    for needle in ["\"queries\":3", "\"dup\":1", "\"dbMs\":7.5", "\"status\":200", "\"exceptions\":0", "/timeline?q=/page"] {
+    for needle in [
+        "\"queries\":3",
+        "\"dup\":1",
+        "\"dbMs\":7.5",
+        "\"status\":200",
+        "\"exceptions\":0",
+        "/timeline?q=/page",
+    ] {
         assert!(cfg.contains(needle), "missing {needle} in {cfg}");
     }
 
-    for (name, why) in [("redir", "redirect"), ("gz", "compressed"), ("csp", "csp"), ("sse", "event stream"), ("chunk", "chunked"), ("huge", "over the size cap")] {
+    for (name, why) in [
+        ("redir", "redirect"),
+        ("gz", "compressed"),
+        ("csp", "csp"),
+        ("sse", "event stream"),
+        ("chunk", "chunked"),
+        ("huge", "over the size cap"),
+    ] {
         let (_, _, b) = nav(&sb, &format!("{name}.test"), "/");
         assert!(!b.contains(MARK), "{why}: {}", &b[..b.len().min(200)]);
     }
     let (st, _, b) = nav(&sb, "redir.test", "/");
     assert_eq!(st, 302);
     assert_eq!(b, html);
-    assert_eq!(nav(&sb, "chunk.test", "/").2.matches("<p>app</p>").count(), 1, "chunked bodies still arrive intact");
+    assert_eq!(
+        nav(&sb, "chunk.test", "/").2.matches("<p>app</p>").count(),
+        1,
+        "chunked bodies still arrive intact"
+    );
     assert!(nav(&sb, "huge.test", "/").2.len() > 1_100_000);
 }
 
@@ -240,7 +330,8 @@ fn send_envelope(port: u16, body: &[u8]) -> u16 {
 /// Alert events currently in the ring (the stream backfills it, then tails; stop after a moment).
 fn alerts(sb: &Sandbox) -> Vec<Value> {
     let mut s = TcpStream::connect(("127.0.0.1", sb.ports.dumps)).unwrap();
-    s.set_read_timeout(Some(Duration::from_millis(700))).unwrap();
+    s.set_read_timeout(Some(Duration::from_millis(700)))
+        .unwrap();
     write!(
         s,
         "GET /dumps/stream HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nSec-Fetch-Site: same-origin\r\nConnection: close\r\n\r\n",
@@ -269,40 +360,95 @@ fn sentry_errors_reach_the_exceptions_feed_and_raise_one_alert_per_cooldown() {
     sb.set_env("PADDOCK_TRACES_PORT", &tport.to_string());
     sb.start_daemon();
     // The ingest listener starts a moment after the daemon answers.
-    assert!(wait_until(20, || TcpStream::connect(("127.0.0.1", tport)).is_ok()), "{}", sb.log_tail());
+    assert!(
+        wait_until(20, || TcpStream::connect(("127.0.0.1", tport)).is_ok()),
+        "{}",
+        sb.log_tail()
+    );
 
-    assert_eq!(send_envelope(tport, &envelope("shopapp", "ValueError", "bad amount 42", "error", "python")), 200);
-    let rows = || -> Vec<Value> { serde_json::from_str(&viewer_get(&sb, "/exceptions.json")).unwrap_or_default() };
-    let row = rows().into_iter().find(|r| r["site"] == "shopapp").expect("a group for the site named by the DSN key");
+    assert_eq!(
+        send_envelope(
+            tport,
+            &envelope("shopapp", "ValueError", "bad amount 42", "error", "python")
+        ),
+        200
+    );
+    let rows = || -> Vec<Value> {
+        serde_json::from_str(&viewer_get(&sb, "/exceptions.json")).unwrap_or_default()
+    };
+    let row = rows()
+        .into_iter()
+        .find(|r| r["site"] == "shopapp")
+        .expect("a group for the site named by the DSN key");
     assert_eq!(row["source"], "sentry");
     assert_eq!(row["language"], "python");
     assert_eq!(row["class"], "ValueError");
     assert_eq!(row["level"], "ERROR");
     assert_eq!(row["location"], "/srv/shop/app.py:12");
     assert_eq!(row["frames"][0]["in_app"], true, "newest frame first");
-    assert!(row["frames"].as_array().unwrap().iter().all(|f| f["open"] == false));
+    assert!(row["frames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|f| f["open"] == false));
 
     // Same failure again (different digits), a warning, an info event and garbage: one group, one alert.
-    assert_eq!(send_envelope(tport, &envelope("shopapp", "ValueError", "bad amount 7", "error", "python")), 200);
-    assert_eq!(send_envelope(tport, &envelope("shopapp", "UserWarning", "careful", "warning", "python")), 200);
-    assert_eq!(send_envelope(tport, &envelope("shopapp", "Note", "fyi", "info", "python")), 200);
+    assert_eq!(
+        send_envelope(
+            tport,
+            &envelope("shopapp", "ValueError", "bad amount 7", "error", "python")
+        ),
+        200
+    );
+    assert_eq!(
+        send_envelope(
+            tport,
+            &envelope("shopapp", "UserWarning", "careful", "warning", "python")
+        ),
+        200
+    );
+    assert_eq!(
+        send_envelope(tport, &envelope("shopapp", "Note", "fyi", "info", "python")),
+        200
+    );
     assert_eq!(send_envelope(tport, b"garbage"), 400);
-    assert_eq!(send_envelope(tport, &envelope("../evil", "GoErr", "x", "fatal", "go")), 200);
+    assert_eq!(
+        send_envelope(tport, &envelope("../evil", "GoErr", "x", "fatal", "go")),
+        200
+    );
 
     let all = rows();
     let mine: Vec<_> = all.iter().filter(|r| r["site"] == "shopapp").collect();
     assert_eq!(mine.len(), 2, "{mine:?}");
-    assert_eq!(mine.iter().find(|r| r["class"] == "ValueError").unwrap()["count"], 2);
+    assert_eq!(
+        mine.iter().find(|r| r["class"] == "ValueError").unwrap()["count"],
+        2
+    );
     assert!(mine.iter().all(|r| r["class"] != "Note"));
     let evil = all.iter().find(|r| r["class"] == "GoErr").unwrap();
-    assert_eq!((evil["site"].as_str(), evil["language"].as_str(), evil["level"].as_str()), (Some("sentry"), Some("go"), Some("CRITICAL")));
+    assert_eq!(
+        (
+            evil["site"].as_str(),
+            evil["language"].as_str(),
+            evil["level"].as_str()
+        ),
+        (Some("sentry"), Some("go"), Some("CRITICAL"))
+    );
 
     let a = alerts(&sb);
     let shop: Vec<_> = a.iter().filter(|v| v["site"] == "shopapp").collect();
-    assert_eq!(shop.len(), 1, "cooldown dedupes repeats and warnings never alert: {a:?}");
+    assert_eq!(
+        shop.len(),
+        1,
+        "cooldown dedupes repeats and warnings never alert: {a:?}"
+    );
     assert_eq!(shop[0]["kind"], "exception");
     assert!(shop[0]["body"].as_str().unwrap().contains("ValueError"));
-    assert_eq!(a.iter().filter(|v| v["site"] == "sentry").count(), 1, "a distinct failure alerts on its own");
+    assert_eq!(
+        a.iter().filter(|v| v["site"] == "sentry").count(),
+        1,
+        "a distinct failure alerts on its own"
+    );
 }
 
 #[test]
@@ -311,12 +457,31 @@ fn php_exceptions_offer_a_masked_tinker_snippet_and_other_languages_do_not() {
     let tport = free_port();
     sb.set_env("PADDOCK_TRACES_PORT", &tport.to_string());
     sb.start_daemon();
-    assert!(wait_until(20, || TcpStream::connect(("127.0.0.1", tport)).is_ok()), "{}", sb.log_tail());
+    assert!(
+        wait_until(20, || TcpStream::connect(("127.0.0.1", tport)).is_ok()),
+        "{}",
+        sb.log_tail()
+    );
 
     let msg = "No query results for model [App\\Models\\User] 5 password=hunter2";
-    assert_eq!(send_envelope(tport, &envelope("shopapp", "ModelNotFoundException", msg, "error", "php")), 200);
-    assert_eq!(send_envelope(tport, &envelope("shopapp", "ValueError", "bad amount", "error", "python")), 200);
-    let list = || -> Vec<Value> { serde_json::from_str(&viewer_get(&sb, "/exceptions/tinker.json?site=shopapp")).unwrap_or_default() };
+    assert_eq!(
+        send_envelope(
+            tport,
+            &envelope("shopapp", "ModelNotFoundException", msg, "error", "php")
+        ),
+        200
+    );
+    assert_eq!(
+        send_envelope(
+            tport,
+            &envelope("shopapp", "ValueError", "bad amount", "error", "python")
+        ),
+        200
+    );
+    let list = || -> Vec<Value> {
+        serde_json::from_str(&viewer_get(&sb, "/exceptions/tinker.json?site=shopapp"))
+            .unwrap_or_default()
+    };
     assert!(wait_until(10, || !list().is_empty()), "{}", sb.log_tail());
     let l = list();
     assert_eq!(l.len(), 1, "python is not offered: {l:?}");

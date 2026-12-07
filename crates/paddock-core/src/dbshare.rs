@@ -229,9 +229,11 @@ pub fn all_columns_sql(sql: Sql) -> String {
             "SELECT table_schema, table_name, column_name FROM information_schema.columns \
             WHERE {PG_USER_SCHEMA} ORDER BY 1, 2, 3"
         ),
-        Sql::Mysql => "SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS \
+        Sql::Mysql => {
+            "SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS \
             WHERE TABLE_SCHEMA = DATABASE() ORDER BY 1, 2, 3"
-            .into(),
+                .into()
+        }
     }
 }
 
@@ -280,7 +282,11 @@ fn column_label(sql: Sql, schema: Option<&str>, table: &str, column: &str) -> St
 
 /// Secret-looking `(schema, table, column)` rows that `redacted` (labels from [`redact_plan`])
 /// did not scrub.
-pub fn uncovered_secrets(sql: Sql, all: &[(String, String, String)], redacted: &[String]) -> Vec<String> {
+pub fn uncovered_secrets(
+    sql: Sql,
+    all: &[(String, String, String)],
+    redacted: &[String],
+) -> Vec<String> {
     all.iter()
         .filter(|(_, _, c)| redact_kind(c).is_some())
         .filter(|(sch, t, c)| !redacted.contains(&column_label(sql, Some(sch), t, c)))
@@ -321,15 +327,21 @@ pub fn redact_update(sql: Sql, col: &Col) -> Option<String> {
         Some(n) if n < natural => format!("LEFT({expr}, {n})"),
         _ => expr,
     };
-    Some(format!("UPDATE {table} SET {c} = {expr} WHERE {c} IS NOT NULL"))
+    Some(format!(
+        "UPDATE {table} SET {c} = {expr} WHERE {c} IS NOT NULL"
+    ))
 }
 
 /// Every redaction `UPDATE` for the given columns, plus `table.column` labels.
 pub fn redact_plan(sql: Sql, cols: &[Col]) -> Vec<(String, String)> {
     cols.iter()
         .filter_map(|c| {
-            redact_update(sql, c)
-                .map(|u| (column_label(sql, c.schema.as_deref(), &c.table, &c.column), u))
+            redact_update(sql, c).map(|u| {
+                (
+                    column_label(sql, c.schema.as_deref(), &c.table, &c.column),
+                    u,
+                )
+            })
         })
         .collect()
 }
@@ -416,37 +428,83 @@ pub fn engine_family(engine: &str) -> Option<&'static str> {
 /// offending line number and why.
 pub fn scan_dump(mut r: impl BufRead) -> Result<(), String> {
     let mut buf = Vec::new();
-    r.read_to_end(&mut buf).map_err(|e| format!("reading dump: {e}"))?;
+    r.read_to_end(&mut buf)
+        .map_err(|e| format!("reading dump: {e}"))?;
     // 1. Deny words on the raw text, whitespace-collapsed, comments and data included: no tokenizer
     //    to confuse (MySQL `/*! ... */` executes its body, `DO $$ ... $$` runs server-side).
     let text = String::from_utf8_lossy(&buf).to_lowercase();
     let collapse = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
     let no_block = strip_block_comments(&text);
-    let no_line = no_block.lines().map(|l| l.split(['#']).next().unwrap_or("").split("--").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+    let no_line = no_block
+        .lines()
+        .map(|l| {
+            l.split(['#'])
+                .next()
+                .unwrap_or("")
+                .split("--")
+                .next()
+                .unwrap_or("")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     // Whitespace-collapsed raw text; the same with /* */ comments replaced by a space; and with
     // line comments cut as well. Words the engines would still execute cannot hide behind a comment.
     // MySQL/MariaDB execute the body of `/*! ... */` and `/*M! ... */`: a reading with those wrappers removed.
     let unwrapped = {
         let mut t = text.replace("/*m!", "/*!");
         while let Some(i) = t.find("/*!") {
-            let end = t[i + 3..].find(|c: char| !c.is_ascii_digit()).map_or(t.len(), |j| i + 3 + j);
+            let end = t[i + 3..]
+                .find(|c: char| !c.is_ascii_digit())
+                .map_or(t.len(), |j| i + 3 + j);
             t.replace_range(i..end, " ");
         }
         strip_block_comments(&t).replace("*/", " ")
     };
-    let unwrapped_no_line = unwrapped.lines().map(|l| l.split(['#']).next().unwrap_or("").split("--").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+    let unwrapped_no_line = unwrapped
+        .lines()
+        .map(|l| {
+            l.split(['#'])
+                .next()
+                .unwrap_or("")
+                .split("--")
+                .next()
+                .unwrap_or("")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     // Every comment marker turned into a space and nothing removed: a stray `/*` in a string
     // literal can't hide text from this reading (the stripping readings above can be fooled that way).
     let markers_only = {
         let mut t = text.replace("/*m!", "/*!");
         while let Some(i) = t.find("/*!") {
-            let end = t[i + 3..].find(|c: char| !c.is_ascii_digit()).map_or(t.len(), |j| i + 3 + j);
+            let end = t[i + 3..]
+                .find(|c: char| !c.is_ascii_digit())
+                .map_or(t.len(), |j| i + 3 + j);
             t.replace_range(i..end, " ");
         }
         t.replace("/*", " ").replace("*/", " ")
     };
-    let markers_no_line = markers_only.lines().map(|l| l.split(['#']).next().unwrap_or("").split("--").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
-    for v in [collapse(&text), collapse(&no_block), collapse(&no_line), collapse(&unwrapped), collapse(&unwrapped_no_line), collapse(&markers_only), collapse(&markers_no_line)] {
+    let markers_no_line = markers_only
+        .lines()
+        .map(|l| {
+            l.split(['#'])
+                .next()
+                .unwrap_or("")
+                .split("--")
+                .next()
+                .unwrap_or("")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    for v in [
+        collapse(&text),
+        collapse(&no_block),
+        collapse(&no_line),
+        collapse(&unwrapped),
+        collapse(&unwrapped_no_line),
+        collapse(&markers_only),
+        collapse(&markers_no_line),
+    ] {
         if let Some(bad) = DENY.iter().find(|d| v.contains(*d)) {
             return Err(format!("`{bad}` is not allowed in an imported dump"));
         }
@@ -456,7 +514,14 @@ pub fn scan_dump(mut r: impl BufRead) -> Result<(), String> {
     //    backtick identifiers). A dump is refused if ANY reading finds a command in normal state,
     //    so a differential cannot hide one.
     for bits in 0..32u8 {
-        scan_with(&buf, bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0, bits & 16 != 0)?;
+        scan_with(
+            &buf,
+            bits & 1 != 0,
+            bits & 2 != 0,
+            bits & 4 != 0,
+            bits & 8 != 0,
+            bits & 16 != 0,
+        )?;
     }
     Ok(())
 }
@@ -468,7 +533,10 @@ fn strip_block_comments(t: &str) -> String {
     while let Some(i) = rest.find("/*") {
         out.push_str(&rest[..i]);
         out.push(' ');
-        rest = match rest[i + 2..].find("*/") { Some(j) => &rest[i + 2 + j + 2..], None => "" };
+        rest = match rest[i + 2..].find("*/") {
+            Some(j) => &rest[i + 2 + j + 2..],
+            None => "",
+        };
     }
     out.push_str(rest);
     out
@@ -476,19 +544,46 @@ fn strip_block_comments(t: &str) -> String {
 
 /// pg_dump 17+ brackets a plain dump with `\restrict <token>` / `\unrestrict <token>`: exactly that, token alphanumeric.
 fn is_restrict_line(l: &str) -> bool {
-    l.strip_prefix("\\restrict ").or_else(|| l.strip_prefix("\\unrestrict ")).is_some_and(|t| !t.is_empty() && t.chars().all(|c| c.is_ascii_alphanumeric()))
+    l.strip_prefix("\\restrict ")
+        .or_else(|| l.strip_prefix("\\unrestrict "))
+        .is_some_and(|t| !t.is_empty() && t.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
 const DENY: [&str; 12] = [
-    "from program", "to program", "into outfile", "into dumpfile", "load data", "load_file(",
-    "pg_read_file", "pg_read_binary_file", "pg_ls_dir", "lo_import", "lo_export", "dblink",
+    "from program",
+    "to program",
+    "into outfile",
+    "into dumpfile",
+    "load data",
+    "load_file(",
+    "pg_read_file",
+    "pg_read_binary_file",
+    "pg_ls_dir",
+    "lo_import",
+    "lo_export",
+    "dblink",
 ];
 
 /// One pass of a small SQL tokenizer. A backslash in normal state is a client meta-command
 /// anywhere on a line. `COPY ... FROM stdin;` data is skipped up to a lone `\.`.
-fn scan_with(buf: &[u8], escapes: bool, dollar: bool, hash: bool, dash_space: bool, backtick: bool) -> Result<(), String> {
+fn scan_with(
+    buf: &[u8],
+    escapes: bool,
+    dollar: bool,
+    hash: bool,
+    dash_space: bool,
+    backtick: bool,
+) -> Result<(), String> {
     #[derive(PartialEq)]
-    enum St { Normal, Single, Double, Backtick, Dollar(Vec<char>), Block, Line }
+    enum St {
+        Normal,
+        Single,
+        Double,
+        Backtick,
+        Dollar(Vec<char>),
+        Block,
+        Line,
+    }
     let text = String::from_utf8_lossy(buf);
     let ident = |c: char| c.is_alphanumeric() || c == '_' || !c.is_ascii(); // psql: any non-ASCII byte continues an identifier
     let mut st = St::Normal;
@@ -497,11 +592,15 @@ fn scan_with(buf: &[u8], escapes: bool, dollar: bool, hash: bool, dash_space: bo
     for (i, line) in text.split('\n').enumerate() {
         let n = i + 1;
         if in_copy {
-            if line.trim_end() == "\\." { in_copy = false; }
+            if line.trim_end() == "\\." {
+                in_copy = false;
+            }
             continue;
         }
         let t = line.trim_start();
-        if st == St::Normal && stmt.trim().is_empty() && is_restrict_line(t.trim_end()) { continue; }
+        if st == St::Normal && stmt.trim().is_empty() && is_restrict_line(t.trim_end()) {
+            continue;
+        }
         let at_statement_start = st == St::Normal && stmt.trim().is_empty();
         let ch: Vec<char> = line.chars().collect();
         let mut k = 0;
@@ -510,16 +609,43 @@ fn scan_with(buf: &[u8], escapes: bool, dollar: bool, hash: bool, dash_space: bo
             let mut keep = true;
             match &st {
                 St::Normal => match c {
-                    '\\' => return Err(format!("line {n}: client meta-command `{}`", ch[k..].iter().take(24).collect::<String>().trim_end())),
+                    '\\' => {
+                        return Err(format!(
+                            "line {n}: client meta-command `{}`",
+                            ch[k..].iter().take(24).collect::<String>().trim_end()
+                        ))
+                    }
                     '\'' => st = St::Single,
                     '"' => st = St::Double,
                     '`' if backtick => st = St::Backtick,
-                    '#' if hash => { st = St::Line; keep = false; }
-                    '-' if ch.get(k + 1) == Some(&'-') && (!dash_space || ch.get(k + 2).map_or(true, |x| x.is_whitespace() || x.is_control())) => { st = St::Line; keep = false; k += 1; }
-                    '/' if ch.get(k + 1) == Some(&'*') => { st = St::Block; keep = false; k += 1; }
+                    '#' if hash => {
+                        st = St::Line;
+                        keep = false;
+                    }
+                    '-' if ch.get(k + 1) == Some(&'-')
+                        && (!dash_space
+                            || ch
+                                .get(k + 2)
+                                .map_or(true, |x| x.is_whitespace() || x.is_control())) =>
+                    {
+                        st = St::Line;
+                        keep = false;
+                        k += 1;
+                    }
+                    '/' if ch.get(k + 1) == Some(&'*') => {
+                        st = St::Block;
+                        keep = false;
+                        k += 1;
+                    }
                     '$' if dollar && (k == 0 || !ident(ch[k - 1])) => {
-                        let tag: String = ch[k + 1..].iter().copied().take_while(|c| ident(*c)).collect();
-                        if !tag.chars().next().is_some_and(|f| f.is_ascii_digit()) && ch.get(k + 1 + tag.chars().count()) == Some(&'$') {
+                        let tag: String = ch[k + 1..]
+                            .iter()
+                            .copied()
+                            .take_while(|c| ident(*c))
+                            .collect();
+                        if !tag.chars().next().is_some_and(|f| f.is_ascii_digit())
+                            && ch.get(k + 1 + tag.chars().count()) == Some(&'$')
+                        {
                             let full: Vec<char> = format!("${tag}$").chars().collect();
                             k += full.len() - 1;
                             st = St::Dollar(full);
@@ -527,10 +653,14 @@ fn scan_with(buf: &[u8], escapes: bool, dollar: bool, hash: bool, dash_space: bo
                     }
                     ';' => {
                         let s = stmt.trim();
-                        if s.starts_with("copy ") && s.ends_with("from stdin") { in_copy = true; }
+                        if s.starts_with("copy ") && s.ends_with("from stdin") {
+                            in_copy = true;
+                        }
                         stmt.clear();
                         k += 1;
-                        if in_copy { break; }
+                        if in_copy {
+                            break;
+                        }
                         continue;
                     }
                     _ => {}
@@ -546,22 +676,51 @@ fn scan_with(buf: &[u8], escapes: bool, dollar: bool, hash: bool, dash_space: bo
                     '"' => st = St::Normal,
                     _ => {}
                 },
-                St::Backtick => if c == '`' { st = St::Normal },
-                St::Dollar(tag) => if ch[k..].starts_with(tag) { k += tag.len() - 1; st = St::Normal; },
-                St::Block => if c == '*' && ch.get(k + 1) == Some(&'/') { k += 1; st = St::Normal; keep = false; },
+                St::Backtick => {
+                    if c == '`' {
+                        st = St::Normal
+                    }
+                }
+                St::Dollar(tag) => {
+                    if ch[k..].starts_with(tag) {
+                        k += tag.len() - 1;
+                        st = St::Normal;
+                    }
+                }
+                St::Block => {
+                    if c == '*' && ch.get(k + 1) == Some(&'/') {
+                        k += 1;
+                        st = St::Normal;
+                        keep = false;
+                    }
+                }
                 St::Line => keep = false,
             }
             if keep && st != St::Block {
-                for l in c.to_lowercase() { if l.is_whitespace() { if !stmt.ends_with(' ') { stmt.push(' '); } } else { stmt.push(l); } }
+                for l in c.to_lowercase() {
+                    if l.is_whitespace() {
+                        if !stmt.ends_with(' ') {
+                            stmt.push(' ');
+                        }
+                    } else {
+                        stmt.push(l);
+                    }
+                }
             }
             k += 1;
         }
-        if st == St::Line { st = St::Normal; }
-        if !stmt.ends_with(' ') { stmt.push(' '); }
+        if st == St::Line {
+            st = St::Normal;
+        }
+        if !stmt.ends_with(' ') {
+            stmt.push(' ');
+        }
         if at_statement_start {
             let l = t.to_lowercase();
             for w in ["system ", "source ", "! "] {
-                if l.starts_with(w) { return Err(format!("line {n}: client command `{}`", w.trim())); }
+                if l.starts_with(w) {
+                    return Err(format!("line {n}: client command `{}`", w.trim()));
+                }
             }
         }
     }
@@ -591,7 +750,9 @@ pub fn share_edits(
 ) -> Vec<(String, String)> {
     let default_port = port.unwrap_or(if engine == "postgres" { 5432 } else { 3306 });
     let owner_url = crate::dburl::from_env(&owner).map(|(_, u)| u);
-    let owner_has_parts = ["DB_CONNECTION", "DB_DATABASE"].iter().any(|k| owner(k).is_some());
+    let owner_has_parts = ["DB_CONNECTION", "DB_DATABASE"]
+        .iter()
+        .any(|k| owner(k).is_some());
     let val = |k: &str| owner(k).or_else(|| owner_url.as_ref().and_then(|u| u.share_value(k)));
     let sharer_has_parts = ["DB_CONNECTION", "DB_HOST", "DB_DATABASE"]
         .iter()
@@ -600,11 +761,18 @@ pub fn share_edits(
         let url = match &owner_url {
             Some(u) if !owner_has_parts => u.clone(),
             _ => crate::dburl::DbUrl {
-                scheme: if engine == "postgres" { "postgresql" } else { "mysql" }.into(),
+                scheme: if engine == "postgres" {
+                    "postgresql"
+                } else {
+                    "mysql"
+                }
+                .into(),
                 user: val("DB_USERNAME").unwrap_or_default(),
                 password: val("DB_PASSWORD").filter(|p| !p.is_empty()),
                 host: val("DB_HOST").unwrap_or_else(|| "127.0.0.1".into()),
-                port: val("DB_PORT").and_then(|p| p.parse().ok()).or(Some(default_port)),
+                port: val("DB_PORT")
+                    .and_then(|p| p.parse().ok())
+                    .or(Some(default_port)),
                 database: val("DB_DATABASE").unwrap_or_default(),
                 query: String::new(),
             },
@@ -783,7 +951,9 @@ mod tests {
     }
 
     fn pairs(v: &[(&str, &str)]) -> Vec<(String, String)> {
-        v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+        v.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
     }
 
     #[test]
@@ -831,7 +1001,10 @@ mod tests {
         );
         assert_eq!(
             e,
-            pairs(&[("DATABASE_URL", "postgres://u:p%23@h:5433/shop?sslmode=disable")])
+            pairs(&[(
+                "DATABASE_URL",
+                "postgres://u:p%23@h:5433/shop?sslmode=disable"
+            )])
         );
         let e = share_edits(
             lookup("DB_CONNECTION=mysql\nDB_DATABASE=blog\nDB_USERNAME=root\nDB_PASSWORD=a:b@c\nDB_PORT=3307\n"),
@@ -978,7 +1151,13 @@ mod tests {
             "UPDATE \"tenant\"\"1\".\"us\"\"ers\" SET \"password\" = md5(\"password\") WHERE \"password\" IS NOT NULL"
         );
         // Labels carry the schema on Postgres, nothing extra on MySQL.
-        let plan = redact_plan(Sql::Postgres, &[pg_col("public", "users", "email"), pg_col("crm", "users", "email")]);
+        let plan = redact_plan(
+            Sql::Postgres,
+            &[
+                pg_col("public", "users", "email"),
+                pg_col("crm", "users", "email"),
+            ],
+        );
         assert_eq!(plan[0].0, "public.users.email");
         assert_eq!(plan[1].0, "crm.users.email");
         assert!(plan[1].1.starts_with("UPDATE \"crm\".\"users\" SET"));
@@ -1015,7 +1194,10 @@ mod tests {
         assert!(uncovered_secrets(Sql::Postgres, &rows, &done).is_empty());
         // A non-text secret column (jsonb, bytea) is never in the plan, so it is refused.
         let rows = all(&[("public", "u", "secret_blob")]);
-        assert_eq!(uncovered_secrets(Sql::Postgres, &rows, &[]), ["public.u.secret_blob"]);
+        assert_eq!(
+            uncovered_secrets(Sql::Postgres, &rows, &[]),
+            ["public.u.secret_blob"]
+        );
         // MySQL labels have no schema.
         let rows = all(&[("shop", "users", "token")]);
         assert!(uncovered_secrets(Sql::Mysql, &rows, &["users.token".to_string()]).is_empty());
@@ -1025,13 +1207,24 @@ mod tests {
     #[test]
     fn catalog_queries_cover_user_schemas_and_text_types() {
         let t = text_columns_sql(Sql::Postgres);
-        for need in ["citext", "'character varying'", "'text'", "'character'", "BASE TABLE", "left(c.table_schema, 3) <> 'pg_'"] {
+        for need in [
+            "citext",
+            "'character varying'",
+            "'text'",
+            "'character'",
+            "BASE TABLE",
+            "left(c.table_schema, 3) <> 'pg_'",
+        ] {
             assert!(!t.contains('\\'), "read-only mode refuses backslashes");
             assert!(t.contains(need), "{need} in {t}");
         }
         assert!(!t.contains("= 'public'"), "{t}");
         for sql in [all_columns_sql(Sql::Postgres), tables_sql(Sql::Postgres)] {
-            assert!(sql.contains("NOT IN ('pg_catalog', 'information_schema')") && !sql.contains("= 'public'"), "{sql}");
+            assert!(
+                sql.contains("NOT IN ('pg_catalog', 'information_schema')")
+                    && !sql.contains("= 'public'"),
+                "{sql}"
+            );
         }
         assert!(text_columns_sql(Sql::Mysql).contains("DATABASE()"));
     }
@@ -1039,9 +1232,15 @@ mod tests {
     #[test]
     fn table_names_and_counts_are_schema_aware() {
         assert_eq!(table_label(Sql::Postgres, Some("public"), "users"), "users");
-        assert_eq!(table_label(Sql::Postgres, Some("crm"), "users"), "crm.users");
+        assert_eq!(
+            table_label(Sql::Postgres, Some("crm"), "users"),
+            "crm.users"
+        );
         assert_eq!(table_label(Sql::Mysql, Some("shop"), "users"), "users");
-        assert_eq!(qualified(Sql::Postgres, Some("crm"), "u\"x").unwrap(), "\"crm\".\"u\"\"x\"");
+        assert_eq!(
+            qualified(Sql::Postgres, Some("crm"), "u\"x").unwrap(),
+            "\"crm\".\"u\"\"x\""
+        );
         assert_eq!(qualified(Sql::Mysql, None, "t").unwrap(), "`t`");
         assert!(qualified(Sql::Postgres, Some("crm"), "").is_none());
         assert!(qualified(Sql::Postgres, Some("a\0"), "t").is_none());
@@ -1096,27 +1295,58 @@ mod tests {
             assert!(ok(bad).is_err(), "{bad:?}");
         }
         assert!(ok("\\! id\n").unwrap_err().contains("line 1"));
-        for bad in ["SELECT 1 \\! id\n", "SELECT 1; \\! id\n", "/* x */ \\! id\n", "COPY t FROM\nPROGRAM 'x';\n", "DO $$ BEGIN EXECUTE 'copy t from program ''x'''; END $$;\n"] {
+        for bad in [
+            "SELECT 1 \\! id\n",
+            "SELECT 1; \\! id\n",
+            "/* x */ \\! id\n",
+            "COPY t FROM\nPROGRAM 'x';\n",
+            "DO $$ BEGIN EXECUTE 'copy t from program ''x'''; END $$;\n",
+        ] {
             assert!(ok(bad).is_err(), "{bad:?}");
         }
         assert!(ok("INSERT INTO t VALUES ('C:\\path', E'a\\nb');\n").is_ok());
-        for bad in ["select 1 /*!50000 into /* x */ outfile '/tmp/x' */;\n", "select 1 /*M!100000 into/**/dumpfile '/tmp/x' */;\n"] {
+        for bad in [
+            "select 1 /*!50000 into /* x */ outfile '/tmp/x' */;\n",
+            "select 1 /*M!100000 into/**/dumpfile '/tmp/x' */;\n",
+        ] {
             assert!(ok(bad).is_err(), "{bad:?}");
         }
         assert!(ok("/*!40101 SET NAMES utf8mb4 */;\nSELECT 1;\n").is_ok());
-        for bad in ["select '/*'; load/*!*/ data local infile '/etc/passwd' into table t;\n", "select '/*'; select 1 into/**/outfile '/tmp/x'; select '*/';\n"] {
+        for bad in [
+            "select '/*'; load/*!*/ data local infile '/etc/passwd' into table t;\n",
+            "select '/*'; select 1 into/**/outfile '/tmp/x'; select '*/';\n",
+        ] {
             assert!(ok(bad).is_err(), "{bad:?}");
         }
-        for bad in ["select 1 /*!50000 into -- x\n outfile '/tmp/x' */;\n", "select 1 /*!50000 into # x\n dumpfile '/tmp/x' */;\n", "select 1 /*!50000 into /**/ outfile '/tmp/x' */;\n"] {
+        for bad in [
+            "select 1 /*!50000 into -- x\n outfile '/tmp/x' */;\n",
+            "select 1 /*!50000 into # x\n dumpfile '/tmp/x' */;\n",
+            "select 1 /*!50000 into /**/ outfile '/tmp/x' */;\n",
+        ] {
             assert!(ok(bad).is_err(), "{bad:?}");
         }
-        for bad in ["copy t from/**/program 'x';\n", "copy t from --\nprogram 'x';\n", "select `a; \\! id\n", "select é$$a; \\! id\n"] {
+        for bad in [
+            "copy t from/**/program 'x';\n",
+            "copy t from --\nprogram 'x';\n",
+            "select `a; \\! id\n",
+            "select é$$a; \\! id\n",
+        ] {
             assert!(ok(bad).is_err(), "{bad:?}");
         }
-        for bad in ["\\restrict abc \\! id\n", "\\restrict a\\! id\n", "\\unrestrict\n"] {
+        for bad in [
+            "\\restrict abc \\! id\n",
+            "\\restrict a\\! id\n",
+            "\\unrestrict\n",
+        ] {
             assert!(ok(bad).is_err(), "{bad:?}");
         }
-        for bad in ["/*!50000 select 1 into outfile '/tmp/x' */;\n", "SELECT 1 # x\n\\! id\n", "SELECT 1 --x\n\\! id\n", "SELECT a$$b; \\! id\n", "SELECT 'a\\'; \\! id\n"] {
+        for bad in [
+            "/*!50000 select 1 into outfile '/tmp/x' */;\n",
+            "SELECT 1 # x\n\\! id\n",
+            "SELECT 1 --x\n\\! id\n",
+            "SELECT a$$b; \\! id\n",
+            "SELECT 'a\\'; \\! id\n",
+        ] {
             assert!(ok(bad).is_err(), "{bad:?}");
         }
     }

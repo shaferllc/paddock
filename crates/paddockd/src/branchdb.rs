@@ -17,7 +17,8 @@ use paddock_core::ipc::Response;
 
 use crate::server::DaemonState;
 use crate::services::{
-    bdb_branch_drop, bdb_branch_list, bdb_branch_prune, bdb_branch_switch, bdb_db_size, bdb_ensure_db, port_open,
+    bdb_branch_drop, bdb_branch_list, bdb_branch_prune, bdb_branch_switch, bdb_db_size,
+    bdb_ensure_db, port_open,
 };
 
 /// Serializes every branch-db mutation (manual and automatic).
@@ -220,7 +221,10 @@ async fn prune(state: &DaemonState, site: &str, port_override: Option<u16>) -> R
         .map(|b| paddock_core::branchdb::branch_db_name(&db, b))
         .collect();
     if keep.is_empty() {
-        bail!("no git branches found in {} — refusing to prune everything.", st.path.display());
+        bail!(
+            "no git branches found in {} — refusing to prune everything.",
+            st.path.display()
+        );
     }
     let port = port_override.or(st.port).unwrap_or(5432);
     let _op = OPS.lock().await;
@@ -228,7 +232,11 @@ async fn prune(state: &DaemonState, site: &str, port_override: Option<u16>) -> R
     Ok(if dropped.is_empty() {
         "Nothing to prune — every parked database has a branch.".into()
     } else {
-        format!("Pruned {} parked database(s): {}", dropped.len(), dropped.join(", "))
+        format!(
+            "Pruned {} parked database(s): {}",
+            dropped.len(),
+            dropped.join(", ")
+        )
     })
 }
 

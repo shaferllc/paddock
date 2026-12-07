@@ -70,7 +70,15 @@ pub struct Req {
 }
 
 impl Req {
-    pub fn new(site: &str, method: &str, scheme: &str, host: &str, target: &str, h: &HeaderMap, root: Option<PathBuf>) -> Req {
+    pub fn new(
+        site: &str,
+        method: &str,
+        scheme: &str,
+        host: &str,
+        target: &str,
+        h: &HeaderMap,
+        root: Option<PathBuf>,
+    ) -> Req {
         let headers = h
             .iter()
             .take(MAX_HEADERS)
@@ -87,7 +95,10 @@ impl Req {
         Req {
             site: site.to_string(),
             method: method.to_string(),
-            url: format!("{scheme}://{host}{}", paddock_core::reqlog::redact_target(target)),
+            url: format!(
+                "{scheme}://{host}{}",
+                paddock_core::reqlog::redact_target(target)
+            ),
             headers,
             root,
         }
@@ -100,15 +111,23 @@ static OFF: Mutex<Option<(Option<SystemTime>, BTreeSet<String>)>> = Mutex::new(N
 
 pub fn enabled(site: &str) -> bool {
     static KILL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *KILL.get_or_init(|| crate::debugbar::killed(paddock_core::env::var("PADDOCK_ERRORPAGE").as_deref())) {
+    if *KILL.get_or_init(|| {
+        crate::debugbar::killed(paddock_core::env::var("PADDOCK_ERRORPAGE").as_deref())
+    }) {
         return false;
     }
-    let Ok(file) = paddock_core::errorpage::path(None) else { return true };
+    let Ok(file) = paddock_core::errorpage::path(None) else {
+        return true;
+    };
     let stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
     let mut g = OFF.lock().unwrap_or_else(|e| e.into_inner());
     let c = g.get_or_insert_with(|| (None, BTreeSet::new()));
     if c.0 != stamp || (stamp.is_none() && !c.1.is_empty()) {
-        c.1 = if stamp.is_some() { paddock_core::errorpage::load(&file) } else { BTreeSet::new() };
+        c.1 = if stamp.is_some() {
+            paddock_core::errorpage::load(&file)
+        } else {
+            BTreeSet::new()
+        };
         c.0 = stamp;
     }
     !c.1.contains(site)
@@ -120,7 +139,9 @@ fn reason_only(status: StatusCode, body: &[u8]) -> bool {
     let t = String::from_utf8_lossy(body);
     let t = t.trim();
     let reason = status.canonical_reason().unwrap_or("");
-    !t.is_empty() && (t.eq_ignore_ascii_case(reason) || t.eq_ignore_ascii_case(&format!("{} {reason}", status.as_u16())))
+    !t.is_empty()
+        && (t.eq_ignore_ascii_case(reason)
+            || t.eq_ignore_ascii_case(&format!("{} {reason}", status.as_u16())))
 }
 
 /// Blank, or nothing but the bare status text: nothing the app wanted to show.
@@ -133,7 +154,10 @@ pub fn useless_body(status: StatusCode, content_type: &str, body: &[u8]) -> bool
 }
 
 /// Replace a failing response with the page when the rules at the top of this file allow it.
-pub async fn apply(resp: Response<ProxyBody>, req: Option<std::sync::Arc<Req>>) -> Response<ProxyBody> {
+pub async fn apply(
+    resp: Response<ProxyBody>,
+    req: Option<std::sync::Arc<Req>>,
+) -> Response<ProxyBody> {
     let (mut parts, body) = resp.into_parts();
     let failure = parts.extensions.remove::<Failure>();
     let status = parts.status;
@@ -143,23 +167,51 @@ pub async fn apply(resp: Response<ProxyBody>, req: Option<std::sync::Arc<Req>>) 
     let failure = match failure {
         Some(f) => f,
         None => {
-            let ct = parts.headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-            let encoded = parts.headers.get("content-encoding").and_then(|v| v.to_str().ok()).is_some_and(|e| !e.trim().eq_ignore_ascii_case("identity"));
+            let ct = parts
+                .headers
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string();
+            let encoded = parts
+                .headers
+                .get("content-encoding")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|e| !e.trim().eq_ignore_ascii_case("identity"));
             if encoded || !body.size_hint().exact().is_some_and(|n| n <= MAX_PROBE) {
                 return Response::from_parts(parts, body);
             }
-            let bytes = body.collect().await.map(|c| c.to_bytes()).unwrap_or_default();
+            let bytes = body
+                .collect()
+                .await
+                .map(|c| c.to_bytes())
+                .unwrap_or_default();
             if !useless_body(status, &ct, &bytes) {
-                return Response::from_parts(parts, Full::new(bytes).map_err(|e| match e {}).boxed());
+                return Response::from_parts(
+                    parts,
+                    Full::new(bytes).map_err(|e| match e {}).boxed(),
+                );
             }
-            Failure { kind: Kind::Empty, detail: String::new() }
+            Failure {
+                kind: Kind::Empty,
+                detail: String::new(),
+            }
         }
     };
     let html = tokio::task::spawn_blocking(move || {
         let since = now_ms().saturating_sub(WINDOW_MS);
         let exc = crate::exceptions::latest_for(&req.site, since);
-        let snippet = exc.as_ref().and_then(|e| snippet_for(req.root.as_deref(), e));
-        render(&Page { status: status.as_u16(), failure, req: &req, exc, snippet, port: crate::dumps::port() })
+        let snippet = exc
+            .as_ref()
+            .and_then(|e| snippet_for(req.root.as_deref(), e));
+        render(&Page {
+            status: status.as_u16(),
+            failure,
+            req: &req,
+            exc,
+            snippet,
+            port: crate::dumps::port(),
+        })
     })
     .await
     .unwrap_or_default();
@@ -172,7 +224,10 @@ pub async fn apply(resp: Response<ProxyBody>, req: Option<std::sync::Arc<Req>>) 
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 // ---- source around the failing line -----------------------------------------------
@@ -186,9 +241,16 @@ pub struct Snippet {
 /// The top in-app frame that lies inside the site root, with its source.
 fn snippet_for(root: Option<&Path>, e: &Latest) -> Option<Snippet> {
     let root = root?;
-    let f = e.frames.iter().find(|f| !f.vendor && f.open && f.line > 0)?;
+    let f = e
+        .frames
+        .iter()
+        .find(|f| !f.vendor && f.open && f.line > 0)?;
     let lines = read_snippet(root, &f.file, f.line)?;
-    Some(Snippet { file: f.file.clone(), line: f.line, lines })
+    Some(Snippet {
+        file: f.file.clone(),
+        line: f.line,
+        lines,
+    })
 }
 
 /// `CONTEXT` lines either side of `line` (1-based) from `file`, only if `file` really is a
@@ -203,7 +265,10 @@ pub fn read_snippet(root: &Path, file: &str, line: u32) -> Option<Vec<(u32, Stri
     let real = p.canonicalize().ok()?;
     let rel = real.strip_prefix(&root).ok()?;
     // `.env`, `.git/config` and friends are never shown.
-    if rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
+    if rel
+        .components()
+        .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+    {
         return None;
     }
     let mut f = std::fs::File::open(&real).ok()?;
@@ -258,7 +323,10 @@ pub fn esc(s: &str) -> String {
 pub fn enc(s: &str, keep_slash: bool) -> String {
     let mut o = String::new();
     for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') || (keep_slash && b == b'/') {
+        if b.is_ascii_alphanumeric()
+            || matches!(b, b'-' | b'_' | b'.' | b'~')
+            || (keep_slash && b == b'/')
+        {
             o.push(b as char);
         } else {
             o.push_str(&format!("%{b:02X}"));
@@ -310,19 +378,31 @@ fn ai_text(p: &Page) -> String {
         "My local site \"{}\" failed with HTTP {} ({t}).\n{}\n\nRequest: {} {}\n",
         p.req.site,
         p.status,
-        if p.failure.detail.is_empty() { what_of(p.failure.kind) } else { &p.failure.detail },
+        if p.failure.detail.is_empty() {
+            what_of(p.failure.kind)
+        } else {
+            &p.failure.detail
+        },
         p.req.method,
         p.req.url
     );
     if let Some(e) = &p.exc {
-        s.push_str(&format!("\nException ({}): {}: {}\n", e.language, e.class, clip(&e.message, 800)));
+        s.push_str(&format!(
+            "\nException ({}): {}: {}\n",
+            e.language,
+            e.class,
+            clip(&e.message, 800)
+        ));
         if !e.location.is_empty() {
             s.push_str(&format!("At: {}\n", e.location));
         }
         if let Some(sn) = &p.snippet {
             s.push_str(&format!("\nSource {}:{}\n", sn.file, sn.line));
             for (n, l) in &sn.lines {
-                s.push_str(&format!("{}{n:>5}  {l}\n", if *n == sn.line { ">" } else { " " }));
+                s.push_str(&format!(
+                    "{}{n:>5}  {l}\n",
+                    if *n == sn.line { ">" } else { " " }
+                ));
             }
         }
         s.push_str("\nStack (app frames first):\n");
@@ -371,7 +451,12 @@ pub fn render(p: &Page) -> String {
     let title = title_of(p.failure.kind, p.status);
     let mut h = String::with_capacity(8192);
     h.push_str("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
-    h.push_str(&format!("<title>{} {} | {}</title><style>{CSS}</style></head><body><main>", p.status, esc(title), esc(&p.req.site)));
+    h.push_str(&format!(
+        "<title>{} {} | {}</title><style>{CSS}</style></head><body><main>",
+        p.status,
+        esc(title),
+        esc(&p.req.site)
+    ));
     h.push_str(&format!(
         "<header><div class=\"status\">{}</div><div><h1>{}</h1><p class=\"sub\">{}</p></div></header>",
         p.status,
@@ -379,9 +464,16 @@ pub fn render(p: &Page) -> String {
         esc(what_of(p.failure.kind))
     ));
     if !p.failure.detail.is_empty() {
-        h.push_str(&format!("<p class=\"hint\" style=\"margin-top:10px\">{}</p>", esc(&p.failure.detail)));
+        h.push_str(&format!(
+            "<p class=\"hint\" style=\"margin-top:10px\">{}</p>",
+            esc(&p.failure.detail)
+        ));
     }
-    h.push_str(&format!("<p class=\"url\"><b>{}</b> {}</p>", esc(&p.req.method), esc(&p.req.url)));
+    h.push_str(&format!(
+        "<p class=\"url\"><b>{}</b> {}</p>",
+        esc(&p.req.method),
+        esc(&p.req.url)
+    ));
 
     let mut top: Option<(String, u32)> = None;
     match &p.exc {
@@ -424,7 +516,11 @@ pub fn render(p: &Page) -> String {
     }
 
     h.push_str("<section><h3>Request</h3><table>");
-    h.push_str(&format!("<tr><td>{}</td><td>{}</td></tr>", esc(&p.req.method), esc(&p.req.url)));
+    h.push_str(&format!(
+        "<tr><td>{}</td><td>{}</td></tr>",
+        esc(&p.req.method),
+        esc(&p.req.url)
+    ));
     for (k, v) in &p.req.headers {
         h.push_str(&format!("<tr><td>{}</td><td>{}</td></tr>", esc(k), esc(v)));
     }
@@ -432,13 +528,25 @@ pub fn render(p: &Page) -> String {
 
     h.push_str("<div class=\"acts\">");
     if let Some((file, line)) = &top {
-        h.push_str(&format!("<a class=\"btn p\" href=\"{}\">Open in editor</a>", editor_href("vscode", file, *line)));
-        h.push_str(&format!("<a class=\"btn sm\" href=\"{}\">PhpStorm</a>", editor_href("phpstorm", file, *line)));
+        h.push_str(&format!(
+            "<a class=\"btn p\" href=\"{}\">Open in editor</a>",
+            editor_href("vscode", file, *line)
+        ));
+        h.push_str(&format!(
+            "<a class=\"btn sm\" href=\"{}\">PhpStorm</a>",
+            editor_href("phpstorm", file, *line)
+        ));
     }
     h.push_str("<button class=\"btn\" id=\"copy\" type=\"button\">Copy for AI</button>");
     let base = format!("http://127.0.0.1:{}", p.port);
     h.push_str(&format!("<a class=\"btn\" href=\"{base}/exceptions\" target=\"_blank\" rel=\"noopener\">Open in Exceptions</a>"));
-    let path = p.req.url.splitn(4, '/').nth(3).map(|x| format!("/{x}")).unwrap_or_else(|| "/".into());
+    let path = p
+        .req
+        .url
+        .splitn(4, '/')
+        .nth(3)
+        .map(|x| format!("/{x}"))
+        .unwrap_or_else(|| "/".into());
     let path = path.split(['?', '#']).next().unwrap_or("/");
     h.push_str(&format!("<a class=\"btn\" href=\"{base}/timeline?q={}\" target=\"_blank\" rel=\"noopener\">Open in Timeline</a>", enc(path, false)));
     h.push_str("<button class=\"btn\" id=\"retry\" type=\"button\">Retry</button></div>");
@@ -455,9 +563,23 @@ pub fn render(p: &Page) -> String {
 /// App frames one per line; each run of vendor frames collapses into a `<details>`.
 fn stack(h: &mut String, frames: &[crate::exceptions::Frame]) {
     let one = |f: &crate::exceptions::Frame, v: bool| {
-        let file = if f.file.is_empty() { "[internal]" } else { &f.file };
-        let line = if f.line > 0 { format!(":{}", f.line) } else { String::new() };
-        format!("<li class=\"fr{}\">{}{} <span class=\"fn\">{}</span></li>", if v { " v" } else { "" }, esc(file), line, esc(&clip(&f.call, 200)))
+        let file = if f.file.is_empty() {
+            "[internal]"
+        } else {
+            &f.file
+        };
+        let line = if f.line > 0 {
+            format!(":{}", f.line)
+        } else {
+            String::new()
+        };
+        format!(
+            "<li class=\"fr{}\">{}{} <span class=\"fn\">{}</span></li>",
+            if v { " v" } else { "" },
+            esc(file),
+            line,
+            esc(&clip(&f.call, 200))
+        )
     };
     let mut i = 0;
     let frames = &frames[..frames.len().min(MAX_FRAMES)];
@@ -467,8 +589,15 @@ fn stack(h: &mut String, frames: &[crate::exceptions::Frame]) {
             i += 1;
             continue;
         }
-        let j = frames[i..].iter().position(|f| !f.vendor).map_or(frames.len(), |n| i + n);
-        h.push_str(&format!("<li style=\"list-style:none\"><details><summary>{} vendor frame{}</summary><ol>", j - i, if j - i == 1 { "" } else { "s" }));
+        let j = frames[i..]
+            .iter()
+            .position(|f| !f.vendor)
+            .map_or(frames.len(), |n| i + n);
+        h.push_str(&format!(
+            "<li style=\"list-style:none\"><details><summary>{} vendor frame{}</summary><ol>",
+            j - i,
+            if j - i == 1 { "" } else { "s" }
+        ));
         for f in &frames[i..j] {
             h.push_str(&one(f, true));
         }
@@ -495,11 +624,27 @@ mod tests {
     }
 
     fn frame(file: &str, vendor: bool, open: bool) -> Frame {
-        Frame { file: file.into(), line: 3, call: HOSTILE.into(), vendor, open }
+        Frame {
+            file: file.into(),
+            line: 3,
+            call: HOSTILE.into(),
+            vendor,
+            open,
+        }
     }
 
     fn page_with<'a>(r: &'a Req, exc: Option<Latest>, snippet: Option<Snippet>) -> String {
-        render(&Page { status: 500, failure: Failure { kind: Kind::Empty, detail: HOSTILE.into() }, req: r, exc, snippet, port: 9912 })
+        render(&Page {
+            status: 500,
+            failure: Failure {
+                kind: Kind::Empty,
+                detail: HOSTILE.into(),
+            },
+            req: r,
+            exc,
+            snippet,
+            port: 9912,
+        })
     }
 
     fn assert_inert(html: &str) {
@@ -512,7 +657,10 @@ mod tests {
 
     #[test]
     fn esc_covers_markup_quotes_and_controls() {
-        assert_eq!(esc("<a href=\"x\">'&`"), "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#96;");
+        assert_eq!(
+            esc("<a href=\"x\">'&`"),
+            "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#96;"
+        );
         assert_eq!(esc("a\u{0}b\u{1b}c\nd\te"), "a\u{fffd}b\u{fffd}c\nd\te");
     }
 
@@ -524,10 +672,17 @@ mod tests {
             class: HOSTILE.into(),
             message: HOSTILE.into(),
             location: HOSTILE.into(),
-            frames: vec![frame(HOSTILE, false, true), frame("/v/vendor/<b>.php", true, false)],
+            frames: vec![
+                frame(HOSTILE, false, true),
+                frame("/v/vendor/<b>.php", true, false),
+            ],
             count: 2,
         };
-        let sn = Snippet { file: HOSTILE.into(), line: 2, lines: vec![(1, HOSTILE.into()), (2, HOSTILE.into())] };
+        let sn = Snippet {
+            file: HOSTILE.into(),
+            line: 2,
+            lines: vec![(1, HOSTILE.into()), (2, HOSTILE.into())],
+        };
         let html = page_with(&r, Some(e), Some(sn));
         assert_inert(&html);
         // The file path in the editor link is percent-encoded, not merely escaped.
@@ -551,7 +706,12 @@ mod tests {
 
     #[test]
     fn vendor_runs_collapse_and_app_frames_stay_listed() {
-        let fr = vec![frame("/a/app.php", false, true), frame("/a/vendor/x.php", true, false), frame("/a/vendor/y.php", true, false), frame("/a/b.php", false, true)];
+        let fr = vec![
+            frame("/a/app.php", false, true),
+            frame("/a/vendor/x.php", true, false),
+            frame("/a/vendor/y.php", true, false),
+            frame("/a/b.php", false, true),
+        ];
         let mut h = String::new();
         stack(&mut h, &fr);
         assert_eq!(h.matches("<details>").count(), 1, "{h}");
@@ -562,13 +722,38 @@ mod tests {
     #[test]
     fn page_has_status_buttons_masked_headers_and_no_external_loads() {
         let mut r = req("shop");
-        r.headers = vec![("cookie".into(), "[REDACTED]".into()), ("accept".into(), "text/html".into())];
-        let e = Latest { language: "go", class: "panic".into(), message: "nil map".into(), location: "main.go:9".into(), frames: vec![frame("/p/main.go", false, true)], count: 1 };
+        r.headers = vec![
+            ("cookie".into(), "[REDACTED]".into()),
+            ("accept".into(), "text/html".into()),
+        ];
+        let e = Latest {
+            language: "go",
+            class: "panic".into(),
+            message: "nil map".into(),
+            location: "main.go:9".into(),
+            frames: vec![frame("/p/main.go", false, true)],
+            count: 1,
+        };
         let html = page_with(&r, Some(e), None);
-        for want in ["500", "Open in editor", "Copy for AI", "Open in Exceptions", "Open in Timeline", "Retry", "prefers-color-scheme:dark", "/exceptions", "/timeline?q=%2Fshop"] {
+        for want in [
+            "500",
+            "Open in editor",
+            "Copy for AI",
+            "Open in Exceptions",
+            "Open in Timeline",
+            "Retry",
+            "prefers-color-scheme:dark",
+            "/exceptions",
+            "/timeline?q=%2Fshop",
+        ] {
             assert!(html.contains(want), "missing {want}: {html}");
         }
-        assert!(!html.contains("src=\"http") && !html.contains("href=\"https") && !html.contains("<link"), "{html}");
+        assert!(
+            !html.contains("src=\"http")
+                && !html.contains("href=\"https")
+                && !html.contains("<link"),
+            "{html}"
+        );
         assert!(html.contains("[REDACTED]"));
     }
 
@@ -579,11 +764,28 @@ mod tests {
         h.insert("cookie", "sid=1".parse().unwrap());
         h.insert("x-long", "y".repeat(5000).parse().unwrap());
         h.insert("accept", "text/html".parse().unwrap());
-        let r = Req::new("s", "GET", "http", "s.test", "/p?token=hunter2&a=1", &h, None);
+        let r = Req::new(
+            "s",
+            "GET",
+            "http",
+            "s.test",
+            "/p?token=hunter2&a=1",
+            &h,
+            None,
+        );
         let all = format!("{:?}", r.headers) + &r.url;
-        assert!(!all.contains("abc") && !all.contains("sid=1") && !all.contains("hunter2"), "{all}");
-        assert!(r.headers.iter().all(|(_, v)| v.chars().count() <= MAX_VALUE + 1));
-        assert!(r.headers.iter().any(|(k, v)| k == "accept" && v == "text/html"));
+        assert!(
+            !all.contains("abc") && !all.contains("sid=1") && !all.contains("hunter2"),
+            "{all}"
+        );
+        assert!(r
+            .headers
+            .iter()
+            .all(|(_, v)| v.chars().count() <= MAX_VALUE + 1));
+        assert!(r
+            .headers
+            .iter()
+            .any(|(k, v)| k == "accept" && v == "text/html"));
     }
 
     #[test]
@@ -591,16 +793,32 @@ mod tests {
         let s500 = StatusCode::INTERNAL_SERVER_ERROR;
         assert!(useless_body(s500, "", b""));
         assert!(useless_body(s500, "text/html", b" \r\n\t"));
-        assert!(useless_body(s500, "text/plain; charset=utf-8", b"Internal Server Error\n"));
-        assert!(useless_body(s500, "text/plain", b"500 internal server error"));
-        assert!(!useless_body(s500, "text/html", b"Internal Server Error"), "an HTML body is the app's own page");
+        assert!(useless_body(
+            s500,
+            "text/plain; charset=utf-8",
+            b"Internal Server Error\n"
+        ));
+        assert!(useless_body(
+            s500,
+            "text/plain",
+            b"500 internal server error"
+        ));
+        assert!(
+            !useless_body(s500, "text/html", b"Internal Server Error"),
+            "an HTML body is the app's own page"
+        );
         assert!(!useless_body(s500, "text/html", b"<h1>Whoops</h1>"));
-        assert!(!useless_body(s500, "application/json", b"{\"error\":\"x\"}"));
+        assert!(!useless_body(
+            s500,
+            "application/json",
+            b"{\"error\":\"x\"}"
+        ));
         assert!(!useless_body(s500, "text/plain", b"database is on fire"));
     }
 
     fn tree(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("paddock-errorpage-{tag}-{}", std::process::id()));
+        let d =
+            std::env::temp_dir().join(format!("paddock-errorpage-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("site/app")).unwrap();
         std::fs::create_dir_all(d.join("outside")).unwrap();
@@ -624,14 +842,40 @@ mod tests {
         let top = read_snippet(&root, &f(&root.join("app/a.php")), 2).unwrap();
         assert_eq!(top.first().unwrap().0, 1);
 
-        assert!(read_snippet(&root, &f(&d.join("outside/o.php")), 3).is_none(), "outside the root");
-        assert!(read_snippet(&root, &f(&root.join("app/link.php")), 3).is_none(), "symlink escape");
-        assert!(read_snippet(&root, &format!("{}/app/../../outside/o.php", root.display()), 3).is_none(), "dot-dot");
-        assert!(read_snippet(&root, &f(&root.join(".env")), 1).is_none(), "hidden file");
-        assert!(read_snippet(&root, "app/a.php", 3).is_none(), "relative path");
+        assert!(
+            read_snippet(&root, &f(&d.join("outside/o.php")), 3).is_none(),
+            "outside the root"
+        );
+        assert!(
+            read_snippet(&root, &f(&root.join("app/link.php")), 3).is_none(),
+            "symlink escape"
+        );
+        assert!(
+            read_snippet(
+                &root,
+                &format!("{}/app/../../outside/o.php", root.display()),
+                3
+            )
+            .is_none(),
+            "dot-dot"
+        );
+        assert!(
+            read_snippet(&root, &f(&root.join(".env")), 1).is_none(),
+            "hidden file"
+        );
+        assert!(
+            read_snippet(&root, "app/a.php", 3).is_none(),
+            "relative path"
+        );
         assert!(read_snippet(&root, "/etc/passwd", 1).is_none());
-        assert!(read_snippet(&root, &f(&root.join("app/a.php")), 99).is_none(), "line past the end");
-        assert!(read_snippet(&root, &f(&root.join("app")), 1).is_none(), "a directory");
+        assert!(
+            read_snippet(&root, &f(&root.join("app/a.php")), 99).is_none(),
+            "line past the end"
+        );
+        assert!(
+            read_snippet(&root, &f(&root.join("app")), 1).is_none(),
+            "a directory"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 

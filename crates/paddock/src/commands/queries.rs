@@ -15,7 +15,11 @@ use serde_json::Value;
 
 /// Findings for `events` (oldest first), optionally for one site. Package-emitted
 /// `n1` events are included unless the detector already found the same shape.
-pub fn analyze(events: &[Value], th: paddock_core::querydetect::Thresholds, site: Option<&str>) -> Vec<Finding> {
+pub fn analyze(
+    events: &[Value],
+    th: paddock_core::querydetect::Thresholds,
+    site: Option<&str>,
+) -> Vec<Finding> {
     let mut d = QueryDetector::new(th);
     let mut out: Vec<Finding> = events
         .iter()
@@ -34,11 +38,18 @@ pub fn analyze(events: &[Value], th: paddock_core::querydetect::Thresholds, site
     for e in events.iter().filter(|e| e["type"] == "n1") {
         let s = e["site"].as_str().unwrap_or("").to_string();
         let sh = shape(e["sql"].as_str().unwrap_or(""));
-        if site.is_some_and(|w| w != s) || sh.is_empty() || seen.contains(&(s.clone(), sh.clone())) {
+        if site.is_some_and(|w| w != s) || sh.is_empty() || seen.contains(&(s.clone(), sh.clone()))
+        {
             continue;
         }
         let count = e["count"].as_u64().unwrap_or(0).min(u32::MAX as u64) as u32;
-        n1.push(Finding::N1 { site: s, request: String::new(), shape: sh, count, total_ms: 0.0 });
+        n1.push(Finding::N1 {
+            site: s,
+            request: String::new(),
+            shape: sh,
+            count,
+            total_ms: 0.0,
+        });
     }
     n1.append(&mut out);
     n1
@@ -64,12 +75,31 @@ pub fn findings(home: Option<&str>, site: Option<String>, json: bool) -> Result<
     }
     for f in found {
         match f {
-            Finding::N1 { site, request, shape, count, total_ms } => {
-                let req = if request.is_empty() { String::new() } else { format!(" request {request}") };
+            Finding::N1 {
+                site,
+                request,
+                shape,
+                count,
+                total_ms,
+            } => {
+                let req = if request.is_empty() {
+                    String::new()
+                } else {
+                    format!(" request {request}")
+                };
                 println!("N+1   {site}{req}  {count}x  {total_ms:.1} ms  {shape}");
             }
-            Finding::SlowQuery { site, request, shape, ms } => {
-                let req = if request.is_empty() { String::new() } else { format!(" request {request}") };
+            Finding::SlowQuery {
+                site,
+                request,
+                shape,
+                ms,
+            } => {
+                let req = if request.is_empty() {
+                    String::new()
+                } else {
+                    format!(" request {request}")
+                };
                 println!("SLOW  {site}{req}  {ms:.1} ms  {shape}");
             }
         }
@@ -93,12 +123,24 @@ mod tests {
         ev.push(q("a", "r2", 1, 250.0));
         ev.push(q("b", "r3", 1, 250.0));
         // Same N+1 as the detector's, and a different one only the package saw.
-        ev.push(json!({"type": "n1", "site": "a", "sql": "select * from t where id = 9", "count": 12}));
+        ev.push(
+            json!({"type": "n1", "site": "a", "sql": "select * from t where id = 9", "count": 12}),
+        );
         ev.push(json!({"type": "n1", "site": "a", "sql": "select * from other", "count": 20}));
         ev.push(json!({"type": "alert", "kind": "n1"}));
         let all = analyze(&ev, Thresholds::default(), None);
-        assert_eq!(all.iter().filter(|f| matches!(f, Finding::N1 { .. })).count(), 2);
-        assert_eq!(all.iter().filter(|f| matches!(f, Finding::SlowQuery { .. })).count(), 2);
+        assert_eq!(
+            all.iter()
+                .filter(|f| matches!(f, Finding::N1 { .. }))
+                .count(),
+            2
+        );
+        assert_eq!(
+            all.iter()
+                .filter(|f| matches!(f, Finding::SlowQuery { .. }))
+                .count(),
+            2
+        );
         let a = analyze(&ev, Thresholds::default(), Some("a"));
         assert_eq!(a.len(), 3);
         assert!(analyze(&[], Thresholds::default(), None).is_empty());

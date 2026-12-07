@@ -19,33 +19,59 @@ pub fn run(home: Option<&str>, cmd: Option<LinksCmd>, json: bool) -> Result<()> 
             let info = find(home, &site)?;
             let mut links = info.links.clone();
             if !links.unset(&key) {
-                anyhow::bail!("`{}` has no link `{key}`. See `paddock links {}`.", info.name, info.name);
+                anyhow::bail!(
+                    "`{}` has no link `{key}`. See `paddock links {}`.",
+                    info.name,
+                    info.name
+                );
             }
-            send(home, Request::SetLinks { site: info.name, links })
+            send(
+                home,
+                Request::SetLinks {
+                    site: info.name,
+                    links,
+                },
+            )
         }
         LinksCmd::Open { site, key } => open(home, site, key),
         LinksCmd::Check { site } => check(home, site, json),
     }
 }
 
-fn edit(home: Option<&str>, site: String, f: impl FnOnce(&mut SiteLinks) -> Result<(), String>) -> Result<()> {
+fn edit(
+    home: Option<&str>,
+    site: String,
+    f: impl FnOnce(&mut SiteLinks) -> Result<(), String>,
+) -> Result<()> {
     let info = find(home, &site)?;
     let mut links = info.links.clone();
     f(&mut links).map_err(anyhow::Error::msg)?;
-    send(home, Request::SetLinks { site: info.name, links })
+    send(
+        home,
+        Request::SetLinks {
+            site: info.name,
+            links,
+        },
+    )
 }
 
 fn list(home: Option<&str>, site: Option<String>, json: bool) -> Result<()> {
     let sites = match &site {
         Some(s) => vec![find(home, s)?],
-        None => taggable_sites(home)?.into_iter().filter(|s| !s.links.is_empty()).collect(),
+        None => taggable_sites(home)?
+            .into_iter()
+            .filter(|s| !s.links.is_empty())
+            .collect(),
     };
     if json {
         let rows: Vec<_> = sites
             .iter()
             .map(|s| serde_json::json!({ "site": s.name, "project": s.project, "group": s.group, "links": s.links }))
             .collect();
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "sites": rows }))?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({ "sites": rows }))?
+        );
         return Ok(());
     }
     if sites.is_empty() {
@@ -55,7 +81,10 @@ fn list(home: Option<&str>, site: Option<String>, json: bool) -> Result<()> {
     for s in &sites {
         println!("{}", s.name);
         if s.links.is_empty() {
-            println!("  (no links — `paddock links set {} production https://…`)", s.name);
+            println!(
+                "  (no links — `paddock links set {} production https://…`)",
+                s.name
+            );
         }
         for (k, u) in s.links.urls() {
             println!("  {k:<12} {u}");
@@ -77,8 +106,20 @@ fn open(home: Option<&str>, site: String, key: Option<String>) -> Result<()> {
         .links
         .url(&canon)
         .map(str::to_string)
-        .or_else(|| info.links.custom.iter().find(|c| c.label.eq_ignore_ascii_case(key.trim())).map(|c| c.url.clone()))
-        .ok_or_else(|| anyhow::anyhow!("`{}` has no `{key}` link. See `paddock links {}`.", info.name, info.name))?;
+        .or_else(|| {
+            info.links
+                .custom
+                .iter()
+                .find(|c| c.label.eq_ignore_ascii_case(key.trim()))
+                .map(|c| c.url.clone())
+        })
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "`{}` has no `{key}` link. See `paddock links {}`.",
+                info.name,
+                info.name
+            )
+        })?;
     // Re-checked even though the daemon already vetted it: this is what reaches `open`.
     let url = validate_url(&url).map_err(anyhow::Error::msg)?;
     println!("Opening {url}");
@@ -99,13 +140,25 @@ fn check(home: Option<&str>, site: Option<String>, json: bool) -> Result<()> {
         .build()?;
     let mut rows = Vec::new();
     for s in &sites {
-        let Some(url) = s.links.health.as_deref().or(s.links.production.as_deref()) else { continue };
+        let Some(url) = s.links.health.as_deref().or(s.links.production.as_deref()) else {
+            continue;
+        };
         let t = std::time::Instant::now();
         let res = client.get(url).send();
         let ms = t.elapsed().as_millis();
         let (status, ok) = match &res {
-            Ok(r) => (r.status().as_u16().to_string(), !r.status().is_server_error() && r.status().as_u16() != 404),
-            Err(e) => (if e.is_timeout() { "timeout".into() } else { "unreachable".into() }, false),
+            Ok(r) => (
+                r.status().as_u16().to_string(),
+                !r.status().is_server_error() && r.status().as_u16() != 404,
+            ),
+            Err(e) => (
+                if e.is_timeout() {
+                    "timeout".into()
+                } else {
+                    "unreachable".into()
+                },
+                false,
+            ),
         };
         rows.push((s.name.clone(), url.to_string(), status, ms, ok));
     }
@@ -114,12 +167,18 @@ fn check(home: Option<&str>, site: Option<String>, json: bool) -> Result<()> {
             .iter()
             .map(|(n, u, st, ms, ok)| serde_json::json!({ "site": n, "url": u, "status": st, "ms": ms, "ok": ok }))
             .collect();
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "checks": v }))?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({ "checks": v }))?
+        );
     } else if rows.is_empty() {
         println!("No health or production URLs to check. Set one with `paddock links set <site> health https://…`.");
     } else {
         for (n, u, st, ms, ok) in &rows {
-            println!("{} {n:<16} {st:<12} {ms:>5} ms  {u}", if *ok { "✓" } else { "✗" });
+            println!(
+                "{} {n:<16} {st:<12} {ms:>5} ms  {u}",
+                if *ok { "✓" } else { "✗" }
+            );
         }
     }
     if rows.iter().any(|r| !r.4) {

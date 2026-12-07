@@ -22,8 +22,8 @@ use http_body_util::{BodyExt, Limited};
 use hyper::body::Incoming;
 use hyper::{Method, Request, Response, StatusCode};
 use paddock_core::catalog::{self, Browse, Sql};
-use std::path::PathBuf;
 use serde_json::{json, Value};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::dumps::DumpsBody;
@@ -70,9 +70,16 @@ fn browsable(k: Kind) -> bool {
 
 /// The `(site, root)` pairs SQLite files may live in: the linked and parked sites.
 fn site_roots() -> Vec<(String, PathBuf)> {
-    let Ok(path) = paddock_core::paths::local_config(None) else { return vec![] };
-    let Ok(cfg) = paddock_core::config::LocalConfig::load(&path) else { return vec![] };
-    paddock_core::sites::resolve(&cfg).into_iter().map(|s| (s.name, s.path)).collect()
+    let Ok(path) = paddock_core::paths::local_config(None) else {
+        return vec![];
+    };
+    let Ok(cfg) = paddock_core::config::LocalConfig::load(&path) else {
+        return vec![];
+    };
+    paddock_core::sites::resolve(&cfg)
+        .into_iter()
+        .map(|s| (s.name, s.path))
+        .collect()
 }
 
 /// Every running service (SQL, ClickHouse, the rest as connect-only), then the SQLite files of the sites.
@@ -88,18 +95,29 @@ fn known() -> Vec<Inst> {
                 (None, Browse::ClickHouse) => Kind::Ch,
                 _ => Kind::Other,
             };
-            port_open(s.port).then(|| Inst { key: s.port.to_string(), name: s.name, engine: s.engine, port: s.port, kind, file: None })
+            port_open(s.port).then(|| Inst {
+                key: s.port.to_string(),
+                name: s.name,
+                engine: s.engine,
+                port: s.port,
+                kind,
+                file: None,
+            })
         })
         .collect();
     let roots = site_roots();
-    v.extend(paddock_core::sqlitefiles::find(&roots).into_iter().map(|f| Inst {
-        name: format!("{}: {}", f.site, f.rel),
-        engine: "sqlite".into(),
-        port: 0,
-        kind: Kind::Lite,
-        file: paddock_core::sqlitefiles::resolve(&f.id, &roots).ok(),
-        key: f.id,
-    }));
+    v.extend(
+        paddock_core::sqlitefiles::find(&roots)
+            .into_iter()
+            .map(|f| Inst {
+                name: format!("{}: {}", f.site, f.rel),
+                engine: "sqlite".into(),
+                port: 0,
+                kind: Kind::Lite,
+                file: paddock_core::sqlitefiles::resolve(&f.id, &roots).ok(),
+                key: f.id,
+            }),
+    );
     v
 }
 
@@ -125,7 +143,11 @@ fn family(i: &Inst) -> &'static str {
 pub(crate) fn param(query: &str, name: &str) -> Option<String> {
     query.split('&').find_map(|kv| {
         let (k, v) = kv.split_once('=')?;
-        (k == name).then(|| percent_encoding::percent_decode_str(&v.replace('+', " ")).decode_utf8_lossy().into_owned())
+        (k == name).then(|| {
+            percent_encoding::percent_decode_str(&v.replace('+', " "))
+                .decode_utf8_lossy()
+                .into_owned()
+        })
     })
 }
 
@@ -141,7 +163,10 @@ fn err(status: StatusCode, msg: &str) -> Response<DumpsBody> {
 
 /// Table/column names we are willing to put in a query at all.
 fn valid_ident(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$' | b'-'))
+    !s.is_empty()
+        && s.len() <= 64
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$' | b'-'))
 }
 
 fn quote_ident(kind: Kind, name: &str) -> String {
@@ -159,9 +184,21 @@ fn quote_lit(s: &str) -> String {
 fn page_sql(kind: Kind, table: &str, sort: Option<(&str, bool)>, size: u64, page: u64) -> String {
     let size = size.clamp(1, MAX_PAGE);
     let order = sort
-        .map(|(c, desc)| format!(" ORDER BY {} {}", quote_ident(kind, c), if desc { "DESC" } else { "ASC" }))
+        .map(|(c, desc)| {
+            format!(
+                " ORDER BY {} {}",
+                quote_ident(kind, c),
+                if desc { "DESC" } else { "ASC" }
+            )
+        })
         .unwrap_or_default();
-    format!("SELECT * FROM {}{} LIMIT {} OFFSET {}", quote_ident(kind, table), order, size, page.saturating_mul(size).min(1 << 40))
+    format!(
+        "SELECT * FROM {}{} LIMIT {} OFFSET {}",
+        quote_ident(kind, table),
+        order,
+        size,
+        page.saturating_mul(size).min(1 << 40)
+    )
 }
 
 fn cut(s: &str) -> String {
@@ -173,7 +210,18 @@ fn cut(s: &str) -> String {
 
 fn is_secret_col(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
-    ["password", "passwd", "secret", "token", "api_key", "apikey", "private_key", "remember"].iter().any(|k| n.contains(k))
+    [
+        "password",
+        "passwd",
+        "secret",
+        "token",
+        "api_key",
+        "apikey",
+        "private_key",
+        "remember",
+    ]
+    .iter()
+    .any(|k| n.contains(k))
 }
 
 /// psql `--csv` output: header then records; quotes may hold commas and newlines.
@@ -231,12 +279,18 @@ fn parse_batch(text: &str) -> Vec<Vec<String>> {
         }
         o
     };
-    text.lines().map(|l| l.split('\t').map(unesc).collect()).collect()
+    text.lines()
+        .map(|l| l.split('\t').map(unesc).collect())
+        .collect()
 }
 
 /// Header + at most `max` rows (cells cut), and whether rows were dropped.
 fn table_of(kind: Kind, text: &str, max: usize) -> (Vec<String>, Vec<Vec<String>>, bool) {
-    let mut all = if kind == Kind::My { parse_batch(text) } else { parse_csv(text) };
+    let mut all = if kind == Kind::My {
+        parse_batch(text)
+    } else {
+        parse_csv(text)
+    };
     if all.is_empty() {
         return (vec![], vec![], false);
     }
@@ -264,15 +318,31 @@ enum Tok {
 const START: [&str; 6] = ["select", "show", "describe", "desc", "explain", "with"];
 /// Keywords that never belong in a read-only statement (CTE writes, `SELECT INTO`, `EXPLAIN ANALYZE`...).
 const DENY_WORD: [&str; 22] = [
-    "insert", "update", "delete", "merge", "replace", "truncate", "into", "analyze", "analyse", "drop", "alter", "create", "grant",
-    "revoke", "call", "do", "set", "lock", "load", "handler", "execute", "copy",
+    "insert", "update", "delete", "merge", "replace", "truncate", "into", "analyze", "analyse",
+    "drop", "alter", "create", "grant", "revoke", "call", "do", "set", "lock", "load", "handler",
+    "execute", "copy",
 ];
 /// MySQL string functions that share a name with a statement: fine when called.
 const CALLABLE: [&str; 3] = ["insert", "replace", "truncate"];
 /// Server-side file/process/side-effect functions, by prefix.
 const DENY_PREFIX: [&str; 17] = [
-    "pg_read_", "pg_ls_", "pg_stat_file", "pg_file", "pg_advisory", "pg_terminate", "pg_cancel", "pg_reload", "set_config", "lo_", "dblink",
-    "load_file", "sys_exec", "sys_eval", "nextval", "setval", "get_lock",
+    "pg_read_",
+    "pg_ls_",
+    "pg_stat_file",
+    "pg_file",
+    "pg_advisory",
+    "pg_terminate",
+    "pg_cancel",
+    "pg_reload",
+    "set_config",
+    "lo_",
+    "dblink",
+    "load_file",
+    "sys_exec",
+    "sys_eval",
+    "nextval",
+    "setval",
+    "get_lock",
 ];
 
 /// Is this one plain read-only statement? Tokenizes (strings, quoted identifiers) rather than
@@ -285,12 +355,49 @@ fn classify(sql: &str) -> Result<(), String> {
 /// Table functions and clauses that reach files, the network or other servers (ClickHouse). The
 /// server's `readonly=1` already refuses them; this is the second lock.
 const CH_DENY: &[&str] = &[
-    "settings", "url", "urlcluster", "file", "filecluster", "remote", "remotesecure", "s3", "s3cluster", "hdfs", "hdfscluster", "mysql",
-    "postgresql", "mongodb", "redis", "sqlite", "jdbc", "odbc", "executable", "input", "cluster", "clusterallreplicas", "azureblobstorage",
-    "gcs", "deltalake", "iceberg", "hudi", "format", "outfile", "infile",
+    "settings",
+    "url",
+    "urlcluster",
+    "file",
+    "filecluster",
+    "remote",
+    "remotesecure",
+    "s3",
+    "s3cluster",
+    "hdfs",
+    "hdfscluster",
+    "mysql",
+    "postgresql",
+    "mongodb",
+    "redis",
+    "sqlite",
+    "jdbc",
+    "odbc",
+    "executable",
+    "input",
+    "cluster",
+    "clusterallreplicas",
+    "azureblobstorage",
+    "gcs",
+    "deltalake",
+    "iceberg",
+    "hudi",
+    "format",
+    "outfile",
+    "infile",
 ];
 /// SQLite shell functions that touch the filesystem (the shell's `-safe` removes them too).
-const LITE_DENY: &[&str] = &["attach", "detach", "pragma", "vacuum", "readfile", "writefile", "edit", "fsdir", "load_extension"];
+const LITE_DENY: &[&str] = &[
+    "attach",
+    "detach",
+    "pragma",
+    "vacuum",
+    "readfile",
+    "writefile",
+    "edit",
+    "fsdir",
+    "load_extension",
+];
 
 /// [`classify`] plus engine-specific words that may not appear (outside quotes).
 fn classify_with(sql: &str, extra_deny: &[&str]) -> Result<(), String> {
@@ -314,13 +421,16 @@ fn classify_with(sql: &str, extra_deny: &[&str]) -> Result<(), String> {
                     Some(&q) if q == ch && c.get(j + 1) == Some(&ch) => j += 2,
                     Some(&q) if q == ch => break,
                     Some('\\') => return Err("backslashes aren't allowed".into()),
-                    Some(&x) if x.is_control() && !x.is_whitespace() => return Err("control characters aren't allowed".into()),
+                    Some(&x) if x.is_control() && !x.is_whitespace() => {
+                        return Err("control characters aren't allowed".into())
+                    }
                     Some(_) => j += 1,
                 }
             }
             toks.push(Tok::Quoted);
             i = j + 1;
-        } else if (ch == '-' && next == Some('-')) || (ch == '/' && next == Some('*')) || ch == '#' {
+        } else if (ch == '-' && next == Some('-')) || (ch == '/' && next == Some('*')) || ch == '#'
+        {
             return Err("comments aren't allowed".into());
         } else if ch == '\\' {
             return Err("backslashes aren't allowed".into());
@@ -330,8 +440,12 @@ fn classify_with(sql: &str, extra_deny: &[&str]) -> Result<(), String> {
             toks.push(Tok::Semi);
             i += 1;
         } else if ch.is_ascii_alphanumeric() || ch == '_' {
-            let j = (i..c.len()).find(|&j| !(c[j].is_ascii_alphanumeric() || c[j] == '_')).unwrap_or(c.len());
-            toks.push(Tok::Word(c[i..j].iter().collect::<String>().to_ascii_lowercase()));
+            let j = (i..c.len())
+                .find(|&j| !(c[j].is_ascii_alphanumeric() || c[j] == '_'))
+                .unwrap_or(c.len());
+            toks.push(Tok::Word(
+                c[i..j].iter().collect::<String>().to_ascii_lowercase(),
+            ));
             i = j;
         } else {
             toks.push(Tok::Punct(ch));
@@ -354,7 +468,10 @@ fn classify_with(sql: &str, extra_deny: &[&str]) -> Result<(), String> {
         let Tok::Word(w) = t else { continue };
         let called = toks.get(n + 1) == Some(&Tok::Punct('('));
         let after_show = n > 0 && toks[n - 1] == Tok::Word("show".into());
-        if DENY_WORD.contains(&w.as_str()) && !(CALLABLE.contains(&w.as_str()) && called) && !(w == "create" && after_show) {
+        if DENY_WORD.contains(&w.as_str())
+            && !(CALLABLE.contains(&w.as_str()) && called)
+            && !(w == "create" && after_show)
+        {
             return Err(format!("`{w}` isn't allowed in a read-only statement"));
         }
         if extra_deny.contains(&w.as_str()) {
@@ -370,8 +487,17 @@ fn classify_with(sql: &str, extra_deny: &[&str]) -> Result<(), String> {
 // ---- HTTP ----
 
 pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
-    if !same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    if !same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return reply(StatusCode::FORBIDDEN, "text/plain", "forbidden");
     }
     let authed = token_ok(hdr("x-paddock-tinker").as_deref());
@@ -398,15 +524,25 @@ pub async fn handle(req: Request<Incoming>) -> Response<DumpsBody> {
 }
 
 /// Run one daemon-built or classified statement and parse it.
-fn query(i: &Inst, db: &str, sql: &str, max: usize) -> anyhow::Result<(Vec<String>, Vec<Vec<String>>, bool)> {
+fn query(
+    i: &Inst,
+    db: &str,
+    sql: &str,
+    max: usize,
+) -> anyhow::Result<(Vec<String>, Vec<Vec<String>>, bool)> {
     let (text, cut_off) = match i.kind {
         Kind::Ch => Services::new().ch_exec(i.port, db, sql, TIMEOUT, MAX_BYTES)?,
         Kind::Lite => {
-            let file = i.file.as_deref().ok_or_else(|| anyhow::anyhow!("that SQLite file is no longer available"))?;
+            let file = i
+                .file
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("that SQLite file is no longer available"))?;
             crate::services::sqlite_exec(file, sql, TIMEOUT, MAX_BYTES)?
         }
         Kind::Other => anyhow::bail!("this engine has no data browser"),
-        _ => Services::new().db_exec(&i.engine, i.port, db, sql, false, Some(TIMEOUT), MAX_BYTES)?,
+        _ => {
+            Services::new().db_exec(&i.engine, i.port, db, sql, false, Some(TIMEOUT), MAX_BYTES)?
+        }
     };
     let (h, r, more) = table_of(i.kind, &text, max);
     Ok((h, r, more || cut_off))
@@ -415,7 +551,16 @@ fn query(i: &Inst, db: &str, sql: &str, max: usize) -> anyhow::Result<(Vec<Strin
 fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Response<DumpsBody> {
     let all = known();
     let body_v: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
-    let get = |k: &str| if body.is_empty() { param(q, k) } else { body_v[k].as_str().map(str::to_string).or_else(|| body_v[k].as_u64().map(|n| n.to_string())) };
+    let get = |k: &str| {
+        if body.is_empty() {
+            param(q, k)
+        } else {
+            body_v[k]
+                .as_str()
+                .map(str::to_string)
+                .or_else(|| body_v[k].as_u64().map(|n| n.to_string()))
+        }
+    };
     if (method, path) == (&Method::GET, "/database/instances.json") {
         let rows: Vec<Value> = all.iter().map(|i| instance_json(i)).collect();
         return json_reply(StatusCode::OK, json!(rows));
@@ -425,13 +570,19 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
         return err(StatusCode::BAD_REQUEST, "unknown or stopped SQL service");
     };
     if !browsable(inst.kind) {
-        return err(StatusCode::BAD_REQUEST, "this engine has no data browser; see Connect from code");
+        return err(
+            StatusCode::BAD_REQUEST,
+            "this engine has no data browser; see Connect from code",
+        );
     }
     let fail = |e: anyhow::Error| err(StatusCode::BAD_GATEWAY, &format!("{e:#}"));
     // The database name reaches `psql --dbname=` / the mysql argv: allow only plain identifiers,
     // never a connection string (`host=...`) or something option-shaped (`-x`).
     let db = get("db");
-    if db.as_deref().is_some_and(|d| !valid_ident(d) || d.starts_with('-')) {
+    if db
+        .as_deref()
+        .is_some_and(|d| !valid_ident(d) || d.starts_with('-'))
+    {
         return err(StatusCode::BAD_REQUEST, "invalid database name");
     }
     let sys_db = match inst.kind {
@@ -452,8 +603,19 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
             };
             match query(inst, sys_db, sql, 1000) {
                 Ok((_, rows, _)) => {
-                    let hidden = ["information_schema", "mysql", "performance_schema", "sys", "system", "INFORMATION_SCHEMA"];
-                    let names: Vec<_> = rows.into_iter().filter_map(|r| r.into_iter().next()).filter(|n| !hidden.contains(&n.as_str())).collect();
+                    let hidden = [
+                        "information_schema",
+                        "mysql",
+                        "performance_schema",
+                        "sys",
+                        "system",
+                        "INFORMATION_SCHEMA",
+                    ];
+                    let names: Vec<_> = rows
+                        .into_iter()
+                        .filter_map(|r| r.into_iter().next())
+                        .filter(|n| !hidden.contains(&n.as_str()))
+                        .collect();
                     json_reply(StatusCode::OK, json!(names))
                 }
                 Err(e) => fail(e),
@@ -472,14 +634,22 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
             };
             match query(inst, sys_db, sql, 1000) {
                 Ok((_, rows, _)) => {
-                    let names: Vec<String> = rows.into_iter().filter_map(|r| r.into_iter().next()).collect();
-                    json_reply(StatusCode::OK, links_json(&names, &paddock_core::dbshare::Shares::load(None)))
+                    let names: Vec<String> = rows
+                        .into_iter()
+                        .filter_map(|r| r.into_iter().next())
+                        .collect();
+                    json_reply(
+                        StatusCode::OK,
+                        links_json(&names, &paddock_core::dbshare::Shares::load(None)),
+                    )
                 }
                 Err(e) => fail(e),
             }
         }
         (&Method::GET, "/database/tables.json") => {
-            let Some(db) = db else { return err(StatusCode::BAD_REQUEST, "db required") };
+            let Some(db) = db else {
+                return err(StatusCode::BAD_REQUEST, "db required");
+            };
             // Estimates (the catalog's own statistics), so a huge table never stalls the list.
             let sql = match inst.kind {
                 Kind::Pg => {
@@ -499,11 +669,19 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
             }
         }
         (&Method::GET, "/database/table.json") => {
-            let (Some(db), Some(table)) = (db, get("table")) else { return err(StatusCode::BAD_REQUEST, "db and table required") };
+            let (Some(db), Some(table)) = (db, get("table")) else {
+                return err(StatusCode::BAD_REQUEST, "db and table required");
+            };
             if !valid_ident(&table) {
                 return err(StatusCode::BAD_REQUEST, "unsupported table name");
             }
-            let (size, page) = (get("size").and_then(|s| s.parse().ok()).unwrap_or(50u64).clamp(1, MAX_PAGE), get("page").and_then(|s| s.parse().ok()).unwrap_or(0u64));
+            let (size, page) = (
+                get("size")
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(50u64)
+                    .clamp(1, MAX_PAGE),
+                get("page").and_then(|s| s.parse().ok()).unwrap_or(0u64),
+            );
             let k = inst.kind;
             let t = quote_lit(&table);
             let (cols_sql, idx_sql) = if k == Kind::Ch {
@@ -534,13 +712,29 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
                 }
                 let names: Vec<&str> = cols.iter().map(|c| c[0].as_str()).collect();
                 // ClickHouse escapes a backtick with a backslash, not by doubling it: keep to plain names.
-                let sort = get("sort").filter(|s| names.contains(&s.as_str()) && (k != Kind::Ch || valid_ident(s)));
+                let sort = get("sort")
+                    .filter(|s| names.contains(&s.as_str()) && (k != Kind::Ch || valid_ident(s)));
                 let desc = get("dir").as_deref() == Some("desc");
                 let (_, idx, _) = query(inst, &db, &idx_sql, 200)?;
-                let (_, n, _) = query(inst, &db, &format!("SELECT COUNT(*) FROM {}", quote_ident(k, &table)), 1)?;
-                let (head, mut rows, more) = query(inst, &db, &page_sql(k, &table, sort.as_deref().map(|s| (s, desc)), size, page), size as usize)?;
+                let (_, n, _) = query(
+                    inst,
+                    &db,
+                    &format!("SELECT COUNT(*) FROM {}", quote_ident(k, &table)),
+                    1,
+                )?;
+                let (head, mut rows, more) = query(
+                    inst,
+                    &db,
+                    &page_sql(k, &table, sort.as_deref().map(|s| (s, desc)), size, page),
+                    size as usize,
+                )?;
                 if !authed {
-                    let masked: Vec<usize> = head.iter().enumerate().filter(|(_, h)| is_secret_col(h)).map(|(i, _)| i).collect();
+                    let masked: Vec<usize> = head
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, h)| is_secret_col(h))
+                        .map(|(i, _)| i)
+                        .collect();
                     for r in &mut rows {
                         for &i in &masked {
                             if r.get(i).is_some_and(|c| !c.is_empty()) {
@@ -564,7 +758,9 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
             }
         }
         (&Method::POST, "/database/sql") => {
-            let (Some(db), Some(sql)) = (db, get("sql")) else { return err(StatusCode::BAD_REQUEST, "db and sql required") };
+            let (Some(db), Some(sql)) = (db, get("sql")) else {
+                return err(StatusCode::BAD_REQUEST, "db and sql required");
+            };
             let checked = match inst.kind {
                 Kind::Ch => classify_with(&sql, CH_DENY),
                 Kind::Lite => classify_with(&sql, LITE_DENY),
@@ -575,7 +771,10 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
             }
             let started = Instant::now();
             match query(inst, &db, &sql, RUN_ROWS) {
-                Ok((columns, rows, more)) => json_reply(StatusCode::OK, json!({"columns": columns, "rows": rows, "truncated": more, "limit": RUN_ROWS, "ms": started.elapsed().as_millis() as u64})),
+                Ok((columns, rows, more)) => json_reply(
+                    StatusCode::OK,
+                    json!({"columns": columns, "rows": rows, "truncated": more, "limit": RUN_ROWS, "ms": started.elapsed().as_millis() as u64}),
+                ),
                 Err(e) => fail(e),
             }
         }
@@ -627,7 +826,17 @@ mod tests {
     #[test]
     fn links_json_lists_tests_and_hides_env_values() {
         use paddock_core::dbshare::{ShareLink, Shares};
-        let names: Vec<String> = ["shop", "shop_test", "shop_test_2", "orphan_test", "shop@main", "other"].iter().map(|s| s.to_string()).collect();
+        let names: Vec<String> = [
+            "shop",
+            "shop_test",
+            "shop_test_2",
+            "orphan_test",
+            "shop@main",
+            "other",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         let mut shares = Shares::default();
         shares
             .add(ShareLink {
@@ -643,10 +852,19 @@ mod tests {
         let v = links_json(&names, &shares);
         let tests = v["tests"].as_array().unwrap();
         assert_eq!(tests.len(), 3);
-        assert_eq!(tests[0], json!({"name": "shop_test", "base": "shop", "base_exists": true}));
-        assert_eq!(tests[2]["base_exists"], false, "orphan_test has no orphan database");
+        assert_eq!(
+            tests[0],
+            json!({"name": "shop_test", "base": "shop", "base_exists": true})
+        );
+        assert_eq!(
+            tests[2]["base_exists"], false,
+            "orphan_test has no orphan database"
+        );
         assert_eq!(v["shares"][0]["owner"], "a");
-        assert!(!v.to_string().contains("hunter2"), "saved secrets never reach the page");
+        assert!(
+            !v.to_string().contains("hunter2"),
+            "saved secrets never reach the page"
+        );
     }
 
     #[test]
@@ -776,13 +994,20 @@ mod tests {
             "select '\\'' from t",
             "select * from URL('http://x', CSV)",
         ] {
-            assert!(classify_with(bad, CH_DENY).is_err(), "{bad:?} should be refused");
+            assert!(
+                classify_with(bad, CH_DENY).is_err(),
+                "{bad:?} should be refused"
+            );
         }
     }
 
     #[test]
     fn sqlite_denies_file_functions_and_attach() {
-        for ok in ["select * from users limit 5", "select name from sqlite_master where type = 'table'", "select * from pragma_table_info('users')"] {
+        for ok in [
+            "select * from users limit 5",
+            "select name from sqlite_master where type = 'table'",
+            "select * from pragma_table_info('users')",
+        ] {
             assert_eq!(classify_with(ok, LITE_DENY), Ok(()), "{ok:?}");
         }
         for bad in [
@@ -801,31 +1026,87 @@ mod tests {
             "delete from t",
             "with x as (select 1) insert into t select * from x",
         ] {
-            assert!(classify_with(bad, LITE_DENY).is_err(), "{bad:?} should be refused");
+            assert!(
+                classify_with(bad, LITE_DENY).is_err(),
+                "{bad:?} should be refused"
+            );
         }
     }
 
     #[test]
     fn clickhouse_and_sqlite_pages_quote_like_their_dialect() {
-        assert_eq!(page_sql(Kind::Ch, "events", Some(("ts", true)), 25, 2), "SELECT * FROM `events` ORDER BY `ts` DESC LIMIT 25 OFFSET 50");
-        assert_eq!(page_sql(Kind::Lite, "users", None, 50, 0), "SELECT * FROM \"users\" LIMIT 50 OFFSET 0");
+        assert_eq!(
+            page_sql(Kind::Ch, "events", Some(("ts", true)), 25, 2),
+            "SELECT * FROM `events` ORDER BY `ts` DESC LIMIT 25 OFFSET 50"
+        );
+        assert_eq!(
+            page_sql(Kind::Lite, "users", None, 50, 0),
+            "SELECT * FROM \"users\" LIMIT 50 OFFSET 0"
+        );
         // SQLite and ClickHouse print CSV, MySQL prints tab-separated text.
-        assert_eq!(table_of(Kind::Lite, "a,b\n1,x\n", 5), (vec!["a".into(), "b".into()], vec![vec!["1".into(), "x".into()]], false));
-        assert_eq!(table_of(Kind::Ch, "\"a\"\n1\n", 5).1, vec![vec!["1".to_string()]]);
+        assert_eq!(
+            table_of(Kind::Lite, "a,b\n1,x\n", 5),
+            (
+                vec!["a".into(), "b".into()],
+                vec![vec!["1".into(), "x".into()]],
+                false
+            )
+        );
+        assert_eq!(
+            table_of(Kind::Ch, "\"a\"\n1\n", 5).1,
+            vec![vec!["1".to_string()]]
+        );
     }
 
     #[test]
     fn every_family_has_snippets_in_all_six_languages() {
         // The families `family()` can return, bar `pg`/`my` (their own builder) and `other`.
-        for fam in ["clickhouse", "sqlite", "cockroach", "redis", "mongo", "amqp", "nats", "elasticsearch", "surreal", "influx"] {
-            let block = PAGE.split(&format!("\n  {fam}: {{")).nth(1).unwrap_or_else(|| panic!("no snippets for {fam}")).split("\n  },").next().unwrap();
+        for fam in [
+            "clickhouse",
+            "sqlite",
+            "cockroach",
+            "redis",
+            "mongo",
+            "amqp",
+            "nats",
+            "elasticsearch",
+            "surreal",
+            "influx",
+        ] {
+            let block = PAGE
+                .split(&format!("\n  {fam}: {{"))
+                .nth(1)
+                .unwrap_or_else(|| panic!("no snippets for {fam}"))
+                .split("\n  },")
+                .next()
+                .unwrap();
             for lang in ["go", "rust", "php", "node", "python", "ruby"] {
-                assert!(block.contains(&format!("\n    {lang}: ")), "{fam} lacks {lang}");
+                assert!(
+                    block.contains(&format!("\n    {lang}: ")),
+                    "{fam} lacks {lang}"
+                );
             }
         }
         // What the daemon calls a family is what the page keys its snippets by.
-        let mk = |e: &str| Inst { name: e.into(), engine: e.into(), port: 1, kind: Kind::Other, key: "1".into(), file: None };
-        for (engine, fam) in [("cockroachdb", "cockroach"), ("keydb", "redis"), ("mongodb", "mongo"), ("rabbitmq", "amqp"), ("nats", "nats"), ("elasticsearch", "elasticsearch"), ("opensearch", "elasticsearch"), ("surrealdb", "surreal"), ("influxdb", "influx")] {
+        let mk = |e: &str| Inst {
+            name: e.into(),
+            engine: e.into(),
+            port: 1,
+            kind: Kind::Other,
+            key: "1".into(),
+            file: None,
+        };
+        for (engine, fam) in [
+            ("cockroachdb", "cockroach"),
+            ("keydb", "redis"),
+            ("mongodb", "mongo"),
+            ("rabbitmq", "amqp"),
+            ("nats", "nats"),
+            ("elasticsearch", "elasticsearch"),
+            ("opensearch", "elasticsearch"),
+            ("surrealdb", "surreal"),
+            ("influxdb", "influx"),
+        ] {
             assert_eq!(family(&mk(engine)), fam, "{engine}");
             assert!(PAGE.contains(&format!("\n  {fam}: {{")), "{fam}");
         }
@@ -833,20 +1114,59 @@ mod tests {
 
     #[test]
     fn instances_say_what_they_can_browse() {
-        let mk = |engine: &str, kind: Kind, port: u16| Inst { name: engine.into(), engine: engine.into(), port, kind, key: port.to_string(), file: None };
+        let mk = |engine: &str, kind: Kind, port: u16| Inst {
+            name: engine.into(),
+            engine: engine.into(),
+            port,
+            kind,
+            key: port.to_string(),
+            file: None,
+        };
         let v = instance_json(&mk("rabbitmq", Kind::Other, 5672));
-        assert_eq!((v["browse"].as_str(), v["family"].as_str()), (Some("none"), Some("amqp")));
+        assert_eq!(
+            (v["browse"].as_str(), v["family"].as_str()),
+            (Some("none"), Some("amqp"))
+        );
         assert_eq!(v["ui"], "http://127.0.0.1:15672");
         assert_eq!(v["env"]["AMQP_URL"], "amqp://guest:guest@127.0.0.1:5672");
         let v = instance_json(&mk("clickhouse", Kind::Ch, 8123));
-        assert_eq!((v["browse"].as_str(), v["family"].as_str(), v["id"].as_str()), (Some("clickhouse"), Some("clickhouse"), Some("8123")));
-        assert_eq!(instance_json(&mk("postgres", Kind::Pg, 5432))["browse"], "sql");
-        assert_eq!(instance_json(&mk("mongodb", Kind::Other, 27017))["family"], "mongo");
-        assert_eq!(instance_json(&mk("keydb", Kind::Other, 6379))["family"], "redis");
-        assert_eq!(instance_json(&mk("cockroachdb", Kind::Other, 26257))["family"], "cockroach");
-        let lite = Inst { name: "shop: db.sqlite".into(), engine: "sqlite".into(), port: 0, kind: Kind::Lite, key: "sqlite:shop:db.sqlite".into(), file: None };
+        assert_eq!(
+            (v["browse"].as_str(), v["family"].as_str(), v["id"].as_str()),
+            (Some("clickhouse"), Some("clickhouse"), Some("8123"))
+        );
+        assert_eq!(
+            instance_json(&mk("postgres", Kind::Pg, 5432))["browse"],
+            "sql"
+        );
+        assert_eq!(
+            instance_json(&mk("mongodb", Kind::Other, 27017))["family"],
+            "mongo"
+        );
+        assert_eq!(
+            instance_json(&mk("keydb", Kind::Other, 6379))["family"],
+            "redis"
+        );
+        assert_eq!(
+            instance_json(&mk("cockroachdb", Kind::Other, 26257))["family"],
+            "cockroach"
+        );
+        let lite = Inst {
+            name: "shop: db.sqlite".into(),
+            engine: "sqlite".into(),
+            port: 0,
+            kind: Kind::Lite,
+            key: "sqlite:shop:db.sqlite".into(),
+            file: None,
+        };
         let v = instance_json(&lite);
-        assert_eq!((v["browse"].as_str(), v["family"].as_str(), v["id"].as_str()), (Some("sqlite"), Some("sqlite"), Some("sqlite:shop:db.sqlite")));
+        assert_eq!(
+            (v["browse"].as_str(), v["family"].as_str(), v["id"].as_str()),
+            (
+                Some("sqlite"),
+                Some("sqlite"),
+                Some("sqlite:shop:db.sqlite")
+            )
+        );
         assert!(browsable(Kind::Ch) && browsable(Kind::Lite) && !browsable(Kind::Other));
     }
 
@@ -855,15 +1175,37 @@ mod tests {
         assert_eq!(quote_ident(Kind::Pg, "we\"ird"), "\"we\"\"ird\"");
         assert_eq!(quote_ident(Kind::My, "we`ird"), "`we``ird`");
         assert_eq!(quote_lit("o'brien"), "'o''brien'");
-        assert_eq!(page_sql(Kind::Pg, "users", None, 50, 0), "SELECT * FROM \"users\" LIMIT 50 OFFSET 0");
-        assert_eq!(page_sql(Kind::My, "users", Some(("created_at", true)), 25, 3), "SELECT * FROM `users` ORDER BY `created_at` DESC LIMIT 25 OFFSET 75");
-        assert_eq!(page_sql(Kind::Pg, "t", Some(("a\"b", false)), 10_000, 2), "SELECT * FROM \"t\" ORDER BY \"a\"\"b\" ASC LIMIT 200 OFFSET 400");
-        assert_eq!(page_sql(Kind::Pg, "t", None, 0, u64::MAX), format!("SELECT * FROM \"t\" LIMIT 1 OFFSET {}", 1u64 << 40));
+        assert_eq!(
+            page_sql(Kind::Pg, "users", None, 50, 0),
+            "SELECT * FROM \"users\" LIMIT 50 OFFSET 0"
+        );
+        assert_eq!(
+            page_sql(Kind::My, "users", Some(("created_at", true)), 25, 3),
+            "SELECT * FROM `users` ORDER BY `created_at` DESC LIMIT 25 OFFSET 75"
+        );
+        assert_eq!(
+            page_sql(Kind::Pg, "t", Some(("a\"b", false)), 10_000, 2),
+            "SELECT * FROM \"t\" ORDER BY \"a\"\"b\" ASC LIMIT 200 OFFSET 400"
+        );
+        assert_eq!(
+            page_sql(Kind::Pg, "t", None, 0, u64::MAX),
+            format!("SELECT * FROM \"t\" LIMIT 1 OFFSET {}", 1u64 << 40)
+        );
         assert!(valid_ident("users") && valid_ident("wp_posts$1") && valid_ident("a-b"));
         for bad in ["host=evil.test", "postgresql://u@h/db", "a b", "x;y"] {
             assert!(!valid_ident(bad), "{bad}");
         }
-        for bad in ["", "a b", "a;b", "a'b", "a\"b", "a`b", "a\\b", "é", &"x".repeat(65)] {
+        for bad in [
+            "",
+            "a b",
+            "a;b",
+            "a'b",
+            "a\"b",
+            "a`b",
+            "a\\b",
+            "é",
+            &"x".repeat(65),
+        ] {
             assert!(!valid_ident(bad), "{bad:?}");
         }
     }
@@ -871,7 +1213,15 @@ mod tests {
     #[test]
     fn parses_client_output() {
         let csv = parse_csv("id,note\n1,\"a,b\"\n2,\"line1\nline2 \"\"q\"\"\"\n3,\n");
-        assert_eq!(csv, vec![vec!["id", "note"], vec!["1", "a,b"], vec!["2", "line1\nline2 \"q\""], vec!["3", ""]]);
+        assert_eq!(
+            csv,
+            vec![
+                vec!["id", "note"],
+                vec!["1", "a,b"],
+                vec!["2", "line1\nline2 \"q\""],
+                vec!["3", ""]
+            ]
+        );
         let batch = parse_batch("id\tnote\n1\ta\\tb\\nc\\\\d\n2\tNULL\n");
         assert_eq!(batch[1], vec!["1", "a\tb\nc\\d"]);
         assert_eq!(batch[2], vec!["2", "NULL"]);
@@ -886,7 +1236,13 @@ mod tests {
 
     #[test]
     fn secret_columns_are_recognised() {
-        for c in ["password", "Password_Hash", "api_token", "remember_token", "client_secret"] {
+        for c in [
+            "password",
+            "Password_Hash",
+            "api_token",
+            "remember_token",
+            "client_secret",
+        ] {
             assert!(is_secret_col(c), "{c}");
         }
         for c in ["id", "email", "name", "created_at"] {

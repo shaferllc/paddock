@@ -420,7 +420,10 @@ async fn replay(state_: &DaemonState, site: &str, id: Option<u64>, raw: bool) ->
 pub const PAGE: &str = include_str!("requests.html");
 
 pub fn handles(path: &str) -> bool {
-    matches!(path, "/requests" | "/requests.json" | "/requests/ctl" | "/requests/replay")
+    matches!(
+        path,
+        "/requests" | "/requests.json" | "/requests/ctl" | "/requests/replay"
+    )
 }
 
 const MAX_LIST: usize = 1000;
@@ -435,10 +438,18 @@ fn curl_of(v: &reqlog::View) -> String {
     let mut out = format!(
         "curl -X {} {}",
         sq(&v.method),
-        sq(&format!("{}://{}{}", if v.https { "https" } else { "http" }, v.host, v.target))
+        sq(&format!(
+            "{}://{}{}",
+            if v.https { "https" } else { "http" },
+            v.host,
+            v.target
+        ))
     );
     for (k, val) in &v.request_headers {
-        if !matches!(k.to_ascii_lowercase().as_str(), "host" | "content-length" | "accept-encoding") {
+        if !matches!(
+            k.to_ascii_lowercase().as_str(),
+            "host" | "content-length" | "accept-encoding"
+        ) {
             out.push_str(&format!(" -H {}", sq(&format!("{k}: {val}"))));
         }
     }
@@ -460,8 +471,15 @@ fn list_json(after: u64, site: Option<&str>) -> serde_json::Value {
         if site.is_some_and(|f| f != s) {
             continue;
         }
-        for c in st.cap.list(&s, reqlog::RING_CAP).into_iter().take_while(|c| c.id > after) {
-            let size = reqlog::header(&c.resp_headers, "content-length").parse::<u64>().ok();
+        for c in st
+            .cap
+            .list(&s, reqlog::RING_CAP)
+            .into_iter()
+            .take_while(|c| c.id > after)
+        {
+            let size = reqlog::header(&c.resp_headers, "content-length")
+                .parse::<u64>()
+                .ok();
             rows.push((
                 c.id,
                 json!({"id": c.id, "site": s, "environment": "local", "at_ms": c.at_ms, "method": c.method,
@@ -489,10 +507,19 @@ pub(crate) fn timeline_rows(limit: usize) -> Vec<crate::timeline::CapRow> {
         .enabled_sites()
         .iter()
         .flat_map(|s| {
-            st.cap.list(s, limit).into_iter().filter(|c| !c.replay).map(move |c| crate::timeline::CapRow {
-                site: s.clone(), id: c.id, end_ms: c.at_ms, dur_ms: c.duration_ms, method: c.method.clone(),
-                target: reqlog::redact_target(&c.target), status: c.status,
-            })
+            st.cap
+                .list(s, limit)
+                .into_iter()
+                .filter(|c| !c.replay)
+                .map(move |c| crate::timeline::CapRow {
+                    site: s.clone(),
+                    id: c.id,
+                    end_ms: c.at_ms,
+                    dur_ms: c.duration_ms,
+                    method: c.method.clone(),
+                    target: reqlog::redact_target(&c.target),
+                    status: c.status,
+                })
         })
         .collect();
     rows.sort_by_key(|r| std::cmp::Reverse(r.end_ms));
@@ -502,9 +529,18 @@ pub(crate) fn timeline_rows(limit: usize) -> Vec<crate::timeline::CapRow> {
 
 pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dumps::DumpsBody> {
     use hyper::{Method, StatusCode};
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
     let plain = |s: StatusCode, m: &'static str| crate::tinker::reply(s, "text/plain", m);
-    if !crate::tinker::same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    if !crate::tinker::same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return plain(StatusCode::FORBIDDEN, "forbidden");
     }
     let token = crate::tinker::token_ok(hdr("x-paddock-tinker").as_deref());
@@ -517,7 +553,9 @@ pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dump
             .map(str::to_string)
     };
     match (&method, path.as_str()) {
-        (&Method::GET, "/requests") => crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", PAGE),
+        (&Method::GET, "/requests") => {
+            crate::tinker::reply(StatusCode::OK, "text/html; charset=utf-8", PAGE)
+        }
         (&Method::GET, "/requests.json") => {
             let site = q("site").map(|s| s.to_lowercase());
             let Some(id) = q("id").and_then(|v| v.parse::<u64>().ok()) else {
@@ -555,7 +593,11 @@ pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<crate::dump
             jreply(if path == "/requests/replay" {
                 replay_local(&site, v["id"].as_u64()).await
             } else {
-                ctl(v["action"].as_str().unwrap_or(""), &site, v["on"].as_bool().unwrap_or(false))
+                ctl(
+                    v["action"].as_str().unwrap_or(""),
+                    &site,
+                    v["on"].as_bool().unwrap_or(false),
+                )
             })
         }
         _ => plain(StatusCode::NOT_FOUND, "not found"),
@@ -594,7 +636,9 @@ fn ctl(action: &str, site: &str, on: bool) -> serde_json::Value {
 /// local site.
 async fn replay_local(site: &str, id: Option<u64>) -> serde_json::Value {
     let fail = |m: String| json!({"ok": false, "error": m});
-    let Some(id) = id else { return fail("missing id".into()) };
+    let Some(id) = id else {
+        return fail("missing id".into());
+    };
     let original = match state().lock().unwrap().cap.get(site, id) {
         Some(c) => c.clone(),
         None => return fail("that request is gone".into()),
@@ -604,16 +648,29 @@ async fn replay_local(site: &str, id: Option<u64>) -> serde_json::Value {
         Err(e) => return fail(format!("{e} (turn on body capture first to replay POSTs)")),
     };
     let host = {
-        let Ok(p) = paddock_core::paths::local_config(None) else { return fail("no config".into()) };
-        let Ok(cfg) = paddock_core::config::LocalConfig::load(&p) else { return fail("no config".into()) };
-        match paddock_core::sites::resolve(&cfg).into_iter().find(|s| s.name == site) {
+        let Ok(p) = paddock_core::paths::local_config(None) else {
+            return fail("no config".into());
+        };
+        let Ok(cfg) = paddock_core::config::LocalConfig::load(&p) else {
+            return fail("no config".into());
+        };
+        match paddock_core::sites::resolve(&cfg)
+            .into_iter()
+            .find(|s| s.name == site)
+        {
             Some(s) => s.host(),
             None => return fail(format!("no site named `{site}`")),
         }
     };
-    let mut b = Request::builder().method(rr.method.as_str()).uri(&rr.target).header("host", &host);
+    let mut b = Request::builder()
+        .method(rr.method.as_str())
+        .uri(&rr.target)
+        .header("host", &host);
     for (k, v) in &rr.headers {
-        if let (Ok(k), Ok(v)) = (HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(v)) {
+        if let (Ok(k), Ok(v)) = (
+            HeaderName::from_bytes(k.as_bytes()),
+            HeaderValue::from_str(v),
+        ) {
             b = b.header(k, v);
         }
     }
@@ -734,7 +791,10 @@ mod tests {
         let safe = curl_of(&c.view(false));
         assert!(!safe.contains("s3") && !safe.contains("abc"), "{safe}");
         let raw = curl_of(&c.view(true));
-        assert!(raw.starts_with("curl -X 'POST' 'https://a.test/x?token=abc&q=it'\\''s'"), "{raw}");
+        assert!(
+            raw.starts_with("curl -X 'POST' 'https://a.test/x?token=abc&q=it'\\''s'"),
+            "{raw}"
+        );
         assert!(raw.contains("-H 'Authorization: Bearer s3'") && !raw.contains("Host:"));
         assert!(raw.contains("--data-raw '{\"k\":\"it'\\''s\"}'"), "{raw}");
     }

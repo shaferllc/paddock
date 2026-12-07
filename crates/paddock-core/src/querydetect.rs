@@ -31,15 +31,31 @@ pub struct Thresholds {
 
 impl Default for Thresholds {
     fn default() -> Self {
-        Thresholds { n1_min_repeats: 10, slow_query_ms: 100.0, slow_route_floor_ms: 500.0, slow_route_factor: 3.0 }
+        Thresholds {
+            n1_min_repeats: 10,
+            slow_query_ms: 100.0,
+            slow_route_floor_ms: 500.0,
+            slow_route_factor: 3.0,
+        }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Finding {
-    N1 { site: String, request: String, shape: String, count: u32, total_ms: f64 },
-    SlowQuery { site: String, request: String, shape: String, ms: f64 },
+    N1 {
+        site: String,
+        request: String,
+        shape: String,
+        count: u32,
+        total_ms: f64,
+    },
+    SlowQuery {
+        site: String,
+        request: String,
+        shape: String,
+        ms: f64,
+    },
 }
 
 /// Collapse a query to its shape: whitespace squeezed, literals and digit runs
@@ -120,7 +136,11 @@ impl Default for QueryDetector {
 
 impl QueryDetector {
     pub fn new(th: Thresholds) -> Self {
-        QueryDetector { th, requests: HashMap::new(), order: VecDeque::new() }
+        QueryDetector {
+            th,
+            requests: HashMap::new(),
+            order: VecDeque::new(),
+        }
     }
 
     /// Observe one query. An empty `request` can't be grouped, so it is only
@@ -136,7 +156,12 @@ impl QueryDetector {
         let ms = if ms.is_finite() && ms >= 0.0 { ms } else { 0.0 };
         let mut out = Vec::new();
         if ms >= self.th.slow_query_ms {
-            out.push(Finding::SlowQuery { site: site.clone(), request: request.clone(), shape: shape_s.clone(), ms });
+            out.push(Finding::SlowQuery {
+                site: site.clone(),
+                request: request.clone(),
+                shape: shape_s.clone(),
+                ms,
+            });
         }
         if request.is_empty() {
             return out;
@@ -158,7 +183,13 @@ impl QueryDetector {
         s.count = s.count.saturating_add(1);
         s.total_ms += ms;
         if s.count == self.th.n1_min_repeats {
-            out.push(Finding::N1 { site, request, shape: shape_s, count: s.count, total_ms: s.total_ms });
+            out.push(Finding::N1 {
+                site,
+                request,
+                shape: shape_s,
+                count: s.count,
+                total_ms: s.total_ms,
+            });
         }
         out
     }
@@ -170,13 +201,19 @@ impl QueryDetector {
         if p["type"] != "query" {
             return Vec::new();
         }
-        let sql = p["sql"].as_str().or_else(|| p["raw_sql"].as_str()).unwrap_or("");
+        let sql = p["sql"]
+            .as_str()
+            .or_else(|| p["raw_sql"].as_str())
+            .unwrap_or("");
         let request = match &p["request"] {
             Value::String(s) => s.clone(),
             Value::Number(n) => n.to_string(),
             _ => String::new(),
         };
-        let ms = ["time_ms", "duration_ms"].iter().find_map(|k| p[*k].as_f64()).unwrap_or(0.0);
+        let ms = ["time_ms", "duration_ms"]
+            .iter()
+            .find_map(|k| p[*k].as_f64())
+            .unwrap_or(0.0);
         self.observe(p["site"].as_str().unwrap_or(""), &request, sql, ms)
     }
 
@@ -187,13 +224,16 @@ impl QueryDetector {
             .requests
             .iter()
             .flat_map(|((site, request), shapes)| {
-                shapes.iter().filter(|(_, s)| s.count >= self.th.n1_min_repeats).map(move |(sh, s)| Finding::N1 {
-                    site: site.clone(),
-                    request: request.clone(),
-                    shape: sh.clone(),
-                    count: s.count,
-                    total_ms: s.total_ms,
-                })
+                shapes
+                    .iter()
+                    .filter(|(_, s)| s.count >= self.th.n1_min_repeats)
+                    .map(move |(sh, s)| Finding::N1 {
+                        site: site.clone(),
+                        request: request.clone(),
+                        shape: sh.clone(),
+                        count: s.count,
+                        total_ms: s.total_ms,
+                    })
             })
             .collect();
         v.sort_by_key(|f| match f {
@@ -219,7 +259,10 @@ mod tests {
             shape("select  * from users where id = 42 and name = 'bob' and t1.x > 3.5"),
             "select * from users where id = ? and name = ? and t1.x > ?"
         );
-        assert_eq!(shape("select * from users where id = 7"), shape("select *  from users where id = 99"));
+        assert_eq!(
+            shape("select * from users where id = 7"),
+            shape("select *  from users where id = 99")
+        );
     }
 
     #[test]
@@ -227,14 +270,23 @@ mod tests {
         let mut d = QueryDetector::default();
         let mut n1 = 0;
         for i in 0..25 {
-            n1 += d.observe("app", "r1", &format!("select * from users where id = {i}"), 1.0).len();
+            n1 += d
+                .observe(
+                    "app",
+                    "r1",
+                    &format!("select * from users where id = {i}"),
+                    1.0,
+                )
+                .len();
         }
         assert_eq!(n1, 1);
         assert!(matches!(&d.n1_now()[0], Finding::N1 { count: 25, .. }));
         // Same shape spread over requests, or below the threshold: nothing.
         let mut d = QueryDetector::default();
         for i in 0..40 {
-            assert!(d.observe("app", &format!("r{i}"), "select 1 from t", 1.0).is_empty());
+            assert!(d
+                .observe("app", &format!("r{i}"), "select 1 from t", 1.0)
+                .is_empty());
         }
         for _ in 0..9 {
             assert!(d.observe("app", "x", "select * from a", 1.0).is_empty());
@@ -246,19 +298,32 @@ mod tests {
     fn slow_queries_need_no_request_id() {
         let mut d = QueryDetector::default();
         assert!(d.observe("a", "", "select 1", 99.9).is_empty());
-        assert!(matches!(&d.observe("a", "", "select 2", 100.0)[..], [Finding::SlowQuery { .. }]));
+        assert!(matches!(
+            &d.observe("a", "", "select 2", 100.0)[..],
+            [Finding::SlowQuery { .. }]
+        ));
     }
 
     #[test]
     fn events_are_parsed_and_non_queries_ignored() {
-        let mut d = QueryDetector::new(Thresholds { n1_min_repeats: 2, ..Default::default() });
+        let mut d = QueryDetector::new(Thresholds {
+            n1_min_repeats: 2,
+            ..Default::default()
+        });
         let q = json!({"type": "query", "site": "s", "request": 7, "raw_sql": "select 1", "time_ms": 150.0});
         let f = d.observe_event(&q);
         assert!(matches!(&f[..], [Finding::SlowQuery { request, .. }] if request == "7"));
-        assert!(matches!(&d.observe_event(&q)[..], [Finding::SlowQuery { .. }, Finding::N1 { count: 2, .. }]));
-        assert!(d.observe_event(&json!({"type": "request", "sql": "select 1"})).is_empty());
+        assert!(matches!(
+            &d.observe_event(&q)[..],
+            [Finding::SlowQuery { .. }, Finding::N1 { count: 2, .. }]
+        ));
+        assert!(d
+            .observe_event(&json!({"type": "request", "sql": "select 1"}))
+            .is_empty());
         assert!(d.observe_event(&json!("junk")).is_empty());
-        assert!(d.observe_event(&json!({"type": "query", "sql": 5, "request": [1]})).is_empty());
+        assert!(d
+            .observe_event(&json!({"type": "query", "sql": 5, "request": [1]}))
+            .is_empty());
     }
 
     #[test]
@@ -275,17 +340,32 @@ mod tests {
         // Huge keys and statements are clipped, not stored whole.
         let big = "x".repeat(1_000_000);
         d.observe(&big, &big, &format!("select '{big}"), 1.0);
-        assert!(d.requests.keys().all(|(a, b)| a.len() <= MAX_KEY && b.len() <= MAX_KEY));
-        assert!(shape(&format!("select {}", "a ".repeat(1_000_000))).chars().count() <= MAX_KEY + 1);
+        assert!(d
+            .requests
+            .keys()
+            .all(|(a, b)| a.len() <= MAX_KEY && b.len() <= MAX_KEY));
+        assert!(
+            shape(&format!("select {}", "a ".repeat(1_000_000)))
+                .chars()
+                .count()
+                <= MAX_KEY + 1
+        );
         // Non-finite / negative durations are never slow.
         assert!(d.observe("s", "z", "select 9", f64::INFINITY).is_empty());
     }
 
     #[test]
     fn the_threshold_is_configurable() {
-        let mut d = QueryDetector::new(Thresholds { n1_min_repeats: 3, slow_query_ms: 5.0, ..Default::default() });
+        let mut d = QueryDetector::new(Thresholds {
+            n1_min_repeats: 3,
+            slow_query_ms: 5.0,
+            ..Default::default()
+        });
         d.observe("a", "r", "select 1 from t", 1.0);
         d.observe("a", "r", "select 2 from t", 1.0);
-        assert!(matches!(&d.observe("a", "r", "select 3 from t", 6.0)[..], [Finding::SlowQuery { .. }, Finding::N1 { .. }]));
+        assert!(matches!(
+            &d.observe("a", "r", "select 3 from t", 6.0)[..],
+            [Finding::SlowQuery { .. }, Finding::N1 { .. }]
+        ));
     }
 }

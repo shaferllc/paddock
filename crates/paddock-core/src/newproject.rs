@@ -1242,8 +1242,14 @@ mod tests {
     #[test]
     fn rails_is_a_thin_wrapper_of_rails_new() {
         let p = build(&opts(Stack::Rails), &env()).unwrap();
-        assert_eq!(ids(&p), ["create", "link", "adapter", "secure", "migrate", "open"]);
-        assert_eq!((p.steps[0].command.as_str(), p.steps[0].cwd.as_deref()), ("rails", Some(Path::new("/Sites"))));
+        assert_eq!(
+            ids(&p),
+            ["create", "link", "adapter", "secure", "migrate", "open"]
+        );
+        assert_eq!(
+            (p.steps[0].command.as_str(), p.steps[0].cwd.as_deref()),
+            ("rails", Some(Path::new("/Sites")))
+        );
         assert_eq!(p.steps[0].args, ["new", "blog", "--database=sqlite3"]);
         assert_eq!(p.steps[2].args, ["adapter", "set", "blog", "rails"]);
         let mig = p.steps.iter().find(|s| s.id == "migrate").unwrap();
@@ -1255,9 +1261,15 @@ mod tests {
         e.services = vec![pg()];
         let p = build(&opts(Stack::Rails), &e).unwrap();
         assert_eq!(p.steps[0].args, ["new", "blog", "--database=postgresql"]);
-        assert!(p.steps.iter().all(|s| !matches!(s.action, Action::MergeEnv { .. })));
+        assert!(p
+            .steps
+            .iter()
+            .all(|s| !matches!(s.action, Action::MergeEnv { .. })));
         let mig = p.steps.iter().find(|s| s.id == "migrate").unwrap();
-        assert!(mig.env.contains(&("DATABASE_URL".into(), "postgresql://postgres@127.0.0.1:5433/blog".into())));
+        assert!(mig.env.contains(&(
+            "DATABASE_URL".into(),
+            "postgresql://postgres@127.0.0.1:5433/blog".into()
+        )));
 
         // Missing generator is reported with its install command; bad requests fail.
         let mut e = env();

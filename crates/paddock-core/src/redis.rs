@@ -77,7 +77,10 @@ fn line<R: BufRead>(r: &mut R) -> Result<String> {
 pub fn read_value<R: BufRead>(r: &mut R, truncated: &mut bool, depth: u8) -> Result<Value> {
     let l = line(r)?;
     let (kind, rest) = l.split_at(l.chars().next().map_or(0, char::len_utf8));
-    let num = || rest.parse::<i64>().map_err(|_| anyhow!("bad RESP number `{rest}`"));
+    let num = || {
+        rest.parse::<i64>()
+            .map_err(|_| anyhow!("bad RESP number `{rest}`"))
+    };
     Ok(match kind {
         "+" => Value::Simple(rest.into()),
         "-" => Value::Error(rest.into()),
@@ -110,9 +113,16 @@ pub fn read_value<R: BufRead>(r: &mut R, truncated: &mut bool, depth: u8) -> Res
             if n > MAX_ARRAY || depth > 3 {
                 bail!("unreasonable RESP array");
             }
-            Value::Array(Some((0..n).map(|_| read_value(r, truncated, depth + 1)).collect::<Result<_>>()?))
+            Value::Array(Some(
+                (0..n)
+                    .map(|_| read_value(r, truncated, depth + 1))
+                    .collect::<Result<_>>()?,
+            ))
         }
-        _ => bail!("not a RESP2 reply: `{}`", l.chars().take(40).collect::<String>()),
+        _ => bail!(
+            "not a RESP2 reply: `{}`",
+            l.chars().take(40).collect::<String>()
+        ),
     })
 }
 
@@ -149,7 +159,9 @@ pub struct Stats {
 pub fn parse_info(text: &str) -> Stats {
     let mut s = Stats::default();
     for l in text.lines() {
-        let Some((k, v)) = l.trim().split_once(':') else { continue };
+        let Some((k, v)) = l.trim().split_once(':') else {
+            continue;
+        };
         let n = || v.parse::<u64>().unwrap_or(0);
         match k {
             "redis_version" | "valkey_version" if s.version.is_empty() => s.version = v.into(),
@@ -157,9 +169,14 @@ pub fn parse_info(text: &str) -> Stats {
             "keyspace_misses" => s.misses = n(),
             "used_memory_human" => s.used_memory_human = v.into(),
             "connected_clients" => s.connected_clients = n(),
-            _ if k.len() > 2 && k.starts_with("db") && k[2..].bytes().all(|b| b.is_ascii_digit()) => {
+            _ if k.len() > 2
+                && k.starts_with("db")
+                && k[2..].bytes().all(|b| b.is_ascii_digit()) =>
+            {
                 let f = |name: &str| {
-                    v.split(',').find_map(|p| p.strip_prefix(name)?.strip_prefix('=')?.parse().ok()).unwrap_or(0)
+                    v.split(',')
+                        .find_map(|p| p.strip_prefix(name)?.strip_prefix('=')?.parse().ok())
+                        .unwrap_or(0)
                 };
                 s.databases.push((k.into(), f("keys"), f("expires")));
             }
@@ -183,10 +200,15 @@ impl Client {
     /// Connect to loopback `port`. Callers must have validated the port.
     pub fn connect(port: u16) -> Result<Client> {
         let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        let w = TcpStream::connect_timeout(&addr, TIMEOUT).map_err(|e| anyhow!("can't reach 127.0.0.1:{port}: {e}"))?;
+        let w = TcpStream::connect_timeout(&addr, TIMEOUT)
+            .map_err(|e| anyhow!("can't reach 127.0.0.1:{port}: {e}"))?;
         w.set_read_timeout(Some(TIMEOUT))?;
         w.set_write_timeout(Some(TIMEOUT))?;
-        Ok(Client { r: BufReader::new(w.try_clone()?), w, truncated: false })
+        Ok(Client {
+            r: BufReader::new(w.try_clone()?),
+            w,
+            truncated: false,
+        })
     }
 
     /// Send one command; a server `-ERR` becomes an `Err`.
@@ -200,7 +222,12 @@ impl Client {
     }
 
     /// One `SCAN` step: `(next cursor, keys)`. Cursor `"0"` again means done.
-    pub fn scan(&mut self, cursor: &str, pattern: Option<&str>, count: usize) -> Result<(String, Vec<String>)> {
+    pub fn scan(
+        &mut self,
+        cursor: &str,
+        pattern: Option<&str>,
+        count: usize,
+    ) -> Result<(String, Vec<String>)> {
         let c = count.clamp(1, MAX_ITEMS).to_string();
         let mut args = vec!["SCAN", cursor];
         if let Some(p) = pattern.filter(|p| !p.is_empty()) {
@@ -208,7 +235,9 @@ impl Client {
         }
         args.extend(["COUNT", &c]);
         let v = self.cmd(&args)?;
-        let [next, keys] = v.items() else { bail!("bad SCAN reply") };
+        let [next, keys] = v.items() else {
+            bail!("bad SCAN reply")
+        };
         Ok((next.text(), keys.items().iter().map(Value::text).collect()))
     }
 
@@ -226,7 +255,11 @@ impl Client {
     /// Type, TTL, size and a capped copy of the value.
     pub fn key(&mut self, key: &str) -> Result<KeyView> {
         let ty = self.cmd(&["TYPE", key])?.text();
-        let mut kv = KeyView { key: key.into(), ty: ty.clone(), ..Default::default() };
+        let mut kv = KeyView {
+            key: key.into(),
+            ty: ty.clone(),
+            ..Default::default()
+        };
         if ty == "none" {
             return Ok(kv);
         }
@@ -259,7 +292,8 @@ impl Client {
         };
         let per = if ty == "hash" || ty == "zset" { 2 } else { 1 };
         let cap = MAX_ITEMS * per;
-        kv.truncated = self.truncated || items.len() > cap || (ty != "string" && kv.size as usize > MAX_ITEMS);
+        kv.truncated =
+            self.truncated || items.len() > cap || (ty != "string" && kv.size as usize > MAX_ITEMS);
         items.truncate(cap);
         kv.value = items;
         Ok(kv)
@@ -281,7 +315,11 @@ pub fn instances(services: &[ServiceInfo]) -> Vec<Instance> {
     services
         .iter()
         .filter(|s| s.running && matches!(s.engine.as_str(), "redis" | "valkey" | "keydb"))
-        .map(|s| Instance { name: s.name.clone(), engine: s.engine.clone(), port: s.port })
+        .map(|s| Instance {
+            name: s.name.clone(),
+            engine: s.engine.clone(),
+            port: s.port,
+        })
         .collect()
 }
 
@@ -292,9 +330,14 @@ pub fn is_known(known: &[Instance], port: u16) -> bool {
 /// Default instance: the one a project's `.env` points at (loopback host), else the first.
 pub fn default_instance<'a>(known: &'a [Instance], env_text: Option<&str>) -> Option<&'a Instance> {
     let env = env_text.map(crate::health::parse_env).unwrap_or_default();
-    let local = env.get("REDIS_HOST").map_or(true, |h| matches!(h.as_str(), "127.0.0.1" | "localhost" | "::1"));
+    let local = env.get("REDIS_HOST").map_or(true, |h| {
+        matches!(h.as_str(), "127.0.0.1" | "localhost" | "::1")
+    });
     let wanted = env.get("REDIS_PORT").and_then(|p| p.parse::<u16>().ok());
-    wanted.filter(|_| local).and_then(|p| known.iter().find(|i| i.port == p)).or_else(|| known.first())
+    wanted
+        .filter(|_| local)
+        .and_then(|p| known.iter().find(|i| i.port == p))
+        .or_else(|| known.first())
 }
 
 #[cfg(test)]
@@ -316,10 +359,16 @@ mod tests {
         assert_eq!(rd(b"-ERR no\r\n").unwrap(), Value::Error("ERR no".into()));
         assert_eq!(rd(b":-7\r\n").unwrap(), Value::Int(-7));
         assert_eq!(rd(b"$-1\r\n").unwrap(), Value::Bulk(None));
-        assert_eq!(rd(b"$3\r\na\r\n\r\n").unwrap(), Value::Bulk(Some(b"a\r\n".to_vec())));
+        assert_eq!(
+            rd(b"$3\r\na\r\n\r\n").unwrap(),
+            Value::Bulk(Some(b"a\r\n".to_vec()))
+        );
         assert_eq!(
             rd(b"*2\r\n$1\r\n0\r\n*1\r\n:1\r\n").unwrap(),
-            Value::Array(Some(vec![Value::Bulk(Some(b"0".to_vec())), Value::Array(Some(vec![Value::Int(1)]))]))
+            Value::Array(Some(vec![
+                Value::Bulk(Some(b"0".to_vec())),
+                Value::Array(Some(vec![Value::Int(1)]))
+            ]))
         );
         assert!(rd(b"?what\r\n").is_err());
         assert!(rd(b"$5\r\nab").is_err());
@@ -344,7 +393,10 @@ mod tests {
     #[test]
     fn info_parses_and_computes_hit_rate() {
         let s = parse_info("# Server\r\nredis_version:7.2.4\r\nconnected_clients:3\r\nused_memory_human:1.50M\r\nkeyspace_hits:75\r\nkeyspace_misses:25\r\ndb0:keys=10,expires=2,avg_ttl=0\r\ndbfoo:x:y\r\n");
-        assert_eq!((s.version.as_str(), s.hits, s.connected_clients), ("7.2.4", 75, 3));
+        assert_eq!(
+            (s.version.as_str(), s.hits, s.connected_clients),
+            ("7.2.4", 75, 3)
+        );
         assert_eq!(s.hit_rate, Some(0.75));
         assert_eq!(s.databases, vec![("db0".to_string(), 10, 2)]);
         assert_eq!(parse_info("").hit_rate, None);
@@ -352,8 +404,15 @@ mod tests {
 
     fn svc(name: &str, engine: &str, port: u16, running: bool) -> ServiceInfo {
         ServiceInfo {
-            name: name.into(), engine: engine.into(), port, installed: true, running, external: false,
-            version: String::new(), autostart: true, adopted: false,
+            name: name.into(),
+            engine: engine.into(),
+            port,
+            installed: true,
+            running,
+            external: false,
+            version: String::new(),
+            autostart: true,
+            adopted: false,
         }
     }
 
@@ -365,7 +424,10 @@ mod tests {
             svc("old", "redis", 6379, false),
             svc("r", "redis", 6381, true),
         ]);
-        assert_eq!(k.iter().map(|i| i.port).collect::<Vec<_>>(), vec![6380, 6381]);
+        assert_eq!(
+            k.iter().map(|i| i.port).collect::<Vec<_>>(),
+            vec![6380, 6381]
+        );
         assert!(is_known(&k, 6381));
         assert!(!is_known(&k, 5432));
         assert!(!is_known(&k, 6379));
@@ -373,11 +435,29 @@ mod tests {
 
     #[test]
     fn default_follows_the_env_file() {
-        let k = instances(&[svc("a", "valkey", 6380, true), svc("b", "redis", 6381, true)]);
-        assert_eq!(default_instance(&k, Some("REDIS_PORT=6381\n")).unwrap().port, 6381);
-        assert_eq!(default_instance(&k, Some("REDIS_PORT=9999\n")).unwrap().port, 6380);
+        let k = instances(&[
+            svc("a", "valkey", 6380, true),
+            svc("b", "redis", 6381, true),
+        ]);
+        assert_eq!(
+            default_instance(&k, Some("REDIS_PORT=6381\n"))
+                .unwrap()
+                .port,
+            6381
+        );
+        assert_eq!(
+            default_instance(&k, Some("REDIS_PORT=9999\n"))
+                .unwrap()
+                .port,
+            6380
+        );
         // A remote REDIS_HOST isn't one of ours.
-        assert_eq!(default_instance(&k, Some("REDIS_HOST=cache.prod\nREDIS_PORT=6381\n")).unwrap().port, 6380);
+        assert_eq!(
+            default_instance(&k, Some("REDIS_HOST=cache.prod\nREDIS_PORT=6381\n"))
+                .unwrap()
+                .port,
+            6380
+        );
         assert_eq!(default_instance(&k, None).unwrap().port, 6380);
         assert!(default_instance(&[], None).is_none());
     }
@@ -405,9 +485,17 @@ mod tests {
         for i in 0..MAX_ITEMS {
             list.extend(format!("$2\r\n{:02}\r\n", i % 100).bytes());
         }
-        let port = fake(vec![b"+list\r\n".to_vec(), b":-1\r\n".to_vec(), b":500\r\n".to_vec(), list]);
+        let port = fake(vec![
+            b"+list\r\n".to_vec(),
+            b":-1\r\n".to_vec(),
+            b":500\r\n".to_vec(),
+            list,
+        ]);
         let kv = Client::connect(port).unwrap().key("q").unwrap();
-        assert_eq!((kv.ty.as_str(), kv.ttl_ms, kv.size, kv.value.len()), ("list", None, 500, MAX_ITEMS));
+        assert_eq!(
+            (kv.ty.as_str(), kv.ttl_ms, kv.size, kv.value.len()),
+            ("list", None, 500, MAX_ITEMS)
+        );
         assert!(kv.truncated);
     }
 
@@ -415,12 +503,28 @@ mod tests {
     #[test]
     #[ignore]
     fn real_server_roundtrip() {
-        let Some(bin) = std::env::var_os("PADDOCK_TEST_REDIS_BIN") else { return };
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let Some(bin) = std::env::var_os("PADDOCK_TEST_REDIS_BIN") else {
+            return;
+        };
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
         let dir = std::env::temp_dir().join(format!("paddock-redis-{port}"));
         std::fs::create_dir_all(&dir).unwrap();
         let mut child = std::process::Command::new(bin)
-            .args(["--port", &port.to_string(), "--bind", "127.0.0.1", "--save", "", "--appendonly", "no", "--dir"])
+            .args([
+                "--port",
+                &port.to_string(),
+                "--bind",
+                "127.0.0.1",
+                "--save",
+                "",
+                "--appendonly",
+                "no",
+                "--dir",
+            ])
             .arg(&dir)
             .stdout(std::process::Stdio::null())
             .spawn()

@@ -36,15 +36,26 @@ fn known() -> Vec<Inst> {
     crate::services::Services::new()
         .list()
         .into_iter()
-        .filter(|s| catalog::find(&s.engine).is_some_and(|d| d.conn == Conn::S3) && crate::services::port_open(s.port))
-        .map(|s| Inst { name: s.name, engine: s.engine, port: s.port })
+        .filter(|s| {
+            catalog::find(&s.engine).is_some_and(|d| d.conn == Conn::S3)
+                && crate::services::port_open(s.port)
+        })
+        .map(|s| Inst {
+            name: s.name,
+            engine: s.engine,
+            port: s.port,
+        })
         .collect()
 }
 
 fn param(query: &str, name: &str) -> Option<String> {
     query.split('&').find_map(|kv| {
         let (k, v) = kv.split_once('=')?;
-        (k == name).then(|| percent_encoding::percent_decode_str(&v.replace('+', " ")).decode_utf8_lossy().into_owned())
+        (k == name).then(|| {
+            percent_encoding::percent_decode_str(&v.replace('+', " "))
+                .decode_utf8_lossy()
+                .into_owned()
+        })
     })
 }
 
@@ -57,7 +68,9 @@ fn client_for(known: &[Inst], port: Option<&str>) -> Option<Client> {
 
 /// The `.env` map for an instance, with the secret hidden unless `authed`.
 fn env_of(i: &Inst, authed: bool) -> BTreeMap<String, String> {
-    let mut env = catalog::find(&i.engine).map(|d| catalog::env_vars(d, i.port, None)).unwrap_or_default();
+    let mut env = catalog::find(&i.engine)
+        .map(|d| catalog::env_vars(d, i.port, None))
+        .unwrap_or_default();
     if !authed {
         if let Some(v) = env.get_mut("AWS_SECRET_ACCESS_KEY") {
             *v = "••••••••".into();
@@ -77,13 +90,35 @@ fn err(status: StatusCode, msg: &str) -> Response<DumpsBody> {
 /// A download-safe file name from a key's last segment.
 fn safe_filename(key: &str) -> String {
     let base = key.rsplit('/').next().unwrap_or("download");
-    let n: String = base.chars().map(|c| if c.is_ascii_graphic() && !"\"\\;%".contains(c) { c } else { '_' }).collect();
-    if n.is_empty() { "download".into() } else { n }
+    let n: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_graphic() && !"\"\\;%".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if n.is_empty() {
+        "download".into()
+    } else {
+        n
+    }
 }
 
 pub async fn handle(req: Request<hyper::body::Incoming>) -> Response<DumpsBody> {
-    let hdr = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
-    if !same_origin(hdr("host").as_deref(), hdr("origin").as_deref(), crate::dumps::port()) {
+    let hdr = |n: &str| {
+        req.headers()
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    if !same_origin(
+        hdr("host").as_deref(),
+        hdr("origin").as_deref(),
+        crate::dumps::port(),
+    ) {
         return reply(StatusCode::FORBIDDEN, "text/plain", "forbidden");
     }
     let authed = token_ok(hdr("x-paddock-tinker").as_deref());
@@ -121,7 +156,9 @@ fn route(path: &str, query: &str, authed: bool) -> Response<DumpsBody> {
             .collect();
         return json_reply(StatusCode::OK, json!({"instances": rows, "authed": authed}));
     }
-    let Some(c) = client_for(&known, q("port").as_deref()) else { return bad_port() };
+    let Some(c) = client_for(&known, q("port").as_deref()) else {
+        return bad_port();
+    };
     let bucket = q("bucket").unwrap_or_default();
     match path {
         "/storage/buckets.json" => match c.list_buckets() {
@@ -154,11 +191,18 @@ fn route(path: &str, query: &str, authed: bool) -> Response<DumpsBody> {
                 Ok((bytes, _)) => Response::builder()
                     .status(StatusCode::OK)
                     .header("content-type", "application/octet-stream")
-                    .header("content-disposition", format!("attachment; filename=\"{}\"", safe_filename(&key)))
+                    .header(
+                        "content-disposition",
+                        format!("attachment; filename=\"{}\"", safe_filename(&key)),
+                    )
                     .header("x-content-type-options", "nosniff")
                     .header("content-security-policy", "sandbox")
                     .header("cache-control", "no-store")
-                    .body(Full::new(Bytes::from(bytes)).map_err(|e: std::convert::Infallible| match e {}).boxed())
+                    .body(
+                        Full::new(Bytes::from(bytes))
+                            .map_err(|e: std::convert::Infallible| match e {})
+                            .boxed(),
+                    )
                     .unwrap(),
                 Err(e) => fail(e),
             }
@@ -172,7 +216,11 @@ mod tests {
     use super::*;
 
     fn inst(port: u16) -> Inst {
-        Inst { name: "m".into(), engine: "minio".into(), port }
+        Inst {
+            name: "m".into(),
+            engine: "minio".into(),
+            port,
+        }
     }
 
     #[test]
@@ -190,7 +238,10 @@ mod tests {
         let i = inst(9100);
         assert_eq!(env_of(&i, false)["AWS_SECRET_ACCESS_KEY"], "••••••••");
         assert_eq!(env_of(&i, true)["AWS_SECRET_ACCESS_KEY"], "minioadmin");
-        assert_eq!(env_of(&i, false)["AWS_ENDPOINT_URL"], "http://127.0.0.1:9100");
+        assert_eq!(
+            env_of(&i, false)["AWS_ENDPOINT_URL"],
+            "http://127.0.0.1:9100"
+        );
     }
 
     #[test]
@@ -202,6 +253,9 @@ mod tests {
 
     #[test]
     fn query_values_are_decoded() {
-        assert_eq!(param("port=1&prefix=a%2Fb+c%2F", "prefix").as_deref(), Some("a/b c/"));
+        assert_eq!(
+            param("port=1&prefix=a%2Fb+c%2F", "prefix").as_deref(),
+            Some("a/b c/")
+        );
     }
 }

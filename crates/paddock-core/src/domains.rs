@@ -151,9 +151,7 @@ pub fn normalize_suffix(input: &str) -> Result<String, String> {
             && label.len() <= 63
             && !label.starts_with('-')
             && !label.ends_with('-')
-            && label
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-');
+            && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
         if !ok {
             return Err(format!(
                 "`{input}` isn't a valid suffix: use letters, digits and hyphens, with dots between labels (e.g. test, lan, home.arpa)"
@@ -629,8 +627,14 @@ mod tests {
         let sites: BTreeSet<String> = ["blog".to_string(), "api".to_string()].into();
         let mut al = BTreeMap::new();
         al.insert("api".to_string(), vec!["v1".to_string()]);
-        assert_eq!(vet_alias("blog", " Shop ", &al, &sites, &s).unwrap(), "shop");
-        assert_eq!(vet_alias("blog", "*.Shop.", &al, &sites, &s).unwrap(), "*.shop");
+        assert_eq!(
+            vet_alias("blog", " Shop ", &al, &sites, &s).unwrap(),
+            "shop"
+        );
+        assert_eq!(
+            vet_alias("blog", "*.Shop.", &al, &sites, &s).unwrap(),
+            "*.shop"
+        );
         assert!(vet_alias("blog", "api", &al, &sites, &s).is_err());
         assert!(vet_alias("blog", "api.test", &al, &sites, &s).is_err());
         assert!(vet_alias("blog", "v1", &al, &sites, &s).is_err());

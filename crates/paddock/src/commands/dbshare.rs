@@ -263,7 +263,10 @@ fn print_snippets(s: &Src, db: &str) {
     }
     // A site that configures only DATABASE_URL: its own URL pointed at the test database.
     let env = std::fs::read_to_string(s.path.join(".env")).map(|t| EnvFile::parse(&t));
-    if let Some((key, u)) = env.ok().and_then(|e| paddock_core::dburl::from_env(|k| e.get(k))) {
+    if let Some((key, u)) = env
+        .ok()
+        .and_then(|e| paddock_core::dburl::from_env(|k| e.get(k)))
+    {
         println!("\n# This site's .env ({key})");
         println!("{key}={}", u.with_database(db).render());
     }
@@ -383,8 +386,16 @@ fn share(home: Option<&str>, a: &Args) -> Result<()> {
     let (sharer_path, mut sharer_env) = env_of(&t.path)?;
     // The keys the sharer will get: the owner's own values, defaults for the rest. A sharer
     // that only has DATABASE_URL gets just that key rewritten.
-    let want = d::share_edits(|k| owner_env.get(k), |k| sharer_env.get(k), &db.engine, db.port);
-    let keys: Vec<&str> = if want.iter().all(|(k, _)| d::SHARE_KEYS.contains(&k.as_str())) {
+    let want = d::share_edits(
+        |k| owner_env.get(k),
+        |k| sharer_env.get(k),
+        &db.engine,
+        db.port,
+    );
+    let keys: Vec<&str> = if want
+        .iter()
+        .all(|(k, _)| d::SHARE_KEYS.contains(&k.as_str()))
+    {
         d::SHARE_KEYS.to_vec()
     } else {
         want.iter().map(|(k, _)| k.as_str()).collect()
