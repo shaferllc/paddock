@@ -83,6 +83,8 @@ class Proxy(socketserver.BaseRequestHandler):
                 if not target.startswith("http://"):
                     raise PermissionError("proxy requests only")
                 netloc, _, path = target[7:].partition("/")
+                if netloc.startswith("["):
+                    raise PermissionError("IP addresses are not allowed")
                 if "@" in netloc:
                     raise PermissionError("userinfo is not allowed")
                 host, _, port = netloc.partition(":")

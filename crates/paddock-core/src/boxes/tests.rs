@@ -460,3 +460,62 @@ fn the_box_is_run_without_mounts_capabilities_or_secrets() {
         assert!(Apple.supports(net).is_err());
     }
 }
+
+/// Needs Docker: `PADDOCK_BOX_LABEL=paddock-box-test cargo test -p paddock-core box_databases -- --ignored`
+#[test]
+#[ignore = "needs a Docker engine"]
+fn box_databases_load_and_roll_back_on_a_real_engine() {
+    for (engine, name) in [("postgres", "shop--pg"), ("mariadb", "shop--maria")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("cfg");
+        let home = home.to_str().unwrap();
+        let root = tmp.path().join("shop");
+        std::fs::create_dir_all(&root).unwrap();
+        git(&root, &["init", "-q"]);
+        git(&root, &["commit", "-qm", "init", "--allow-empty"]);
+        let seed = tmp.path().join("seed.sql");
+        std::fs::write(
+            &seed,
+            "CREATE TABLE t (v int);\nINSERT INTO t VALUES (7);\n",
+        )
+        .unwrap();
+        let mut m = meta(&root, &scope(Some(home)).unwrap());
+        m.name = name.into();
+        m.net = Net::Off;
+        m.db = Some(Db {
+            engine: engine.into(),
+            file: None,
+            redacted: true,
+        });
+        let be = Docker::default();
+        let req = Create {
+            meta: m,
+            seed: Some(seed),
+            pass_env: vec![],
+            url: String::new(),
+            ingest: None,
+        };
+        let m = create(Some(home), &be, req).unwrap().meta;
+        let driver = if engine == "postgres" {
+            "pgsql"
+        } else {
+            "mysql"
+        };
+        let sql = |q: &str| {
+            let php = format!(
+                "$p=new PDO('{driver}:host=db;dbname=box','box','box');\
+                 $r=$p->query('{q}'); echo $r->columnCount() ? $r->fetchColumn() : 'done';"
+            );
+            let argv = be.exec_argv(&m, &["php".into(), "-r".into(), php], &[], false);
+            let out = Command::new(&argv[0]).args(&argv[1..]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let first = sql("select sum(v) from t");
+        sql("drop table t");
+        let reset = be.db_load(&m, &dir(Some(home), name).unwrap().join("seed.sql"));
+        let after = sql("select sum(v) from t");
+        discard(Some(home), &be, &m).unwrap();
+        reset.unwrap();
+        assert_eq!((first.as_str(), after.as_str()), ("7", "7"), "{engine}");
+    }
+}
