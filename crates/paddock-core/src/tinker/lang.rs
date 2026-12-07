@@ -945,6 +945,7 @@ fn slot(ctx: &Ctx, tool: &str, sources: &[&str]) -> Option<PathBuf> {
     let key = format!(
         "{:?}",
         (
+            env!("CARGO_PKG_VERSION"),
             &tool,
             meta.modified().ok(),
             meta.len(),
@@ -971,7 +972,14 @@ fn keep(slot: Option<&Path>, outputs: &[PathBuf]) -> Option<PathBuf> {
     let slot = slot?;
     let root = slot.parent()?;
     let part = root.join(format!(".part-{}", request::new_nonce()));
-    let copied = fs::create_dir_all(&part).is_ok()
+    // Builds hold the user's code, so the cache is private like the temp dirs.
+    fs::create_dir_all(root).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(root, fs::Permissions::from_mode(0o700)).ok()?;
+    }
+    let copied = fs::create_dir(&part).is_ok()
         && outputs.iter().all(|f| {
             f.file_name()
                 .is_some_and(|n| fs::copy(f, part.join(n)).is_ok())
@@ -1221,7 +1229,7 @@ fn rust(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
         let _ = fs::copy(ctx.project.join("Cargo.lock"), tmp.join("Cargo.lock"));
     }
     fs::create_dir_all(tmp.join("src"))?;
-    fs::write(tmp.join("Cargo.toml"), manifest)?;
+    fs::write(tmp.join("Cargo.toml"), &manifest)?;
     fs::write(tmp.join("src/pd.rs"), include_str!("runners/rt.rs.txt"))?;
     // A persistent target dir keeps dependency builds between runs.
     // ponytail: runs of one project queue on a lock while they build; per-run
@@ -1265,9 +1273,10 @@ fn rust(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
     let reads_outside = ["include", "env!"].iter().any(|m| ctx.req.code.contains(m));
     let slot = (lib.is_none() && !reads_outside)
         .then(|| {
+            let program = source(&ctx.req.code);
             let sources = [
-                head.as_str(),
-                &ctx.req.code,
+                program.as_str(),
+                &manifest,
                 include_str!("runners/rt.rs.txt"),
             ];
             slot(ctx, &compile.argv[0], &sources)
@@ -1297,7 +1306,15 @@ fn rust(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
     }
     let built = target.join("debug/paddock_tinker");
     let kept = hit.or_else(|| keep(slot.as_deref(), std::slice::from_ref(&built)));
-    let bin = kept.map_or(built, |d| d.join("paddock_tinker"));
+    let bin = match kept {
+        Some(d) => d.join("paddock_tinker"),
+        // Not kept: run a private copy, made while the lock is still held.
+        None => {
+            let own = tmp.join("paddock-bin");
+            fs::copy(&built, &own)?;
+            own
+        }
+    };
     drop(building);
     let spawn = ctx.spawn(
         vec![s(&bin)],
@@ -1374,10 +1391,12 @@ fn java(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
     let mut attempts: Vec<String> = Vec::new();
     attempts.extend(wrap_tail(&body, "PaddockRt.result(", ");"));
     attempts.push(body.clone());
+    let source = |code: &str| format!("{head}{code}\n}}\n}}\n");
     let slot = project_cp
         .is_empty()
         .then(|| {
-            let sources = [head.as_str(), &body, include_str!("runners/PaddockRt.java")];
+            let program = source(&body);
+            let sources = [program.as_str(), include_str!("runners/PaddockRt.java")];
             slot(ctx, &compile.argv[0], &sources)
         })
         .flatten();
@@ -1387,7 +1406,7 @@ fn java(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
     }
     let mut failure = None;
     for code in &attempts {
-        fs::write(tmp.join("Main.java"), format!("{head}{code}\n}}\n}}\n"))?;
+        fs::write(tmp.join("Main.java"), source(code))?;
         failure = build(ctx, &compile)?;
         match &failure {
             Some((_, out)) if !out.timed_out && !out.cancelled => {}
@@ -1447,7 +1466,11 @@ fn swift(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resu
     let mut attempts: Vec<String> = Vec::new();
     attempts.extend(wrap_tail(&ctx.req.code, "pdResult(", ")"));
     attempts.push(ctx.req.code.clone());
-    let sources = [ctx.req.code.as_str(), include_str!("runners/rt.swift")];
+    let source = |code: &str| {
+        format!("import Foundation\npdBegin()\n#sourceLocation(file: \"tinker\", line: 1)\n{code}\n#sourceLocation()\npdEnd()\n")
+    };
+    let program = source(&ctx.req.code);
+    let sources = [program.as_str(), include_str!("runners/rt.swift")];
     let slot = slot(ctx, &compile.argv[0], &sources);
     let hit = reuse(slot.as_deref());
     if hit.is_some() {
@@ -1455,10 +1478,7 @@ fn swift(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resu
     }
     let mut failure = None;
     for code in &attempts {
-        fs::write(
-            tmp.join("main.swift"),
-            format!("import Foundation\npdBegin()\n#sourceLocation(file: \"tinker\", line: 1)\n{code}\n#sourceLocation()\npdEnd()\n"),
-        )?;
+        fs::write(tmp.join("main.swift"), source(code))?;
         failure = build(ctx, &compile)?;
         match &failure {
             Some((_, out)) if !out.timed_out && !out.cancelled => {}

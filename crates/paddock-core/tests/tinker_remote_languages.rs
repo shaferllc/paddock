@@ -12,11 +12,13 @@ use paddock_core::tinker::conn::{ConnStore, Connection, Kind};
 use paddock_core::tinker::{self, Event, Request, Target};
 
 const SSH: &str = r#"#!/bin/sh
+echo "$@" >> "$(dirname "$0")/argv.log"
 while [ "$1" != "--" ]; do shift; done
 exec sh -c "$3"
 "#;
 const DOCKER: &str = r#"#!/bin/sh
-shift 2
+echo "$@" >> "$(dirname "$0")/argv.log"
+if [ "$1" = compose ]; then shift 3; else shift 2; fi
 while :; do
   case "$1" in
     -w) cd "$2" || exit 1; shift 2 ;;
@@ -28,6 +30,7 @@ shift
 exec "$@"
 "#;
 const KUBECTL: &str = r#"#!/bin/sh
+echo "$@" >> "$(dirname "$0")/argv.log"
 while [ "$1" != "--" ]; do shift; done
 shift
 exec "$@"
@@ -73,7 +76,13 @@ fn interpreted_languages_run_over_connections() {
 
     let home = root.to_str().unwrap();
     let store = ConnStore::open(Some(home)).unwrap();
-    for kind in [Kind::Ssh, Kind::Docker, Kind::Kubectl, Kind::Vapor] {
+    for kind in [
+        Kind::Ssh,
+        Kind::Docker,
+        Kind::Kubectl,
+        Kind::Sail,
+        Kind::Vapor,
+    ] {
         let c = Connection {
             id: kind.to_string(),
             label: kind.to_string(),
@@ -154,6 +163,18 @@ fn interpreted_languages_run_over_connections() {
         }
     }
     assert!(!app.join("PWNED").exists() && !root.join("PWNED").exists());
+    // The code itself is on no command line, only stdin or base64.
+    let logged = fs::read_to_string(bin.join("argv.log")).unwrap();
+    assert!(!logged.is_empty() && !logged.contains("touch PWNED"));
+    // Sail execs into /var/www/html, which this machine does not have, so only
+    // its plan can be checked: the fake would fail on `-w`.
+    let sail = store.get("sail").unwrap().unwrap().transport(None).unwrap();
+    let plan = sail
+        .program(&[("A", "b c".into())], &["bash".into(), "-s".into()])
+        .unwrap();
+    let words = "docker compose exec -T -w /var/www/html -e A=b c laravel.test bash -s";
+    assert_eq!(plan.argv.join(" "), words);
+    assert!(!plan.stdin_script && plan.cwd.as_deref() == Some(app.as_path()));
 
     // The code runs in the connection's directory.
     let (_, out) = run("ssh", "bash", "pwd", false).unwrap();
