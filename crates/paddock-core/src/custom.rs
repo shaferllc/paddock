@@ -289,10 +289,10 @@ health = "http:/livez"
 MAILPIT_URL = "http://{host}:{port}"
 
 [[services.custom]]
-name = "ollama"
+name = "litellm"
 versions = ["0.5"]
 port = 11434
-start = ["ollama", "serve"]
+start = ["litellm", "serve"]
 "#;
         let cfg: LocalConfig = toml::from_str(raw).unwrap();
         assert_eq!(cfg.services.custom.len(), 2);

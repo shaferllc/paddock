@@ -413,11 +413,19 @@ const CATALOG: Record<string, { v: string[]; source: string; port: number }> = {
   nats: { v: ["latest"], source: "homebrew", port: 4222 },
   keydb: { v: ["6"], source: "homebrew", port: 6379 },
   influxdb: { v: ["2"], source: "homebrew", port: 8086 },
+  qdrant: { v: ["1.20.3"], source: "download", port: 6333 },
+  ollama: { v: ["latest"], source: "homebrew", port: 11434 },
+  kafka: { v: ["latest"], source: "homebrew", port: 9092 },
+  temporal: { v: ["latest"], source: "homebrew", port: 7233 },
+  centrifugo: { v: ["6.10.5"], source: "download", port: 8800 },
+  keycloak: { v: ["26.8.2"], source: "download", port: 8180 },
+  neo4j: { v: ["latest"], source: "homebrew", port: 7474 },
 };
 /** The engine's own web UI, as `paddock service connection` reports it. */
 const UI: Record<string, (port: number) => string> = {
   clickhouse: (p) => `http://127.0.0.1:${p}/play`, cockroachdb: (p) => `http://127.0.0.1:${p + 1}`,
   rabbitmq: (p) => `http://127.0.0.1:${p + 10000}`, nats: (p) => `http://127.0.0.1:${p + 4000}`, influxdb: (p) => `http://127.0.0.1:${p}`,
+  temporal: (p) => `http://127.0.0.1:${p + 1000}`, centrifugo: (p) => `http://127.0.0.1:${p}`, keycloak: (p) => `http://127.0.0.1:${p}`, neo4j: (p) => `http://127.0.0.1:${p}`,
 };
 /** What the Database viewer can do: "sql" and "clickhouse" browse read-only, "redis" has its own viewer, the rest is connect-only. */
 const BROWSE: Record<string, string> = { postgres: "sql", mysql: "sql", mariadb: "sql", clickhouse: "clickhouse", valkey: "redis", redis: "redis", keydb: "redis" };
@@ -433,6 +441,7 @@ const APPS = [
   { id: "postico", label: "Postico", installed: true, kinds: ["pgsql"] },
 ];
 const SIZES: Record<string, number> = { "postgres-17": 412_000_000, "mysql-8": 96_000_000, valkey: 1_200_000, "mongodb-8": 38_000_000 };
+const mockModels = ["llama3.2:1b"];
 const backupsOf: Record<string, Row[]> = {
   "postgres-17": [
     { id: "20261202-081500", label: null, created: "2026-12-02T08:15:00Z", created_unix: 1796199300, size: 38_400_000, databases: ["beacon", "harbor"] },
@@ -454,7 +463,7 @@ function connection(s: Row, db?: string): Row {
   const sql = c.kind === "pgsql" || c.kind === "mysql";
   return {
     name: s.name, engine: s.engine, version: s.version, running: s.running, external: s.external, adopted: !!s.adopted, autostart: s.autostart !== false,
-    host, port: s.port, username: c.user, password: "", database, url, cli, env, env_text: Object.entries(env).map(([k, v]) => `${k}=${v}`).join("\n"),
+    host, port: s.port, username: s.engine === "keycloak" ? "admin" : c.user, password: s.engine === "keycloak" ? "mock-generated-password" : "", database, url, cli, env, env_text: Object.entries(env).map(([k, v]) => `${k}=${v}`).join("\n"),
     can_dump: sql, data_dir: s.external ? null : `/Users/tom/.paddock/services/${s.name}/data`, size_bytes: s.external ? null : SIZES[s.name] ?? 24_000_000,
     clients: APPS.filter((a) => a.kinds.includes(c.kind)).map(({ id, label, installed }) => ({ id, label, installed })),
     browse: BROWSE[s.engine] ?? "none", ui: UI[s.engine]?.(s.port) ?? null,
@@ -473,6 +482,7 @@ export async function serviceJson(args: string[], services: Row[], versions: Row
     const i = args.indexOf("--db");
     return connection(s, i > 0 ? args[i + 1] : undefined);
   }
+  if (b === "models") return [...mockModels];
   if (b === "backups") { if (oldDaemon) throw STALE(); return [...(backupsOf[c] ?? [])]; }
   void versions;
   return undefined;
@@ -498,6 +508,7 @@ export async function serviceRun(args: string[], services: Row[], versions: Row[
   switch (b) {
     case "start": { if (x?.external) throw fail(`\`${c}\` is managed by another app (e.g. DBngin) - start it there.`); await sleep(700); if (x) x.running = true; return `Started \`${c}\` on port ${x?.port} (healthy).`; }
     case "stop": { if (x?.external) throw fail(`\`${c}\` is managed by another app (e.g. DBngin) - stop it there.`); await sleep(350); if (x) x.running = false; return `Stopped \`${c}\`.`; }
+    case "pull": { if (!args.includes("--yes")) throw fail("not downloaded"); await sleep(900); mockModels.push(d!); return `Downloaded ${d}.`; }
     case "restart": { await sleep(900); if (x) x.running = true; return `Started \`${c}\`.`; }
     case "install": {
       const [engine, ver] = (c ?? "").split("@");

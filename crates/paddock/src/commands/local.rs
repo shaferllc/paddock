@@ -989,7 +989,13 @@ pub fn services(home: Option<&str>, json: bool) -> Result<()> {
                     "autostart": s.autostart, "adopted": s.adopted,
                     // Laravel-style .env variables to reach this instance.
                     "env": paddock_core::catalog::find(&s.engine)
-                        .map(|d| paddock_core::catalog::env_vars(d, s.port, None))
+                        .map(|d| {
+                            let secrets = paddock_core::secrets::of(home, &s.name);
+                            let mut env = paddock_core::catalog::env_vars(d, s.port, None);
+                            env.values_mut()
+                                .for_each(|v| *v = paddock_core::secrets::fill(v, &secrets));
+                            env
+                        })
                         .unwrap_or_default(),
                 })).collect();
                 println!("{}", serde_json::to_string_pretty(&arr)?);
@@ -1231,7 +1237,7 @@ fn service_install(spec: &str) -> Result<()> {
         .iter()
         .find(|s| match s {
             Source::Brew { .. } | Source::BrewCask { .. } => has_brew,
-            Source::Download { .. } => true,
+            Source::Download { .. } | Source::Pinned { .. } => true,
         })
         .context("Homebrew not found. Install it from https://brew.sh, then re-run.")?;
 
@@ -1265,6 +1271,35 @@ fn service_install(spec: &str) -> Result<()> {
                 anyhow::bail!("`brew install --cask {cask}` failed.");
             }
             println!("\nInstalled {cask}.");
+        }
+        Source::Pinned {
+            url,
+            archive,
+            arm,
+            x86,
+        } => {
+            let ver = def.versions[0];
+            anyhow::ensure!(
+                version.as_deref().is_none_or(|v| v == ver),
+                "only {} {ver} can be installed (it is the one Paddock ships a checksum for)",
+                def.name
+            );
+            let (arch, sha) = if cfg!(target_arch = "aarch64") {
+                arm
+            } else {
+                x86
+            };
+            let url = url.replace("{arch}", arch);
+            let dir = paddock_core::paths::engines_dir(None)?
+                .join(def.name)
+                .join(ver);
+            println!("Downloading {} {ver} from {url}...", def.name);
+            let fetcher = super::runtime::HttpFetcher::new()?;
+            install_pinned(&url, sha, archive, &dir, def.server_bins[0], &fetcher)?;
+            println!("\nInstalled {} {ver} to {}.", def.name, dir.display());
+            if def.name == "keycloak" {
+                println!("  Keycloak needs Java 21: brew install openjdk@21");
+            }
         }
         Source::Download {
             url,
@@ -1303,6 +1338,94 @@ fn valid_install_version(def: &paddock_core::catalog::ServiceDef, v: &str) -> bo
             && v.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
 }
 
+/// Download, check the sha256 and only then unpack into `dir` (the version
+/// folder). Nothing appears there unless the whole thing succeeded.
+fn install_pinned(
+    url: &str,
+    sha256: &str,
+    archive: paddock_core::catalog::Archive,
+    dir: &std::path::Path,
+    bin: &str,
+    fetcher: &dyn paddock_core::runtimes::Fetcher,
+) -> Result<()> {
+    use paddock_core::catalog::{pinned_url_ok, Archive};
+    anyhow::ensure!(pinned_url_ok(url), "refusing to download {url}");
+    if dir.join("bin").join(bin).is_file() {
+        println!("Already installed.");
+        return Ok(());
+    }
+    let stage = dir
+        .parent()
+        .context("no parent folder")?
+        .join(format!(".staging-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&stage);
+    let out = stage.join("out");
+    std::fs::create_dir_all(out.join("bin"))?;
+    let run = || -> Result<()> {
+        let fetched = stage.join("payload.tar.gz");
+        fetcher.file(url, &fetched)?;
+        let got = paddock_core::snapshot::sha256_file(&fetched).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(
+            got == sha256,
+            "checksum mismatch: expected {sha256}, got {got}. Nothing was installed."
+        );
+        let mut tar = std::process::Command::new("tar");
+        tar.arg("-xzf").arg(&fetched).arg("-C");
+        match archive {
+            Archive::Tree => tar.arg(&out).args(["--strip-components", "1"]),
+            Archive::TarGz => tar.arg(out.join("bin")).arg(bin),
+            Archive::Raw | Archive::Zip => anyhow::bail!("unsupported pinned archive"),
+        };
+        anyhow::ensure!(tar.status()?.success(), "could not extract the download");
+        anyhow::ensure!(
+            out.join("bin").join(bin).is_file(),
+            "`{bin}` not found in the download"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::rename(&out, dir)?;
+        Ok(())
+    };
+    let result = run();
+    let _ = std::fs::remove_dir_all(&stage);
+    result
+}
+
+#[cfg(test)]
+mod pinned_tests {
+    use super::*;
+    use paddock_core::catalog::Archive;
+
+    struct Fake(&'static [u8]);
+    impl paddock_core::runtimes::Fetcher for Fake {
+        fn text(&self, _: &str) -> paddock_core::error::Result<String> {
+            unreachable!()
+        }
+        fn file(&self, _: &str, dest: &std::path::Path) -> paddock_core::error::Result<()> {
+            std::fs::write(dest, self.0).unwrap();
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_wrong_checksum_or_host_installs_nothing() {
+        let root = std::env::temp_dir().join(format!("paddock-pinned-{}", std::process::id()));
+        let dir = root.join("1");
+        std::fs::create_dir_all(&root).unwrap();
+        let go = |url: &str| {
+            install_pinned(url, "00", Archive::TarGz, &dir, "qdrant", &Fake(b"evil"))
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(
+            go("https://github.com/qdrant/qdrant/releases/download/v1/q")
+                .contains("checksum mismatch")
+        );
+        assert!(go("https://example.com/q").contains("refusing"));
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
 /// Fetch `url` and leave an executable named `bin` in `bin_dir`, using the
 /// system `curl`, `tar` and `unzip` (all present on macOS).
 fn download_engine(
@@ -1331,6 +1454,7 @@ fn download_engine(
         anyhow::bail!("download failed: {url}");
     }
     match archive {
+        Archive::Tree => anyhow::bail!("whole-tree archives must be pinned"),
         Archive::Raw => std::fs::rename(&fetched, &target)?,
         Archive::TarGz | Archive::Zip => {
             let ex = tmp.join("x");
@@ -1412,8 +1536,10 @@ fn service_info(home: Option<&str>, target: &str) -> Result<()> {
         .iter()
         .find(|s| s.name == target)
         .with_context(|| format!("no service named `{target}`"))?;
-    let conn = paddock_core::catalog::find(&s.engine)
-        .map(|d| paddock_core::dbtools::connection(d, s.port, None));
+    let conn = paddock_core::catalog::find(&s.engine).map(|d| {
+        paddock_core::dbtools::connection(d, s.port, None)
+            .with_secrets(&paddock_core::secrets::of(home, &s.name))
+    });
     let (url, cmd) = conn
         .as_ref()
         .map(|c| (c.url.clone(), c.cli.clone()))
@@ -1436,7 +1562,10 @@ fn service_info(home: Option<&str>, target: &str) -> Result<()> {
     println!("  host      127.0.0.1");
     println!("  port      {}", s.port);
     println!("  user      {user}");
-    println!("  password  (none)");
+    match conn.as_ref().map(|c| c.password.as_str()) {
+        Some(p) if !p.is_empty() => println!("  password  {p}"),
+        _ => println!("  password  (none)"),
+    }
     println!("  url       {url}");
     println!("  connect   {cmd}");
     if let Some(ui) = conn.as_ref().and_then(|c| c.ui.as_deref()) {

@@ -686,6 +686,7 @@ fn run() -> Result<()> {
             db,
             file,
             with_app,
+            yes,
             ..
         } if commands::dbman::handles(&action) => commands::dbman::run(
             home.as_deref(),
@@ -697,6 +698,7 @@ fn run() -> Result<()> {
                 file,
                 with: with_app,
                 json: args.json,
+                yes,
             },
         ),
         Command::Service {

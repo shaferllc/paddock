@@ -94,7 +94,24 @@ pub fn connection(def: &ServiceDef, port: u16, database: Option<&str>) -> Connec
         }
         Conn::Amqp => (format!("amqp://guest:guest@{host}:{port}"), String::new(), ""),
         Conn::Nats => (format!("nats://{host}:{port}"), format!("nats --server nats://{host}:{port}"), ""),
+        Conn::Qdrant | Conn::Ollama | Conn::Centrifugo | Conn::Keycloak => {
+            (format!("http://{host}:{port}"), format!("curl -s http://{host}:{port}"), "")
+        }
+        Conn::Neo4j => {
+            let bolt = def.aux_port(port).unwrap_or(7687);
+            (
+                format!("bolt://{host}:{bolt}"),
+                format!("cypher-shell -a bolt://{host}:{bolt} -u neo4j"),
+                "neo4j",
+            )
+        }
         _ => (format!("{host}:{port}"), String::new(), ""),
+    };
+    let user = match def.conn {
+        Conn::Keycloak | Conn::Centrifugo => "admin",
+        Conn::Neo4j => "neo4j",
+        Conn::Kafka => "paddock",
+        _ => user,
     };
     Connection {
         host: host.into(),
@@ -105,13 +122,28 @@ pub fn connection(def: &ServiceDef, port: u16, database: Option<&str>) -> Connec
         } else if def.conn == Conn::Surreal {
             "root".into()
         } else {
-            String::new()
+            match def.conn {
+                Conn::Qdrant | Conn::Kafka | Conn::Keycloak | Conn::Neo4j => "{secret}".into(),
+                // The admin UI's password (the API key is in `env`).
+                Conn::Centrifugo => "{secret3}".into(),
+                _ => String::new(),
+            }
         },
         database: db.into(),
         url,
         cli,
         env: catalog::env_vars(def, port, database),
         ui: catalog::ui_url(def, port),
+    }
+}
+
+impl Connection {
+    /// Put the instance's generated credentials in place of the tokens.
+    pub fn with_secrets(mut self, secrets: &crate::secrets::Secrets) -> Self {
+        let fill = |s: &mut String| *s = crate::secrets::fill(s, secrets);
+        fill(&mut self.password);
+        self.env.values_mut().for_each(fill);
+        self
     }
 }
 

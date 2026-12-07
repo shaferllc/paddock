@@ -42,6 +42,8 @@ pub enum Archive {
     Raw,
     TarGz,
     Zip,
+    /// A `.tar.gz` whole distribution (top folder stripped), not one binary.
+    Tree,
 }
 
 /// Where an engine's binaries come from.
@@ -65,6 +67,29 @@ pub enum Source {
         arm: &'static str,
         x86: &'static str,
     },
+    /// A direct download of exactly one version, with the vendor-published
+    /// sha256 for each CPU. Anything that does not hash to it is not installed.
+    /// `url` takes `{arch}` only.
+    Pinned {
+        url: &'static str,
+        archive: Archive,
+        arm: (&'static str, &'static str),
+        x86: (&'static str, &'static str),
+    },
+}
+
+/// Where a [`Source::Pinned`] download may come from: the vendor's own GitHub
+/// releases, over https. Redirect hops are checked by the fetcher.
+pub fn pinned_url_ok(url: &str) -> bool {
+    [
+        "https://github.com/qdrant/qdrant/releases/download/",
+        "https://github.com/centrifugal/centrifugo/releases/download/",
+        "https://github.com/keycloak/keycloak/releases/download/",
+    ]
+    .iter()
+    .any(|p| url.starts_with(p))
+        && !url.contains("..")
+        && !url.contains(['@', '?', '#', '%', ' ', '\\'])
 }
 
 /// Which family of `.env` variables an engine produces.
@@ -89,6 +114,13 @@ pub enum Conn {
     Amqp,
     Nats,
     Influx,
+    Qdrant,
+    Ollama,
+    Kafka,
+    Temporal,
+    Centrifugo,
+    Keycloak,
+    Neo4j,
     None,
 }
 
@@ -625,6 +657,161 @@ pub static CATALOG: &[ServiceDef] = &[
         conn: Conn::None,
         optional: true,
     },
+    // Qdrant: REST on `port`, gRPC on `port + 1`. Its default host is 0.0.0.0.
+    ServiceDef {
+        name: "qdrant",
+        aliases: &[],
+        versions: &["1.20.3"],
+        default_port: 6333,
+        companion_offset: Some(1),
+        sources: &[Source::Pinned {
+            url: "https://github.com/qdrant/qdrant/releases/download/v1.20.3/qdrant-{arch}-apple-darwin.tar.gz",
+            archive: Archive::TarGz,
+            arm: ("aarch64", "aa68b0cfeb32a042b12af06de72f30c550e3407c851156693b0edd64b9db9729"),
+            x86: ("x86_64", "e8d1f84d8791e5e08b5920a1a968924dda3add6d3391ed84b22e905197faad73"),
+        }],
+        server_bins: &["qdrant"],
+        keg_prefix: "qdrant",
+        keg_exclude: &[],
+        dbngin_dirs: &[],
+        init: Init::None,
+        args: &[],
+        env: &[("QDRANT__SERVICE__HOST", "127.0.0.1"), ("QDRANT__SERVICE__HTTP_PORT", "{port}"), ("QDRANT__SERVICE__GRPC_PORT", "{aux}"), ("QDRANT__SERVICE__API_KEY", "{secret}"), ("QDRANT__SERVICE__ENABLE_CORS", "false"), ("QDRANT__STORAGE__STORAGE_PATH", "{data}/storage"), ("QDRANT__STORAGE__SNAPSHOTS_PATH", "{data}/snapshots"), ("QDRANT__TELEMETRY_DISABLED", "true")],
+        health: Health::Http("/healthz"),
+        sql: None,
+        conn: Conn::Qdrant,
+        optional: true,
+    },
+    // Ollama has no authentication. Models stay in the shared `~/.ollama/models`.
+    ServiceDef {
+        name: "ollama",
+        aliases: &[],
+        versions: &["latest"],
+        default_port: 11434,
+        companion_offset: None,
+        sources: &[Source::Brew { formula: "ollama", tap: None }],
+        server_bins: &["ollama"],
+        keg_prefix: "ollama",
+        keg_exclude: &[],
+        dbngin_dirs: &[],
+        init: Init::None,
+        args: &["serve"],
+        env: &[("OLLAMA_HOST", "127.0.0.1:{port}"), ("OLLAMA_NO_CLOUD", "1")],
+        health: Health::Http("/api/version"),
+        sql: None,
+        conn: Conn::Ollama,
+        optional: true,
+    },
+    // Kafka (KRaft, one node): broker on `port`, controller on `port + 1`; see [`config_file`].
+    ServiceDef {
+        name: "kafka",
+        aliases: &[],
+        versions: &["latest"],
+        default_port: 9092,
+        companion_offset: Some(1),
+        sources: &[Source::Brew { formula: "kafka", tap: None }],
+        server_bins: &["kafka-server-start", "kafka-server-start.sh"],
+        keg_prefix: "kafka",
+        keg_exclude: &[],
+        dbngin_dirs: &[],
+        init: Init::None,
+        args: &["{data}/server.properties"],
+        env: &[("LOG_DIR", "{data}/logs"), ("KAFKA_JMX_OPTS", "-Dpaddock.jmx=off")],
+        health: Health::Tcp,
+        sql: None,
+        conn: Conn::Kafka,
+        optional: true,
+    },
+    // Temporal's dev server: gRPC on `port`, web UI on `port + 1000`. No authentication.
+    ServiceDef {
+        name: "temporal",
+        aliases: &[],
+        versions: &["latest"],
+        default_port: 7233,
+        companion_offset: Some(1000),
+        sources: &[Source::Brew { formula: "temporal", tap: None }],
+        server_bins: &["temporal"],
+        keg_prefix: "temporal",
+        keg_exclude: &[],
+        dbngin_dirs: &[],
+        init: Init::None,
+        args: &["server", "start-dev", "--ip", "127.0.0.1", "--ui-ip", "127.0.0.1", "--port", "{port}", "--ui-port", "{aux}", "--db-filename", "{data}/temporal.db", "--ui-disable-news-fetch"],
+        env: &[],
+        health: Health::Tcp,
+        sql: None,
+        conn: Conn::Temporal,
+        optional: true,
+    },
+    // Centrifugo (default 8800: its own 8000 is SurrealDB here). Browser origins: `*.test` sites only.
+    ServiceDef {
+        name: "centrifugo",
+        aliases: &[],
+        versions: &["6.10.5"],
+        default_port: 8800,
+        companion_offset: None,
+        sources: &[Source::Pinned {
+            url: "https://github.com/centrifugal/centrifugo/releases/download/v6.10.5/centrifugo_6.10.5_darwin_{arch}.tar.gz",
+            archive: Archive::TarGz,
+            arm: ("arm64", "93882ae6b3c98cd87a5bb487948f8e638e01463514146e0076375cee8fe472ea"),
+            x86: ("amd64", "630c0107b2cd80c9d4abb36f2d28a3b232d918b1bb6d524f566dffad18d9ab54"),
+        }],
+        server_bins: &["centrifugo"],
+        keg_prefix: "centrifugo",
+        keg_exclude: &[],
+        dbngin_dirs: &[],
+        init: Init::None,
+        args: &[],
+        env: &[("CENTRIFUGO_HTTP_SERVER_ADDRESS", "127.0.0.1"), ("CENTRIFUGO_HTTP_SERVER_PORT", "{port}"), ("CENTRIFUGO_HEALTH_ENABLED", "true"), ("CENTRIFUGO_HTTP_API_KEY", "{secret}"), ("CENTRIFUGO_CLIENT_TOKEN_HMAC_SECRET_KEY", "{secret2}"), ("CENTRIFUGO_ADMIN_ENABLED", "true"), ("CENTRIFUGO_ADMIN_PASSWORD", "{secret3}"), ("CENTRIFUGO_ADMIN_SECRET", "{secret4}"), ("CENTRIFUGO_CLIENT_ALLOWED_ORIGINS", "http://*.test https://*.test http://127.0.0.1:{port}"), ("CENTRIFUGO_USAGE_STATS_DISABLED", "true")],
+        health: Health::Http("/health"),
+        sql: None,
+        conn: Conn::Centrifugo,
+        optional: true,
+    },
+    // Keycloak in development mode (needs Java 21). Management port `port + 1000`, not 9000 (RustFS).
+    ServiceDef {
+        name: "keycloak",
+        aliases: &[],
+        versions: &["26.8.2"],
+        default_port: 8180,
+        companion_offset: Some(1000),
+        sources: &[Source::Pinned {
+            url: "https://github.com/keycloak/keycloak/releases/download/26.8.2/keycloak-26.8.2.tar.gz",
+            archive: Archive::Tree,
+            arm: ("any", "dd124787283918bc597628887168333465ee2a811a389e0003569e52be7e487f"),
+            x86: ("any", "dd124787283918bc597628887168333465ee2a811a389e0003569e52be7e487f"),
+        }],
+        server_bins: &["kc.sh"],
+        keg_prefix: "keycloak",
+        keg_exclude: &[],
+        dbngin_dirs: &[],
+        init: Init::None,
+        args: &["start-dev", "--http-host=127.0.0.1", "--http-port={port}", "--http-management-port={aux}"],
+        env: &[("KC_CACHE", "local"), ("KC_DB_URL", "jdbc:h2:file:{data}/h2/keycloakdb;NON_KEYWORDS=VALUE"), ("KC_BOOTSTRAP_ADMIN_USERNAME", "admin"), ("KC_BOOTSTRAP_ADMIN_PASSWORD", "{secret}")],
+        health: Health::Tcp,
+        sql: None,
+        conn: Conn::Keycloak,
+        optional: true,
+    },
+    // Neo4j Community (GPL-3.0): browser on `port`, Bolt on `port + 213` (7687); see [`config_file`].
+    ServiceDef {
+        name: "neo4j",
+        aliases: &[],
+        versions: &["latest"],
+        default_port: 7474,
+        companion_offset: Some(213),
+        sources: &[Source::Brew { formula: "neo4j", tap: None }],
+        server_bins: &["neo4j"],
+        keg_prefix: "neo4j",
+        keg_exclude: &[],
+        dbngin_dirs: &[],
+        init: Init::None,
+        args: &["console"],
+        env: &[("NEO4J_CONF", "{data}/conf")],
+        health: Health::Tcp,
+        sql: None,
+        conn: Conn::Neo4j,
+        optional: true,
+    },
 ];
 
 // `BREW` is a convenience for readers extending the table by hand.
@@ -715,6 +902,61 @@ pub fn conflict_message(
         }
         None => format!("{which} is already in use and no free port was found above it"),
     })
+}
+
+/// A config file the engine reads from its data dir, rewritten on every start
+/// (so a port change takes effect): `(relative path, contents)`. Contents may
+/// hold the `{secret}` token.
+pub fn config_file(def: &ServiceDef, data: &str, port: u16) -> Option<(&'static str, String)> {
+    let aux = def.aux_port(port)?;
+    match def.conn {
+        // A static voter list, read on every start, so the instance can change port.
+        Conn::Kafka => {
+            let jaas = "org.apache.kafka.common.security.plain.PlainLoginModule required \
+                        username=\"paddock\" password=\"{secret}\" user_paddock=\"{secret}\";";
+            let listeners =
+                format!("SASL_PLAINTEXT://127.0.0.1:{port},CONTROLLER://127.0.0.1:{aux}");
+            Some((
+                "server.properties",
+                format!(
+                    "process.roles=broker,controller\n\
+                     node.id=1\n\
+                     controller.quorum.voters=1@127.0.0.1:{aux}\n\
+                     listeners={listeners}\n\
+                     advertised.listeners={listeners}\n\
+                     controller.listener.names=CONTROLLER\n\
+                     inter.broker.listener.name=SASL_PLAINTEXT\n\
+                     listener.security.protocol.map=CONTROLLER:SASL_PLAINTEXT,SASL_PLAINTEXT:SASL_PLAINTEXT\n\
+                     sasl.enabled.mechanisms=PLAIN\n\
+                     sasl.mechanism.inter.broker.protocol=PLAIN\n\
+                     sasl.mechanism.controller.protocol=PLAIN\n\
+                     listener.name.sasl_plaintext.plain.sasl.jaas.config={jaas}\n\
+                     listener.name.controller.plain.sasl.jaas.config={jaas}\n\
+                     log.dirs={data}/kraft\n\
+                     offsets.topic.replication.factor=1\n\
+                     transaction.state.log.replication.factor=1\n\
+                     transaction.state.log.min.isr=1\n\
+                     share.coordinator.state.topic.replication.factor=1\n\
+                     share.coordinator.state.topic.min.isr=1\n"
+                ),
+            ))
+        }
+        Conn::Neo4j => Some((
+            "conf/neo4j.conf",
+            format!(
+                "server.default_listen_address=127.0.0.1\n\
+                 server.http.listen_address=127.0.0.1:{port}\n\
+                 server.bolt.listen_address=127.0.0.1:{aux}\n\
+                 server.https.enabled=false\n\
+                 server.directories.data={data}/data\n\
+                 server.directories.logs={data}/logs\n\
+                 server.directories.run={data}/run\n\
+                 server.directories.transaction.logs.root={data}/data/transactions\n\
+                 dbms.usage_report.enabled=false\n"
+            ),
+        )),
+        _ => None,
+    }
 }
 
 /// Access key and secret of an S3-compatible engine.
@@ -841,6 +1083,44 @@ pub fn env_vars(def: &ServiceDef, port: u16, database: Option<&str>) -> BTreeMap
             ("INFLUXDB_ORG", "paddock".into()),
             ("INFLUXDB_BUCKET", database.unwrap_or("local").into()),
         ]),
+        Conn::Qdrant => m.extend([
+            ("QDRANT_URL", format!("http://{host}:{port}")),
+            ("QDRANT_API_KEY", "{secret}".into()),
+        ]),
+        Conn::Ollama => m.extend([
+            ("OLLAMA_URL", format!("http://{host}:{port}")),
+            ("OLLAMA_HOST", format!("http://{host}:{port}")),
+        ]),
+        Conn::Kafka => m.extend([
+            ("KAFKA_BROKERS", format!("{host}:{port}")),
+            ("KAFKA_SECURITY_PROTOCOL", "SASL_PLAINTEXT".into()),
+            ("KAFKA_SASL_MECHANISM", "PLAIN".into()),
+            ("KAFKA_SASL_USERNAME", "paddock".into()),
+            ("KAFKA_SASL_PASSWORD", "{secret}".into()),
+        ]),
+        Conn::Temporal => m.extend([
+            ("TEMPORAL_ADDRESS", format!("{host}:{port}")),
+            ("TEMPORAL_NAMESPACE", "default".into()),
+        ]),
+        Conn::Centrifugo => m.extend([
+            ("CENTRIFUGO_URL", format!("http://{host}:{port}")),
+            ("CENTRIFUGO_API_URL", format!("http://{host}:{port}/api")),
+            ("CENTRIFUGO_API_KEY", "{secret}".into()),
+            ("CENTRIFUGO_TOKEN_HMAC_SECRET_KEY", "{secret2}".into()),
+        ]),
+        // The admin password is for the console, not for an app's .env.
+        Conn::Keycloak => m.extend([
+            ("KEYCLOAK_BASE_URL", format!("http://{host}:{port}")),
+            ("KEYCLOAK_REALM", "master".into()),
+        ]),
+        Conn::Neo4j => m.extend([
+            (
+                "NEO4J_URI",
+                format!("bolt://{host}:{}", def.aux_port(port).unwrap_or(7687)),
+            ),
+            ("NEO4J_USERNAME", "neo4j".into()),
+            ("NEO4J_PASSWORD", "{secret}".into()),
+        ]),
         Conn::None => m.extend([("STRIPE_MOCK_URL", format!("http://{host}:{port}"))]),
     }
     m.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
@@ -886,7 +1166,8 @@ pub fn ui_url(def: &ServiceDef, port: u16) -> Option<String> {
     match def.conn {
         Conn::ClickHouse => at(port, "/play"),
         Conn::Cockroach | Conn::Amqp | Conn::Nats | Conn::S3 => at(def.aux_port(port)?, ""),
-        Conn::Influx => at(port, ""),
+        Conn::Influx | Conn::Neo4j | Conn::Keycloak | Conn::Centrifugo => at(port, ""),
+        Conn::Temporal => at(def.aux_port(port)?, ""),
         _ => None,
     }
 }
@@ -936,7 +1217,11 @@ mod tests {
                 );
             }
             for a in d.start_args("/d", 1234) {
-                assert!(!a.contains('{'), "{}: unfilled token in {a}", d.name);
+                assert!(
+                    !crate::secrets::fill(&a, &Default::default()).contains('{'),
+                    "{}: unfilled token in {a}",
+                    d.name
+                );
             }
         }
     }
@@ -1046,7 +1331,7 @@ mod tests {
             for s in d.sources {
                 match *s {
                     // No unverifiable direct download for a new engine.
-                    Source::Download { .. } => {
+                    Source::Download { .. } | Source::Pinned { .. } => {
                         panic!("{n}: new engines install through Homebrew only")
                     }
                     Source::Brew { formula, tap } => {
@@ -1337,6 +1622,142 @@ mod tests {
         assert_eq!(
             env_vars(find("meilisearch").unwrap(), 7700, None)["MEILISEARCH_HOST"],
             "http://127.0.0.1:7700"
+        );
+    }
+
+    const STACK: [&str; 7] = [
+        "qdrant",
+        "ollama",
+        "kafka",
+        "temporal",
+        "centrifugo",
+        "keycloak",
+        "neo4j",
+    ];
+
+    #[test]
+    fn stack_engines_bind_loopback_explicitly() {
+        // Positive assertions: several of these default to every interface, so
+        // "no 0.0.0.0 in the arguments" would pass with the setting missing.
+        let want: [(&str, &[&str]); 7] = [
+            ("qdrant", &["QDRANT__SERVICE__HOST=127.0.0.1"]),
+            ("ollama", &["OLLAMA_HOST=127.0.0.1:19000"]),
+            (
+                "kafka",
+                &[
+                    "\nlisteners=SASL_PLAINTEXT://127.0.0.1:19000,CONTROLLER://127.0.0.1:19001",
+                    "advertised.listeners=SASL_PLAINTEXT://127.0.0.1:19000,CONTROLLER://127.0.0.1:19001",
+                    "controller.quorum.voters=1@127.0.0.1:19001",
+                    "KAFKA_JMX_OPTS=-Dpaddock.jmx=off",
+                ],
+            ),
+            ("temporal", &["--ip 127.0.0.1", "--ui-ip 127.0.0.1"]),
+            ("centrifugo", &["CENTRIFUGO_HTTP_SERVER_ADDRESS=127.0.0.1"]),
+            ("keycloak", &["--http-host=127.0.0.1"]),
+            (
+                "neo4j",
+                &[
+                    "server.default_listen_address=127.0.0.1",
+                    "server.http.listen_address=127.0.0.1:19000",
+                    "server.bolt.listen_address=127.0.0.1:19213",
+                ],
+            ),
+        ];
+        for (n, needles) in want {
+            let d = find(n).unwrap();
+            let mut all = d.start_args("/d", 19000).join(" ");
+            for (k, v) in d.start_env("/d", 19000) {
+                all.push_str(&format!("\n{k}={v}"));
+            }
+            if let Some((_, c)) = config_file(d, "/d", 19000) {
+                all.push_str(&format!("\n{c}"));
+            }
+            for w in needles {
+                assert!(all.contains(w), "{n}: {w} missing from {all}");
+            }
+            assert!(!all.contains("0.0.0.0"), "{n}");
+            assert!(!all.contains("ORIGINS=*"), "{n}");
+        }
+    }
+
+    #[test]
+    fn stack_engine_credentials_are_generated_never_fixed() {
+        for (n, key) in [
+            ("qdrant", "QDRANT_API_KEY"),
+            ("kafka", "KAFKA_SASL_PASSWORD"),
+            ("centrifugo", "CENTRIFUGO_API_KEY"),
+            ("neo4j", "NEO4J_PASSWORD"),
+        ] {
+            assert_eq!(env_vars(find(n).unwrap(), 1, None)[key], "{secret}", "{n}");
+        }
+        for d in STACK.iter().map(|n| find(n).unwrap()) {
+            for (k, v) in d.env {
+                if k.contains("PASSWORD") || k.contains("SECRET") || k.contains("API_KEY") {
+                    assert!(v.starts_with("{secret"), "{k}={v}");
+                }
+            }
+        }
+        assert!(!env_vars(find("keycloak").unwrap(), 1, None)
+            .values()
+            .any(|v| v.contains("{secret")));
+    }
+
+    #[test]
+    fn stack_downloads_are_pinned_and_host_allow_listed() {
+        for n in STACK {
+            let d = find(n).unwrap();
+            assert!(d.optional, "{n}");
+            for s in d.sources {
+                match *s {
+                    Source::Download { .. } => panic!("{n}: unverified download"),
+                    Source::Pinned { url, arm, x86, .. } => {
+                        assert!(url.contains(d.versions[0]), "{n}");
+                        for (a, sha) in [arm, x86] {
+                            assert_eq!(sha.len(), 64, "{n}");
+                            assert!(sha.bytes().all(|b| b.is_ascii_hexdigit()), "{n}");
+                            assert!(pinned_url_ok(&url.replace("{arch}", a)), "{n}");
+                        }
+                    }
+                    Source::Brew { .. } | Source::BrewCask { .. } => {}
+                }
+            }
+        }
+        for bad in [
+            "http://github.com/qdrant/qdrant/releases/download/v1/x",
+            "https://github.com/evil/qdrant/releases/download/v1/x",
+            "https://github.com/qdrant/qdrant/releases/download/../../../evil/x",
+        ] {
+            assert!(!pinned_url_ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn stack_ports_ui_links_and_env() {
+        for (n, port, aux, ui) in [
+            ("qdrant", 6333, Some(6334), None),
+            ("ollama", 11434, None, None),
+            ("kafka", 9092, Some(9093), None),
+            ("temporal", 7233, Some(8233), Some("http://127.0.0.1:8233")),
+            ("centrifugo", 8800, None, Some("http://127.0.0.1:8800")),
+            ("keycloak", 8180, Some(9180), Some("http://127.0.0.1:8180")),
+            ("neo4j", 7474, Some(7687), Some("http://127.0.0.1:7474")),
+        ] {
+            let d = find(n).unwrap();
+            assert_eq!((d.default_port, d.aux_port(port)), (port, aux), "{n}");
+            assert_eq!(ui_url(d, port).as_deref(), ui, "{n}");
+            for other in CATALOG.iter().filter(|o| o.name != n) {
+                assert!(
+                    !d.ports(port)
+                        .iter()
+                        .any(|p| other.ports(other.default_port).contains(p)),
+                    "{n} and {} share a port",
+                    other.name
+                );
+            }
+        }
+        assert_eq!(
+            env_vars(find("neo4j").unwrap(), 7474, None)["NEO4J_URI"],
+            "bolt://127.0.0.1:7687"
         );
     }
 }

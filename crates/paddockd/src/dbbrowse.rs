@@ -785,7 +785,10 @@ fn route(method: &Method, path: &str, q: &str, body: &[u8], authed: bool) -> Res
 /// One row of `instances.json`: enough for the page to pick it, label it and show how to connect.
 fn instance_json(i: &Inst) -> Value {
     let def = catalog::find(&i.engine);
-    let conn = def.map(|d| paddock_core::dbtools::connection(d, i.port, None));
+    let conn = def.map(|d| {
+        paddock_core::dbtools::connection(d, i.port, None)
+            .with_secrets(&paddock_core::secrets::of(None, &i.name))
+    });
     json!({
         "name": i.name, "engine": i.engine, "port": i.port, "id": i.key, "family": family(i),
         "browse": match i.kind {
