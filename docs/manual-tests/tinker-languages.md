@@ -16,7 +16,12 @@ Needs the daemon rebuilt and running (`paddock tinker --web` for the page).
 8. `echo 'sleep 60' | paddock tinker run --lang bash --timeout 2000` stops after
    a few seconds, and `ls $TMPDIR | grep paddock-run` is empty.
 
-Not covered by automated tests: Elixir, a live Postgres or MySQL for SQL, and
+9. C#: `dotnet build` a trusted class library, then `using` its namespace.
+10. Node with `pg`, Elixir with Ecto, Rust with Diesel or sqlx: `query` lines
+    appear. `Rails.logger.info "x"` shows a log line.
+
+Not covered by automated tests: Ecto, Diesel, sqlx, real Node drivers and
+winston, a live Postgres or MySQL for SQL, and
 Django / Rails / Flask / FastAPI boot.
 
 ## Completion, magic comments, snippets, Elixir

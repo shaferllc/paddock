@@ -281,7 +281,7 @@ and a connected model can never widen it:
 ## 12. Languages
 
 `language` is one of `php`, `python`, `javascript`, `typescript`, `ruby`, `go`,
-`rust`, `java`, `elixir`, `swift`, `lua`, `perl`, `bash`, `sql`.
+`rust`, `java`, `csharp`, `elixir`, `swift`, `lua`, `perl`, `bash`, `sql`.
 `paddock tinker run --lang auto` (the default) detects it from marker files only
 (PHP wins ties; a connection means PHP). `paddock tinker languages [SITE] --json`
 returns `{detected, trusted, languages:[{id,label,starter,available}]}`.
@@ -289,28 +289,48 @@ returns `{detected, trusted, languages:[{id,label,starter,available}]}`.
 | Language | How it runs | Project context | Queries |
 |---|---|---|---|
 | python | runner on stdin; project `.venv`, else the site's Python | Django (`django.setup`, models imported), Flask app context, FastAPI import | Django, SQLAlchemy |
-| javascript, typescript | runner on stdin; bun or deno when the project has their lock/config file, else node | `require`/`import` resolve from the project; top-level await | none |
+| javascript, typescript | runner on stdin; bun or deno when the project has their lock/config file, else node | `require`/`import` resolve from the project; top-level await | `pg`, `mysql2`, `better-sqlite3` |
 | ruby | runner on stdin | Rails (`config/environment`, after `bundler/setup`), Sinatra, `lib/` | ActiveRecord |
 | go | temp module plus a `go.work` that uses the project | import the project's packages (not `main`) | none |
-| rust | temp crate with a path dependency; cached target dir under `~/.paddock/tinker/build` | the project's library target | none |
+| rust | temp crate with a path dependency; cached target dir under `~/.paddock/tinker/build` | the project's library target | Diesel 2.2+, sqlx |
 | java | `javac` + `java` in a temp dir | `target/classes`, `build/classes`, `lib/*` (build it first) | none |
+| csharp | `dotnet build` of a temp console project | the root project's built assemblies in `bin/` (build it first) | none |
 | swift | `swiftc` in a temp dir | none | none |
-| elixir | `mix run` or `elixir` | the Mix app | none |
+| elixir | `mix compile` + `mix run` (build output in `~/.paddock/tinker/build`; rebar3 dependencies may still cache under `deps/`), or `elixir` | the Mix app | Ecto |
 | lua, perl | runner on stdin | `lib/` (perl) | none |
 | bash | `bash -s` | in the project directory once trusted | none |
 | sql | `sqlite3`, `psql` or `mysql` against the database in `.env` | none | the statement |
 
 * **Last expression** is the `result`. Compiled languages try wrapping the last
   statement and fall back to the code as written. `dump(x)` works in Python,
-  JavaScript, Ruby, Go, Lua, Java, Swift; `dump!(x)` in Rust; `dd(x)` in Perl.
+  JavaScript, Ruby, Go, Lua, Java, C#, Swift; `dump!(x)` in Rust; `dd(x)` in Perl.
 * **Events** from runners carry the nonce. Output without a newline in front of
   an event is split off; lines from compilers, shells and database clients are
   never events. A run that streams more than 8 MB is killed.
 * **Errors**: `file` is `tinker` and `line` the user's line when known; a build
   failure is `CompileError`.
-* **Value nodes** (§3.1) are unchanged. Rust has no reflection: numbers and
-  booleans are typed, everything else is its `{:#?}` text. SQL rows are a
+* **Value nodes** (§3.1) are unchanged. Rust has no reflection: when the trusted
+  project's `Cargo.lock` has `serde` and `serde_json`, `Serialize` values are
+  expandable (type name on the outermost one); otherwise numbers and booleans
+  are typed and everything else is its `{:#?}` text. SQL rows are a
   `collection` of `array`s.
+* **Queries** are hooked below the ORM. Node: the three drivers above, which
+  covers Knex, Drizzle, TypeORM and Sequelize on Postgres/MySQL. Diesel: its
+  default instrumentation (bindings are in the SQL text). sqlx: its `log`
+  records (no bindings). Ecto: telemetry (no source line). Not captured:
+  Prisma (own engine), postgres.js (constructor option only), `sqlite3`
+  (Sequelize on SQLite), `node:sqlite`/`bun:sqlite`, Go `database/sql` (no
+  global hook; a driver must be wrapped before `sql.Open`), Java, C# and
+  Swift. Hooks load only for a trusted project.
+  The sqlx hook takes the process's `log` logger: it is skipped when the code
+  names a logger setup (`env_logger`, `tracing_subscriber`, ...), but a project
+  function that installs one will panic; use `--no-queries` for that.
+* **Logs** are `log` events from Python `logging`, Ruby `Logger` (so
+  `Rails.logger`), Node `console.warn`/`error` and winston. pino and Elixir
+  `Logger` show up as plain output.
+* **Build caches** (Rust, Elixir) live in `~/.paddock/tinker/build/<key>`.
+  Entries unused for 30 days are removed, then the least recently used until
+  the total is under 5 GiB; anything used in the last hour stays.
 * **Connections** run PHP and the interpreted languages; see below.
 * **Repeat runs** of the same Go, Rust, Java or Swift code skip the compiler: the
   last 32 builds are kept in `~/.paddock/tinker/build/cache`, keyed on the code,
@@ -325,8 +345,8 @@ returns `{detected, trusted, languages:[{id,label,starter,available}]}`.
 ### Over a connection
 
 SSH, Docker, Sail and Kubernetes connections run Python, JavaScript, TypeScript,
-Ruby, Lua, Perl, Bash and SQL with the same events. Go, Rust, Java, Swift and
-Elixir are refused (they would have to be written or built on the target), and
+Ruby, Lua, Perl, Bash and SQL with the same events. Go, Rust, Java, Swift,
+Elixir and C# are refused (they would have to be written or built on the target), and
 Vapor/Cloud connections run PHP only. `--lang auto` with `--conn` still means PHP.
 
 * The interpreter or database client must already be on the target. Bun and Deno
@@ -346,6 +366,8 @@ Vapor/Cloud connections run PHP only. `--lang auto` with `--conn` still means PH
 
 ### Trust and safety
 
+* An untrusted C# build inherits only a short list of environment variables,
+  because MSBuild reads every variable as a property.
 * Project code (framework boot, imports, build scripts, a project venv) runs
   only after `paddock tinker trust <site>`. Until then the run happens in an
   empty temp directory with a `warning` saying so. PHP is unchanged (§7).

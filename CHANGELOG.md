@@ -19,6 +19,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tinker: running the same Go, Rust, Java or Swift code again reuses the build (from about 0.6-1 s to 0.04 s; Java about 0.12 s). Project-linked builds are always rebuilt.
 - Tinker: autocomplete for Python, JavaScript/TypeScript and Ruby, from runtime introspection that never evaluates your code; project imports and framework boot only once the project is trusted. `paddock tinker complete --lang`.
 - Tinker: magic comments (`?`, `time`, `!`) for Python, JavaScript/TypeScript and Ruby, Elixir highlighting in the editor, and snippets that remember their language (`paddock tinker snippet save --lang`).
+- Tinker runs C# (.NET), and references the project's built assemblies once the project is trusted.
+- Tinker shows queries for Node (`pg`, `mysql2`, `better-sqlite3`, so Knex, Drizzle, TypeORM and Sequelize on Postgres/MySQL), Rust (Diesel 2.2+, sqlx) and Elixir (Ecto), and log lines for Ruby (`Logger`, `Rails.logger`) and Node (winston). What is not covered is listed in `docs/tinker-protocol.md` section 12.
+- Rust values are expandable when the project has `serde` and `serde_json`.
+
+### Changed
+
+- Tinker's build caches are capped (30 days unused, 5 GiB in total).
+
+### Fixed
+
+- Elixir in Tinker is now tested: `throw` and `exit` report an error, and a Mix run builds outside the project (rebar3 dependencies may still cache under `deps/`).
 
 ## [0.6.0] - 2026-12-07
 

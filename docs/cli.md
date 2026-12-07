@@ -1473,7 +1473,7 @@ Options:
       --code <CODE>              The code to run (default: stdin)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
       --driver <DRIVER>          Driver id, or `auto` (PHP only) [default: auto]
-      --lang <LANG>              Language: `auto` (from the project's files), php, python, javascript, typescript, ruby, go, rust, java, elixir, swift, lua, perl, bash, sql [default: auto]
+      --lang <LANG>              Language: `auto` (from the project's files), php, python, javascript, typescript, ruby, go, rust, java, csharp, elixir, swift, lua, perl, bash, sql [default: auto]
       --write                    SQL only: allow statements that change data (default: read-only)
       --stream                   Print each event as one JSON line as it happens
       --no-queries               Do not trace SQL queries

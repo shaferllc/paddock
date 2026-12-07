@@ -13,7 +13,7 @@ import { python } from "@codemirror/legacy-modes/mode/python";
 import { ruby } from "@codemirror/legacy-modes/mode/ruby";
 import { go } from "@codemirror/legacy-modes/mode/go";
 import { rust } from "@codemirror/legacy-modes/mode/rust";
-import { java } from "@codemirror/legacy-modes/mode/clike";
+import { csharp, java } from "@codemirror/legacy-modes/mode/clike";
 import { swift } from "@codemirror/legacy-modes/mode/swift";
 import { lua } from "@codemirror/legacy-modes/mode/lua";
 import { perl } from "@codemirror/legacy-modes/mode/perl";
@@ -125,7 +125,7 @@ const STATIC: CMCompletion[] = [
 ];
 const KIND: Record<string, string> = { method: "method", property: "property", class: "class", function: "function", const: "constant" };
 
-const MODES = { python, ruby, go, rust, java, swift, lua, perl, elixir, bash: shell, sql: standardSQL };
+const MODES = { python, ruby, go, rust, java, csharp, swift, lua, perl, elixir, bash: shell, sql: standardSQL };
 /** Languages whose runtime can complete, and what opens a member list. */
 const MEMBER_OP: Record<string, RegExp> = { php: /(?:->|\?->|::)\w*/, python: /\.\w*/, javascript: /\.[\w$]*/, typescript: /\.[\w$]*/, ruby: /(?:\.|::)\w*[?!]?/ };
 /** Highlighting for a Tinker language id; unknown ones stay plain. */

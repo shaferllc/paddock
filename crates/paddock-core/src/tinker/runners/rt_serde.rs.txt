@@ -1,0 +1,56 @@
+
+// Appended when the project's lock file has serde and serde_json: values that
+// are `Serialize` become expandable nodes instead of `{:#?}` text.
+use serde_json::{json, Value};
+
+pub trait ViaSerde {
+    fn pd_node(&self) -> String;
+}
+
+impl<T: serde::Serialize + ?Sized> ViaSerde for Wrap<'_, T> {
+    fn pd_node(&self) -> String {
+        let ty = std::any::type_name::<T>();
+        match serde_json::to_value(self.0) {
+            Ok(v) => serde_node(&v, Some(ty), 0).to_string(),
+            Err(e) => text(&format!("[not serializable: {e}]"), ty),
+        }
+    }
+}
+
+fn serde_node(v: &Value, class: Option<&str>, depth: u32) -> Value {
+    match v {
+        Value::Null => json!({"k": "null"}),
+        Value::Bool(b) => json!({"k": "bool", "v": b}),
+        Value::Number(n) if n.is_f64() => json!({"k": "float", "v": n}),
+        Value::Number(n) => match n.as_i64() {
+            Some(i) if i.unsigned_abs() < (1 << 53) => json!({"k": "int", "v": i}),
+            _ => json!({"k": "int", "v": 0, "s": n.to_string()}),
+        },
+        Value::String(s) => {
+            let len = s.chars().count();
+            json!({"k": "string", "v": s.chars().take(20000).collect::<String>(), "len": len, "truncated": len > 20000})
+        }
+        _ if depth >= 6 => json!({"k": "depth", "class": class.unwrap_or("")}),
+        Value::Array(a) => {
+            let items: Vec<Value> = a.iter().take(200).enumerate()
+                .map(|(i, x)| json!({"key": i, "value": serde_node(x, None, depth + 1)}))
+                .collect();
+            json!({"k": "array", "len": a.len(), "list": true, "items": items, "truncated": a.len() > 200})
+        }
+        Value::Object(o) => {
+            let kids = o.iter().take(200);
+            let name = class.map(|c| c.trim_start_matches('&')).filter(|c| !c.contains("::collections::") && !c.starts_with("serde_json::"));
+            match name {
+                // The outermost value keeps its type name; JSON has none below it.
+                Some(name) => {
+                    let props: Vec<Value> = kids.map(|(k, x)| json!({"name": k, "vis": "public", "value": serde_node(x, None, depth + 1)})).collect();
+                    json!({"k": "object", "class": name, "id": "", "props": props, "truncated": o.len() > 200})
+                }
+                None => {
+                    let items: Vec<Value> = kids.map(|(k, x)| json!({"key": k, "value": serde_node(x, None, depth + 1)})).collect();
+                    json!({"k": "array", "len": o.len(), "list": false, "items": items, "truncated": o.len() > 200})
+                }
+            }
+        }
+    }
+}

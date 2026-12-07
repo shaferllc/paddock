@@ -1,0 +1,23 @@
+
+// Appended for Diesel 2.2+: its default instrumentation sees every connection
+// established after this call. Bindings are part of the query text.
+#[derive(Default)]
+struct DieselTap(Option<std::time::Instant>);
+
+impl diesel::connection::Instrumentation for DieselTap {
+    fn on_connection_event(&mut self, event: diesel::connection::InstrumentationEvent<'_>) {
+        use diesel::connection::InstrumentationEvent as E;
+        match event {
+            E::StartQuery { .. } => self.0 = Some(std::time::Instant::now()),
+            E::FinishQuery { query, .. } => {
+                let ms = self.0.take().map_or(0.0, |t| t.elapsed().as_secs_f64() * 1000.0);
+                crate::pd::query(&query.to_string(), ms, "diesel");
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn watch_diesel() {
+    let _ = diesel::connection::set_default_instrumentation(|| Some(Box::new(DieselTap::default())));
+}

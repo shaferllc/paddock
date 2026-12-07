@@ -3174,7 +3174,7 @@ pub struct TinkerRunArgs {
     #[arg(long, default_value = "auto")]
     pub driver: String,
     /// Language: `auto` (from the project's files), php, python, javascript,
-    /// typescript, ruby, go, rust, java, elixir, swift, lua, perl, bash, sql.
+    /// typescript, ruby, go, rust, java, csharp, elixir, swift, lua, perl, bash, sql.
     #[arg(long, default_value = "auto")]
     pub lang: String,
     /// SQL only: allow statements that change data (default: read-only).

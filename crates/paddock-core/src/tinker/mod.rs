@@ -1,6 +1,7 @@
 //! Paddock Tinker engine: runner script, request/event types, execution,
 //! history and snippets. Wire contract: `docs/tinker-protocol.md`.
 
+mod build_cache;
 mod complete;
 pub mod conn;
 pub mod drivers;

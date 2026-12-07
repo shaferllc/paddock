@@ -127,6 +127,83 @@ async function plan(code) {
   return { fn: whole, line: 0, expr: "" };
 }
 
+// Query events come from the database *drivers* (pg, mysql2, better-sqlite3), so
+// Knex, Sequelize, Drizzle and TypeORM are covered without a hook each. Prisma
+// (own engine) and postgres.js (constructor option only) cannot be hooked here.
+// Only a trusted project is ever required.
+let queries = 0;
+const plainBind = (b) => b === null || b === undefined ? null : ["string", "number", "boolean"].includes(typeof b) ? b
+  : ArrayBuffer.isView(b) ? `<${b.byteLength} bytes>` : b instanceof Date ? b.toISOString() : util.inspect(b);
+function tracer(sql, binds, connection) {
+  const line = stackLine(new Error().stack) || null, t0 = performance.now();
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    queries++;
+    const list = Array.isArray(binds) ? binds : binds === undefined ? [] : [binds];
+    emit("query", { sql: String(sql), bindings: list.map(plainBind), ms: Math.round((performance.now() - t0) * 100) / 100, connection, line });
+  };
+}
+function wrapQuery(proto, method, connection) {
+  const real = proto?.[method];
+  if (typeof real !== "function") return;
+  proto[method] = function (...args) {
+    const [q, values] = args;
+    const sql = typeof q === "string" ? q : q?.text ?? q?.sql;
+    if (typeof sql !== "string") return real.apply(this, args);
+    while (args.length && args[args.length - 1] === undefined) args.pop();
+    const done = tracer(sql, typeof values === "function" ? q?.values : values ?? q?.values, connection);
+    const cb = args.findLastIndex((a) => typeof a === "function");
+    if (cb > 0) {
+      const f = args[cb];
+      args[cb] = function (...a) { done(); return f.apply(this, a); };
+    }
+    const out = real.apply(this, args);
+    if (cb > 0) return out;
+    // mysql2's Query is an emitter whose `then` throws, so look for `once` first.
+    if (typeof out?.once === "function") { out.once("end", done); out.once("error", done); return out; }
+    if (typeof out?.then === "function") return out.then((v) => { done(); return v; }, (e) => { done(); throw e; });
+    done();
+    return out;
+  };
+}
+function projectModule(name) {
+  try { return require_(name); } catch { return null; }
+}
+function watchProject() {
+  Error.stackTraceLimit = 40;
+  const winston = projectModule("winston");
+  if (winston) {
+    const proto = Object.getPrototypeOf(winston.createLogger({ silent: true }).constructor.prototype);
+    const real = proto.write;
+    if (typeof real === "function") proto.write = function (info, ...rest) {
+      if (info?.level && !this.silent && this.isLevelEnabled?.(info.level)) emit("log", { level: String(info.level), message: String(info.message) });
+      return real.call(this, info, ...rest);
+    };
+  }
+  if (OPT.trace_queries === false) return;
+  wrapQuery(projectModule("pg")?.Client?.prototype, "query", "pg");
+  const mysql = projectModule("mysql2")?.Connection?.prototype;
+  wrapQuery(mysql, "query", "mysql2");
+  wrapQuery(mysql, "execute", "mysql2");
+  const Sqlite = projectModule("better-sqlite3");
+  if (Sqlite?.prototype?.prepare) {
+    const prepare = Sqlite.prototype.prepare;
+    Sqlite.prototype.prepare = function (sql) {
+      const st = prepare.call(this, sql);
+      for (const m of ["run", "get", "all", "iterate"]) {
+        const real = st[m];
+        st[m] = function (...a) {
+          const done = tracer(sql, a.length === 1 && Array.isArray(a[0]) ? a[0] : a, "sqlite");
+          try { return real.apply(this, a); } finally { done(); }
+        };
+      }
+      return st;
+    };
+  }
+}
+
 let ok = true, ended = false, syntaxLine = 0;
 function fail(e) {
   ok = false;
@@ -139,7 +216,7 @@ function fail(e) {
 function end() {
   if (ended) return;
   ended = true;
-  emit("end", { ms: Date.now() - START, memory_peak: process.memoryUsage?.().rss ?? 0, queries: 0, ok });
+  emit("end", { ms: Date.now() - START, memory_peak: process.memoryUsage?.().rss ?? 0, queries, ok });
 }
 process.on("uncaughtException", (e) => { fail(e); end(); process.exit(0); });
 process.on("unhandledRejection", (e) => { fail(e); end(); process.exit(0); });
@@ -160,6 +237,7 @@ try {
     else throw new Error("This Node cannot run TypeScript (needs 22.13 or newer). Pin a newer Node, or use bun or deno.");
   }
   code = rewriteImports(code);
+  if (REQ.project) { try { watchProject(); } catch (e) { emit("warning", { severity: "Paddock", message: `query and log capture unavailable: ${e.message}`, file: "", line: 0 }); } }
   let p;
   try { p = await plan(code); } catch (e) {
     try { const vm = await import("node:vm"); new vm.Script(`(async()=>{${code}\n})`, { filename: "tinker" }); } catch (se) { syntaxLine = Number(/tinker:(\d+)/.exec(se.stack)?.[1] ?? 0); }
