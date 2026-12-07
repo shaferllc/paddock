@@ -57,9 +57,14 @@ impl Project {
             site: None,
         };
         let mut out = Vec::new();
-        tinker::run(self.home.to_str(), &target, None, req, None, &mut |_, raw| {
-            out.push(serde_json::from_str(&raw).unwrap())
-        })
+        tinker::run(
+            self.home.to_str(),
+            &target,
+            None,
+            req,
+            None,
+            &mut |_, raw| out.push(serde_json::from_str(&raw).unwrap()),
+        )
         .unwrap();
         out
     }
@@ -97,7 +102,11 @@ fn ok(ev: &[Value]) {
     assert_eq!(ev.last().unwrap()["t"], "end", "{ev:#?}");
     assert_eq!(ev.last().unwrap()["ok"], true, "{ev:#?}");
     assert_eq!(of(ev, "end").len(), 1);
-    assert_eq!(ev.iter().find(|e| e["t"] != "warning").unwrap()["t"], "start", "{ev:#?}");
+    assert_eq!(
+        ev.iter().find(|e| e["t"] != "warning").unwrap()["t"],
+        "start",
+        "{ev:#?}"
+    );
 }
 
 fn failed_at(ev: &[Value], line: u64) {
@@ -111,7 +120,10 @@ fn python() {
         return;
     }
     let p = Project::new("py", &[("helper.py", "VALUE = 41\n")]).trust();
-    let ev = p.run("python", "import helper\nprint('hi')\ndump([1])\n{'n': helper.VALUE + 1}");
+    let ev = p.run(
+        "python",
+        "import helper\nprint('hi')\ndump([1])\n{'n': helper.VALUE + 1}",
+    );
     ok(&ev);
     assert_eq!(stdout(&ev), "hi\n");
     assert_eq!(one(&ev, "dump")["line"], 3);
@@ -129,9 +141,15 @@ fn untrusted_projects_run_outside_the_project() {
     if !have("python3") {
         return;
     }
-    let p = Project::new("untrusted", &[("requirements.txt", ""), ("helper.py", "VALUE = 1\n")]);
+    let p = Project::new(
+        "untrusted",
+        &[("requirements.txt", ""), ("helper.py", "VALUE = 1\n")],
+    );
     let ev = p.run("python", "import helper");
-    assert!(one(&ev, "warning")["message"].as_str().unwrap().contains("not trusted"));
+    assert!(one(&ev, "warning")["message"]
+        .as_str()
+        .unwrap()
+        .contains("not trusted"));
     assert_eq!(one(&ev, "error")["class"], "ModuleNotFoundError");
 }
 
@@ -146,12 +164,21 @@ fn javascript_and_typescript() {
     assert_eq!(stdout(&ev), "a/b\n");
     assert_eq!(of(&ev, "stdout")[0]["line"], 3);
     assert_eq!(one(&ev, "result")["value"]["items"][1]["value"]["v"], 21);
-    let ev = p.run("javascript", "import { basename } from 'node:path'\nbasename('/x/y')");
+    let ev = p.run(
+        "javascript",
+        "import { basename } from 'node:path'\nbasename('/x/y')",
+    );
     ok(&ev);
     assert_eq!(one(&ev, "result")["value"]["v"], "y");
-    failed_at(&p.run("javascript", "const a = 1\nthrow new Error('boom')"), 2);
+    failed_at(
+        &p.run("javascript", "const a = 1\nthrow new Error('boom')"),
+        2,
+    );
     failed_at(&p.run("javascript", "const a = 1\nconst b = )"), 2);
-    let ev = p.run("typescript", "interface U { id: number }\nconst u: U = { id: 7 }\nu");
+    let ev = p.run(
+        "typescript",
+        "interface U { id: number }\nconst u: U = { id: 7 }\nu",
+    );
     ok(&ev);
     assert_eq!(one(&ev, "result")["value"]["items"][0]["value"]["v"], 7);
 }
@@ -167,8 +194,15 @@ fn bun_and_deno_projects() {
         for lang in ["javascript", "typescript"] {
             let ev = p.run(lang, "const a = 20\nconsole.log('x')\n;[a + 1]");
             ok(&ev);
-            assert!(one(&ev, "start")["runtime"].as_str().unwrap().starts_with(runtime));
-            assert_eq!(one(&ev, "result")["value"]["items"][0]["value"]["v"], 21, "{tool} {lang}");
+            assert!(one(&ev, "start")["runtime"]
+                .as_str()
+                .unwrap()
+                .starts_with(runtime));
+            assert_eq!(
+                one(&ev, "result")["value"]["items"][0]["value"]["v"],
+                21,
+                "{tool} {lang}"
+            );
         }
     }
 }
@@ -193,7 +227,13 @@ fn go() {
     }
     let p = Project::new(
         "go",
-        &[("go.mod", "module example.com/app\n\ngo 1.22\n"), ("calc/calc.go", "package calc\n\nfunc Double(n int) int { return n * 2 }\n")],
+        &[
+            ("go.mod", "module example.com/app\n\ngo 1.22\n"),
+            (
+                "calc/calc.go",
+                "package calc\n\nfunc Double(n int) int { return n * 2 }\n",
+            ),
+        ],
     )
     .trust();
     let before = listing(&p.dir);
@@ -203,7 +243,11 @@ fn go() {
     assert_eq!(one(&ev, "result")["value"]["props"][0]["value"]["v"], 42);
     failed_at(&p.run("go", "a := 1\nnope(a)"), 2);
     failed_at(&p.run("go", "var m map[string]int\nm[\"a\"] = 1"), 2);
-    assert_eq!(listing(&p.dir), before, "a run must not leave files in the project");
+    assert_eq!(
+        listing(&p.dir),
+        before,
+        "a run must not leave files in the project"
+    );
 }
 
 #[test]
@@ -214,32 +258,53 @@ fn rust() {
     let p = Project::new(
         "rs",
         &[
-            ("Cargo.toml", "[package]\nname = \"my-app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+            (
+                "Cargo.toml",
+                "[package]\nname = \"my-app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            ),
             ("src/lib.rs", "pub fn double(n: i64) -> i64 { n * 2 }\n"),
         ],
     )
     .trust();
     let before = listing(&p.dir);
-    let ev = p.run("rust", "print!(\"hi\");\nlet v = vec![double(21)];\ndump!(v);\nv[0]");
+    let ev = p.run(
+        "rust",
+        "print!(\"hi\");\nlet v = vec![double(21)];\ndump!(v);\nv[0]",
+    );
     ok(&ev);
     assert_eq!(stdout(&ev), "hi");
     assert_eq!(one(&ev, "dump")["line"], 3);
     assert_eq!(one(&ev, "result")["value"]["v"], 42);
     failed_at(&p.run("rust", "let a = 1;\nnope(a);"), 2);
     failed_at(&p.run("rust", "let a: Option<u8> = None;\na.unwrap();"), 2);
-    assert_eq!(listing(&p.dir), before, "a run must not leave files in the project");
+    assert_eq!(
+        listing(&p.dir),
+        before,
+        "a run must not leave files in the project"
+    );
 }
 
 #[test]
 fn java() {
-    if !have("javac") || Command::new("javac").arg("-version").output().is_ok_and(|o| !o.status.success()) {
+    if !have("javac")
+        || Command::new("javac")
+            .arg("-version")
+            .output()
+            .is_ok_and(|o| !o.status.success())
+    {
         return;
     }
     let p = Project::new("java", &[]).trust();
-    let ev = p.run("java", "record P(int n) {}\nSystem.out.println(\"hi\");\nList.of(new P(3))");
+    let ev = p.run(
+        "java",
+        "record P(int n) {}\nSystem.out.println(\"hi\");\nList.of(new P(3))",
+    );
     ok(&ev);
     assert_eq!(stdout(&ev), "hi\n");
-    assert_eq!(one(&ev, "result")["value"]["items"][0]["value"]["props"][0]["value"]["v"], 3);
+    assert_eq!(
+        one(&ev, "result")["value"]["items"][0]["value"]["props"][0]["value"]["v"],
+        3
+    );
     failed_at(&p.run("java", "int a = 1;\nnope(a);"), 2);
     failed_at(&p.run("java", "String s = null;\ns.length();"), 2);
 }
@@ -253,7 +318,10 @@ fn swift() {
     let ev = p.run("swift", "struct P { let n: Int }\nprint(\"hi\")\n[P(n: 3)]");
     ok(&ev);
     assert_eq!(stdout(&ev), "hi\n");
-    assert_eq!(one(&ev, "result")["value"]["items"][0]["value"]["props"][0]["value"]["v"], 3);
+    assert_eq!(
+        one(&ev, "result")["value"]["items"][0]["value"]["props"][0]["value"]["v"],
+        3
+    );
     failed_at(&p.run("swift", "let a = 1\nnope(a)"), 2);
 }
 
@@ -306,7 +374,10 @@ fn sql_is_read_only_until_writes_are_allowed() {
     if !have("sqlite3") {
         return;
     }
-    let p = Project::new("sql", &[(".env", "DB_CONNECTION=sqlite\nDB_DATABASE=app.db\n")]);
+    let p = Project::new(
+        "sql",
+        &[(".env", "DB_CONNECTION=sqlite\nDB_DATABASE=app.db\n")],
+    );
     let made = Command::new("sqlite3")
         .arg(p.dir.join("app.db"))
         .arg("create table u(id integer, name text); insert into u values (1,'ada');")
@@ -330,7 +401,10 @@ fn sql_is_read_only_until_writes_are_allowed() {
     let mut r = p.request("sql", "select count(*) as n from u");
     r.options.allow_write = true;
     r.options.read_only = true;
-    assert_eq!(one(&p.run_req(r), "result")["value"]["items"][0]["items"][0]["value"]["v"], 0);
+    assert_eq!(
+        one(&p.run_req(r), "result")["value"]["items"][0]["items"][0]["value"]["v"],
+        0
+    );
 }
 
 #[cfg(unix)]
@@ -344,7 +418,10 @@ fn sql_never_runs_a_client_planted_in_the_project() {
     for trusted in [false, true] {
         let mut p = Project::new(
             &format!("planted-{trusted}"),
-            &[(".venv/pyvenv.cfg", "version = 3.12.0\n"), ("database.sqlite", "")],
+            &[
+                (".venv/pyvenv.cfg", "version = 3.12.0\n"),
+                ("database.sqlite", ""),
+            ],
         );
         let marker = p.root.join("pwned");
         let evil = format!("#!/bin/sh\ntouch '{}'\n", marker.display());
@@ -359,7 +436,10 @@ fn sql_never_runs_a_client_planted_in_the_project() {
         }
         let ev = p.run("sql", "select 1 as one");
         ok(&ev);
-        assert!(!marker.exists(), "ran the project's sqlite3 (trusted: {trusted})");
+        assert!(
+            !marker.exists(),
+            "ran the project's sqlite3 (trusted: {trusted})"
+        );
     }
 }
 
@@ -370,7 +450,13 @@ fn an_untrusted_venv_is_never_executed() {
     if !have("python3") {
         return;
     }
-    let p = Project::new("venv", &[(".venv/pyvenv.cfg", "version = 3.12.0\n"), ("requirements.txt", "")]);
+    let p = Project::new(
+        "venv",
+        &[
+            (".venv/pyvenv.cfg", "version = 3.12.0\n"),
+            ("requirements.txt", ""),
+        ],
+    );
     let marker = p.root.join("pwned");
     for name in ["python", "python3", "bash"] {
         let f = p.dir.join(".venv/bin").join(name);

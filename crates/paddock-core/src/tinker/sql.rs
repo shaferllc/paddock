@@ -21,12 +21,22 @@ use super::Outcome;
 #[derive(Debug, PartialEq)]
 pub(super) enum Db {
     Sqlite(PathBuf),
-    Server { postgres: bool, host: String, port: u16, user: String, password: String, database: String },
+    Server {
+        postgres: bool,
+        host: String,
+        port: u16,
+        user: String,
+        password: String,
+        database: String,
+    },
 }
 
 fn dotenv(project: &Path) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
-    for line in fs::read_to_string(project.join(".env")).unwrap_or_default().lines() {
+    for line in fs::read_to_string(project.join(".env"))
+        .unwrap_or_default()
+        .lines()
+    {
         let line = line.trim().trim_start_matches("export ");
         if let Some((k, v)) = line.split_once('=').filter(|_| !line.starts_with('#')) {
             let v = v.trim();
@@ -47,10 +57,17 @@ pub(super) fn detect(project: &Path) -> Option<Db> {
     let get = |k: &str| env.get(k).filter(|v| !v.is_empty()).cloned();
     let abs = |p: &str| {
         let p = Path::new(p);
-        if p.is_absolute() { p.to_path_buf() } else { project.join(p) }
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            project.join(p)
+        }
     };
     if let Some(url) = get("DATABASE_URL").or_else(|| get("DB_URL")) {
-        if let Some(file) = url.strip_prefix("sqlite:///").or_else(|| url.strip_prefix("file:")) {
+        if let Some(file) = url
+            .strip_prefix("sqlite:///")
+            .or_else(|| url.strip_prefix("file:"))
+        {
             return Some(Db::Sqlite(abs(file)));
         }
     }
@@ -71,7 +88,9 @@ pub(super) fn detect(project: &Path) -> Option<Db> {
         return Some(Db::Server {
             postgres,
             host: get("DB_HOST").unwrap_or_else(|| "127.0.0.1".into()),
-            port: get("DB_PORT").and_then(|p| p.parse().ok()).unwrap_or(if postgres { 5432 } else { 3306 }),
+            port: get("DB_PORT")
+                .and_then(|p| p.parse().ok())
+                .unwrap_or(if postgres { 5432 } else { 3306 }),
             user: get("DB_USERNAME").unwrap_or_else(|| "root".into()),
             password: get("DB_PASSWORD").unwrap_or_default(),
             database: get("DB_DATABASE").unwrap_or_default(),
@@ -82,21 +101,33 @@ pub(super) fn detect(project: &Path) -> Option<Db> {
             return Some(Db::Sqlite(abs(&f)));
         }
     }
-    ["database/database.sqlite", "db.sqlite3", "storage/development.sqlite3", "db/development.sqlite3", "database.sqlite"]
-        .iter()
-        .map(|f| project.join(f))
-        .find(|f| f.is_file())
-        .map(Db::Sqlite)
+    [
+        "database/database.sqlite",
+        "db.sqlite3",
+        "storage/development.sqlite3",
+        "db/development.sqlite3",
+        "database.sqlite",
+    ]
+    .iter()
+    .map(|f| project.join(f))
+    .find(|f| f.is_file())
+    .map(Db::Sqlite)
 }
 
 /// Why a statement may not go to a database server.
 fn refuse(code: &str, write: bool) -> Option<&'static str> {
     let meta = code.lines().any(|l| {
-        let w = l.trim_start().split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+        let w = l
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
         matches!(w.as_str(), "system" | "source" | "pager" | "tee" | "edit")
     });
     if code.contains('\\') || meta {
-        return Some("Client commands (backslash, system, source, ...) are not allowed in SQL Tinker.");
+        return Some(
+            "Client commands (backslash, system, source, ...) are not allowed in SQL Tinker.",
+        );
     }
     if write {
         return None;
@@ -113,8 +144,15 @@ fn refuse(code: &str, write: bool) -> Option<&'static str> {
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
-    if body.contains(';') || !matches!(first.as_str(), "select" | "with" | "show" | "explain" | "describe" | "desc" | "values" | "table") {
-        return Some("Read-only mode runs one read statement at a time. Allow writes to run anything else.");
+    if body.contains(';')
+        || !matches!(
+            first.as_str(),
+            "select" | "with" | "show" | "explain" | "describe" | "desc" | "values" | "table"
+        )
+    {
+        return Some(
+            "Read-only mode runs one read statement at a time. Allow writes to run anything else.",
+        );
     }
     None
 }
@@ -127,7 +165,13 @@ fn table(text: &str, csv: bool) -> Vec<Vec<Option<String>>> {
         for line in text.lines() {
             rows.push(
                 line.split('\t')
-                    .map(|c| (c != "NULL").then(|| c.replace("\\t", "\t").replace("\\n", "\n").replace("\\\\", "\\")))
+                    .map(|c| {
+                        (c != "NULL").then(|| {
+                            c.replace("\\t", "\t")
+                                .replace("\\n", "\n")
+                                .replace("\\\\", "\\")
+                        })
+                    })
                     .collect(),
             );
         }
@@ -179,7 +223,11 @@ fn collection(columns: &[String], rows: &[Vec<Value>], max: usize) -> Result<Nod
         .iter()
         .take(max)
         .map(|r| {
-            let cells: Vec<Value> = columns.iter().zip(r).map(|(c, v)| json!({"key":c,"value":scalar(v)})).collect();
+            let cells: Vec<Value> = columns
+                .iter()
+                .zip(r)
+                .map(|(c, v)| json!({"key":c,"value":scalar(v)}))
+                .collect();
             json!({"k":"array","len":cells.len(),"list":false,"items":cells,"truncated":false})
         })
         .collect();
@@ -201,30 +249,47 @@ fn parse_output(db: &Db, text: &str) -> Vec<Set> {
                 let cols: Vec<String> = rows[0].keys().cloned().collect();
                 let data = rows
                     .iter()
-                    .map(|r| cols.iter().map(|c| r.get(c).cloned().unwrap_or(Value::Null)).collect())
+                    .map(|r| {
+                        cols.iter()
+                            .map(|c| r.get(c).cloned().unwrap_or(Value::Null))
+                            .collect()
+                    })
                     .collect();
                 (cols, data)
             })
             .collect(),
         Db::Server { postgres, .. } => {
             let mut rows = table(text, *postgres).into_iter();
-            let Some(head) = rows.next() else { return vec![] };
+            let Some(head) = rows.next() else {
+                return vec![];
+            };
             let cols: Vec<String> = head.into_iter().map(Option::unwrap_or_default).collect();
             let data = rows
-                .map(|r| r.into_iter().map(|c| c.map_or(Value::Null, Value::String)).collect())
+                .map(|r| {
+                    r.into_iter()
+                        .map(|c| c.map_or(Value::Null, Value::String))
+                        .collect()
+                })
                 .collect();
             vec![(cols, data)]
         }
     }
 }
 
-pub(super) fn run(ctx: &Ctx, scratch: &Path, on_event: &mut dyn FnMut(Event, String)) -> Result<Outcome> {
+pub(super) fn run(
+    ctx: &Ctx,
+    scratch: &Path,
+    on_event: &mut dyn FnMut(Event, String),
+) -> Result<Outcome> {
     let db = detect(&ctx.project).context(
         "no database found for this site (looked for DATABASE_URL, DB_* in .env and the usual SQLite files).",
     )?;
     let write = ctx.req.options.allow_write && !ctx.req.options.read_only;
     let code = ctx.req.code.clone();
-    let tool = |n: &str| ctx.tool(n).with_context(|| format!("`{n}` is not installed."));
+    let tool = |n: &str| {
+        ctx.tool(n)
+            .with_context(|| format!("`{n}` is not installed."))
+    };
     let (argv, env, label): (Vec<String>, Vec<(&str, String)>, String) = match &db {
         Db::Sqlite(file) => {
             if !file.is_file() {
@@ -236,9 +301,23 @@ pub(super) fn run(ctx: &Ctx, scratch: &Path, on_event: &mut dyn FnMut(Event, Str
                 a.push("-readonly".into());
             }
             a.push(file.to_string_lossy().into_owned());
-            (a, vec![], format!("SQLite {}", file.file_name().unwrap_or_default().to_string_lossy()))
+            (
+                a,
+                vec![],
+                format!(
+                    "SQLite {}",
+                    file.file_name().unwrap_or_default().to_string_lossy()
+                ),
+            )
         }
-        Db::Server { postgres: true, host, port, user, password, database } => {
+        Db::Server {
+            postgres: true,
+            host,
+            port,
+            user,
+            password,
+            database,
+        } => {
             let mut a = vec![tool("psql")?.to_string_lossy().into_owned()];
             a.extend(["-X", "-q", "--csv", "-v", "ON_ERROR_STOP=1", "-f", "-"].map(String::from));
             let mut env = vec![
@@ -255,10 +334,27 @@ pub(super) fn run(ctx: &Ctx, scratch: &Path, on_event: &mut dyn FnMut(Event, Str
             }
             (a, env, format!("Postgres {database}"))
         }
-        Db::Server { host, port, user, password, database, .. } => {
-            let bin = ctx.tool("mysql").or_else(|| ctx.tool("mariadb")).context("`mysql` is not installed.")?;
+        Db::Server {
+            host,
+            port,
+            user,
+            password,
+            database,
+            ..
+        } => {
+            let bin = ctx
+                .tool("mysql")
+                .or_else(|| ctx.tool("mariadb"))
+                .context("`mysql` is not installed.")?;
             let mut a = vec![bin.to_string_lossy().into_owned()];
-            a.extend(["--batch", "--local-infile=0", "--default-character-set=utf8mb4"].map(String::from));
+            a.extend(
+                [
+                    "--batch",
+                    "--local-infile=0",
+                    "--default-character-set=utf8mb4",
+                ]
+                .map(String::from),
+            );
             a.push(format!("--host={host}"));
             a.push(format!("--port={port}"));
             a.push(format!("--user={user}"));
@@ -267,7 +363,11 @@ pub(super) fn run(ctx: &Ctx, scratch: &Path, on_event: &mut dyn FnMut(Event, Str
             }
             // `--database=`: a name from .env must never be read as an option.
             a.push(format!("--database={database}"));
-            (a, vec![("MYSQL_PWD", password.clone())], format!("MySQL {database}"))
+            (
+                a,
+                vec![("MYSQL_PWD", password.clone())],
+                format!("MySQL {database}"),
+            )
         }
     };
     let refused = match &db {
@@ -275,11 +375,20 @@ pub(super) fn run(ctx: &Ctx, scratch: &Path, on_event: &mut dyn FnMut(Event, Str
         Db::Server { .. } => refuse(&code, write),
     };
 
-    start(on_event, "sql", if write { "read-write" } else { "read-only" }, &label, &ctx.project);
+    start(
+        on_event,
+        "sql",
+        if write { "read-write" } else { "read-only" },
+        &label,
+        &ctx.project,
+    );
     if let Some(why) = refused {
         error(on_event, "Refused", why, 0);
         finish(on_event, ctx.started, 0, false);
-        return Ok(Outcome { exit_code: Some(0), ..Default::default() });
+        return Ok(Outcome {
+            exit_code: Some(0),
+            ..Default::default()
+        });
     }
     // Not in the project: version-manager shims and clients read files from cwd.
     let spawn = ctx.spawn(argv, scratch, &env);
@@ -296,21 +405,43 @@ pub(super) fn run(ctx: &Ctx, scratch: &Path, on_event: &mut dyn FnMut(Event, Str
     if ok {
         emit(
             on_event,
-            Event::Query { sql: code.trim().to_string(), bindings: vec![], ms: (ms * 100.0).round() / 100.0, connection: label, line: Some(1) },
+            Event::Query {
+                sql: code.trim().to_string(),
+                bindings: vec![],
+                ms: (ms * 100.0).round() / 100.0,
+                connection: label,
+                line: Some(1),
+            },
         );
         let sets = parse_output(&db, &text);
         if sets.is_empty() {
             let note = if write { "OK" } else { "OK (no rows)" };
-            emit(on_event, Event::Stdout { line: None, text: format!("{note}\n") });
+            emit(
+                on_event,
+                Event::Stdout {
+                    line: None,
+                    text: format!("{note}\n"),
+                },
+            );
         }
         for (cols, rows) in sets {
             emit(
                 on_event,
-                Event::Result { line: None, value: collection(&cols, &rows, ctx.req.options.max_items as usize)?, expr: None, magic: None },
+                Event::Result {
+                    line: None,
+                    value: collection(&cols, &rows, ctx.req.options.max_items as usize)?,
+                    expr: None,
+                    magic: None,
+                },
             );
         }
     } else if out.timed_out {
-        error(on_event, "Timeout", "The query exceeded the time limit and was killed.", 0);
+        error(
+            on_event,
+            "Timeout",
+            "The query exceeded the time limit and was killed.",
+            0,
+        );
     } else if out.cancelled {
         error(on_event, "Cancelled", "The run was cancelled.", 0);
     } else {
@@ -328,7 +459,12 @@ mod tests {
     fn server_statements_are_guarded() {
         assert!(refuse("select 1;", false).is_none());
         assert!(refuse("-- c\nWITH a AS (select 1) select * from a", false).is_none());
-        for bad in ["delete from t", "select 1; delete from t", "commit; drop table t", "set x = 1"] {
+        for bad in [
+            "delete from t",
+            "select 1; delete from t",
+            "commit; drop table t",
+            "set x = 1",
+        ] {
             assert!(refuse(bad, false).is_some(), "{bad}");
         }
         assert!(refuse("delete from t", true).is_none());
@@ -342,16 +478,28 @@ mod tests {
         let rows = table("a,b\n1,\"x\"\"y\nz\"\n,\"\"\n", true);
         assert_eq!(rows[1], vec![Some("1".into()), Some("x\"y\nz".into())]);
         assert_eq!(rows[2], vec![None, Some(String::new())]);
-        assert_eq!(table("a\tb\nNULL\tx\\ty\n", false)[1], vec![None, Some("x\ty".into())]);
+        assert_eq!(
+            table("a\tb\nNULL\tx\\ty\n", false)[1],
+            vec![None, Some("x\ty".into())]
+        );
     }
 
     #[test]
     fn database_comes_from_the_env_file() {
         let d = std::env::temp_dir().join(format!("paddock-sqlenv-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
-        fs::write(d.join(".env"), "DB_CONNECTION=pgsql\nDB_DATABASE=app\nDB_PASSWORD=\"s3\"\n").unwrap();
+        fs::write(
+            d.join(".env"),
+            "DB_CONNECTION=pgsql\nDB_DATABASE=app\nDB_PASSWORD=\"s3\"\n",
+        )
+        .unwrap();
         match detect(&d) {
-            Some(Db::Server { postgres: true, database, password, .. }) => assert_eq!((database.as_str(), password.as_str()), ("app", "s3")),
+            Some(Db::Server {
+                postgres: true,
+                database,
+                password,
+                ..
+            }) => assert_eq!((database.as_str(), password.as_str()), ("app", "s3")),
             other => panic!("{other:?}"),
         }
         let _ = fs::remove_dir_all(&d);

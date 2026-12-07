@@ -297,7 +297,13 @@ pub fn execute(
                 Some(i) if i > 0 => {
                     let head = text[..i].to_string();
                     let raw = raw_stdout(&head);
-                    on_event(Event::Stdout { line: None, text: head }, raw);
+                    on_event(
+                        Event::Stdout {
+                            line: None,
+                            text: head,
+                        },
+                        raw,
+                    );
                     text[i..].to_string()
                 }
                 _ => text,
@@ -305,7 +311,11 @@ pub fn execute(
             _ => text,
         };
         // A raw program's lines are never events: no line can carry this nonce.
-        let nonce = if opts.raw { Some("\0raw") } else { opts.nonce.as_deref() };
+        let nonce = if opts.raw {
+            Some("\0raw")
+        } else {
+            opts.nonce.as_deref()
+        };
         match parse_line(&text, nonce) {
             Line::Event(ev, raw) => {
                 if let Event::End { ok: o, .. } = &ev {
@@ -341,7 +351,10 @@ pub fn execute(
     };
     if !ended && !opts.raw {
         let (class, message) = if flooded {
-            ("OutputLimit", "The run printed too much and was killed.".to_string())
+            (
+                "OutputLimit",
+                "The run printed too much and was killed.".to_string(),
+            )
         } else if outcome.cancelled {
             ("Cancelled", "The run was cancelled.".to_string())
         } else if outcome.timed_out {

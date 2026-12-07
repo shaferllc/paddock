@@ -34,7 +34,12 @@ pub struct Language {
 
 macro_rules! lang {
     ($id:literal, $label:literal, $tool:literal, $starter:expr) => {
-        Language { id: $id, label: $label, tool: $tool, starter: $starter }
+        Language {
+            id: $id,
+            label: $label,
+            tool: $tool,
+            starter: $starter,
+        }
     };
 }
 
@@ -64,11 +69,24 @@ pub fn get(id: &str) -> Option<&'static Language> {
 pub fn detect(dir: &Path) -> &'static str {
     let has = |f: &str| dir.join(f).exists();
     let any = |fs: &[&str]| fs.iter().any(|f| has(f));
-    if any(&["composer.json", "artisan", "wp-load.php", "wp-config.php", "index.php", "public/index.php"]) {
+    if any(&[
+        "composer.json",
+        "artisan",
+        "wp-load.php",
+        "wp-config.php",
+        "index.php",
+        "public/index.php",
+    ]) {
         "php"
     } else if has("Gemfile") {
         "ruby"
-    } else if any(&["manage.py", "pyproject.toml", "requirements.txt", "Pipfile", "setup.py"]) {
+    } else if any(&[
+        "manage.py",
+        "pyproject.toml",
+        "requirements.txt",
+        "Pipfile",
+        "setup.py",
+    ]) {
         "python"
     } else if has("mix.exs") {
         "elixir"
@@ -99,7 +117,8 @@ impl TempDir {
         let mut b = fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-        b.create(&p).with_context(|| format!("creating {}", p.display()))?;
+        b.create(&p)
+            .with_context(|| format!("creating {}", p.display()))?;
         Ok(TempDir(p))
     }
 }
@@ -146,13 +165,20 @@ impl Ctx<'_> {
         if t == 0 {
             return 0;
         }
-        (t + 3_000).saturating_sub(self.started.elapsed().as_millis() as u64).max(1)
+        (t + 3_000)
+            .saturating_sub(self.started.elapsed().as_millis() as u64)
+            .max(1)
     }
 
     pub fn spawn(&self, argv: Vec<String>, cwd: &Path, extra: &[(&str, String)]) -> Spawn {
         let mut env = self.env.clone();
         env.extend(extra.iter().map(|(k, v)| (k.to_string(), v.clone())));
-        Spawn { argv, env, cwd: Some(cwd.to_path_buf()), stdin_script: false }
+        Spawn {
+            argv,
+            env,
+            cwd: Some(cwd.to_path_buf()),
+            stdin_script: false,
+        }
     }
 
     pub fn exec(
@@ -182,7 +208,13 @@ pub(super) fn emit(on_event: &mut dyn FnMut(Event, String), ev: Event) {
     on_event(ev, raw);
 }
 
-pub(super) fn start(on_event: &mut dyn FnMut(Event, String), language: &str, driver: &str, runtime: &str, cwd: &Path) {
+pub(super) fn start(
+    on_event: &mut dyn FnMut(Event, String),
+    language: &str,
+    driver: &str,
+    runtime: &str,
+    cwd: &Path,
+) {
     emit(
         on_event,
         Event::Start {
@@ -197,30 +229,54 @@ pub(super) fn start(on_event: &mut dyn FnMut(Event, String), language: &str, dri
     );
 }
 
-pub(super) fn error(on_event: &mut dyn FnMut(Event, String), class: &str, message: &str, line: u32) {
+pub(super) fn error(
+    on_event: &mut dyn FnMut(Event, String),
+    class: &str,
+    message: &str,
+    line: u32,
+) {
     emit(
         on_event,
         Event::Error {
             class: class.into(),
             message: message.trim().into(),
-            file: if line > 0 { "tinker".into() } else { String::new() },
+            file: if line > 0 {
+                "tinker".into()
+            } else {
+                String::new()
+            },
             line,
             trace: Vec::<Frame>::new(),
         },
     );
 }
 
-pub(super) fn finish(on_event: &mut dyn FnMut(Event, String), started: Instant, queries: u64, ok: bool) {
+pub(super) fn finish(
+    on_event: &mut dyn FnMut(Event, String),
+    started: Instant,
+    queries: u64,
+    ok: bool,
+) {
     emit(
         on_event,
-        Event::End { ms: started.elapsed().as_secs_f64() * 1000.0, memory_peak: 0, queries, ok },
+        Event::End {
+            ms: started.elapsed().as_secs_f64() * 1000.0,
+            memory_peak: 0,
+            queries,
+            ok,
+        },
     );
 }
 
 fn warn(on_event: &mut dyn FnMut(Event, String), message: String) {
     emit(
         on_event,
-        Event::Warning { severity: "Paddock".into(), message, file: String::new(), line: 0 },
+        Event::Warning {
+            severity: "Paddock".into(),
+            message,
+            file: String::new(),
+            line: 0,
+        },
     );
 }
 
@@ -228,13 +284,47 @@ fn warn(on_event: &mut dyn FnMut(Event, String), message: String) {
 /// Dropped whenever project code may not run: a shell hook (direnv and friends)
 /// can point any of them into the project.
 const INJECTORS: &[&str] = &[
-    "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "VIRTUAL_ENV", "NODE_PATH", "NODE_OPTIONS",
-    "RUBYLIB", "RUBYOPT", "BUNDLE_GEMFILE", "PERL5LIB", "PERL5OPT", "PERLLIB", "LUA_PATH",
-    "LUA_CPATH", "LUA_INIT", "LUA_INIT_5_1", "LUA_INIT_5_3", "LUA_INIT_5_4", "CLASSPATH",
-    "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "BASH_ENV", "ENV", "GOFLAGS",
-    "GOWORK", "RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "ERL_LIBS", "ERL_FLAGS",
-    "ELIXIR_ERL_OPTIONS", "PSQLRC", "PGSERVICE", "PGSERVICEFILE", "PGSYSCONFDIR", "MYSQL_HOME",
-    "SQLITE_HISTORY", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES",
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PYTHONSTARTUP",
+    "VIRTUAL_ENV",
+    "NODE_PATH",
+    "NODE_OPTIONS",
+    "RUBYLIB",
+    "RUBYOPT",
+    "BUNDLE_GEMFILE",
+    "PERL5LIB",
+    "PERL5OPT",
+    "PERLLIB",
+    "LUA_PATH",
+    "LUA_CPATH",
+    "LUA_INIT",
+    "LUA_INIT_5_1",
+    "LUA_INIT_5_3",
+    "LUA_INIT_5_4",
+    "CLASSPATH",
+    "JAVA_TOOL_OPTIONS",
+    "JDK_JAVA_OPTIONS",
+    "_JAVA_OPTIONS",
+    "BASH_ENV",
+    "ENV",
+    "GOFLAGS",
+    "GOWORK",
+    "RUSTC",
+    "RUSTC_WRAPPER",
+    "RUSTC_WORKSPACE_WRAPPER",
+    "ERL_LIBS",
+    "ERL_FLAGS",
+    "ELIXIR_ERL_OPTIONS",
+    "PSQLRC",
+    "PGSERVICE",
+    "PGSERVICEFILE",
+    "PGSYSCONFDIR",
+    "MYSQL_HOME",
+    "SQLITE_HISTORY",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "DYLD_INSERT_LIBRARIES",
     "DYLD_LIBRARY_PATH",
 ];
 
@@ -277,11 +367,18 @@ fn environment(
     // The site's pinned runtimes (read from files, nothing executed).
     let site = crate::runtimes::site_env(home, dir, Some(dir), base.as_deref());
     let mut path: Vec<PathBuf> = std::env::split_paths(
-        &site.path.clone().map(Into::into).or(base).unwrap_or_default(),
+        &site
+            .path
+            .clone()
+            .map(Into::into)
+            .or(base)
+            .unwrap_or_default(),
     )
     .collect();
     // The daemon's launchd PATH is minimal.
-    let user_home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let user_home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
     path.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(PathBuf::from));
     path.extend([".cargo/bin", ".bun/bin", ".deno/bin"].map(|d| user_home.join(d)));
     let mut set = site.set.clone();
@@ -297,12 +394,19 @@ fn environment(
     if let Ok(joined) = std::env::join_paths(&path) {
         set.push(("PATH".into(), joined.to_string_lossy().into_owned()));
     }
-    Environment { set, remove, path, guard }
+    Environment {
+        set,
+        remove,
+        path,
+        guard,
+    }
 }
 
 /// What a UI needs for its language picker. Reads files only.
 pub fn catalogue(home: Option<&str>, dir: Option<&Path>) -> serde_json::Value {
-    let dir = dir.map(Path::to_path_buf).unwrap_or_else(std::env::temp_dir);
+    let dir = dir
+        .map(Path::to_path_buf)
+        .unwrap_or_else(std::env::temp_dir);
     let env = environment(home, &dir, false, std::env::var_os("PATH"));
     let languages: Vec<serde_json::Value> = LANGUAGES
         .iter()
@@ -329,12 +433,26 @@ pub(super) fn run(
 ) -> Result<Outcome> {
     let lang = get(&req.language).with_context(|| {
         let ids: Vec<&str> = LANGUAGES.iter().map(|l| l.id).collect();
-        format!("unknown language `{}`. Known: {}.", req.language, ids.join(", "))
+        format!(
+            "unknown language `{}`. Known: {}.",
+            req.language,
+            ids.join(", ")
+        )
     })?;
     if req.mode.as_deref() == Some("complete") {
-        emit(on_event, Event::Completions { items: vec![], prefix: String::new() });
+        emit(
+            on_event,
+            Event::Completions {
+                items: vec![],
+                prefix: String::new(),
+            },
+        );
         finish(on_event, Instant::now(), 0, true);
-        return Ok(Outcome { ok: true, exit_code: Some(0), ..Default::default() });
+        return Ok(Outcome {
+            ok: true,
+            exit_code: Some(0),
+            ..Default::default()
+        });
     }
     let scratch = TempDir::new()?;
     // Go compares paths textually, and macOS temp dirs are symlinks.
@@ -343,7 +461,11 @@ pub(super) fn run(
     // and for the same reason nothing from the project may ever run for it.
     let sql = lang.id == "sql";
     let trusted = !sql && trust::project_trusted(home, &target.dir);
-    let cwd = if trusted { target.dir.clone() } else { scratch.0.clone() };
+    let cwd = if trusted {
+        target.dir.clone()
+    } else {
+        scratch.0.clone()
+    };
     req.cwd = cwd.to_string_lossy().into_owned();
     req.project = trusted;
 
@@ -364,7 +486,10 @@ pub(super) fn run(
         req,
     };
     if !trusted && !sql && detect(&target.dir) != "php" {
-        let name = target.site.clone().unwrap_or_else(|| target.dir.display().to_string());
+        let name = target
+            .site
+            .clone()
+            .unwrap_or_else(|| target.dir.display().to_string());
         warn(on_event, format!(
             "This project is not trusted, so the code ran outside it (no framework boot, no project imports). Run `paddock tinker trust {name}` to allow it."
         ));
@@ -394,25 +519,44 @@ fn script(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Res
     ];
     let has = |f: &str| ctx.trusted && ctx.project.join(f).exists();
     let ruby_env;
-    let (argv, runner, extra): (Vec<String>, &str, &[(&str, String)]) = match req.language.as_str() {
+    let (argv, runner, extra): (Vec<String>, &str, &[(&str, String)]) = match req.language.as_str()
+    {
         "python" => {
-            let venv = ctx.trusted.then(|| crate::runtimes::find_venv(&ctx.project, Some(&ctx.project))).flatten();
+            let venv = ctx
+                .trusted
+                .then(|| crate::runtimes::find_venv(&ctx.project, Some(&ctx.project)))
+                .flatten();
             let py = match venv {
                 Some(v) => v.join("bin/python"),
-                None => ctx.tool("python3").or_else(|| ctx.tool("python")).context("`python3` is not installed.")?,
+                None => ctx
+                    .tool("python3")
+                    .or_else(|| ctx.tool("python"))
+                    .context("`python3` is not installed.")?,
             };
             // -P: the scratch cwd is not an import source (the runner adds the project itself).
-            (vec![s(&py), "-".into()], include_str!("runners/runner.py"), &reqenv)
+            (
+                vec![s(&py), "-".into()],
+                include_str!("runners/runner.py"),
+                &reqenv,
+            )
         }
         "javascript" | "typescript" => {
-            let deno = (has("deno.json") || has("deno.jsonc") || has("deno.lock")).then(|| ctx.tool("deno")).flatten();
-            let bun = (has("bun.lock") || has("bun.lockb") || has("bunfig.toml")).then(|| ctx.tool("bun")).flatten();
+            let deno = (has("deno.json") || has("deno.jsonc") || has("deno.lock"))
+                .then(|| ctx.tool("deno"))
+                .flatten();
+            let bun = (has("bun.lock") || has("bun.lockb") || has("bunfig.toml"))
+                .then(|| ctx.tool("bun"))
+                .flatten();
             let argv = if let Some(d) = deno {
                 vec![s(&d), "run".into(), "-A".into(), "-".into()]
             } else if let Some(b) = bun {
                 vec![s(&b), "run".into(), "-".into()]
             } else {
-                vec![s(&ctx.need("node")?), "--no-warnings".into(), "--input-type=module".into()]
+                vec![
+                    s(&ctx.need("node")?),
+                    "--no-warnings".into(),
+                    "--input-type=module".into(),
+                ]
             };
             (argv, include_str!("runners/runner.mjs"), &reqenv)
         }
@@ -422,12 +566,27 @@ fn script(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Res
                 env.push(("PADDOCK_TINKER_BUNDLE", "1".into()));
             }
             ruby_env = env;
-            (vec![s(&ctx.need("ruby")?), "-".into()], include_str!("runners/runner.rb"), &ruby_env)
+            (
+                vec![s(&ctx.need("ruby")?), "-".into()],
+                include_str!("runners/runner.rb"),
+                &ruby_env,
+            )
         }
-        "perl" => (vec![s(&ctx.need("perl")?), "-".into()], include_str!("runners/runner.pl"), &reqenv),
+        "perl" => (
+            vec![s(&ctx.need("perl")?), "-".into()],
+            include_str!("runners/runner.pl"),
+            &reqenv,
+        ),
         "lua" => {
-            let lua = ctx.tool("lua").or_else(|| ctx.tool("luajit")).context("`lua` is not installed.")?;
-            (vec![s(&lua), "-".into()], include_str!("runners/runner.lua"), &plain)
+            let lua = ctx
+                .tool("lua")
+                .or_else(|| ctx.tool("luajit"))
+                .context("`lua` is not installed.")?;
+            (
+                vec![s(&lua), "-".into()],
+                include_str!("runners/runner.lua"),
+                &plain,
+            )
         }
         "elixir" => {
             let file = tmp.join("runner.exs");
@@ -441,7 +600,12 @@ fn script(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Res
         }
         other => bail!("no runner for `{other}`"),
     };
-    if ctx.req.options.read_only && !matches!(req.language.as_str(), "python" | "ruby" | "javascript" | "typescript") {
+    if ctx.req.options.read_only
+        && !matches!(
+            req.language.as_str(),
+            "python" | "ruby" | "javascript" | "typescript"
+        )
+    {
         bail!("read-only runs are not supported for {}", req.language);
     }
     let spawn = ctx.spawn(argv, &ctx.cwd, extra);
@@ -464,7 +628,16 @@ fn first_number_after(text: &str, marker: &str) -> Option<u32> {
 
 fn bash(ctx: &Ctx, on_event: &mut dyn FnMut(Event, String)) -> Result<Outcome> {
     no_read_only(ctx)?;
-    let spawn = ctx.spawn(vec![s(&ctx.need("bash")?), "--noprofile".into(), "--norc".into(), "-s".into()], &ctx.cwd, &[]);
+    let spawn = ctx.spawn(
+        vec![
+            s(&ctx.need("bash")?),
+            "--noprofile".into(),
+            "--norc".into(),
+            "-s".into(),
+        ],
+        &ctx.cwd,
+        &[],
+    );
     start(on_event, "bash", "plain", "Bash", &ctx.cwd);
     let out = ctx.exec(&spawn, Some(ctx.req.code.clone()), true, on_event)?;
     let ok = out.exit_code == Some(0) && !out.timed_out && !out.cancelled;
@@ -478,7 +651,14 @@ fn bash(ctx: &Ctx, on_event: &mut dyn FnMut(Event, String)) -> Result<Outcome> {
             ("ExitStatus", m, line)
         });
     } else if !out.stderr.trim().is_empty() {
-        emit(on_event, Event::Log { level: "stderr".into(), message: out.stderr.trim().into(), context: None });
+        emit(
+            on_event,
+            Event::Log {
+                level: "stderr".into(),
+                message: out.stderr.trim().into(),
+                context: None,
+            },
+        );
     }
     finish(on_event, ctx.started, 0, ok);
     Ok(Outcome { ok, ..out })
@@ -494,7 +674,10 @@ fn stopped(
     if out.cancelled {
         error(on_event, "Cancelled", "The run was cancelled.", 0);
     } else if out.timed_out {
-        let m = format!("The run exceeded {} ms and was killed.", ctx.req.options.timeout_ms);
+        let m = format!(
+            "The run exceeded {} ms and was killed.",
+            ctx.req.options.timeout_ms
+        );
         error(on_event, "Timeout", &m, 0);
     } else {
         let (class, message, line) = other();
@@ -526,7 +709,9 @@ fn build_failed(
     on_event: &mut dyn FnMut(Event, String),
 ) -> Outcome {
     start(on_event, language, "plain", language, &ctx.cwd);
-    stopped(ctx, &out, on_event, || ("CompileError", text.chars().take(8000).collect(), line));
+    stopped(ctx, &out, on_event, || {
+        ("CompileError", text.chars().take(8000).collect(), line)
+    });
     finish(on_event, ctx.started, 0, false);
     Outcome { ok: false, ..out }
 }
@@ -546,7 +731,9 @@ pub(super) fn tail_expr(code: &str) -> Option<(u32, usize, String)> {
         })
     };
     let mut start = end - 1;
-    while start > 0 && (balance(&lines[start..end].concat()) < 0 || lines[start].trim_start().starts_with('.')) {
+    while start > 0
+        && (balance(&lines[start..end].concat()) < 0 || lines[start].trim_start().starts_with('.'))
+    {
         start -= 1;
     }
     let mut offset: usize = lines[..start].iter().map(|l| l.len()).sum();
@@ -561,12 +748,41 @@ pub(super) fn tail_expr(code: &str) -> Option<(u32, usize, String)> {
         }
     }
     let expr = text.trim().trim_end_matches(';').trim_end().to_string();
-    let word: String = expr.chars().take_while(|c| c.is_alphanumeric() || "_.!".contains(*c)).collect();
+    let word: String = expr
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || "_.!".contains(*c))
+        .collect();
     const STATEMENTS: &[&str] = &[
-        "if", "for", "while", "return", "let", "var", "func", "fn", "struct", "type", "import", "use",
-        "class", "enum", "switch", "defer", "go", "const", "println!", "print!", "eprintln!", "print",
-        "fmt.Println", "fmt.Printf", "fmt.Print", "System.out.println", "System.out.print",
-        "System.out.printf", "dump", "dump!",
+        "if",
+        "for",
+        "while",
+        "return",
+        "let",
+        "var",
+        "func",
+        "fn",
+        "struct",
+        "type",
+        "import",
+        "use",
+        "class",
+        "enum",
+        "switch",
+        "defer",
+        "go",
+        "const",
+        "println!",
+        "print!",
+        "eprintln!",
+        "print",
+        "fmt.Println",
+        "fmt.Printf",
+        "fmt.Print",
+        "System.out.println",
+        "System.out.print",
+        "System.out.printf",
+        "dump",
+        "dump!",
     ];
     if expr.is_empty() || expr.starts_with('}') || STATEMENTS.contains(&word.as_str()) {
         return None;
@@ -583,9 +799,20 @@ fn wrap_tail(code: &str, prefix: &str, suffix: &str) -> Option<String> {
 // ---------------------------------------------------------------- Go
 
 const GO_AUTO: &[(&str, &str)] = &[
-    ("fmt", "fmt"), ("strings", "strings"), ("strconv", "strconv"), ("time", "time"), ("os", "os"),
-    ("math", "math"), ("sort", "sort"), ("json", "encoding/json"), ("slices", "slices"),
-    ("maps", "maps"), ("errors", "errors"), ("context", "context"), ("http", "net/http"), ("runtime", "runtime"),
+    ("fmt", "fmt"),
+    ("strings", "strings"),
+    ("strconv", "strconv"),
+    ("time", "time"),
+    ("os", "os"),
+    ("math", "math"),
+    ("sort", "sort"),
+    ("json", "encoding/json"),
+    ("slices", "slices"),
+    ("maps", "maps"),
+    ("errors", "errors"),
+    ("context", "context"),
+    ("http", "net/http"),
+    ("runtime", "runtime"),
 ];
 
 /// `(imports, top-level declarations, main body)`. Lines keep their numbers.
@@ -645,7 +872,9 @@ fn go_source(code: &str, blanks: &[String]) -> String {
 fn go(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Result<Outcome> {
     no_read_only(ctx)?;
     let go = s(&ctx.need("go")?);
-    let gomod = fs::read_to_string(ctx.project.join("go.mod")).ok().filter(|_| ctx.trusted);
+    let gomod = fs::read_to_string(ctx.project.join("go.mod"))
+        .ok()
+        .filter(|_| ctx.trusted);
     let version = gomod
         .as_deref()
         .and_then(|t| t.lines().find_map(|l| l.strip_prefix("go ")))
@@ -653,20 +882,33 @@ fn go(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Result<
         .filter(|v| crate::runtimes::version_key(v).0 >= vec![1, 22])
         .unwrap_or("1.22")
         .to_string();
-    fs::write(tmp.join("go.mod"), format!("module paddocktinker\n\ngo {version}\n"))?;
+    fs::write(
+        tmp.join("go.mod"),
+        format!("module paddocktinker\n\ngo {version}\n"),
+    )?;
     // A workspace in the temp dir lets the code import the project without writing to it.
     let gowork = if gomod.is_some() {
         let project = fs::canonicalize(&ctx.project)?;
         let dir = serde_json::to_string(&s(&project))?;
-        fs::write(tmp.join("go.work"), format!("go {version}\n\nuse (\n\t.\n\t{dir}\n)\n"))?;
+        fs::write(
+            tmp.join("go.work"),
+            format!("go {version}\n\nuse (\n\t.\n\t{dir}\n)\n"),
+        )?;
         s(&tmp.join("go.work"))
     } else {
         "off".into()
     };
     fs::write(tmp.join("rt.go"), include_str!("runners/rt.go"))?;
     let bin = tmp.join("paddock-bin");
-    let env = [("GOWORK", gowork), ("GOFLAGS", "-buildvcs=false".to_string())];
-    let compile = ctx.spawn(vec![go, "build".into(), "-o".into(), s(&bin), ".".into()], tmp, &env);
+    let env = [
+        ("GOWORK", gowork),
+        ("GOFLAGS", "-buildvcs=false".to_string()),
+    ];
+    let compile = ctx.spawn(
+        vec![go, "build".into(), "-o".into(), s(&bin), ".".into()],
+        tmp,
+        &env,
+    );
 
     let mut attempts: Vec<String> = Vec::new();
     attempts.extend(wrap_tail(&ctx.req.code, "pdResult(", ")"));
@@ -702,11 +944,18 @@ fn go(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Result<
         let line = first_number_after(&text, "tinker:").unwrap_or(0);
         return Ok(build_failed(ctx, "go", &text, out, line, on_event));
     }
-    let driver = if gomod.is_some() { "go module" } else { "plain" };
+    let driver = if gomod.is_some() {
+        "go module"
+    } else {
+        "plain"
+    };
     let spawn = ctx.spawn(
         vec![s(&bin)],
         &ctx.cwd,
-        &[("PADDOCK_TINKER_NONCE", ctx.nonce.clone()), ("PADDOCK_TINKER_DRIVER", driver.into())],
+        &[
+            ("PADDOCK_TINKER_NONCE", ctx.nonce.clone()),
+            ("PADDOCK_TINKER_DRIVER", driver.into()),
+        ],
     );
     ctx.exec(&spawn, None, false, on_event)
 }
@@ -715,7 +964,8 @@ fn go(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Result<
 
 /// `(package name, library crate name)` when the project has a library target.
 fn rust_lib(project: &Path) -> Option<(String, String)> {
-    let manifest: toml::Value = toml::from_str(&fs::read_to_string(project.join("Cargo.toml")).ok()?).ok()?;
+    let manifest: toml::Value =
+        toml::from_str(&fs::read_to_string(project.join("Cargo.toml")).ok()?).ok()?;
     let package = manifest.get("package")?.get("name")?.as_str()?.to_string();
     let lib = manifest.get("lib");
     if lib.is_none() && !project.join("src/lib.rs").is_file() {
@@ -754,7 +1004,9 @@ fn rust(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
     // target dirs if that ever bites (at the cost of rebuilding dependencies).
     let key = crate::snapshot::sha256_hex(s(&ctx.cwd.clone()).as_bytes());
     let key = if ctx.trusted { &key[..16] } else { "scratch" };
-    let target = super::dir(ctx.home)?.join("build").join(format!("rust-{key}"));
+    let target = super::dir(ctx.home)?
+        .join("build")
+        .join(format!("rust-{key}"));
     let driver = lib.as_ref().map_or("plain", |_| "cargo lib");
     let head = format!(
         "#![allow(unused, clippy::all)]\nmod pd;\n{uses}macro_rules! dump {{ ($v:expr) => {{ pd::dump(line!() - OFFSET, &$v) }}; }}\nfn main() {{\nlet t0 = std::time::Instant::now();\npd::emit(\"start\", \"\\\"driver\\\":\\\"{driver}\\\",\\\"language\\\":\\\"rust\\\",\\\"runtime\\\":\\\"Rust\\\"\");\nstd::panic::set_hook(Box::new(|p| {{\nlet line = p.location().filter(|l| l.file().ends_with(\"main.rs\")).map_or(0, |l| l.line().saturating_sub(OFFSET));\nlet msg = p.payload().downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.payload().downcast_ref::<String>().cloned()).unwrap_or_default();\npd::emit(\"error\", &format!(\"\\\"class\\\":\\\"panic\\\",\\\"message\\\":{{}},\\\"file\\\":\\\"tinker\\\",\\\"line\\\":{{line}},\\\"trace\\\":[]\", pd::q(&msg)));\npd::emit(\"end\", \"\\\"ms\\\":0,\\\"memory_peak\\\":0,\\\"queries\\\":0,\\\"ok\\\":false\");\nstd::process::exit(0);\n}}));\n"
@@ -767,14 +1019,22 @@ fn rust(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
         )
     };
     let compile = ctx.spawn(
-        vec![cargo, "build".into(), "--quiet".into(), "--message-format=short".into()],
+        vec![
+            cargo,
+            "build".into(),
+            "--quiet".into(),
+            "--message-format=short".into(),
+        ],
         tmp,
         &[("CARGO_TARGET_DIR", s(&target))],
     );
     let mut attempts: Vec<String> = Vec::new();
     // result(line, &(expr)): borrow, so showing a value never moves it.
     if let Some((line, at, expr)) = tail_expr(&ctx.req.code) {
-        attempts.push(format!("{}pd::result({line}, &({expr}));", &ctx.req.code[..at]));
+        attempts.push(format!(
+            "{}pd::result({line}, &({expr}));",
+            &ctx.req.code[..at]
+        ));
     }
     attempts.push(ctx.req.code.clone());
     let mut failure = None;
@@ -787,7 +1047,8 @@ fn rust(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
         }
     }
     if let Some((text, out)) = failure {
-        let line = first_number_after(&text, "src/main.rs:").map_or(0, |l| l.saturating_sub(offset));
+        let line =
+            first_number_after(&text, "src/main.rs:").map_or(0, |l| l.saturating_sub(offset));
         return Ok(build_failed(ctx, "rust", &text, out, line, on_event));
     }
     let spawn = ctx.spawn(
@@ -801,12 +1062,16 @@ fn rust(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
 // ---------------------------------------------------------------- Java
 
 fn java_classpath(project: &Path) -> Vec<String> {
-    let mut cp: Vec<String> = ["target/classes", "build/classes/java/main", "build/classes/kotlin/main"]
-        .iter()
-        .map(|d| project.join(d))
-        .filter(|d| d.is_dir())
-        .map(|d| s(&d))
-        .collect();
+    let mut cp: Vec<String> = [
+        "target/classes",
+        "build/classes/java/main",
+        "build/classes/kotlin/main",
+    ]
+    .iter()
+    .map(|d| project.join(d))
+    .filter(|d| d.is_dir())
+    .map(|d| s(&d))
+    .collect();
     for d in ["lib", "target/dependency", "build/libs"] {
         if project.join(d).is_dir() {
             cp.push(format!("{}/*", s(&project.join(d))));
@@ -818,11 +1083,18 @@ fn java_classpath(project: &Path) -> Vec<String> {
 fn java(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Result<Outcome> {
     no_read_only(ctx)?;
     let (javac, java) = (s(&ctx.need("javac")?), s(&ctx.need("java")?));
-    let project_cp = if ctx.trusted { java_classpath(&ctx.project) } else { vec![] };
+    let project_cp = if ctx.trusted {
+        java_classpath(&ctx.project)
+    } else {
+        vec![]
+    };
     let mut cp = vec![s(tmp)];
     cp.extend(project_cp.clone());
     let cp = cp.join(if cfg!(windows) { ";" } else { ":" });
-    fs::write(tmp.join("PaddockRt.java"), include_str!("runners/PaddockRt.java"))?;
+    fs::write(
+        tmp.join("PaddockRt.java"),
+        include_str!("runners/PaddockRt.java"),
+    )?;
     // `import` lines must sit above the class; blank them where they were.
     let (mut imports, mut body) = (String::new(), String::new());
     for line in ctx.req.code.lines() {
@@ -839,7 +1111,15 @@ fn java(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
     );
     let offset = head.matches('\n').count() as u32;
     let compile = ctx.spawn(
-        vec![javac, "-d".into(), s(tmp), "-cp".into(), cp.clone(), "Main.java".into(), "PaddockRt.java".into()],
+        vec![
+            javac,
+            "-d".into(),
+            s(tmp),
+            "-cp".into(),
+            cp.clone(),
+            "Main.java".into(),
+            "PaddockRt.java".into(),
+        ],
         tmp,
         &[],
     );
@@ -859,7 +1139,11 @@ fn java(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resul
         let line = first_number_after(&text, "Main.java:").map_or(0, |l| l.saturating_sub(offset));
         return Ok(build_failed(ctx, "java", &text, out, line, on_event));
     }
-    let driver = if project_cp.is_empty() { "plain" } else { "classpath" };
+    let driver = if project_cp.is_empty() {
+        "plain"
+    } else {
+        "classpath"
+    };
     let spawn = ctx.spawn(
         vec![java, "-cp".into(), cp, "Main".into()],
         &ctx.cwd,
@@ -880,7 +1164,13 @@ fn swift(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resu
     fs::write(tmp.join("rt.swift"), include_str!("runners/rt.swift"))?;
     let bin = tmp.join("paddock-bin");
     let compile = ctx.spawn(
-        vec![swiftc, "rt.swift".into(), "main.swift".into(), "-o".into(), s(&bin)],
+        vec![
+            swiftc,
+            "rt.swift".into(),
+            "main.swift".into(),
+            "-o".into(),
+            s(&bin),
+        ],
         tmp,
         &[],
     );
@@ -903,7 +1193,11 @@ fn swift(ctx: &Ctx, tmp: &Path, on_event: &mut dyn FnMut(Event, String)) -> Resu
         let line = first_number_after(&text, "tinker:").unwrap_or(0);
         return Ok(build_failed(ctx, "swift", &text, out, line, on_event));
     }
-    let spawn = ctx.spawn(vec![s(&bin)], &ctx.cwd, &[("PADDOCK_TINKER_NONCE", ctx.nonce.clone())]);
+    let spawn = ctx.spawn(
+        vec![s(&bin)],
+        &ctx.cwd,
+        &[("PADDOCK_TINKER_NONCE", ctx.nonce.clone())],
+    );
     ctx.exec(&spawn, None, false, on_event)
 }
 
@@ -924,7 +1218,10 @@ mod tests {
 
     #[test]
     fn go_declarations_are_hoisted_and_imports_added() {
-        let src = go_source("import \"io\"\nfunc f() int {\n return 1\n}\nfmt.Println(f())", &["x".into()]);
+        let src = go_source(
+            "import \"io\"\nfunc f() int {\n return 1\n}\nfmt.Println(f())",
+            &["x".into()],
+        );
         assert!(src.contains("\"io\"") && src.contains("\"fmt\""));
         assert!(src.find("func f()").unwrap() < src.find("func main()").unwrap());
         assert!(src.contains("_ = x"));
@@ -953,13 +1250,17 @@ mod tests {
         .unwrap();
         let env = environment(None, &project, false, Some(base.clone()));
         assert!(env.path.iter().all(|p| p.is_absolute()));
-        assert!(!env.path.contains(&project.join("bin")) && !env.path.contains(&root.0.join("linked")));
+        assert!(
+            !env.path.contains(&project.join("bin")) && !env.path.contains(&root.0.join("linked"))
+        );
         let found = find_tool(&env.path, "sqlite3", env.guard.as_deref());
         assert!(found.is_none_or(|f| !f.starts_with(&root.0)));
         assert!(env.remove.iter().any(|k| k == "NODE_PATH"));
         // Trusted: the project's own directories stay, relative ones still do not.
         let env = environment(None, &project, true, Some(base));
-        assert!(env.path.contains(&project.join("bin")) && env.path.iter().all(|p| p.is_absolute()));
+        assert!(
+            env.path.contains(&project.join("bin")) && env.path.iter().all(|p| p.is_absolute())
+        );
         // `/` is not a project.
         assert!(guarded(Path::new("/")).is_none());
     }

@@ -228,7 +228,11 @@ fn languages_cmd(home: Option<&str>, site: Option<String>, json: bool) -> Result
             "{} {:<12} {}",
             if l["id"] == c["detected"] { "*" } else { " " },
             l["id"].as_str().unwrap_or(""),
-            if l["available"] == true { "" } else { "(not installed)" }
+            if l["available"] == true {
+                ""
+            } else {
+                "(not installed)"
+            }
         );
     }
     if c["trusted"] != true {
