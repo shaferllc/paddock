@@ -271,7 +271,7 @@ pub enum Request {
         port: Option<u16>,
     },
     /// Instance operations that need more than `Service` carries.
-    /// `action` ∈ autostart|port|clone|import|purge|dump|load|backup|restore.
+    /// `action` ∈ autostart|port|clone|import|purge|dump|load|backup|restore|upgrade|rollback.
     ServiceOp {
         action: String,
         /// The instance (for `import`, the external service's listed name).

@@ -753,7 +753,7 @@ pub enum Command {
     Service {
         /// list | versions | install | create | start | stop | restart | delete | info, or the
         /// per-instance tools: connection | open | autostart | port | clone | import | purge |
-        /// dump | load | backup | backups | restore; for Ollama: models | pull <name> <model>.
+        /// dump | load | backup | backups | restore | upgrade <name> <version> | rollback; for Ollama: models | pull <name> <model>.
         action: String,
         /// Instance name; engine (versions); or engine[@version] (install).
         name: Option<String>,

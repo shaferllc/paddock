@@ -159,8 +159,86 @@ fn mariadb_drop_backs_up_and_restores() {
     let q = |sql: &str| sb.paddock_ok(&["db", "--write", "browse", "my", "shop", "query", sql]);
     q("CREATE TABLE t(x INT)");
     q("INSERT INTO t VALUES (41),(42)");
+    let args = [&["db", "shell", "shop"][..], &target[..]].concat();
+    let shell = sb.paddock_with_stdin(&args, "SELECT x FROM t;");
+    assert!(String::from_utf8_lossy(&shell.stdout).contains("42"));
     let out = ok(&["db", "drop", "shop"]);
     follow(&sb, hint(&out));
     assert!(q("SELECT x FROM t").contains("42"));
+    sb.paddock_ok(&["service", "stop", "my"]);
+}
+
+/// 16 -> 17 for real: data, roles and a second database survive; rollback works;
+/// a copy that can't be made leaves the old server alone.
+#[test]
+fn postgres_upgrade_verifies_then_rolls_back() {
+    let bin = |v: &str| PathBuf::from(format!("/opt/homebrew/opt/postgresql@{v}/bin"));
+    if !["16", "17"].iter().all(|v| bin(v).join("initdb").is_file()) {
+        return skip("needs Homebrew postgresql@16 and @17");
+    }
+    let sb = Sandbox::new("upgrade");
+    sb.start_daemon();
+    let port = free_port();
+    let p = port.to_string();
+    sb.paddock_ok(&[
+        "service", "create", "pg", "--engine", "postgres", "--version", "16", "--port", &p,
+    ]);
+    let q = |db: &str, sql: &str| psql(&bin("17"), port, db, sql);
+    q("postgres", "CREATE ROLE shopper LOGIN");
+    q("postgres", "CREATE DATABASE shop OWNER shopper");
+    q("shop", "CREATE TABLE t(id serial primary key, x text); INSERT INTO t(x) VALUES ('a'),('b')");
+    q("postgres", "CREATE TABLE kept(x int); INSERT INTO kept VALUES (7)");
+    let major = || q("postgres", "SHOW server_version_num")[..2].to_string();
+
+    let out = sb.paddock_ok(&["service", "upgrade", "pg", "17"]);
+    assert!(out.contains("paddock service rollback pg"), "{out}");
+    assert_eq!(major(), "17");
+    assert_eq!(q("shop", "SELECT count(*) FROM t"), "2");
+    assert_eq!(q("postgres", "SELECT x FROM kept"), "7");
+    let owner = "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='shop'";
+    assert_eq!(q("postgres", owner), "shopper");
+    q("shop", "INSERT INTO t(x) VALUES ('after')");
+
+    sb.paddock_ok(&["service", "rollback", "pg"]);
+    assert_eq!(major(), "16");
+    assert_eq!(q("shop", "SELECT count(*) FROM t"), "2");
+
+    // A database that can't be copied aborts the whole upgrade.
+    q("postgres", "CREATE DATABASE \"odd=name\"");
+    let bad = sb.paddock(&["service", "upgrade", "pg", "17"]);
+    assert!(!bad.status.success());
+    let err = String::from_utf8_lossy(&bad.stderr);
+    assert!(err.contains("was not changed"), "{err}");
+    assert_eq!(major(), "16");
+    assert_eq!(q("shop", "SELECT count(*) FROM t"), "2");
+    assert!(!sb.paddock_dir().join("services/pg-upgrade").exists());
+    sb.paddock_ok(&["service", "stop", "pg"]);
+}
+
+/// The MySQL-family dump, load and verify queries against a real server. The two
+/// version labels may be Homebrew aliases of one binary, so no version is checked.
+#[test]
+fn mariadb_upgrade_carries_the_data() {
+    let have = |v: &str| {
+        PathBuf::from(format!("/opt/homebrew/opt/mariadb@{v}/bin/mariadbd")).is_file()
+    };
+    if !(have("11.7") && have("12.3")) {
+        return skip("needs Homebrew mariadb@11.7 and @12.3");
+    }
+    let sb = Sandbox::new("myup");
+    sb.start_daemon();
+    let p = free_port().to_string();
+    sb.paddock_ok(&[
+        "service", "create", "my", "--engine", "mariadb", "--version", "11.7", "--port", &p,
+    ]);
+    sb.paddock_ok(&["db", "create", "shop", "--engine", "mariadb", "--port", &p]);
+    let q = |sql: &str| sb.paddock_ok(&["db", "--write", "browse", "my", "shop", "query", sql]);
+    q("CREATE TABLE t(x INT)");
+    q("INSERT INTO t VALUES (41),(42)");
+    q("CREATE VIEW v AS SELECT x FROM t");
+    sb.paddock_ok(&["service", "upgrade", "my", "12.3"]);
+    assert!(q("SELECT x FROM v").contains("42"));
+    sb.paddock_ok(&["service", "rollback", "my"]);
+    assert!(q("SELECT x FROM v").contains("42"));
     sb.paddock_ok(&["service", "stop", "my"]);
 }

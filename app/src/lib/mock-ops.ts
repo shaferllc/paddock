@@ -397,7 +397,7 @@ export const snapState = () => ({ auto: snapAuto, schedule: snapSchedule });
  * mock.ts owns the `services` / `versions` arrays and hands them in, so the older Services screen
  * and the new Databases screen see the same instances. Old-daemon mode answers the new verbs
  * with the restart hint, like the real app does. */
-const DB_NEW_VERBS = new Set(["autostart", "port", "clone", "import", "purge", "dump", "load", "backup", "restore"]);
+const DB_NEW_VERBS = new Set(["autostart", "port", "clone", "import", "purge", "dump", "load", "backup", "restore", "upgrade", "rollback"]);
 const CATALOG: Record<string, { v: string[]; source: string; port: number }> = {
   postgres: { v: ["18", "17", "16", "15", "14"], source: "homebrew", port: 5432 },
   mysql: { v: ["9.4", "8.4", "8.0"], source: "homebrew", port: 3306 },
@@ -536,6 +536,8 @@ export async function serviceRun(args: string[], services: Row[], versions: Row[
       await sleep(m.running ? 1400 : 300); const old = m.port; m.port = p;
       return `\`${c}\` now uses port ${p}. Update the DB_PORT in any .env that pointed at ${old}.`;
     }
+    case "upgrade": { const m = managed(); await sleep(400); (m as any).previous = m.version; m.version = d!; return `Upgraded \`${c}\` to ${d}.`; }
+    case "rollback": { const m = managed(); const was = (m as any).previous; if (!was) throw fail(`\`${c}\` has no upgrade to roll back`); m.version = was; return `\`${c}\` is back on ${was}.`; }
     case "clone": {
       const m = managed(); const name = d ?? `${c}-copy`;
       if (services.some((s) => s.name === name)) throw fail(`an instance named \`${name}\` already exists`);

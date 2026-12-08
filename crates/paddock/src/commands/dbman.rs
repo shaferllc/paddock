@@ -34,6 +34,8 @@ pub fn handles(action: &str) -> bool {
             | "backup"
             | "backups"
             | "restore"
+            | "upgrade"
+            | "rollback"
             | "models"
             | "pull"
     )
@@ -284,6 +286,17 @@ fn op(home: Option<&str>, a: &Args, name: &str) -> Result<()> {
             }
             "backup" => ("backup", a.arg.clone(), None, None),
             "restore" => ("restore", a.arg.clone(), None, None),
+            "upgrade" => (
+                "upgrade",
+                Some(
+                    a.arg
+                        .clone()
+                        .context("usage: paddock service upgrade <name> <version>")?,
+                ),
+                None,
+                None,
+            ),
+            "rollback" => ("rollback", None, None, None),
             other => bail!("unknown service action: {other}"),
         };
     let req = Request::ServiceOp {

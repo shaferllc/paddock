@@ -19,3 +19,15 @@ Not covered: statements you run yourself (`db shell`, `db browse --write`, Tinke
 Run the line printed by `purge`. It moves the folder back and creates the instance again with the same engine, version and port; an existing data folder is reused, not initialised.
 
 Backups use disk space until `paddock cleanup` removes them.
+
+## Upgrading a database server
+
+```
+paddock service install postgres@17
+paddock service upgrade shop-db 17
+paddock service rollback shop-db     # if something is wrong
+```
+
+The new version is built next to the old one and filled by dump and restore. Every database, object count and table row count must match, or the upgrade stops and the old server is left as it was. After the switch the old data folder sits untouched in `~/.paddock/backups/upgrades/`.
+
+Stop your apps from writing while it runs. Not carried over: `postgresql.conf` edits, and MySQL/MariaDB accounts other than root (Postgres roles are copied). Rollback returns to the old data, so keep in mind that writes made after the upgrade stay in `~/.paddock/backups/purged/`, not in the server. Other engines (Redis, MongoDB, search) are not supported.

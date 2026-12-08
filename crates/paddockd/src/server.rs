@@ -586,6 +586,8 @@ pub(crate) async fn dispatch(
                 "load" => svc.load(&name, &need(&db, "a database")?, &need(&file, "a file")?),
                 "backup" => svc.backup(&name, arg.as_deref()),
                 "restore" => svc.restore(&name, arg.as_deref()),
+                "upgrade" => svc.upgrade(&name, &need(&arg, "a version")?),
+                "rollback" => svc.rollback(&name),
                 other => anyhow::bail!("unknown service action: {other}"),
             })();
             svc_result(Some(r))

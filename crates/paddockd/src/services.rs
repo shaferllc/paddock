@@ -1559,6 +1559,8 @@ impl Services {
     }
 }
 
+mod upgrade;
+
 /// A fresh path in the system temp dir that does not exist yet.
 fn scratch_file(tail: &str) -> PathBuf {
     use std::sync::atomic::{AtomicU32, Ordering};
