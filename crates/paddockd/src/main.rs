@@ -332,6 +332,15 @@ fn main() -> anyhow::Result<()> {
         dumps::set_global(&dumps_buf);
         let exceptions_task = tokio::spawn(exceptions::watch(dumps_buf.clone()));
         tokio::spawn(pulse::run());
+        // An agent's box outlives its deadline only if nothing is running to stop it.
+        tokio::spawn(async {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+            loop {
+                tick.tick().await;
+                let _ =
+                    tokio::task::spawn_blocking(|| paddock_core::boxes::agent::sweep(None)).await;
+            }
+        });
         tokio::spawn(procs::run());
         // Opt-in remote ingest (loopback; binds only after `paddock ingest enable`).
         {

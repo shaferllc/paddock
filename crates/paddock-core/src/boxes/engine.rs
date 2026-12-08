@@ -137,6 +137,10 @@ pub fn dockerfile(m: &Meta) -> Result<String> {
     let from = match m.runtime.as_str() {
         "php" => format!("php:{}-cli-alpine", m.version),
         "node" => format!("node:{}-alpine", m.version),
+        "python" => format!("python:{}-alpine", m.version),
+        "ruby" => format!("ruby:{}-alpine", m.version),
+        "go" => format!("golang:{}-alpine", m.version),
+        "rust" => format!("rust:{}-alpine", m.version),
         "base" => "alpine:3".into(),
         other => bail!("boxes have no runtime `{other}`"),
     };
@@ -147,6 +151,10 @@ pub fn dockerfile(m: &Meta) -> Result<String> {
              $PHPIZE_DEPS && docker-php-ext-install pdo_pgsql pdo_mysql && apk del .b\n\
              COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer\n",
         );
+    }
+    if matches!(m.runtime.as_str(), "ruby" | "go" | "rust") {
+        // Native extensions and cgo need a compiler.
+        f.push_str("RUN apk add --no-cache build-base\n");
     }
     if !m.agents.is_empty() {
         if m.runtime != "node" {

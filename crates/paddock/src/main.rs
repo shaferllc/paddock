@@ -394,6 +394,7 @@ fn run() -> Result<()> {
             allow_tinker,
             allow_actions,
             allow_manage,
+            allow_boxes,
             tinker_conn,
         } => {
             use cli::McpCmd;
@@ -405,6 +406,8 @@ fn run() -> Result<()> {
                         allow_tinker,
                         allow_actions,
                         allow_manage,
+                        allow_boxes,
+                        home: None,
                         tinker_conns: if allow_tinker { tinker_conn } else { vec![] },
                     },
                 ),
@@ -414,6 +417,7 @@ fn run() -> Result<()> {
                     with_tinker,
                     with_actions,
                     with_manage,
+                    with_boxes,
                 }) => commands::mcp::install(
                     home,
                     client,
@@ -421,6 +425,7 @@ fn run() -> Result<()> {
                     with_tinker,
                     with_actions,
                     with_manage,
+                    with_boxes,
                 ),
                 Some(McpCmd::Uninstall { client }) => commands::mcp::uninstall(home, client),
                 Some(McpCmd::Status { client }) => commands::mcp::status(home, client, args.json),
@@ -454,8 +459,12 @@ fn run() -> Result<()> {
         }
         Command::Box {
             restricted,
+            as_agent,
             command,
-        } => commands::boxes::run(home.as_deref(), command, args.json, restricted),
+        } => match as_agent {
+            Some(id) => commands::boxes::run_agent(home.as_deref(), &id, command),
+            None => commands::boxes::run(home.as_deref(), command, args.json, restricted),
+        },
         Command::Worktree { command } => {
             use cli::WorktreeCmd;
             let home = home.as_deref();

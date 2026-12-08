@@ -22,8 +22,20 @@ pub fn run(home: Option<&str>, cmd: BoxCmd, as_json: bool, restricted: bool) -> 
     if restricted {
         allowed_over_api(home, &cmd)?;
     }
+    // Any box command also puts expired agent boxes to sleep.
+    boxes::agent::sweep(home);
     match cmd {
-        BoxCmd::Create(a) => create(home, a, as_json),
+        BoxCmd::Create(a) => create(home, a, as_json, restricted.then(|| "api".to_string())),
+        BoxCmd::Allow { site, keep } => allow(home, site, keep),
+        BoxCmd::Deny { site } => boxes::agent::set_allowed(home, &site, None),
+        BoxCmd::Audit { lines } => {
+            let text = std::fs::read_to_string(boxes::agent::audit_file(home)?).unwrap_or_default();
+            let all: Vec<&str> = text.lines().collect();
+            for l in &all[all.len().saturating_sub(lines)..] {
+                println!("{}", l.replace(char::is_control, "?"));
+            }
+            Ok(())
+        }
         BoxCmd::List => list(home, as_json),
         BoxCmd::Exec { name, pass, cmd } => {
             check_pass(&pass)?;
@@ -56,12 +68,16 @@ pub fn run(home: Option<&str>, cmd: BoxCmd, as_json: bool, restricted: bool) -> 
             Ok(())
         }
         BoxCmd::Diff { name, stat } => diff(home, &name, stat, as_json),
-        BoxCmd::Keep { name, branch } => keep(home, &name, branch),
+        BoxCmd::Keep { name, branch, to } => keep(home, &name, branch, to),
         BoxCmd::Discard { name, yes } => discard(home, &name, yes),
         BoxCmd::Start { name } => {
             let (mut m, be) = open(home, &name)?;
             be.supports(m.net)?;
             m.port = Some(be.start(&m)?);
+            if boxes::agent::is_agent(&m) && m.expires.take().is_some() {
+                // Yours now: no deadline, and the agent no longer has it.
+                m.grants.push("a restart by you".into());
+            }
             boxes::save(home, &m)?;
             println!("{}", serve(home, &m));
             Ok(())
@@ -80,6 +96,191 @@ pub fn run(home: Option<&str>, cmd: BoxCmd, as_json: bool, restricted: bool) -> 
     }
 }
 
+/// `paddock mcp --allow-boxes` calling. A short, closed list of verbs; the rules
+/// themselves are in `paddock_core::boxes::agent`.
+pub fn run_agent(home: Option<&str>, id: &str, cmd: BoxCmd) -> Result<()> {
+    use boxes::agent::{self, Action};
+    let me = agent::creator(id)?;
+    agent::sweep(home);
+    let (verb, name, detail) = match &cmd {
+        BoxCmd::Create(a) => (
+            "create",
+            a.task.clone().unwrap_or_else(|| a.site.clone()),
+            format!(
+                "{} net={} db={}",
+                if a.empty { "(empty)" } else { &a.site },
+                a.net,
+                a.db
+            ),
+        ),
+        BoxCmd::Exec { name, cmd, .. } => ("exec", name.clone(), cmd.join(" ")),
+        BoxCmd::List => ("list", String::new(), String::new()),
+        BoxCmd::Diff { name, .. } => ("diff", name.clone(), String::new()),
+        BoxCmd::Keep { name, .. } => ("keep", name.clone(), String::new()),
+        BoxCmd::Discard { name, .. } => ("discard", name.clone(), String::new()),
+        BoxCmd::Stop { name, .. } => ("stop", name.clone().unwrap_or_default(), String::new()),
+        _ => ("other", String::new(), String::new()),
+    };
+    let done = (|| -> Result<()> {
+        match cmd {
+            BoxCmd::Create(a) => {
+                if !matches!(a.net.as_str(), "allow" | "off")
+                    || !matches!(a.db.as_str(), "copy" | "none")
+                    || !a.allow_host.is_empty()
+                    || a.model_port.is_some()
+                    || !a.pass_env_key.is_empty()
+                    || !a.agent.is_empty()
+                    || a.serve.is_some()
+                    || a.runtime_version.is_some()
+                    || a.backend != "docker"
+                {
+                    bail!("an agent's box is off or allow-list, with a redacted or no database, and nothing of yours");
+                }
+                let a = BoxCreate {
+                    // A site name, never a folder.
+                    site_only: true,
+                    no_capture: true,
+                    cpus: agent::CPUS.into(),
+                    memory: agent::MEMORY.into(),
+                    ..a
+                };
+                create(home, a, true, Some(me.clone()))
+            }
+            BoxCmd::Exec { name, pass, cmd } if pass.is_empty() => {
+                let m = boxes::claim(home, &name, Use::Agent(id.into()))?;
+                let be = boxes::backend(&m.backend)?;
+                capped_exec(be.as_ref(), &m, &cmd)
+            }
+            BoxCmd::List => {
+                let own: Vec<Value> = boxes::list(home)
+                    .iter()
+                    .filter(|m| m.creator.as_deref() == Some(&me))
+                    .map(|m| {
+                        let running = boxes::backend(&m.backend).is_ok_and(|b| b.running(m));
+                        json!({ "name": m.name, "running": running, "net": m.net,
+                                "runtime": m.runtime, "empty": m.empty, "expires": m.expires })
+                    })
+                    .collect();
+                let sites: Vec<String> = agent::allowed(home).into_keys().collect();
+                println!("{}", json!({ "boxes": own, "allowed_sites": sites }));
+                Ok(())
+            }
+            BoxCmd::Diff { name, stat } => {
+                agent::authorize(home, id, &name, Action::Diff)?;
+                diff(home, &name, stat, true)
+            }
+            BoxCmd::Keep {
+                name,
+                branch: None,
+                to: None,
+            } => {
+                agent::authorize(home, id, &name, Action::Keep)?;
+                keep(home, &name, None, None)
+            }
+            BoxCmd::Stop {
+                name: Some(name),
+                all: false,
+            } => {
+                agent::authorize(home, id, &name, Action::Stop)?;
+                stop(home, Some(name), false)
+            }
+            BoxCmd::Discard { name, .. } => {
+                agent::authorize(home, id, &name, Action::Discard)?;
+                discard(home, &name, true)
+            }
+            _ => bail!("that is not available to an agent"),
+        }
+    })();
+    agent::audit(home, &me, verb, &name, &detail, done.as_ref().err());
+    done
+}
+
+const EXEC_SECS: u64 = 300;
+const EXEC_OUTPUT: u64 = 25_000;
+
+/// Keep the head of a stream and drain the rest.
+fn head(mut r: impl std::io::Read + Send + 'static) -> std::sync::mpsc::Receiver<String> {
+    use std::io::Read;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        let _ = (&mut r).take(EXEC_OUTPUT).read_to_end(&mut kept);
+        let more = std::io::copy(&mut r, &mut std::io::sink()).unwrap_or(0);
+        let mut text = String::from_utf8_lossy(&kept).into_owned();
+        if more > 0 {
+            text.push_str("\n... (truncated)");
+        }
+        let _ = tx.send(text);
+    });
+    rx
+}
+
+/// An agent's command: a time limit and a cap on what comes back, so a box can
+/// neither hang the MCP server nor fill this machine's memory.
+fn capped_exec(be: &dyn Backend, m: &Meta, cmd: &[String]) -> Result<()> {
+    use std::process::Stdio;
+    let mut inner: Vec<String> = ["timeout", "-s", "KILL"].map(String::from).to_vec();
+    inner.push(EXEC_SECS.to_string());
+    inner.extend_from_slice(cmd);
+    let argv = be.exec_argv(m, &inner, &[], false);
+    let mut child = Command::new(&argv[0])
+        .args(&argv[1..])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let out = head(child.stdout.take().context("no stdout")?);
+    let err = head(child.stderr.take().context("no stderr")?);
+    // The box could kill its own `timeout`; this deadline is ours.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(EXEC_SECS + 10);
+    let status = loop {
+        if let Some(s) = child.try_wait()? {
+            break s.code().map_or("killed".into(), |c| c.to_string());
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break "timed out".into();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let wait = std::time::Duration::from_secs(5);
+    println!(
+        "exit: {status}\n--- stdout ---\n{}\n--- stderr ---\n{}",
+        out.recv_timeout(wait).unwrap_or_default(),
+        err.recv_timeout(wait).unwrap_or_default()
+    );
+    Ok(())
+}
+
+fn allow(home: Option<&str>, site: Option<String>, keep: bool) -> Result<()> {
+    let Some(site) = site else {
+        let all = boxes::agent::allowed(home);
+        if all.is_empty() {
+            println!(
+                "Agents can make empty boxes only. Open a site with `paddock box allow <site>`."
+            );
+        }
+        for (name, s) in all {
+            let keep = if s.keep { "  (may keep)" } else { "" };
+            println!("{name:<24} {}{keep}", s.root.display());
+        }
+        return Ok(());
+    };
+    let config = LocalConfig::load(&paddock_core::paths::local_config(home)?)?;
+    let found = paddock_core::sites::resolve(&config)
+        .into_iter()
+        .find(|s| s.name == site)
+        .with_context(|| format!("no site named `{site}` (see `paddock sites`)"))?;
+    let value = boxes::agent::Site {
+        root: found.path,
+        keep,
+    };
+    boxes::agent::set_allowed(home, &site, Some(value))?;
+    println!("Agents may now make boxes of `{site}`: a copy of its code, and of its database with secret-looking columns redacted. `paddock box deny {site}` withdraws that.");
+    Ok(())
+}
+
 /// What the daemon (API and MCP) may do. Judged here from the box's own record,
 /// so a new route to the CLI can't forget it.
 fn allowed_over_api(home: Option<&str>, cmd: &BoxCmd) -> Result<()> {
@@ -87,7 +288,9 @@ fn allowed_over_api(home: Option<&str>, cmd: &BoxCmd) -> Result<()> {
         // Reveals no box contents and only ever takes power away.
         BoxCmd::List | BoxCmd::Stop { .. } | BoxCmd::Discard { .. } => Ok(()),
         BoxCmd::Create(a)
-            if a.site_only
+            if (a.site_only || a.empty)
+                && a.minutes.is_none()
+                && a.agent.is_empty()
                 && matches!(a.net.as_str(), "allow" | "off")
                 && matches!(a.db.as_str(), "copy" | "none")
                 && a.allow_host.is_empty()
@@ -100,8 +303,14 @@ fn allowed_over_api(home: Option<&str>, cmd: &BoxCmd) -> Result<()> {
         BoxCmd::Exec { name, pass, .. } if pass.is_empty() => {
             boxes::check_api_caller(&boxes::load(home, name)?)
         }
-        BoxCmd::Diff { name, .. } | BoxCmd::Keep { name, .. } => {
-            boxes::check_api_caller(&boxes::load(home, name)?)
+        BoxCmd::Diff { name, .. } => boxes::check_api_caller(&boxes::load(home, name)?),
+        // A branch only: a folder of the caller's choosing would be a host write.
+        BoxCmd::Keep { name, to: None, .. } => {
+            let m = boxes::load(home, name)?;
+            if m.empty {
+                bail!("an empty box is saved to a folder its owner chooses: `paddock box keep {name} --to <folder>` in a terminal");
+            }
+            boxes::check_api_caller(&m)
         }
         _ => bail!("that is not available over the API or MCP; use `paddock box` in a terminal"),
     }
@@ -376,22 +585,45 @@ fn seed(
     Ok(Some((db, stage.join(d::DUMP_FILE))))
 }
 
-fn create(home: Option<&str>, a: BoxCreate, as_json: bool) -> Result<()> {
+fn create(home: Option<&str>, a: BoxCreate, as_json: bool, creator: Option<String>) -> Result<()> {
     let config = LocalConfig::load(&paddock_core::paths::local_config(home)?)?;
-    if a.site_only
-        && !paddock_core::sites::resolve(&config)
-            .iter()
-            .any(|s| s.name == a.site)
-    {
-        bail!("no site named `{}`", a.site);
-    }
-    let p = project(home, &config, &a.site)?;
-    let name = boxes::box_name(&p.name, &a.task)?;
+    let by_agent = creator.as_deref().is_some_and(|c| c.starts_with("agent:"));
+    let p = if a.empty {
+        if !a.pass_env_key.is_empty() {
+            bail!("an empty box has no .env to take values from");
+        }
+        Project {
+            name: "empty".into(),
+            root: PathBuf::new(),
+            php: None,
+        }
+    } else {
+        if a.site_only
+            && !paddock_core::sites::resolve(&config)
+                .iter()
+                .any(|s| s.name == a.site)
+        {
+            bail!("no site named `{}`", a.site);
+        }
+        project(home, &config, &a.site)?
+    };
+    let task = if a.empty {
+        &a.site
+    } else {
+        a.task.as_ref().context("name the task")?
+    };
+    let name = boxes::box_name(&p.name, task)?;
     if config.proxies.contains_key(&name) || config.links.contains_key(&name) {
         bail!("`{name}` is already a site");
     }
     if boxes::dir(home, &name)?.exists() {
         bail!("box `{name}` already exists");
+    }
+    // Refused again by `boxes::create`; this is before anything is copied.
+    if by_agent && !a.empty && boxes::agent::entry(home, &p.root).is_none() {
+        bail!(
+            "agents may not use this site; its owner can allow it with `paddock box allow <site>`"
+        );
     }
     let net = Net::parse(&a.net)?;
     let be = boxes::backend(&a.backend)?;
@@ -411,9 +643,21 @@ fn create(home: Option<&str>, a: BoxCreate, as_json: bool) -> Result<()> {
     if let Some(port) = a.model_port {
         boxes::check_model_port(port)?;
     }
-    let (auto, version, serve_cmd) = runtime(&p, config.default_php.as_deref());
+    let (auto, detected, serve_cmd) = if a.empty {
+        ("base".to_string(), String::new(), None)
+    } else {
+        runtime(&p, config.default_php.as_deref())
+    };
     let runtime = a.runtime.clone().unwrap_or_else(|| auto.clone());
-    let version = a.runtime_version.clone().unwrap_or(version);
+    let version = a.runtime_version.clone().unwrap_or_else(|| {
+        match (runtime == auto, config.default_php.as_deref()) {
+            (true, _) => detected,
+            (false, Some(php)) if runtime == "php" => php.to_string(),
+            _ => boxes::default_version(&runtime).to_string(),
+        }
+    });
+    // A runtime that isn't the project's has no use for its serve command.
+    let serve_cmd = serve_cmd.filter(|_| runtime == auto);
     let capture = (!a.no_capture).then(|| {
         let id = format!("{}{name}", boxes::scope(home).unwrap_or_default());
         format!("box-{}", &snapshot::sha256_hex(id.as_bytes())[..10])
@@ -421,6 +665,7 @@ fn create(home: Option<&str>, a: BoxCreate, as_json: bool) -> Result<()> {
 
     let scratch = Scratch::new(home)?;
     let copied = match a.db.as_str() {
+        _ if a.empty => None,
         "none" => None,
         mode => seed(home, &p, &config, mode == "raw", &scratch.0)?,
     };
@@ -446,6 +691,13 @@ fn create(home: Option<&str>, a: BoxCreate, as_json: bool) -> Result<()> {
         port: None,
         grants: a.pass_env_key.iter().map(|k| format!(".env {k}")).collect(),
         api_touched: false,
+        creator,
+        // A lifetime in seconds here; `boxes::create` turns it into a time.
+        expires: by_agent.then(|| {
+            let minutes = a.minutes.unwrap_or(boxes::agent::DEFAULT_MINUTES);
+            minutes.clamp(1, boxes::agent::MAX_MINUTES) * 60
+        }),
+        empty: a.empty,
     };
     let url = format!("http://{name}.{}", config.primary_tld());
     let token = match &capture {
@@ -469,7 +721,12 @@ fn create(home: Option<&str>, a: BoxCreate, as_json: bool) -> Result<()> {
         }
     }
     let made = made?;
-    let url = serve(home, &made.meta);
+    // An agent's box gets no `.test` name: its pages don't belong in your browser unasked.
+    let url = if by_agent {
+        format!("http://127.0.0.1:{}", made.meta.port.unwrap_or(0))
+    } else {
+        serve(home, &made.meta)
+    };
     if as_json {
         println!("{}", json!({ "name": name, "url": url }));
         return Ok(());
@@ -484,6 +741,9 @@ fn create(home: Option<&str>, a: BoxCreate, as_json: bool) -> Result<()> {
             ".env values left out (--pass-env-key KEY to include one): {}",
             made.blanked_keys.join(", ")
         );
+    }
+    if made.meta.empty {
+        println!("Save its work with: paddock box keep {name} --to <new folder>");
     }
     println!("Next: paddock box agent {name} -- <command>, then paddock box attach {name}");
     Ok(())
@@ -708,10 +968,11 @@ fn list(home: Option<&str>, as_json: bool) -> Result<()> {
             String::new()
         };
         println!(
-            "{:<32} {:<8} net={:<6} {}  {agents}",
+            "{:<32} {:<8} net={:<6} by={:<14} {}  {agents}",
             m.name,
             if running { "running" } else { "stopped" },
             m.net.as_str(),
+            m.creator.as_deref().unwrap_or("you"),
             m.port
                 .filter(|_| running)
                 .map(|p| format!("127.0.0.1:{p}"))
@@ -774,14 +1035,29 @@ fn diff(home: Option<&str>, name: &str, stat: bool, as_json: bool) -> Result<()>
     Ok(())
 }
 
-fn keep(home: Option<&str>, name: &str, branch: Option<String>) -> Result<()> {
+fn keep(home: Option<&str>, name: &str, branch: Option<String>, to: Option<PathBuf>) -> Result<()> {
     let (m, be) = open(home, name)?;
+    // Decided first: an empty box has no repository of yours to touch.
+    let to = match (m.empty, to) {
+        (true, Some(to)) if branch.is_none() => Some(destination(home, &to)?),
+        (true, _) => {
+            bail!("an empty box has no repository: `paddock box keep {name} --to <new folder>`")
+        }
+        (false, Some(_)) => bail!("--to is for empty boxes; this one is kept as a branch"),
+        (false, None) => None,
+    };
     for w in boxes::collect(home, be.as_ref(), &m)? {
         eprintln!("warning: {w}");
     }
     let repo = boxes::dir(home, &m.name)?.join("repo.git");
     if boxes::code::diff(&repo, &["--name-only"])?.is_empty() {
         bail!("the box changed nothing; there is nothing to keep");
+    }
+    if let Some(to) = to {
+        boxes::code::export(&repo, &to)?;
+        println!("Saved to {}. The box is still there.", to.display());
+        println!("Something you don't trust wrote it: read it before you run it.");
+        return Ok(());
     }
     let branch = branch.unwrap_or_else(|| format!("box/{}", m.name));
     boxes::code::keep(&repo, &m.root, &branch)?;
@@ -792,6 +1068,24 @@ fn keep(home: Option<&str>, name: &str, branch: Option<String>) -> Result<()> {
     println!("Its first commit holds the uncommitted changes you had when the box was made.");
     println!("The box is still there; `paddock box discard {name}` removes it.");
     Ok(())
+}
+
+/// Where `keep --to` writes: absolute, and never inside Paddock's own folder.
+fn destination(home: Option<&str>, to: &Path) -> Result<PathBuf> {
+    let to = match to.strip_prefix("~") {
+        Ok(rest) => PathBuf::from(std::env::var_os("HOME").context("no HOME")?).join(rest),
+        Err(_) => std::env::current_dir()?.join(to),
+    };
+    let name = to.file_name().context("name a new folder")?;
+    let parent = to
+        .parent()
+        .context("name a new folder")?
+        .canonicalize()
+        .context("the folder to put it in doesn't exist")?;
+    if parent.starts_with(paddock_core::paths::paddock_dir(home)?.canonicalize()?) {
+        bail!("not inside Paddock's own folder");
+    }
+    Ok(parent.join(name))
 }
 
 fn discard(home: Option<&str>, name: &str, yes: bool) -> Result<()> {
@@ -882,6 +1176,7 @@ mod tests {
                 BoxCmd::Keep {
                     name: name(),
                     branch: None,
+                    to: None,
                 },
             ]
         };

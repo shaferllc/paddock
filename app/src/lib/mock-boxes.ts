@@ -4,6 +4,7 @@ type Row = Record<string, any>;
 const boxes: Row[] = [
   { name: "acme-shop--checkout", net: "allow", running: true, port: 32770, sessions: ["claude"], root: "/Users/tom/Sites/acme-shop", db: { engine: "postgres", redacted: true } },
   { name: "blog--upgrade", net: "off", running: false, port: null, sessions: [], root: "/Users/tom/Sites/blog", db: null },
+  { name: "empty--spike", net: "allow", running: true, port: 32771, sessions: [], root: "", db: null, empty: true, creator: "agent:3f9a1c" },
 ];
 const find = (n: string) => boxes.find((b) => b.name === n);
 
@@ -18,9 +19,11 @@ export function boxJson(args: string[]) {
 export function boxRun(args: string[]): string {
   const [, verb] = args;
   if (verb === "create") {
-    const [site, task] = args.slice(args.indexOf("--") + 1);
+    const rest = args.slice(args.indexOf("--") + 1);
+    const empty = args.includes("--empty");
+    const [site, task] = empty ? ["empty", rest[0]] : rest;
     const net = args.find((a) => a.startsWith("--net="))!.slice(6);
-    boxes.push({ name: `${site}--${task}`, net, running: true, port: 32800, sessions: [], root: `/Users/tom/Sites/${site}`, db: null });
+    boxes.push({ name: `${site}--${task}`, net, running: true, port: 32800, sessions: [], root: empty ? "" : `/Users/tom/Sites/${site}`, db: null, empty });
     return "Box is up";
   }
   if (verb === "logs") return args.includes("--gateway") ? "ALLOW registry.npmjs.org:443\nDENY http://example.com/ not on the allow-list" : "PHP 8.4 Development Server started";

@@ -5,6 +5,7 @@
 //! Paddock owns and the box cannot change. Nothing of the host is mounted.
 //! Design and threat model: docs/boxes.md.
 
+pub mod agent;
 pub mod code;
 mod engine;
 
@@ -43,6 +44,19 @@ impl Net {
             Net::Allow => "allow",
             Net::Open => "open",
         }
+    }
+}
+
+pub const RUNTIMES: &[&str] = &["php", "node", "python", "ruby", "go", "rust", "base"];
+
+/// The version a runtime gets when the project doesn't say.
+pub fn default_version(runtime: &str) -> &'static str {
+    match runtime {
+        "php" => "8.4",
+        "node" => "22",
+        "python" | "ruby" => "3",
+        "go" | "rust" => "1",
+        _ => "",
     }
 }
 
@@ -260,7 +274,7 @@ pub struct Meta {
     pub net: Net,
     pub allow: Vec<String>,
     pub model_port: Option<u16>,
-    /// php | node | base
+    /// One of [`RUNTIMES`].
     pub runtime: String,
     pub version: String,
     pub serve: Option<String>,
@@ -280,6 +294,15 @@ pub struct Meta {
     /// files behind, so no secret is ever handed to this box afterwards.
     #[serde(default)]
     pub api_touched: bool,
+    /// Who made it: `None` is the user, `api`, or `agent:<id>` (see [`agent`]).
+    #[serde(default)]
+    pub creator: Option<String>,
+    /// Unix time an agent's box is stopped.
+    #[serde(default)]
+    pub expires: Option<u64>,
+    /// No site behind it: `root` is empty and `keep` writes a new folder.
+    #[serde(default)]
+    pub empty: bool,
 }
 
 impl Meta {
@@ -433,9 +456,23 @@ pub fn env_overrides(m: &Meta, url: &str) -> Vec<(String, String)> {
 pub enum Use {
     /// An `exec` over the API or MCP.
     Api,
+    /// An `exec` by the agent session that made the box.
+    Agent(String),
     /// The user's own `exec`, `agent` or `attach`. `secrets` when it can carry
     /// credentials in (`--pass`, or a terminal where one can sign in).
     Terminal { what: String, secrets: bool },
+}
+
+/// Held until the returned file drops.
+fn lock(path: &Path) -> Result<std::fs::File> {
+    std::fs::create_dir_all(path.parent().context("no parent")?)?;
+    let f = std::fs::File::create(path)?;
+    // SAFETY: flock on a descriptor we own; released when it drops.
+    #[cfg(unix)]
+    if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&f), libc::LOCK_EX) } != 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(f)
 }
 
 /// Record the use *before* it happens, one caller at a time: the API loses a box
@@ -443,16 +480,17 @@ pub enum Use {
 /// restart would not be enough, because planted shell files and `PATH` wrappers
 /// survive it.
 pub fn claim(home: Option<&str>, name: &str, by: Use) -> Result<Meta> {
-    let lock = std::fs::File::create(dir(home, name)?.with_extension("lock"));
-    #[cfg(unix)]
-    if let Ok(f) = &lock {
-        // SAFETY: flock on a descriptor we own; released when `lock` drops.
-        unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(f), libc::LOCK_EX) };
-    }
+    // Not for a box that doesn't exist: that would leave stray lock files.
+    load(home, name)?;
+    let _lock = lock(&dir(home, name)?.with_extension("lock"))?;
     let mut m = load(home, name)?;
     match by {
         Use::Api => {
             check_api_caller(&m)?;
+            m.api_touched = true;
+        }
+        Use::Agent(id) => {
+            agent::authorize(home, &id, name, agent::Action::Exec)?;
             m.api_touched = true;
         }
         Use::Terminal { what, secrets } => {
@@ -506,17 +544,36 @@ pub fn create(home: Option<&str>, be: &dyn Backend, req: Create) -> Result<Creat
     let mut m = req.meta;
     be.supports(m.net)?;
     let d = dir(home, &m.name)?;
+    // Claim the name (and an agent's slot) before anything slow happens.
+    let slot = lock(&root_dir(home)?.join(".create.lock"))?;
     if d.exists() {
         bail!(
             "box `{}` already exists; pick another task name or discard it",
             m.name
         );
     }
-    std::fs::create_dir_all(&d)?;
+    // An agent's `expires` arrives as a lifetime in seconds from now.
+    let lifetime = m.expires.filter(|_| agent::is_agent(&m));
+    if agent::is_agent(&m) {
+        restart_clock(&mut m, lifetime);
+        m.api_touched = true;
+        agent::check_create(home, &m, &req.pass_env)?;
+    }
+    std::fs::create_dir(&d)?;
     #[cfg(unix)]
     std::fs::set_permissions(&d, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    save(home, &m)?;
+    drop(slot);
     let built = (|| -> Result<(Vec<String>, Vec<String>)> {
         let stage = d.join("stage");
+        if m.empty {
+            code::empty(&d.join("repo.git"), &stage)?;
+            m.port = Some(be.up(&m, &d, req.ingest.as_ref())?);
+            let _ = std::fs::remove_dir_all(&stage);
+            restart_clock(&mut m, lifetime);
+            save(home, &m)?;
+            return Ok((Vec::new(), Vec::new()));
+        }
         let withheld = code::snapshot(&m.root, &d.join("repo.git"), &stage)?;
         let env = [".env", ".env.example"]
             .iter()
@@ -554,6 +611,7 @@ pub fn create(home: Option<&str>, be: &dyn Backend, req: Create) -> Result<Creat
         save(home, &m)?;
         m.port = Some(be.up(&m, &d, req.ingest.as_ref())?);
         let _ = std::fs::remove_dir_all(&stage);
+        restart_clock(&mut m, lifetime);
         save(home, &m)?;
         Ok((withheld, blanked))
     })();
@@ -568,6 +626,13 @@ pub fn create(home: Option<&str>, be: &dyn Backend, req: Create) -> Result<Creat
             let _ = std::fs::remove_dir_all(&d);
             Err(e)
         }
+    }
+}
+
+/// An agent's lifetime counts from when the box is up, not from the image build.
+fn restart_clock(m: &mut Meta, lifetime: Option<u64>) {
+    if let Some(secs) = lifetime {
+        m.expires = Some(secs.saturating_add(crate::snapshot::now_unix().max(0) as u64));
     }
 }
 

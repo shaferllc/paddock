@@ -41,4 +41,33 @@ test.describe("boxes", () => {
     await confirm.getByRole("button", { name: "Discard" }).click();
     await expect(page.locator("main .view")).not.toContainText("blog--upgrade");
   });
+
+  test("an empty box takes a runtime and no database", async ({ page }) => {
+    await openApp(page, "boxes");
+    await page.getByRole("button", { name: "New box" }).first().click();
+    const dlg = page.locator("dialog[aria-label='New box']");
+    await dlg.getByLabel("Site").selectOption("");
+    await expect(dlg.getByLabel("Database")).toBeHidden();
+    await dlg.getByLabel("Runtime").selectOption("python");
+    await dlg.getByLabel("Task").fill("try-it");
+    await dlg.getByRole("button", { name: "Create" }).click();
+    await expect(page.locator("main .view")).toContainText("empty--try-it");
+  });
+
+  test("says who made each box, and an agent's empty box is saved to a folder", async ({ page }) => {
+    await openApp(page, "boxes");
+    const view = page.locator("main .view");
+    await expect(view).toContainText("made by you");
+    await expect(view).toContainText("made by an agent (3f9a1c)");
+    await page.getByText("empty--spike").first().click();
+    await expect(page.getByText("Keep as a branch")).toHaveCount(0);
+    await page.getByText("Save to a new folder").click();
+    const dlg = page.locator("dialog[aria-label='Save empty--spike']");
+    await dlg.getByLabel("New folder").fill("relative/path");
+    await dlg.getByRole("button", { name: "Save" }).click();
+    await expect(dlg).toBeVisible();
+    await dlg.getByLabel("New folder").fill("~/Sites/spike");
+    await dlg.getByRole("button", { name: "Save" }).click();
+    await expect(dlg).toBeHidden();
+  });
 });

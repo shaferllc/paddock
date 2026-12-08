@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Empty boxes: `paddock box create --empty <name> [--runtime php|node|python|ruby|go|rust|base]` (also in the app, API and MCP) makes a fresh git workspace with no site; `keep --to <new folder>` saves it.
+- Agent self-service: `paddock mcp --allow-boxes` (`mcp install --with-boxes`) offers only box tools. The agent's boxes are off or allow-list, hold nothing of yours, are limited and expire; sites need `paddock box allow <site>`. `box list` and the app show who made each box; `box audit` shows what agents did.
 - Boxes: `paddock box` and a Boxes screen make a disposable, isolated copy of a site (code, runtime, redacted database copy, `<site>--<task>.test`) for a coding agent, with an enforced network mode (off, allow-list by default, open), capture through remote ingest, a kill switch, and a diff you can keep as a branch or discard. Also in the API and MCP. Needs Docker Engine 28+. See `docs/boxes.md`.
 - New project templates: `paddock new --stack` and the New site gallery (grouped, searchable) add Symfony, Bedrock, Next.js, Nuxt, SvelteKit, Astro, Vite + React, NestJS, Django, FastAPI, Flask, Phoenix, a Go API, Rust (Axum) and .NET. Each uses the official scaffolder where there is one and Paddock's managed runtimes, then links and starts the site. Plans and `--dry-run` now show every command. See `docs/new-project.md`.
 - `paddock new`: Laravel starter kits work without the global Laravel installer; a project folder Paddock created is removed when creating the project fails; the official `~/.laravel/bin/laravel` on your `PATH` is no longer mistaken for the Composer installer.

@@ -246,14 +246,23 @@ fn nul_list(bytes: &[u8]) -> Vec<String> {
 /// One change for [`commit`]. `None` deletes the path.
 type Change = (String, Option<(&'static str, Vec<u8>)>);
 
-fn commit(repo: &Path, branch: &str, parent: &str, msg: &str, changes: &[Change]) -> Result<()> {
+fn commit(
+    repo: &Path,
+    branch: &str,
+    parent: Option<&str>,
+    msg: &str,
+    changes: &[Change],
+) -> Result<()> {
     let mut s = Vec::new();
     write!(
         s,
-        "commit refs/heads/{branch}\ncommitter Paddock Box <box@paddock.invalid> {} +0000\ndata {}\n{msg}\nfrom {parent}\n",
+        "commit refs/heads/{branch}\ncommitter Paddock Box <box@paddock.invalid> {} +0000\ndata {}\n{msg}\n",
         crate::snapshot::now_unix(),
         msg.len()
     )?;
+    if let Some(parent) = parent {
+        writeln!(s, "from {parent}")?;
+    }
     for (path, content) in changes {
         match content {
             None => writeln!(s, "D {path}")?,
@@ -346,11 +355,69 @@ pub fn snapshot(root: &Path, repo: &Path, stage: &Path) -> Result<Vec<String>> {
     commit(
         repo,
         "base",
-        &head,
+        Some(&head),
         "box baseline (HEAD plus uncommitted changes)",
         &changes,
     )?;
     Ok(withheld)
+}
+
+/// What an empty box starts with: one commit, so diff and keep work as usual.
+pub fn empty(repo: &Path, stage: &Path) -> Result<()> {
+    const IGNORE: &[u8] = b".env\nnode_modules/\nvendor/\ntarget/\n__pycache__/\n.venv/\n";
+    run(command(repo, &["init", "--quiet", "--bare"]), None)?;
+    std::fs::create_dir_all(stage)?;
+    std::fs::write(stage.join(".gitignore"), IGNORE)?;
+    commit(
+        repo,
+        "base",
+        None,
+        "empty box",
+        &[(".gitignore".into(), Some(("100644", IGNORE.to_vec())))],
+    )
+}
+
+/// Write `result` into a folder that does not exist yet, as its own repository.
+/// Only for an empty box: its tree holds plain files that passed [`import`].
+/// Git runs with our config alone, so no filter or hook acts on the box's files.
+pub fn export(repo: &Path, dest: &Path) -> Result<()> {
+    let src = repo.canonicalize()?;
+    // `create_dir`, not `_all`: fails if anything is already there.
+    std::fs::create_dir(dest).with_context(|| {
+        format!(
+            "{} must be a new folder in an existing one; nothing is overwritten",
+            dest.display()
+        )
+    })?;
+    let git = |args: &[&str]| {
+        let mut c = command(&dest.join(".git"), &["-c", "core.hooksPath=/dev/null"]);
+        c.arg("--work-tree").arg(dest).args(args).current_dir(dest);
+        run(c, None)
+    };
+    let done = (|| -> Result<()> {
+        let mut init = Command::new("git");
+        init.args(["init", "--quiet", "--template="])
+            .arg(dest)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE");
+        run(init, None)?;
+        git(&[
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            &src.to_string_lossy(),
+            "refs/heads/result",
+        ])?;
+        git(&["reset", "--quiet", "--hard", "FETCH_HEAD"])?;
+        Ok(())
+    })();
+    if done.is_err() {
+        // Ours: we made it a moment ago.
+        let _ = std::fs::remove_dir_all(dest);
+    }
+    done
 }
 
 fn mode_of(meta: &std::fs::Metadata) -> &'static str {
@@ -520,7 +587,7 @@ pub fn import(repo: &Path, tar: impl Read, prefix: &str) -> Result<Vec<String>> 
     let parent = String::from_utf8_lossy(&run(command(repo, &["rev-parse", "base"]), None)?)
         .trim()
         .to_string();
-    commit(repo, "result", &parent, "box changes", &changes)?;
+    commit(repo, "result", Some(&parent), "box changes", &changes)?;
     Ok(warnings)
 }
 
