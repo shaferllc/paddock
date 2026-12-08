@@ -8,52 +8,6 @@ use paddock_core::{paths, scrub, snapshot};
 
 // ------------------------------------------------------------- bug report
 
-/// Every value that must not appear in a report: `.env` values of every site,
-/// and the contents of Paddock's own token and secret files.
-fn known_secrets(home: Option<&str>, cfg: &LocalConfig) -> Vec<String> {
-    let mut out = Vec::new();
-    for site in paddock_core::sites::resolve(cfg) {
-        for entry in std::fs::read_dir(&site.path)
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            if !entry.file_name().to_string_lossy().starts_with(".env") {
-                continue;
-            }
-            let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
-            out.extend(
-                paddock_core::health::parse_env(&text)
-                    .into_values()
-                    // Words like `local` or `mysql` are settings, not secrets.
-                    .filter(|v| v.len() >= 6),
-            );
-        }
-    }
-    let mut files = Vec::new();
-    if let Ok(dir) = paths::paddock_dir(home) {
-        files.push(dir.join("api-token"));
-        for s in std::fs::read_dir(dir.join("services"))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            files.push(s.path().join("secret"));
-        }
-    }
-    files.extend(paths::runtime_dir(home).map(|d| d.join("tinker-token")));
-    files.extend(paths::dply_config(home));
-    for f in files {
-        let text = std::fs::read_to_string(f).unwrap_or_default();
-        out.extend(
-            text.split(|c: char| c.is_whitespace() || "\"'=:,{}".contains(c))
-                .filter(|w| w.len() >= 8)
-                .map(str::to_string),
-        );
-    }
-    out
-}
-
 fn tail(path: &Path, lines: usize) -> String {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut f) = std::fs::File::open(path) else {
@@ -112,7 +66,8 @@ fn report_text(home: Option<&str>) -> Result<String> {
         ));
     }
 
-    let mut known = known_secrets(home, &cfg);
+    let paths_of: Vec<PathBuf> = sites.iter().map(|s| s.path.clone()).collect();
+    let mut known = scrub::secret_words(home, &paths_of);
     // Site names can be client names; hide them too.
     known.extend(sites.iter().map(|s| s.name.clone()));
     let user_home = paths::home(home)?;
@@ -326,6 +281,35 @@ mod tests {
             paths::dply_config(Some(h)).unwrap(),
             r#"{"token":"canaryDplyToken"}"#,
         );
+        // One canary per store in the list, so adding a store without covering
+        // it fails here.
+        let mut seeded = Vec::new();
+        let stores = scrub::SECRET_STORES
+            .iter()
+            .chain(scrub::MIXED_STORES.iter());
+        for (i, store) in stores.enumerate() {
+            if ["api-token", "config.toml", "services.toml"].contains(store) {
+                continue;
+            }
+            let canary = format!("canaryStore{i:02}");
+            let isdir = !store.contains('.');
+            let file = if isdir {
+                root.join(store).join("nested/item.json")
+            } else {
+                root.join(store)
+            };
+            put(file, &format!(r#"{{"v":"{canary}"}}"#));
+            seeded.push(canary);
+        }
+        put(
+            site.join(".git/config"),
+            "[remote \"origin\"]\n url = https://bob:canaryGitPw9@github.com/a/b\n",
+        );
+        seeded.push("canaryGitPw9".into());
+        // An all-lowercase secret in a secrets-only file is still masked.
+        put(root.join("secrets/smtp"), "canaryplainword");
+        seeded.push("canaryplainword".into());
+        put(root.join("logs/paddockd.out.log"), &seeded.join("\nsaw "));
         let mut cfg = LocalConfig::default();
         cfg.parked.push(home.clone());
         cfg.save(&paths::local_config(Some(h)).unwrap()).unwrap();
