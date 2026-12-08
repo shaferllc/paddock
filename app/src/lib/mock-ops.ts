@@ -527,7 +527,7 @@ export async function serviceRun(args: string[], services: Row[], versions: Row[
       return `Created ${engine} instance \`${c}\` on port ${port} (healthy).`;
     }
     case "delete": { if (x) services.splice(services.indexOf(x), 1); return x?.adopted ? `Stopped tracking \`${c}\`. It is still running, untouched.` : `Deleted instance \`${c}\`.`; }
-    case "purge": { const m = managed(); await sleep(400); services.splice(services.indexOf(m), 1); return `Deleted \`${c}\` and its data.`; }
+    case "purge": { const m = managed(); await sleep(400); services.splice(services.indexOf(m), 1); return `Deleted \`${c}\`.\nIts data was moved to ~/.paddock/backups/purged/${c}.`; }
     case "autostart": { const m = managed(); m.autostart = d === "on"; return `\`${c}\` will ${m.autostart ? "start" : "no longer start"} when you log in.`; }
     case "port": {
       const m = managed(); const p = Number(d);

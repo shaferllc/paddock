@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Services: Qdrant, Ollama (list and pull models, with confirmation), Kafka, Temporal (dev server and UI), Centrifugo, Keycloak and Neo4j, all loopback-only with generated per-instance credentials. Direct downloads are version-pinned and sha256-checked. pgvector can be enabled per database (`paddock db vector`). Gotenberg, Redpanda, LocalStack and Soketi are not supported; see docs/engines.md. These names are now built in, so a custom service with the same name needs renaming.
 - Walkthrough: steps with automatic checks for the error page, exception replay, remote ingest and logs, projects and links, export and import, SQLite, the WordPress screen, remote page speed, Tinker languages, runtimes, PHP extensions, framework site types, queues and storage. A missing optional dependency now shows as skipped, and "Set up + run all" links the demo sites first and probes the step debugger.
 - Tinker: Python, JavaScript/TypeScript, Ruby, Lua, Perl, Bash and SQL now run over SSH, Docker, Sail and Kubernetes connections, with SQL read-only by default. Compiled languages stay local.
+- Automatic backups before data is destroyed: `service purge` moves the data folder to `~/.paddock/backups/purged` instead of erasing it; `db drop`, `db restore`, `service load`, `db drop-branch`/`prune` and `wp import` dump the database first. A failed backup stops the command, and the output says how to restore. See `docs/backups.md`.
 
 ### Changed
 

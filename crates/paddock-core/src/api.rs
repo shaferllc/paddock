@@ -544,7 +544,7 @@ pub const OPS: &[Op] = &[
             "service_purge",
             "DELETE",
             "/services/{name}/data",
-            "Delete an instance AND its data.",
+            "Delete an instance. Its data is moved to ~/.paddock/backups/purged.",
             &[req("name", Name)],
         ),
         "{name}",
@@ -589,7 +589,7 @@ pub const OPS: &[Op] = &[
             "database_drop",
             "DELETE",
             "/databases/{name}",
-            "Drop a database.",
+            "Drop a database (a SQL dump is saved to ~/.paddock/backups/auto first).",
             &[
                 req("name", Name),
                 req("engine", Enum(ENGINES)),

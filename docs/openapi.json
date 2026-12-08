@@ -556,7 +556,7 @@
             "description": "Rate limited"
           }
         },
-        "summary": "Drop a database."
+        "summary": "Drop a database (a SQL dump is saved to ~/.paddock/backups/auto first)."
       }
     },
     "/api/v1/doctor": {
@@ -2269,7 +2269,7 @@
             "description": "Rate limited"
           }
         },
-        "summary": "Delete an instance AND its data."
+        "summary": "Delete an instance. Its data is moved to ~/.paddock/backups/purged."
       }
     },
     "/api/v1/services/{name}/restart": {

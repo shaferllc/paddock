@@ -223,14 +223,14 @@ fn clone_db(
     if dst == src {
         bail!("refusing to clone `{src}` onto itself");
     }
-    dbop(home, s, "drop", Some(dst), None)?;
+    dbop(home, s, "drop-scratch", Some(dst), None)?;
     if s.sql == Sql::Postgres && with_data {
         let sql = format!("CREATE DATABASE \"{dst}\" TEMPLATE \"{src}\"");
         if exec(home, s, "postgres", &sql, true).is_ok() {
             return Ok("template copy");
         }
         // Source busy (open connections) or too slow: fall back to a dump.
-        let _ = dbop(home, s, "drop", Some(dst), None);
+        let _ = dbop(home, s, "drop-scratch", Some(dst), None);
     }
     let tmp = Scratch::new("clone")?;
     let dump = tmp.0.join("clone.sql");
@@ -242,8 +242,8 @@ fn clone_db(
         Some(&dump),
     )?;
     dbop(home, s, "create", Some(dst), None)?;
-    if let Err(e) = dbop(home, s, "restore", Some(dst), Some(&dump)) {
-        let _ = dbop(home, s, "drop", Some(dst), None);
+    if let Err(e) = dbop(home, s, "restore-scratch", Some(dst), Some(&dump)) {
+        let _ = dbop(home, s, "drop-scratch", Some(dst), None);
         return Err(e);
     }
     Ok(if with_data {
@@ -325,7 +325,7 @@ fn test(home: Option<&str>, a: &Args) -> Result<()> {
             let mut n_dropped = 0;
             for n in names.iter().filter(|n| exist.contains(*n)) {
                 d::require_test_db(n).map_err(|e| anyhow!(e))?;
-                dbop(home, &s, "drop", Some(n), None)?;
+                dbop(home, &s, "drop-scratch", Some(n), None)?;
                 println!("Dropped `{n}`.");
                 n_dropped += 1;
             }
@@ -587,7 +587,7 @@ fn export(home: Option<&str>, a: &Args) -> Result<()> {
     })();
     if let Some(tmp) = &scratch {
         if d::is_export_tmp(tmp) {
-            let _ = dbop(home, &s, "drop", Some(tmp), None);
+            let _ = dbop(home, &s, "drop-scratch", Some(tmp), None);
         }
     }
     let tables = result?;

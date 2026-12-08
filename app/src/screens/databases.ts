@@ -241,7 +241,7 @@ function paintInstance(body: HTMLElement, s: Row, c: Row, close: () => void, ref
       if (await confirmDialog({ title: `Stop tracking ${s.name}?`, message: "It keeps running where it is. It just won't be listed here.", confirm: "Stop tracking" })) { if (await act(() => run(["service", "delete", s.name]), `${s.name} removed from the list`, { reload: false })) refresh(); }
     } })
     : listRow({ icon: "trash", tone: "bad", title: "Delete", desc: "Stops it and erases its data folder. This can't be undone.", go: async () => {
-      if (await confirmDialog({ title: `Delete ${s.name}?`, message: `${s.name} stops and every database on it, ${bytes(c.size_bytes)} of data, is erased. Back it up first if you need anything.`, confirm: "Delete and erase", danger: true })) { if (await act(() => run(["service", "purge", s.name]), `${s.name} deleted`, { reload: false })) refresh(); }
+      if (await confirmDialog({ title: `Delete ${s.name}?`, message: `${s.name} stops and every database on it, ${bytes(c.size_bytes)} of data, is removed. The data folder is moved to ~/.paddock/backups/purged first, so you can get it back.`, confirm: "Delete (keep backup)", danger: true })) { if (await act(() => run(["service", "purge", s.name]), `${s.name} deleted. Data kept in ~/.paddock/backups/purged`, { reload: false })) refresh(); }
     } });
 
   body.replaceChildren(

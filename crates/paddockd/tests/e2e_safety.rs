@@ -1,0 +1,125 @@
+//! End-to-end: nothing destroys data without a backup first, and the restore
+//! instructions printed really bring it back. Real managed Postgres in a scratch
+//! HOME on a random port; skips when Homebrew Postgres is absent.
+#![cfg(unix)]
+
+mod common;
+use common::*;
+
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::process::Command;
+
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+fn pg() -> Option<(&'static str, PathBuf)> {
+    ["17", "16", "18"].into_iter().find_map(|v| {
+        ["/opt/homebrew/opt", "/usr/local/opt"]
+            .iter()
+            .map(|p| PathBuf::from(format!("{p}/postgresql@{v}/bin")))
+            .find(|b| b.join("initdb").is_file() && b.join("pg_dump").is_file())
+            .map(|b| (v, b))
+    })
+}
+
+fn psql(bin: &std::path::Path, port: u16, db: &str, sql: &str) -> String {
+    let out = Command::new(bin.join("psql"))
+        .env_clear()
+        .args(["-X", "-h", "127.0.0.1", "-p", &port.to_string()])
+        .args(["-U", "postgres", "-d", db, "-Atc", sql])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{sql}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Run the `paddock ...` command printed after "To get it back: ".
+fn follow(sb: &Sandbox, command: &str) {
+    let args: Vec<&str> = command
+        .trim_start_matches("paddock ")
+        .split_whitespace()
+        .map(|a| a.trim_matches('\''))
+        .collect();
+    sb.paddock_ok(&args);
+}
+
+fn hint(out: &str) -> &str {
+    out.lines()
+        .find_map(|l| l.strip_prefix("To get it back: "))
+        .unwrap_or_else(|| panic!("no restore instructions in: {out}"))
+}
+
+#[test]
+fn drop_load_and_purge_back_up_first_and_can_be_undone() {
+    let Some((version, bin)) = pg() else {
+        return skip("no Homebrew Postgres");
+    };
+    let sb = Sandbox::new("safety");
+    sb.start_daemon();
+    let port = free_port();
+    let p = port.to_string();
+    let create = ["service", "create", "pg", "--engine", "postgres"];
+    let rest = ["--version", version, "--port", &p];
+    sb.paddock_ok(&[&create[..], &rest[..]].concat());
+    let target = ["--engine", "postgres", "--port", &p];
+    let db = |args: &[&str]| sb.paddock(&[args, &target[..]].concat());
+    let ok = |args: &[&str]| sb.paddock_ok(&[args, &target[..]].concat());
+
+    ok(&["db", "create", "shop"]);
+    psql(&bin, port, "shop", "CREATE TABLE t(x int); INSERT INTO t VALUES (1),(2)");
+
+    // A backup that can't be written stops the drop.
+    let auto = sb.paddock_dir().join("backups/auto");
+    std::fs::create_dir_all(auto.parent().unwrap()).unwrap();
+    std::fs::write(&auto, "in the way").unwrap();
+    let out = db(&["db", "drop", "shop"]);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("nothing was changed"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(psql(&bin, port, "shop", "SELECT count(*) FROM t"), "2");
+    std::fs::remove_file(&auto).unwrap();
+
+    // Drop backs up, and the printed command restores.
+    let out = ok(&["db", "drop", "shop"]);
+    follow(&sb, hint(&out));
+    assert_eq!(psql(&bin, port, "shop", "SELECT count(*) FROM t"), "2");
+
+    // Restore over a live database keeps a copy of what was there.
+    let kept = hint(&out).split('\'').nth(1).unwrap().to_string();
+    psql(&bin, port, "shop", "DROP TABLE t; CREATE TABLE newer(x int)");
+    let out = ok(&["db", "restore", "shop", "--file", &kept]);
+    let before = hint(&out).split('\'').nth(1).unwrap();
+    assert!(std::fs::read_to_string(before).unwrap().contains("newer"));
+
+    // Dropping a database that isn't there is fine and writes nothing.
+    let n = std::fs::read_dir(&auto).unwrap().count();
+    ok(&["db", "drop", "nope"]);
+    assert_eq!(std::fs::read_dir(&auto).unwrap().count(), n);
+
+    // Purge moves the data aside; following the instructions brings it back.
+    let out = sb.paddock_ok(&["service", "purge", "pg"]);
+    let line = hint(&out);
+    let (mv, again) = line.split_once(" && ").expect(line);
+    let mut quoted = mv.split('\'').skip(1).step_by(2);
+    let (from, to) = (quoted.next().unwrap(), quoted.next().unwrap());
+    assert!(PathBuf::from(from).join("data/PG_VERSION").is_file());
+    assert!(!PathBuf::from(to).exists());
+    std::fs::rename(from, to).unwrap();
+    follow(&sb, again);
+    assert_eq!(psql(&bin, port, "shop", "SELECT count(*) FROM t"), "2");
+
+    sb.paddock_ok(&["service", "stop", "pg"]);
+}
