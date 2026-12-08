@@ -29,7 +29,7 @@ async function boxesScreen(): Promise<Node> {
 
 async function createDialog() {
   const sites = toArray(await json("sites").catch(() => [])).filter((s) => s.source !== "proxy");
-  const site = select({ aria: "Site", options: [...sites.map((s) => ({ value: String(s.name), label: String(s.name) })), { value: "", label: "Empty box (no site)" }], onchange: () => paint() });
+  const site = select({ aria: "Site", options: [{ value: "", label: "Empty box (no site)" }, ...sites.map((s) => ({ value: String(s.name), label: String(s.name) }))], onchange: () => paint() });
   const task = input({ aria: "Task", placeholder: "fix-checkout", mono: true });
   const net = select({ aria: "Network", options: [{ value: "allow", label: "Allow-list: package registries and model APIs" }, { value: "off", label: "No network" }, { value: "open", label: "Open internet (never your Mac or local network)" }] });
   const db = select({ aria: "Database", options: [{ value: "copy", label: "A copy with passwords, tokens and emails redacted" }, { value: "raw", label: "An exact copy, including real data" }, { value: "none", label: "No database" }] });
