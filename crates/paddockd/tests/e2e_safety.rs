@@ -114,6 +114,12 @@ fn drop_load_and_purge_back_up_first_and_can_be_undone() {
     let before = hint(&out).split('\'').nth(1).unwrap();
     assert!(std::fs::read_to_string(before).unwrap().contains("newer"));
 
+    // `db shell` runs the real client; piped SQL goes to it.
+    let sql = "SELECT 'in', current_database();";
+    let args = [&["db", "shell", "shop"][..], &target[..]].concat();
+    let out = sb.paddock_with_stdin(&args, sql);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("shop"));
+
     // Dropping a database that isn't there is fine and writes nothing.
     let n = std::fs::read_dir(&auto).unwrap().count();
     ok(&["db", "drop", "nope"]);

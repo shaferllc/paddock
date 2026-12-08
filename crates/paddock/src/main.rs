@@ -713,6 +713,12 @@ fn run() -> Result<()> {
         Command::Studio { site, tool, run } => {
             commands::studio::run(home.as_deref(), site.as_deref(), tool.as_deref(), run, args.json)
         }
+        Command::Completions { shell } => {
+            use clap::CommandFactory;
+            let mut cmd = cli::Cli::command();
+            clap_complete::generate(shell, &mut cmd, "paddock", &mut std::io::stdout());
+            Ok(())
+        }
         Command::Changelog { since } => commands::update::changelog(since.as_deref(), args.json),
         Command::Update { cmd } => match cmd {
             None | Some(cli::UpdateCmd::Check) => {

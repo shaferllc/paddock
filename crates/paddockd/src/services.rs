@@ -435,6 +435,9 @@ impl Services {
             bail!("nothing is listening on {engine} port {port} — start it (or DBngin) first.");
         }
         match action {
+            "client" => {
+                client_argv(e, port, name, self.bin_dir_on(port).as_deref()).map(|a| a.join("\n"))
+            }
             "list" => db_list(e, port),
             "create" => db_create(e, port, name.context("database name required")?),
             // The `-scratch` forms skip the safety backup, and only for databases
@@ -2033,6 +2036,33 @@ fn dump_to(
         );
     }
     Ok(())
+}
+
+/// The program and arguments for an interactive `db shell`.
+fn client_argv(
+    engine: Engine,
+    port: u16,
+    db: Option<&str>,
+    bin_dir: Option<&Path>,
+) -> Result<Vec<String>> {
+    db.map(valid_db_name).transpose()?;
+    let (tool, mut args) = match engine.sql {
+        Some(Sql::Postgres) => (
+            "psql",
+            vec!["-h", "127.0.0.1", "-p", "PORT", "-U", "postgres"],
+        ),
+        Some(Sql::Mysql) => ("mysql", vec!["-h", "127.0.0.1", "-P", "PORT", "-uroot"]),
+        None => bail!("this service has no SQL databases"),
+    };
+    let port = port.to_string();
+    args[3] = &port;
+    let mut argv = vec![client_in(engine, bin_dir, tool)?.display().to_string()];
+    argv.extend(args.iter().map(|a| a.to_string()));
+    argv.extend(db.map(|d| match engine.sql {
+        Some(Sql::Postgres) => format!("--dbname={d}"),
+        _ => format!("--database={d}"),
+    }));
+    Ok(argv)
 }
 
 // ---- safety backups before anything destructive ----

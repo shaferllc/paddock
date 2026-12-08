@@ -735,6 +735,8 @@ pub enum Command {
         #[arg(long, conflicts_with = "apply")]
         remove: bool,
     },
+    /// Print shell completions, e.g. `paddock completions zsh > ~/.zfunc/_paddock`.
+    Completions { shell: clap_complete::Shell },
     /// Print the changelog (embedded, works offline).
     Changelog {
         /// Only versions newer than this one (Unreleased is always shown).
@@ -782,7 +784,7 @@ pub enum Command {
     },
     /// Manage databases on a running service/instance.
     Db {
-        /// list|create|drop|backup|restore <db>, pgvector `vector|vector-status <db>`, or the branch-aware family:
+        /// list|create|drop|backup|restore <db>, `shell [db]` (psql or mysql on it), pgvector `vector|vector-status <db>`, or the branch-aware family:
         /// attach|detach|switch|branches|drop-branch|prune <site> [branch], or the
         /// testing/sharing family: `test <site> [create|refresh|drop|list|env]`,
         /// `share <owner> --with <site>`, `unshare <site>`, `shares`,

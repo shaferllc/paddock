@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tinker: Python, JavaScript/TypeScript, Ruby, Lua, Perl, Bash and SQL now run over SSH, Docker, Sail and Kubernetes connections, with SQL read-only by default. Compiled languages stay local.
 - Automatic backups before data is destroyed: `service purge` moves the data folder to `~/.paddock/backups/purged` instead of erasing it; `db drop`, `db restore`, `service load`, `db drop-branch`/`prune` and `wp import` dump the database first. A failed backup stops the command, and the output says how to restore. See `docs/backups.md`.
 - Your own php.ini settings for web requests, for every site or one: `paddock php ini list|set|unset [--site]`, and in the app under Runtimes -> PHP and each site's Server tab. See `docs/php-ini.md`.
+- `paddock db shell [database] --engine --port` opens psql or mysql on a running server, and `paddock completions bash|zsh|fish` prints shell completions.
 
 ### Changed
 

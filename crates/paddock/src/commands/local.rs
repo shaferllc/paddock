@@ -1669,6 +1669,37 @@ pub fn up(home: Option<&str>, path: Option<String>, save: bool) -> Result<()> {
     }
 }
 
+/// `paddock db shell [database]`: the engine's own client, on this terminal.
+/// The daemon says which binary (it knows the instance's version).
+fn db_shell(
+    home: Option<&str>,
+    engine: String,
+    database: Option<String>,
+    port: Option<u16>,
+) -> Result<()> {
+    let req = Request::Db {
+        action: "client".into(),
+        engine,
+        name: database,
+        port,
+        file: None,
+    };
+    let argv = match daemon::call(req, home)? {
+        Response::Message { text } => text,
+        other => return crate::commands::unexpected(other),
+    };
+    let mut lines = argv.lines();
+    let program = lines.next().context("the daemon named no client")?;
+    let status = std::process::Command::new(program)
+        .args(lines)
+        .status()
+        .with_context(|| format!("running {program}"))?;
+    if !status.success() {
+        std::process::exit(status.code().unwrap_or(1));
+    }
+    Ok(())
+}
+
 /// Run a `paddock db` operation (optionally against a specific instance port).
 /// The branch-aware actions (attach/detach/switch/branches/drop-branch) take a
 /// *site* where the classic ones take a database, and speak their own request.
@@ -1702,6 +1733,8 @@ pub fn db(
             database,
             port,
         }
+    } else if action == "shell" {
+        return db_shell(home, engine, name, port);
     } else {
         Request::Db {
             action: action.clone(),
