@@ -15,6 +15,7 @@ Usage: paddock [OPTIONS] <COMMAND>
 
 Commands:
   box           Disposable, isolated copies of a site for a coding agent
+  podman        The Podman machine and its containers, images and volumes
   ping          Check the daemon is alive
   status        Show daemon status
   version       Print daemon and CLI versions
@@ -411,6 +412,101 @@ Usage: paddock box db-reset [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock podman`
+
+```text
+The Podman machine and its containers, images and volumes
+
+Usage: paddock podman [OPTIONS] <COMMAND>
+
+Commands:
+  status   Is Podman installed, and is its machine running?
+  start    Start the Podman machine
+  ps       List containers, running or not
+  images   List images
+  volumes  List volumes
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock podman status`
+
+```text
+Is Podman installed, and is its machine running?
+
+Usage: paddock podman status [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock podman start`
+
+```text
+Start the Podman machine
+
+Usage: paddock podman start [OPTIONS] [MACHINE]
+
+Arguments:
+  [MACHINE]  Machine name (default: Podman's default machine)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock podman ps`
+
+```text
+List containers, running or not
+
+Usage: paddock podman ps [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock podman images`
+
+```text
+List images
+
+Usage: paddock podman images [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock podman volumes`
+
+```text
+List volumes
+
+Usage: paddock podman volumes [OPTIONS]
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
@@ -1609,6 +1705,7 @@ Options:
       --port <PORT>
       --identity <IDENTITY>        Absolute path to a private key (`~/` is expanded)
       --jump <JUMP>                ssh jump host, [user@]host[:port]
+      --engine <ENGINE>            Container engine for docker and sail connections: docker (default) or podman [possible values: docker, podman]
       --container <CONTAINER>      docker container (or the container within a kubectl pod)
       --service <SERVICE>          sail compose service (default laravel.test)
       --pod <POD>

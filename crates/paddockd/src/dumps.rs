@@ -512,8 +512,9 @@ async fn handle(
 /// Why a request must be refused, or `None` when it may proceed. The legitimate
 /// callers (the app, `paddock mcp`, the PHP package) send a loopback `Host`, no
 /// `Origin` and no `Sec-Fetch-Site`; a browser, or a rebound hostname, fails one.
-/// `host.docker.internal` is accepted only for ingest, so a container can post
-/// dumps but nothing reads them through that name.
+/// `host.docker.internal` and Podman's `host.containers.internal` are accepted
+/// only for ingest, so a container can post dumps but nothing reads them through
+/// those names.
 fn guard(
     host: Option<&str>,
     has_origin: bool,
@@ -528,7 +529,9 @@ fn guard(
     };
     let ok = match name.as_str() {
         "127.0.0.1" | "localhost" | "[::1]" => port.is_none_or(|p| p == self::port()),
-        "host.docker.internal" => ingest && port.is_none_or(|p| p == self::port()),
+        "host.docker.internal" | "host.containers.internal" => {
+            ingest && port.is_none_or(|p| p == self::port())
+        }
         _ => false,
     };
     if !ok {
@@ -709,6 +712,20 @@ mod guard_tests {
     fn docker_host_name_may_ingest_but_never_read() {
         assert!(g("host.docker.internal", false, None, &Method::POST, true));
         assert!(!g("host.docker.internal", false, None, &Method::GET, false));
+        assert!(g(
+            "host.containers.internal",
+            false,
+            None,
+            &Method::POST,
+            true
+        ));
+        assert!(!g(
+            "host.containers.internal",
+            false,
+            None,
+            &Method::GET,
+            false
+        ));
     }
 }
 

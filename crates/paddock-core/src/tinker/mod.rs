@@ -17,7 +17,7 @@ pub mod trust;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -180,7 +180,7 @@ fn kill_group(pid: u32) {
     }
     #[cfg(not(unix))]
     {
-        let _ = Command::new("taskkill")
+        let _ = std::process::Command::new("taskkill")
             .args(["/T", "/F", "/PID", &pid.to_string()])
             .output();
     }
@@ -200,7 +200,7 @@ pub fn execute(
     on_event: &mut dyn FnMut(Event, String),
 ) -> Result<Outcome> {
     let (prog, args) = spawn.argv.split_first().context("empty command")?;
-    let mut cmd = Command::new(prog);
+    let mut cmd = crate::containers::command(prog);
     // Removals first: the plan may set a variable the caller's value was stripped from.
     for k in &opts.env_remove {
         cmd.env_remove(k);
@@ -346,7 +346,7 @@ pub fn execute(
     let stderr_text = err_reader.join().unwrap_or_default();
     if flooded || matches!(final_state, 1 | 2) {
         if let Some(argv) = conn::reap(&spawn.argv) {
-            let mut cmd = std::process::Command::new(&argv[0]);
+            let mut cmd = crate::containers::command(&argv[0]);
             cmd.args(&argv[1..])
                 .envs(spawn.env.iter().map(|(k, v)| (k, v)))
                 .stdin(std::process::Stdio::null())

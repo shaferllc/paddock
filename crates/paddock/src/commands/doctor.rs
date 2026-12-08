@@ -181,6 +181,7 @@ pub fn build(home: Option<&str>) -> Report {
         );
     }
     step!("tooling", check_tooling(&mut c));
+    step!("podman", crate::commands::podman::doctor_checks(&mut c));
 
     Report::new("paddock doctor", None, &CATEGORIES, c.0)
 }

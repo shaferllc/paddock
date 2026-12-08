@@ -39,6 +39,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::transport::{Spawn, Transport};
+use crate::containers::Engine;
 
 /// Name of the env var carrying the base64 request.
 pub const REQ_ENV: &str = "PADDOCK_TINKER_REQ";
@@ -354,6 +355,9 @@ pub struct Connection {
     pub identity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jump: Option<String>,
+    /// docker/sail: `docker` (default, also OrbStack) or `podman`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<Engine>,
     /// docker: container name; kubectl: container within the pod.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub container: Option<String>,
@@ -450,6 +454,9 @@ impl Connection {
         for n in &self.env_names {
             check_env_name(n)?;
         }
+        if self.engine.is_some() && !matches!(self.kind, Kind::Docker | Kind::Sail) {
+            bail!("engine only applies to docker and sail connections");
+        }
         match self.kind {
             Kind::Ssh => {
                 opt(&self.host, "host")?;
@@ -498,12 +505,14 @@ impl Connection {
                 php: self.php_bin(),
             }),
             Kind::Docker => Box::new(Docker {
+                engine: self.engine.unwrap_or_default(),
                 container: self.container.clone().unwrap_or_default(),
                 dir: self.path.clone(),
                 php: self.php_bin(),
                 env_names: self.env_names.clone(),
             }),
             Kind::Sail => Box::new(Sail {
+                engine: self.engine.unwrap_or_default(),
                 project: self.path.clone().map(PathBuf::from).unwrap_or_default(),
                 service: self
                     .service
@@ -667,7 +676,7 @@ pub(super) fn reap(argv: &[String]) -> Option<Vec<String>> {
         return reap_ssh(argv);
     }
     const KILL: &str = r#"for e in /proc/[0-9]*/environ; do grep -qa "$1" "$e" 2>/dev/null && { p=${e%/environ}; kill -9 "${p#/proc/}" 2>/dev/null; }; done; true"#;
-    if argv.first().map(String::as_str) != Some("docker") {
+    if !matches!(argv.first().map(String::as_str), Some("docker" | "podman")) {
         return None;
     }
     let i = argv.iter().position(|a| a.starts_with(RUN_ENV))?;
@@ -698,9 +707,10 @@ fn reap_ssh(argv: &[String]) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// `docker exec -i [-w dir] container php …`
+/// `docker|podman exec -i [-w dir] container php …`
 #[derive(Debug, Clone)]
 pub struct Docker {
+    pub engine: Engine,
     pub container: String,
     pub dir: Option<String>,
     pub php: String,
@@ -717,10 +727,9 @@ impl Transport for Docker {
         if !is_b64(req_b64) {
             bail!("request is not base64");
         }
-        let mut argv: Vec<String> = ["docker", "exec", "-i"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let mut argv: Vec<String> = [self.engine.as_str(), "exec", "-i"]
+            .map(String::from)
+            .to_vec();
         if let Some(d) = &self.dir {
             check_text("path", d)?;
             argv.push("-w".into());
@@ -744,7 +753,9 @@ impl Transport for Docker {
 
     fn program(&self, env: &[(&str, String)], program: &[String]) -> Result<Spawn> {
         check_name("container", &self.container)?;
-        let mut argv: Vec<String> = ["docker", "exec", "-i"].map(String::from).to_vec();
+        let mut argv: Vec<String> = [self.engine.as_str(), "exec", "-i"]
+            .map(String::from)
+            .to_vec();
         if let Some(d) = &self.dir {
             check_text("path", d)?;
             argv.extend(["-w".into(), d.clone()]);
@@ -773,9 +784,10 @@ pub fn detect_compose_dir(start: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// Laravel Sail: `docker compose exec -T -w /var/www/html <service> php …`
+/// Laravel Sail: `docker|podman compose exec -T -w /var/www/html <service> php …`
 #[derive(Debug, Clone)]
 pub struct Sail {
+    pub engine: Engine,
     pub project: PathBuf,
     pub service: String,
     pub php: String,
@@ -793,10 +805,10 @@ impl Transport for Sail {
             bail!("request is not base64");
         }
         let cwd = detect_compose_dir(&self.project).unwrap_or_else(|| self.project.clone());
-        let mut argv: Vec<String> = ["docker", "compose", "exec", "-T", "-w", SAIL_WORKDIR]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let engine = self.engine.as_str();
+        let mut argv: Vec<String> = [engine, "compose", "exec", "-T", "-w", SAIL_WORKDIR]
+            .map(String::from)
+            .to_vec();
         argv.push("-e".into());
         argv.push(format!("{REQ_ENV}={req_b64}"));
         let (extra, env) = env_forward(&self.env_names);
@@ -816,7 +828,8 @@ impl Transport for Sail {
     fn program(&self, env: &[(&str, String)], program: &[String]) -> Result<Spawn> {
         check_name("service", &self.service)?;
         let cwd = detect_compose_dir(&self.project).unwrap_or_else(|| self.project.clone());
-        let mut argv: Vec<String> = ["docker", "compose", "exec", "-T", "-w", SAIL_WORKDIR]
+        let engine = self.engine.as_str();
+        let mut argv: Vec<String> = [engine, "compose", "exec", "-T", "-w", SAIL_WORKDIR]
             .map(String::from)
             .to_vec();
         docker_env(&mut argv, env)?;
@@ -1082,7 +1095,7 @@ pub fn run_plan(plan: &Spawn, stdin: &[u8], timeout: Duration) -> Result<RunOutp
         .argv
         .split_first()
         .ok_or_else(|| anyhow!("empty command"))?;
-    let mut cmd = Command::new(prog);
+    let mut cmd = crate::containers::command(prog);
     cmd.args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

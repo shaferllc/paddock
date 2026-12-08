@@ -113,8 +113,8 @@ runtime's and installed libraries. Other languages answer with an empty list.
 |---|---|
 | `local` | `<php-bin> -d …` with `cwd` = app dir, PHP picked from the site's pinned version |
 | `ssh` | `ssh -T [-i key] [-p port] [-J jump] user@host 'cd <dir> && <php> -d …'` (uses the system ssh + agent; no passwords stored; `BatchMode=yes`; host-key checking stays on) |
-| `docker` | `docker exec -i [-w dir] <container> php -d …` |
-| `sail` | `docker compose exec -T -w /var/www/html laravel.test php -d …` (service name configurable) |
+| `docker` | `docker\|podman exec -i [-w dir] <container> php -d …` |
+| `sail` | `docker\|podman compose exec -T -w /var/www/html laravel.test php -d …` (service name configurable) |
 | `kubectl` | `kubectl exec -i [-n ns] <pod> [-c c] -- php -d …` |
 | `forge` | import sites from the Forge API (token in OS keychain) into `ssh` connections |
 | `vapor` / `cloud` | documented as "run via `vapor tinker` / `laravel cloud` CLI if installed": spawn that CLI and pipe the runner |
@@ -124,6 +124,13 @@ The request env var is passed through each transport's own mechanism (ssh
 `PADDOCK_TINKER_REQ=<base64> ` to the remote command string). Base64 only
 contains `[A-Za-z0-9+/=]` so it is shell-safe; everything else interpolated into
 a remote shell command **must** be single-quote escaped by one shared helper.
+
+`docker` and `sail` connections take `engine = "docker"` (the default, also
+OrbStack) or `engine = "podman"` (`paddock tinker conn add … --engine podman`);
+nothing else is accepted. Both are found even when `PATH` is short.
+`podman compose` needs a compose provider (`docker-compose` or `podman-compose`)
+installed, and every engine needs its machine running (`paddock podman status`).
+Inside a container this Mac is `host.containers.internal`.
 
 Connection definitions live in `~/.paddock/tinker/connections.toml`
 (`id`, `label`, `kind`, transport fields, `path`, `php`). Secrets (Forge token,

@@ -452,6 +452,7 @@ fn run() -> Result<()> {
         Command::ImportSetup { file, apply, .. } => {
             commands::backup::import_setup(home.as_deref(), &file, apply, args.json)
         }
+        Command::Podman { command } => commands::podman::run(command, args.json),
         Command::Box {
             restricted,
             command,

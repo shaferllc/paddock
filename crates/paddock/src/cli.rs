@@ -46,6 +46,11 @@ pub enum Command {
         #[command(subcommand)]
         command: BoxCmd,
     },
+    /// The Podman machine and its containers, images and volumes.
+    Podman {
+        #[command(subcommand)]
+        command: PodmanCmd,
+    },
     /// Check the daemon is alive.
     Ping,
     /// Show daemon status.
@@ -3492,4 +3497,21 @@ pub enum BoxCmd {
     },
     /// Put the box's database back to how it started.
     DbReset { name: String },
+}
+
+#[derive(Subcommand)]
+pub enum PodmanCmd {
+    /// Is Podman installed, and is its machine running?
+    Status,
+    /// Start the Podman machine.
+    Start {
+        /// Machine name (default: Podman's default machine).
+        machine: Option<String>,
+    },
+    /// List containers, running or not.
+    Ps,
+    /// List images.
+    Images,
+    /// List volumes.
+    Volumes,
 }

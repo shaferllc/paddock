@@ -609,7 +609,7 @@ mod shims {
             rec.display()
         );
         write_exec(&dir.join("ssh"), &ssh);
-        for tool in ["docker", "kubectl"] {
+        for tool in ["docker", "podman", "kubectl"] {
             let body = format!(
                 "#!/bin/sh\nR='{}'\nprintf '%s\\n' \"$@\" > \"$R/{tool}.argv\"\ncat > \"$R/{tool}.stdin\"\necho 'PADDOCK_PROBE {{\"php\":\"8.2.0\",\"files\":{{\"wp-load.php\":true}},\"eval\":42}}'\n",
                 rec.display()
@@ -926,6 +926,7 @@ mod forge {
 #[test]
 fn a_killed_docker_run_is_reaped_inside_the_container() {
     let docker = Docker {
+        engine: Engine::Docker,
         container: "web".into(),
         dir: Some("/app".into()),
         php: "php".into(),
@@ -958,4 +959,73 @@ fn a_killed_ssh_run_is_reaped_on_the_host() {
     let command = kill.last().unwrap();
     assert!(command.contains(&format!("paddock-run-{}[", &nonce[..31])));
     assert!(!command.contains(nonce), "it would kill itself");
+}
+
+fn container_conn(kind: Kind, engine: Option<Engine>) -> Connection {
+    Connection {
+        id: "c".into(),
+        label: "c".into(),
+        kind,
+        engine,
+        container: (kind == Kind::Docker).then(|| "web-1".into()),
+        path: Some("/app".into()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn podman_runs_exec_and_compose_exec_and_reaps_with_the_same_engine() {
+    let podman = Some(Engine::Podman);
+    for (kind, head) in [
+        (Kind::Docker, &["podman", "exec", "-i"][..]),
+        (Kind::Sail, &["podman", "compose", "exec", "-T"][..]),
+    ] {
+        let t = container_conn(kind, podman).transport(None).unwrap();
+        let plans = [
+            t.spawn_plan(REQ, &args()).unwrap(),
+            t.program(&[], &strs(&["python3", "-"])).unwrap(),
+        ];
+        // Apart from argv[0] the command is the Docker one.
+        let docker = container_conn(kind, None).transport(None).unwrap();
+        let docker = docker.spawn_plan(REQ, &args()).unwrap();
+        assert_eq!(docker.argv[0], "docker");
+        assert_eq!(
+            unmarked(docker.argv)[1..],
+            unmarked(plans[0].argv.clone())[1..]
+        );
+        for plan in plans {
+            assert_eq!(&plan.argv[..head.len()], head);
+            let kill = reap(&plan.argv).unwrap();
+            assert_eq!(&kill[..head.len()], head);
+            assert!(kill.last().unwrap().starts_with("PADDOCK_TINKER_RUN="));
+        }
+    }
+}
+
+#[test]
+fn the_engine_is_exactly_docker_or_podman() {
+    let t = container_conn(Kind::Docker, Some(Engine::Podman))
+        .transport(None)
+        .unwrap();
+    let plan = t.spawn_plan(REQ, &[]).unwrap();
+    for other in ["docker2", "podman-remote", "nerdctl", "/bin/docker", "sh"] {
+        let mut argv = plan.argv.clone();
+        argv[0] = other.into();
+        assert!(reap(&argv).is_none(), "{other}");
+    }
+    let toml = |engine: &str| {
+        format!("id = \"c\"\nlabel = \"c\"\nkind = \"docker\"\ncontainer = \"web\"\n{engine}")
+    };
+    for bad in ["nerdctl", "podman; id", "Podman", ""] {
+        let text = toml(&format!("engine = \"{bad}\""));
+        assert!(toml::from_str::<Connection>(&text).is_err(), "{bad:?}");
+    }
+    // A file written before `engine` existed still means docker.
+    let old: Connection = toml::from_str(&toml("")).unwrap();
+    assert_eq!(old.engine, None);
+    let plan = old.transport(None).unwrap().spawn_plan(REQ, &[]).unwrap();
+    assert_eq!(plan.argv[0], "docker");
+    let mut ssh = ssh_conn();
+    ssh.engine = Some(Engine::Podman);
+    assert!(ssh.validate().is_err());
 }

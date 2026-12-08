@@ -107,7 +107,28 @@ async function databasesScreen(): Promise<Node> {
   load();
   return h("div", {}, heroHead("db", "Schemas", "Create, back up and restore the databases inside your servers."), body);
 }
+/* ========================== Podman ========================== */
+const mb = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`);
+async function podmanScreen(): Promise<Node> {
+  const s = (await json(["podman", "status"])) as Row;
+  const head = (...actions: Node[]) => heroHead("box", "Podman", "The containers, images and volumes on your Podman machine.", ...actions);
+  if (!s.installed) return h("div", {}, head(), card(empty("box", "Podman isn't installed", "It's optional. Install it and it shows up here.")));
+  if (!s.reachable) {
+    const stopped = toArray(s.machines).length && !toArray(s.machines).some((m) => m.running || m.starting);
+    return h("div", {}, head(), card(empty(s.error ? "alert" : "box", s.error ? "Podman can't be reached" : "Podman isn't running",
+      s.error ?? (stopped ? "Its machine is stopped." : toArray(s.machines).length ? "Its machine is starting." : "Create a machine in a terminal: podman machine init"),
+      stopped ? btn("Start the machine", () => act(() => run(["podman", "start"]), "Podman started"), { kind: "primary", icon: "play" }) : btn("Check again", () => app.reload(), { icon: "refresh" }))));
+  }
+  const [containers, images, volumes] = await Promise.all(["ps", "images", "volumes"].map((c) => json(["podman", c]).then(toArray)));
+  const section = (title: string, rows: Node[]) => [sectionTitle(title), rows.length ? listCard(...rows) : card(empty("box", `No ${title.toLowerCase()}`))];
+  return h("div", {}, head(btn("Refresh", () => app.reload(), { icon: "refresh" })),
+    ...section("Containers", containers.map((c) => listRow({ icon: "box", tone: c.State === "running" ? "on" : undefined, title: String(c.Names?.[0] ?? c.Id), desc: `${c.Image}  ·  ${c.State}` }))),
+    ...section("Images", images.map((i) => listRow({ icon: "layers", title: String(i.Names?.[0] ?? String(i.Id).slice(0, 12)), desc: mb(Number(i.Size)) }))),
+    ...section("Volumes", volumes.map((v) => listRow({ icon: "db", title: String(v.Name), desc: String(v.Driver) }))));
+}
+
 export const serviceScreens: Screen[] = [
   { id: "services", title: "Services", home: "services", tab: "Services", icon: "layers", keywords: "postgres mysql redis valkey meilisearch install database cache", render: servicesScreen },
+  { id: "podman", title: "Podman", home: "services", tab: "Podman", icon: "box", keywords: "containers images volumes machine docker", render: podmanScreen },
   { id: "db-schemas", title: "Schemas", home: "databases", tab: "Schemas", icon: "db", keywords: "databases backup restore create sql schema", render: databasesScreen },
 ];

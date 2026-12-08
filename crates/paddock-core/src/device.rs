@@ -26,6 +26,8 @@ const SKIP_PREFIXES: &[&str] = &[
     "llw",
     "bridge",
     "docker",
+    "podman",
+    "cni-",
     "veth",
     "br-",
     "vmnet",

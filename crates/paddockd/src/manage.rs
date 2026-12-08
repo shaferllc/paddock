@@ -636,6 +636,7 @@ mod tests {
             "192.168.1.2:9912",
             "127.0.0.1",
             "host.docker.internal:9912",
+            "host.containers.internal:9912",
         ] {
             let h = [("host", host), ("authorization", auth.as_str())];
             assert_eq!(status("GET", "/api/v1", &h, ""), 403, "{host}");

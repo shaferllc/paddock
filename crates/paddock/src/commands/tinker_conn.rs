@@ -77,6 +77,9 @@ pub struct AddArgs {
     /// ssh jump host, [user@]host[:port].
     #[arg(long)]
     pub jump: Option<String>,
+    /// Container engine for docker and sail connections: docker (default) or podman.
+    #[arg(long, value_parser = ["docker", "podman"])]
+    pub engine: Option<String>,
     /// docker container (or the container within a kubectl pod).
     #[arg(long)]
     pub container: Option<String>,
@@ -254,6 +257,7 @@ fn add(store: &ConnStore, home: Option<&str>, a: AddArgs, json: bool) -> Result<
             None => None,
         },
         jump: a.jump,
+        engine: a.engine.map(|e| e.parse()).transpose()?,
         container: a.container,
         service: a.service,
         pod: a.pod,
@@ -454,6 +458,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("paddock-cli-conn2-{}", std::process::id()));
         let store = ConnStore::at(dir.join("c.toml"));
         let a = AddArgs {
+            engine: None,
             id: "x".into(),
             kind: "ssh".into(),
             label: None,
