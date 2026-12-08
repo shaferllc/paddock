@@ -2362,6 +2362,11 @@ pub enum PhpCmd {
         /// PHP version, e.g. 8.1.
         version: String,
     },
+    /// Your own php.ini settings for web requests, for every site or one.
+    Ini {
+        #[command(subcommand)]
+        cmd: PhpIniCmd,
+    },
     /// PHP extensions: list, install, enable/disable (globally or per site), doctor.
     Ext {
         #[command(subcommand)]
@@ -2388,6 +2393,30 @@ pub enum PhpCmd {
         version: String,
         /// Extension name.
         name: String,
+    },
+}
+
+/// `paddock php ini ...`.
+#[derive(Subcommand)]
+pub enum PhpIniCmd {
+    /// Show the settings Paddock adds (with --site: what that site gets).
+    List {
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Set a value, e.g. `paddock php ini set memory_limit 1G --site shop`.
+    Set {
+        key: String,
+        value: String,
+        /// Only this site (it gets its own php-fpm pool).
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Remove a value you set, back to the global one or PHP's own.
+    Unset {
+        key: String,
+        #[arg(long)]
+        site: Option<String>,
     },
 }
 

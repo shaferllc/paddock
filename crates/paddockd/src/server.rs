@@ -393,6 +393,12 @@ pub(crate) async fn dispatch(
         Request::SetEnvProfile { site, profile } => {
             mutate(state, |r| r.set_env_profile(&site, profile)).await
         }
+        Request::SetPhpIni { site, key, value } => {
+            mutate(state, |r| {
+                r.set_php_ini(site.as_deref(), &key, value.as_deref())
+            })
+            .await
+        }
         Request::SetSitePhpExt {
             site,
             name,

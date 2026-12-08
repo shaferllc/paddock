@@ -188,6 +188,9 @@ fn run() -> Result<()> {
             Some(cli::PhpCmd::Uninstall { version }) => commands::local::php_uninstall(&version),
             Some(cli::PhpCmd::Repair { version }) => commands::local::php_repair(&version),
             Some(cli::PhpCmd::Fix { version }) => commands::local::php_fix(&version),
+            Some(cli::PhpCmd::Ini { cmd }) => {
+                commands::phpini::run(home.as_deref(), cmd, args.json)
+            }
             Some(cli::PhpCmd::Ext { cmd }) => {
                 commands::phpext::run(home.as_deref(), cmd, args.json)
             }

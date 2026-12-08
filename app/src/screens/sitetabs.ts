@@ -5,7 +5,7 @@ import { icon } from "../lib/icons";
 import { json, run, toArray, friendly, type Row } from "../lib/api";
 import { act } from "../lib/ctx";
 import { wordpressBlock } from "./wordpress";
-import { extensionsPanel } from "./phpext";
+import { extensionsPanel, iniPanel } from "./phpext";
 import { runtimesBlock } from "./site-runtimes";
 import { section, failureRow, pre, bytes, ago, note, type DAct } from "../lib/ui";
 
@@ -35,6 +35,7 @@ export async function serverTab(s: Row, dact: DAct): Promise<Node[]> {
     section("Scheduler", () => schedulerBlock(s, dact)),
     section("Durable Workflow", () => workflowBlock(s, dact)),
     section("PHP extensions", () => extensionsPanel({ version: s.php, site: s })),
+    section("PHP settings", () => iniPanel(s.name)),
     section("Connect to services", () => wireBlock(s)),
   ];
 }

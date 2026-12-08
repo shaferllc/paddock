@@ -60,9 +60,18 @@ pub fn status(home: Option<&str>, json: bool) -> Result<()> {
         } else {
             p.mode.clone()
         };
-        if !p.exts.is_empty() {
-            // Per-site PHP extension overrides, e.g. `off+ext(-redis,+imagick)`.
-            mode = format!("{mode}+ext({})", p.exts.join(","));
+        // Per-site PHP extension overrides, e.g. `off+ext(-redis,+imagick)`;
+        // `=key=value` entries are `paddock php ini` settings.
+        let (ini, exts): (Vec<&str>, Vec<&str>) = p
+            .exts
+            .iter()
+            .map(String::as_str)
+            .partition(|t| t.starts_with('='));
+        if !exts.is_empty() {
+            mode = format!("{mode}+ext({})", exts.join(","));
+        }
+        if !ini.is_empty() {
+            mode = format!("{mode}+ini({})", ini.len());
         }
         println!(
             "{:<8} {:<10} {:>6} {:>7} {:>6} {:>6} {:>5}  {}",

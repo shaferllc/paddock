@@ -68,3 +68,18 @@ export function phpExtRun(args: string[], sites: Row[]): string {
   if (sub === "disable") x.global = x.system ? "off" : "";
   return `${name} ${sub === "enable" ? "enabled" : "disabled"} globally for PHP ${v} (verified with php -m and php-fpm -t).`;
 }
+
+const ini: Row[] = [];
+/** `php ini list|set|unset`: kept in memory, keyed by scope. */
+export function phpIni(args: string[]): any {
+  const sub = args[2], site = flag(args, "--site") ?? "";
+  if (sub === "list") {
+    const mine = ini.filter((x) => x.site === "" || x.site === site);
+    const own = new Set(mine.filter((x) => x.site).map((x) => x.key));
+    return { site: site || null, settings: mine.filter((x) => x.site || !own.has(x.key)).map((x) => ({ key: x.key, value: x.value, scope: x.site ? "site" : "global" })) };
+  }
+  const i = ini.findIndex((x) => x.key === args[3] && x.site === site);
+  if (i >= 0) ini.splice(i, 1);
+  if (sub === "set") ini.push({ key: args[3], value: args[4], site });
+  return "ok";
+}

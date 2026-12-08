@@ -53,6 +53,7 @@ pub mod organize;
 pub mod paths;
 pub mod php;
 pub mod phpext;
+pub mod phpini;
 pub mod platform;
 pub mod probe;
 pub mod querydetect;

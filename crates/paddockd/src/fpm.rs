@@ -336,18 +336,31 @@ impl FpmManager {
                 Err(e) => tracing::warn!(error = %e, "writing the SPX loader ini failed"),
             }
         }
+        // The user's own php.ini settings, scanned last so they win.
+        if let Some(ini) = paddock_core::phpini::render(exts) {
+            let dir = master_dir(php_bin, mode, profile, preload, exts)?.join("user-conf.d");
+            std::fs::create_dir_all(&dir)
+                .and_then(|_| std::fs::write(dir.join("zz-paddock-user.ini"), ini))
+                .with_context(|| format!("writing php.ini settings under {}", dir.display()))?;
+            scan_dirs.push(dir);
+        }
         // Extension overrides: the pool reads a private mirror of the system conf.d
         // (minus masked extensions, plus enabled ones) *instead of* the system dir.
         // Any failure falls back to the plain system dir rather than a dead pool.
         let mut exclusive = false;
-        if !exts.is_empty() {
+        let ext_tokens: Vec<String> = exts
+            .iter()
+            .filter(|t| !t.starts_with('='))
+            .cloned()
+            .collect();
+        if !ext_tokens.is_empty() {
             let version = paddock_core::php::version_of(php_bin).unwrap_or_default();
             let dest = master_dir(php_bin, mode, profile, preload, exts)?;
             match paddock_core::phpext::write_effective(
                 &paddock_core::phpext::SystemRunner,
                 php_bin,
                 &version,
-                exts,
+                &ext_tokens,
                 &dest,
             ) {
                 Ok((dir, warns)) => {

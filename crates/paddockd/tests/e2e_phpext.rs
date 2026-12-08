@@ -108,3 +108,44 @@ fn an_extension_can_be_masked_for_one_site_and_restored() {
     let out = sb.paddock(&["php", "ext", "install", "not-on-the-list", "--dry-run"]);
     assert!(!out.status.success());
 }
+
+/// `paddock php ini`: global and per-site values reach real php-fpm.
+#[test]
+fn user_ini_settings_apply_globally_and_per_site() {
+    if !have("php") || !have("php-fpm") {
+        return skip("php/php-fpm not installed");
+    }
+    let sb = Sandbox::new("phpini");
+    sb.start_daemon();
+    for name in ["inione", "initwo"] {
+        let dir = sb.root.join("sites").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let body = "<?php echo 'm=', ini_get('memory_limit');";
+        std::fs::write(dir.join("index.php"), body).unwrap();
+        sb.paddock_ok(&["link", dir.to_str().unwrap(), "--name", name]);
+    }
+    let limit = |host: &str| sb.get(host, "/").1;
+    let wait = |host: &str, want: &str| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while limit(host) != want {
+            assert!(std::time::Instant::now() < end, "{host}: {}", limit(host));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    };
+    if !limit("inione.test").starts_with("m=") {
+        return skip("php-fpm not usable here");
+    }
+    sb.paddock_ok(&["php", "ini", "set", "memory_limit", "321M"]);
+    wait("inione.test", "m=321M");
+    sb.paddock_ok(&[
+        "php", "ini", "set", "memory_limit", "777M", "--site", "initwo",
+    ]);
+    wait("initwo.test", "m=777M");
+    wait("inione.test", "m=321M");
+    let listed = sb.paddock_ok(&["php", "ini", "list", "--site", "initwo"]);
+    assert!(listed.contains("(site)"), "{listed}");
+    let bad = sb.paddock(&["php", "ini", "set", "memory_limit", "1M\nextension=x.so"]);
+    assert!(!bad.status.success());
+    sb.paddock_ok(&["php", "ini", "unset", "memory_limit", "--site", "initwo"]);
+    wait("initwo.test", "m=321M");
+}

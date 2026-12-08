@@ -657,9 +657,13 @@ impl Registry {
                 f.extend(crate::outbound::params(site_name));
                 // WordPress needs far bigger limits than php.ini's 2M upload / 8M post.
                 if route.wp.is_some() {
+                    // The user's own `paddock php ini` values win over these.
                     f.push((
                         "PHP_VALUE".into(),
-                        paddock_core::wordpress::PHP_VALUES.into(),
+                        paddock_core::phpini::without_user_keys(
+                            paddock_core::wordpress::PHP_VALUES,
+                            &route.exts,
+                        ),
                     ));
                 }
                 f
@@ -931,7 +935,7 @@ impl Registry {
         let mut needed: BTreeSet<MasterKey> = BTreeSet::new();
         let site_bins: Vec<PathBuf> = resolved.iter().map(&bin_for).collect();
         for (site, bin) in resolved.iter().zip(&site_bins) {
-            let exts = site_exts(bin, site);
+            let exts = site_exts(&self.config, bin, site);
             if self
                 .fpm
                 .ensure(
@@ -1068,7 +1072,7 @@ impl Registry {
                     path: site.path.clone(),
                     runtime: site.runtime.clone(),
                     docroot: site.docroot.clone(),
-                    exts: site_exts(&bin, site),
+                    exts: site_exts(&self.config, &bin, site),
                     php_bin: bin,
                     xdebug: site.xdebug.clone(),
                     profile: site.profile,
@@ -1132,7 +1136,7 @@ impl Registry {
                         .insert(bin.clone(), paddock_core::spx::installed(&bin));
                 }
 
-                let exts = site_exts(&bin, &site);
+                let exts = site_exts(&self.config, &bin, &site);
                 let _ = self.fpm.ensure(
                     &bin,
                     &site.xdebug,
@@ -2581,7 +2585,7 @@ impl Registry {
                 site.xdebug.clone(),
                 site.profile,
                 site.preload.clone(),
-                site_exts(&bin, &site),
+                site_exts(&self.config, &bin, &site),
             );
             *counts.entry(key).or_insert(0) += 1;
         }
@@ -2796,6 +2800,44 @@ impl Registry {
         }
         self.save()?;
         Ok(format!("Recorded the environment profile for {name}."))
+    }
+
+    /// Set or clear (`value` = `None`) a php.ini setting, globally or for `site`.
+    pub fn set_php_ini(
+        &mut self,
+        site: Option<&str>,
+        key: &str,
+        value: Option<&str>,
+    ) -> Result<String> {
+        paddock_core::phpini::validate(key, value.unwrap_or_default())
+            .map_err(anyhow::Error::msg)?;
+        let site = site.map(str::to_lowercase);
+        let values = match &site {
+            Some(name) => {
+                if sites::resolve_one(&self.config, name).is_none() {
+                    anyhow::bail!("no site named {name}");
+                }
+                self.config.site_php_ini.entry(name.clone()).or_default()
+            }
+            None => &mut self.config.php_ini,
+        };
+        match value {
+            Some(v) => values.insert(key.to_string(), v.to_string()),
+            None => values.remove(key),
+        };
+        self.config.site_php_ini.retain(|_, v| !v.is_empty());
+        self.save()?;
+        match &site {
+            Some(name) => self.reconcile_site(name),
+            None => {
+                self.reconcile();
+            }
+        }
+        let on = site.map_or("every site".into(), |s| format!("{s}.test"));
+        Ok(match value {
+            Some(v) => format!("{key} = {v} for {on}."),
+            None => format!("{key} cleared for {on}."),
+        })
     }
 
     /// Set one site's override for a PHP extension: `on`, `off`, or `inherit`
@@ -3186,12 +3228,23 @@ fn canonicalize(path: &str) -> Result<PathBuf> {
 }
 /// A site's effective PHP extension overrides: Paddock's global intent for this
 /// PHP binary layered with the site's own. Empty for the (usual) site with none,
-/// which keeps it on the shared master.
-fn site_exts(bin: &Path, site: &paddock_core::sites::ResolvedSite) -> Vec<String> {
+/// which keeps it on the shared master. The user's php.ini settings ride along
+/// as `=key=value` tokens (see `paddock_core::phpini`).
+fn site_exts(
+    config: &LocalConfig,
+    bin: &Path,
+    site: &paddock_core::sites::ResolvedSite,
+) -> Vec<String> {
     let global = if bin.as_os_str().is_empty() {
         Default::default()
     } else {
         paddock_core::phpext::load_state(None, bin)
     };
-    paddock_core::phpext::effective_tokens(&global, &site.php_ext_on, &site.php_ext_off)
+    let mut tokens =
+        paddock_core::phpext::effective_tokens(&global, &site.php_ext_on, &site.php_ext_off);
+    tokens.extend(paddock_core::phpini::tokens(
+        &config.php_ini,
+        config.site_php_ini.get(&site.name),
+    ));
+    tokens
 }
