@@ -95,16 +95,20 @@ impl Server<'_> {
             const USER: &str = "n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'";
             (
                 format!("SELECT c.relkind, count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE {USER} GROUP BY 1 UNION ALL SELECT 'f', count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE {USER} ORDER BY 1"),
-                format!("SELECT format('%I.%I', n.nspname, c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p','m') AND {USER} ORDER BY 1"),
+                format!("SELECT CASE WHEN n.nspname || c.relname ~ '[[:cntrl:]]' THEN '!' ELSE format('%I.%I', n.nspname, c.relname) END FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p','m') AND {USER} ORDER BY 1"),
             )
         } else {
             (
                 "SELECT 'views', COUNT(*) FROM information_schema.views WHERE table_schema = DATABASE() UNION ALL SELECT 'routines', COUNT(*) FROM information_schema.routines WHERE routine_schema = DATABASE() UNION ALL SELECT 'triggers', COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE() UNION ALL SELECT 'events', COUNT(*) FROM information_schema.events WHERE event_schema = DATABASE()".to_string(),
-                "SELECT CONCAT('`', REPLACE(table_name, '`', '``'), '`') FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY 1".to_string(),
+                "SELECT CASE WHEN table_name REGEXP '[[:cntrl:]]' THEN '!' ELSE CONCAT('`', REPLACE(table_name, '`', '``'), '`') END FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY 1".to_string(),
             )
         };
         let mut out = self.query(Some(db), &objects)?;
         for t in self.query(Some(db), &tables)?.lines() {
+            // Names are read back one per line and put into SQL again.
+            if t == "!" {
+                anyhow::bail!("a table name in `{db}` holds a line break or control character; rename it before upgrading");
+            }
             let n = self.query(Some(db), &format!("SELECT count(*) FROM {t}"))?;
             out.push_str(&format!("\n{t} {n}"));
         }
