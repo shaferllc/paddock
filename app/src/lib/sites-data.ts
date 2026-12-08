@@ -15,7 +15,8 @@ const withHealth = (rows: Row[]) => { const h = health(); return rows.map((s) =>
 
 /** The quick list: everything but health, which `loadHealth` brings after. */
 export async function loadSites(): Promise<Row[]> {
-  list = withHealth(toArray(await json(["sites", "--no-health"])));
+  // An older CLI doesn't know the flag; its full list is slower but works.
+  list = withHealth(toArray(await json(["sites", "--no-health"]).catch(() => json("sites"))));
   write(LIST, list);
   return list;
 }

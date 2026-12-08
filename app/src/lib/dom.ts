@@ -146,7 +146,9 @@ export function menu(label: string, ico: string, items: [label: string, icon: st
   const el = h("details", { class: "menu" }, h("summary", { class: "btn" }, icon(ico, 15), h("span", {}, label)),
     h("div", { class: "menu-list" }, ...items.map(([l, i, run]) => btn(l, () => { (el as HTMLDetailsElement).open = false; return run(); }, { icon: i, kind: "ghost" })))) as HTMLDetailsElement;
   el.addEventListener("keydown", (e) => { if (e.key === "Escape" && el.open) { e.stopPropagation(); el.open = false; el.querySelector("summary")!.focus(); } });
-  el.addEventListener("focusout", (e) => { if (!el.contains(e.relatedTarget as Node)) setTimeout(() => { if (!el.contains(document.activeElement)) el.open = false; }, 150); });
+  // Not `focusout`: WebKit doesn't focus what you click.
+  const outside = (e: Event) => { if (!el.contains(e.target as Node)) el.open = false; };
+  el.addEventListener("toggle", () => document[el.open ? "addEventListener" : "removeEventListener"]("pointerdown", outside, true));
   return el;
 }
 

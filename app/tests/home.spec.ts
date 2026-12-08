@@ -59,6 +59,15 @@ test.describe("sites list", () => {
     await expect(page.locator(".site-rows .lrow").first()).toBeVisible();
     await page.goto("/?daemon=down#/sites");
     await expect(page.getByRole("button", { name: "harbor", exact: true })).toBeVisible();
+    await expect(page.locator("header.slim")).toContainText("Last known");
+  });
+
+  test("the Add menu closes on a click elsewhere", async ({ page }) => {
+    await openApp(page, "sites");
+    await page.locator("header.slim summary").click();
+    await expect(page.getByRole("button", { name: "Clone repo" })).toBeVisible();
+    await page.getByRole("heading", { name: "Sites", level: 1 }).click();
+    await expect(page.getByRole("button", { name: "Clone repo" })).toBeHidden();
   });
 
   test("one header: count, a chip that filters to problems, and no celebration", async ({ page }) => {

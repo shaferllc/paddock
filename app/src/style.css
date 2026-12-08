@@ -565,8 +565,9 @@ pre.qr { margin: 0; padding: 10px 14px; background: #fff; color: #000; border-ra
 .pinned { margin-bottom: var(--s-3); }
 
 /* dashboard */
-.dash { columns: 340px 2; column-gap: var(--s-4); }
-.dash > section { break-inside: avoid; margin-bottom: var(--s-4); min-width: 0; }
+.dash { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-4); align-items: start; }
+.dash > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); min-width: 0; }
+@media (max-width: 900px) { .dash { grid-template-columns: minmax(0, 1fr); } }
 .dash .card.list, .dash .card { margin: 0; }
 .dash .sec-title { margin: 0 0 6px; }
 .dash .row-main { min-height: 48px; padding-block: 6px; }

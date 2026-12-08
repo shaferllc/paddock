@@ -124,8 +124,10 @@ async function dashboardScreen(): Promise<Node> {
   const paintState = () => { const s = getHealth().state; state.replaceChildren(pill(s === "up" ? "Running" : s === "down" ? "Not running" : "Checking", s === "up" ? "ok" : s === "down" ? "bad" : "dim", true)); };
   paintState();
   refreshHealth().then(paintState);
-  const cards = h("div", { class: "dash" }, attention(), sites(count), activity(), services());
-  has("box").then((ok) => { if (ok) cards.append(boxes()); cards.append(update()); });
+  // Two fixed columns, so a card that grows never pushes another to the other side.
+  const boxSlot = h("div", {});
+  has("box").then((ok) => { if (ok) boxSlot.append(boxes()); });
+  const cards = h("div", { class: "dash" }, h("div", {}, attention(), activity(), boxSlot), h("div", {}, sites(count), services(), update()));
   return h("div", {},
     slimHead("Dashboard", "", state, meta, h("span", { class: "grow" }),
       btn("Add existing", () => openNewSite("existing"), { icon: "folder" }), btn("Clone repo", openClone, { icon: "download" }), btn("Check setup", () => app.go("doctor"), { icon: "pulse" }), btn("New site", () => openNewSite(), { kind: "primary", icon: "plus" })),

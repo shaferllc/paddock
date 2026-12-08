@@ -115,7 +115,7 @@ async function sitesScreen(): Promise<Node> {
   const paintHead = () => {
     const n = list?.length ?? 0, up = list?.filter((s) => s.serving).length ?? 0, bad = list?.filter(unhealthy).length ?? 0;
     if (!bad) onlyBad = false;
-    headEl.replaceChildren(slimHead("Sites", !n ? "" : up === n ? `${n} ${n === 1 ? "site" : "sites"} up` : `${up} of ${n} sites up`,
+    headEl.replaceChildren(slimHead("Sites", !n ? "" : down ? `Last known: ${n} ${n === 1 ? "site" : "sites"}` : up === n ? `${n} ${n === 1 ? "site" : "sites"} up` : `${up} of ${n} sites up`,
       bad ? h("button", { type: "button", class: "chip-btn warn", "aria-pressed": String(onlyBad), title: "Show only these", onclick: () => { onlyBad = !onlyBad; paintHead(); paintRows(); } }, icon("alert", 13), `${bad} ${bad === 1 ? "needs" : "need"} a look`) : null,
       bad ? btn("Fix what's safe", fixAllSites, { small: true, kind: "soft", icon: "wrench" }) : null,
       h("span", { class: "grow" }), addMenu, btn("New site", () => openNewSite(), { kind: "primary", icon: "plus" })));

@@ -89,7 +89,7 @@ fn probe_php(bin: &Path) -> PhpProbe {
 fn php_facts(home: Option<&str>) -> BTreeMap<String, PhpFact> {
     let cache_path = paddock_core::paths::state_dir(home)
         .ok()
-        .map(|d| d.join("php-facts.json"));
+        .map(|d| d.join("php-probe.json"));
     let mut cache: BTreeMap<String, PhpProbe> = cache_path
         .as_ref()
         .and_then(|p| std::fs::read(p).ok())
