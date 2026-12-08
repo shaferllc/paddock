@@ -267,7 +267,13 @@ pub fn shell_args(def: &ServiceDef, port: u16, database: Option<&str>) -> Vec<St
         .map(String::from)
         .to_vec();
     args.push(port.to_string());
-    args.extend(["-U", if pg { "postgres" } else { "root" }].map(String::from));
+    // `psql -U`, `mysql -u`: mysql's `-U` is --safe-updates.
+    let user = if pg {
+        ["-U", "postgres"]
+    } else {
+        ["-u", "root"]
+    };
+    args.extend(user.map(String::from));
     args.extend(database.map(|d| {
         format!("--{}={d}", if pg { "dbname" } else { "database" })
     }));
@@ -390,6 +396,8 @@ mod tests {
         let args = super::shell_args(pg, 5433, Some("shop"));
         assert_eq!(args.last().unwrap(), "--dbname=shop");
         assert_eq!(args.len(), 7);
+        let my = super::shell_args(def("mariadb"), 3307, None);
+        assert_eq!(my[my.len() - 2..], ["-u", "root"]);
     }
 
     use super::*;
