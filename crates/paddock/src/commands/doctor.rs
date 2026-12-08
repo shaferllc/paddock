@@ -894,6 +894,52 @@ fn check_networking(c: &mut Checks, home: Option<&str>, http_port: Option<u16>) 
         9912,
         "`dump()` output won't reach the Dumps panel. Restart the daemon.",
     );
+    // These two are silently skipped by the daemon when another program has the
+    // port, and then that program receives the events.
+    let daemon = port_owner(9912).map(|(pid, _)| pid);
+    for (id, title, port, lost) in [
+        ("net.traces", "Trace receiver", 4318, "Traces and errors"),
+        ("net.webhooks", "Webhook capture", 9913, "Webhooks"),
+    ] {
+        match port_owner(port) {
+            Some((pid, name)) if daemon.is_some_and(|d| d != pid) => {
+                c.add(
+                    id,
+                    cat,
+                    title,
+                    Status::Warn,
+                    format!(":{port} is held by {name} (pid {pid})"),
+                );
+                c.hint(&format!(
+                    "{lost} are going to that program. Quit it, then restart the daemon."
+                ));
+            }
+            _ => sink(
+                c,
+                id,
+                title,
+                port,
+                "Nothing receives these. Restart the daemon.",
+            ),
+        }
+    }
+}
+
+/// Pid and name of whatever listens on a loopback port (`None` without `lsof`).
+fn port_owner(port: u16) -> Option<(u32, String)> {
+    let at = format!("-iTCP@127.0.0.1:{port}");
+    parse_owner(&cmd("lsof", &["-nP", &at, "-sTCP:LISTEN", "-Fpc"])?)
+}
+
+/// `lsof -Fpc`: a `p<pid>` line followed by `c<name>`.
+fn parse_owner(out: &str) -> Option<(u32, String)> {
+    let pid = out
+        .lines()
+        .find_map(|l| l.strip_prefix('p'))?
+        .parse()
+        .ok()?;
+    let name = out.lines().find_map(|l| l.strip_prefix('c'))?;
+    Some((pid, name.to_string()))
 }
 
 // ---- TLS --------------------------------------------------------------------
@@ -2139,5 +2185,14 @@ mod safe_fix_tests {
         ] {
             assert!(safe_fix(no).is_none(), "{no}");
         }
+    }
+
+    #[test]
+    fn reads_the_owner_of_a_port() {
+        assert_eq!(
+            super::parse_owner("p43062\ncpaddockd\nf9\n"),
+            Some((43062, "paddockd".into()))
+        );
+        assert_eq!(super::parse_owner(""), None);
     }
 }
