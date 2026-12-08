@@ -56,6 +56,11 @@ Each uses its own login (`ngrok config add-authtoken`, `expose token`); Paddock
 stores no credential for them. `--auth`, `--expires`, `share off`, `restart`
 and `logs` work as for the other providers.
 
+Pinggy's `ssh` is run with no keys, no agent, no X11, without your ssh config,
+and with its own `~/.paddock/pinggy_known_hosts`. The public URL is read once
+from each agent's startup message and must be on the provider's domain (or the
+ngrok hostname you asked for); self-hosted Expose domains are not recognised.
+
 Pinggy is used without a token (a token would sit in `ssh`'s arguments, where
 other processes can read it). Its free tunnels end after an hour and come back
 with a new URL.

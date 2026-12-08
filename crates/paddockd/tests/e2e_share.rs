@@ -588,7 +588,7 @@ fn ngrok_expose_and_pinggy_run_through_the_shim() {
         (
             "NGROK_BIN",
             "ngrok",
-            "msg=\\\"started tunnel\\\" url=https://a1.ngrok-free.app",
+            "lvl=info msg=\\\"started tunnel\\\" obj=tunnels url=https://a1.ngrok-free.app",
         ),
         (
             "EXPOSE_BIN",
