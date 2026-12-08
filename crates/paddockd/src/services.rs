@@ -3209,10 +3209,9 @@ mod instance_tests {
         let t = std::time::Duration::from_secs(10);
         let (out, more) =
             sqlite_exec(&db, "select id, name from users order by id", t, 1 << 20).unwrap();
-        assert_eq!(
-            (out.as_str(), more),
-            ("id,name\r\n1,ada\r\n2,bob\r\n", false)
-        );
+        // Older sqlite3 shells (Ubuntu's) end `-csv` rows with LF, newer ones with CRLF.
+        let lf = |s: String| s.replace("\r\n", "\n");
+        assert_eq!((lf(out).as_str(), more), ("id,name\n1,ada\n2,bob\n", false));
         // The runner's classifier refuses these first; the shell flags are the second lock.
         let target = dir.join("pwned.txt");
         let w = format!("select writefile('{}', 'x')", target.display());
@@ -3223,7 +3222,7 @@ mod instance_tests {
         assert!(sqlite_exec(&db, ".shell touch pwned2", t, 1 << 20).is_err());
         assert!(!dir.join("pwned2").exists());
         let (out, _) = sqlite_exec(&db, "select count(*) from users", t, 1 << 20).unwrap();
-        assert_eq!(out, "count(*)\r\n2\r\n");
+        assert_eq!(lf(out), "count(*)\n2\n");
         // Output is capped.
         let (_, cut) = sqlite_exec(&db, "with recursive n(i) as (select 1 union all select i+1 from n where i < 100000) select i from n", t, 1000).unwrap();
         assert!(cut);
