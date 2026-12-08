@@ -8038,7 +8038,7 @@ Import sites from another local dev tool (dry run unless --apply)
 Usage: paddock import [OPTIONS] <TOOL>
 
 Arguments:
-  <TOOL>  herd | valet | laragon | xampp | lerd | flock
+  <TOOL>  herd | valet | laragon | xampp | lerd | flock | sail (a docker compose project; --path is the project folder)
 
 Options:
       --apply                    Actually link the sites (default: only print what would happen)
@@ -8046,6 +8046,8 @@ Options:
       --json                     Emit raw JSON instead of tables (dply commands)
       --path <PATH>              Install/config directory of the other tool, if not in the usual place
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --into <INTO>              sail: the Paddock database service to load the data into
+      --write-env                sail: point the project's .env at Paddock (a backup is kept)
       --match-tld                Also adopt the other tool's TLD as paddock's primary domain (with --apply)
   -h, --help                     Print help
 ```

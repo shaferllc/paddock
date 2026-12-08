@@ -99,7 +99,7 @@ fn sites(home: Option<&str>) -> Option<(Vec<SiteInfo>, String)> {
     }
 }
 
-fn services(home: Option<&str>) -> Vec<Service> {
+pub(crate) fn services(home: Option<&str>) -> Vec<Service> {
     let req = Request::Service {
         action: "list".into(),
         name: None,

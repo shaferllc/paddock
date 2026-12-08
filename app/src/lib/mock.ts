@@ -398,6 +398,7 @@ export async function mockRun(args: string[]): Promise<string> {
     case "preload": { const x = s(c); if (x && (b === "on" || b === "off")) x.preload = b === "on" ? "dpl-preload.php" : null; return "ok"; }
     case "dev": { const x = s(c); if (x) { x.dev_running = b !== "off"; x.dev_port = b === "off" ? null : 5173; } return "ok"; }
     case "worker": return workerRun(args);
+    case "import": if (b === "sail") return args.includes("--apply") ? "Imported `shop` into postgres (port 5432)." : "Compose project `shop`\n  link as shop.test\n  postgres database `shop` from shop_sail-pgsql (read-only)"; return "ok";
     case "browser-logs": { if (b === "on") browserLogs.add(c!); else browserLogs.delete(c!); return "ok"; }
     case "worktree": { const x = s(args[3]); if (x && b === "auto") x.worktree_auto = c === "on"; return "ok"; }
     case "pause": case "unpause": { const x = s(b); if (x) x.paused = a === "pause"; return "ok"; }

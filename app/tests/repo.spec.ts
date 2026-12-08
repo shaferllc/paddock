@@ -78,3 +78,14 @@ test("browser logs are a per-site switch", async ({ page }) => {
   await sw.click();
   await expect(sw).toBeChecked();
 });
+
+test("a Sail project is previewed before it is imported", async ({ page }) => {
+  await openApp(page, "sites");
+  await page.getByRole("button", { name: "Import from Sail" }).click();
+  const d = dlg(page, "Import from Sail");
+  await d.getByRole("textbox", { name: "Project folder" }).fill("/Users/tom/Projects/shop");
+  await d.getByRole("button", { name: "Preview" }).click();
+  await expect(d.getByLabel("Import plan")).toContainText("read-only");
+  await d.getByRole("button", { name: "Import", exact: true }).click();
+  await expect(d.getByLabel("Import plan")).toContainText("Imported");
+});

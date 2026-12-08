@@ -1,9 +1,9 @@
 /* One-click project commands: everything here is `paddock repo ...` (streamed), so the CLI owns
  * the plan, the safety checks and the trust gate. The app only shows what it says and passes the
  * approval token back after the person has read the commands. */
-import { h, btn, dialog, confirmDialog, field, input, toast, listRow, listCard } from "./dom";
+import { h, btn, toggle, dialog, confirmDialog, field, input, toast, listRow, listCard } from "./dom";
 import { icon } from "./icons";
-import { json, runFix, stream, pickFolder, invalidate, friendly, toArray, type Row } from "./api";
+import { json, run, runFix, stream, pickFolder, invalidate, friendly, toArray, type Row } from "./api";
 import { app } from "./ctx";
 import { note } from "./newsite";
 import { APP_NAME } from "./brand";
@@ -88,6 +88,29 @@ export function openClone() {
     actions: [btn("Cancel", () => dlg.close(), { kind: "ghost" }), btn("Clone and run", go, { kind: "primary" })] });
   json("new --dry-run clone-probe").then((p) => { if (!dir.value && p?.defaults?.dir) dir.value = p.defaults.dir; }).catch(() => {});
   url.focus();
+}
+
+/** `paddock import sail`: the plan first, then apply. */
+export function openSailImport() {
+  const dir = input({ aria: "Project folder", placeholder: "/Users/you/Projects/shop", mono: true });
+  const out = h("pre", { class: "logbox", tabindex: "0", "aria-label": "Import plan" }, "Choose a folder, then Preview.");
+  let writeEnv = false;
+  const go = async (apply: boolean) => {
+    const path = dir.value.trim();
+    if (!path) { toast("Enter the project folder.", "bad"); return; }
+    out.textContent = apply ? "Importing…" : "Reading…";
+    try {
+      out.textContent = await run(["import", "sail", "--path", path, ...(apply ? ["--apply", ...(writeEnv ? ["--write-env"] : [])] : [])]);
+      if (apply) { invalidate(); app.reload(); }
+    } catch (e) { out.textContent = friendly(e).message; }
+  };
+  const d = dialog({ title: "Import from Sail", wide: true, sub: "Links the project and copies its database. The containers and their data are only read; stop them first.",
+    body: h("div", { class: "grid" },
+      field("Project folder", h("div", { class: "input-row" }, dir, btn("Choose...", async () => { try { const p = await pickFolder(); if (p) dir.value = p; } catch (e) { toast(friendly(e).message, "bad"); } }, { icon: "folder" }))),
+      h("label", { class: "mini" }, "Update the project's .env (a backup is kept)", toggle(false, "Update .env", (v) => { writeEnv = v; })),
+      out),
+    actions: [btn("Close", () => d.close(), { kind: "ghost" }), btn("Preview", () => go(false)), btn("Import", () => go(true), { kind: "primary" })] });
+  dir.focus();
 }
 
 /** "Why won't it start?": `paddock doctor <site>` with the offered fixes. */

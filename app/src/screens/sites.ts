@@ -4,7 +4,7 @@ import { json, run, toArray, lines, has, IN_TAURI, type Row, friendly } from "..
 import { act, app } from "../lib/ctx";
 import { setupState, welcome, allSet, welcomeState, setWelcome, toolsState, detectImports } from "../lib/onboarding";
 import { openNewSite } from "../lib/newsite";
-import { openClone, repoRun, repoSection } from "../lib/repo";
+import { openClone, openSailImport, repoRun, repoSection } from "../lib/repo";
 import { APP_NAME } from "../lib/brand";
 import type { Screen } from "../lib/types";
 import { section } from "../lib/ui";
@@ -108,7 +108,7 @@ async function sitesScreen(): Promise<Node> {
   return h("div", {},
     showWelcome ? welcome({ setup, sites: list.length, tools, imports }) : celebrate ? allSet(list.length, list[0]?.name) : null,
     heroHead("globe", "Sites", "Every project you add gets its own address ending in .test. Turn on HTTPS and pick a PHP version right here.",
-      btn("Clone repo", openClone, { icon: "download" }), btn("Add existing", () => openNewSite("existing"), { icon: "folder" }), btn("New site", add, { kind: "primary", icon: "plus", big: true })),
+      btn("Clone repo", openClone, { icon: "download" }), btn("Import from Sail", openSailImport, { icon: "download" }), btn("Add existing", () => openNewSite("existing"), { icon: "folder" }), btn("New site", add, { kind: "primary", icon: "plus", big: true })),
     list.some(unhealthy) ? healthBanner(list.filter(unhealthy).length) : null,
     list.length > 6 || organized ? h("div", { class: "toolbar" }, h("div", { class: "search-wrap grow" }, icon("search", 14), search), organized ? viewSeg : null) : null,
     organized ? chipsEl : null,

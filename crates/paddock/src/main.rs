@@ -247,7 +247,25 @@ fn run() -> Result<()> {
             tool,
             apply,
             path,
+            into,
+            write_env,
+            match_tld: _,
+        } if matches!(tool.as_str(), "sail" | "compose") => commands::sail::run(
+            home.as_deref(),
+            commands::sail::Opts {
+                apply,
+                path: path.as_deref(),
+                into: into.as_deref(),
+                write_env,
+                json: args.json,
+            },
+        ),
+        Command::Import {
+            tool,
+            apply,
+            path,
             match_tld,
+            ..
         } => commands::import::run(
             home.as_deref(),
             &tool,

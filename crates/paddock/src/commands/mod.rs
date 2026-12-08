@@ -59,6 +59,7 @@ pub mod repo;
 pub mod requests;
 pub mod reverb;
 pub mod runtime;
+pub mod sail;
 pub mod schedule;
 pub mod share;
 pub mod site_types;

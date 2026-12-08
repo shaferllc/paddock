@@ -895,7 +895,8 @@ pub enum Command {
     },
     /// Import sites from another local dev tool (dry run unless --apply).
     Import {
-        /// herd | valet | laragon | xampp | lerd | flock
+        /// herd | valet | laragon | xampp | lerd | flock | sail (a docker
+        /// compose project; --path is the project folder)
         tool: String,
         /// Actually link the sites (default: only print what would happen).
         #[arg(long)]
@@ -903,6 +904,12 @@ pub enum Command {
         /// Install/config directory of the other tool, if not in the usual place.
         #[arg(long)]
         path: Option<String>,
+        /// sail: the Paddock database service to load the data into.
+        #[arg(long)]
+        into: Option<String>,
+        /// sail: point the project's .env at Paddock (a backup is kept).
+        #[arg(long)]
+        write_env: bool,
         /// Also adopt the other tool's TLD as paddock's primary domain (with --apply).
         #[arg(long)]
         match_tld: bool,
