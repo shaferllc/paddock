@@ -1060,6 +1060,40 @@ pub fn walkthrough_load() -> Option<String> {
     load_from(&results_path().ok()?)
 }
 
+/* ---- guided tour: state and the readable feedback file ------------------------------------ */
+
+const MAX_TOUR_BYTES: usize = 1024 * 1024;
+
+/// (`~/.paddock/state/walkthrough-tour.json`, `~/.paddock/walkthrough-feedback.md`). Fixed paths only.
+fn tour_paths(home: &std::path::Path) -> (PathBuf, PathBuf) {
+    let d = home.join(".paddock");
+    (d.join("state/walkthrough-tour.json"), d.join("walkthrough-feedback.md"))
+}
+
+fn home_dir() -> Result<PathBuf, String> {
+    std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute()).ok_or_else(|| "HOME isn't set".to_string())
+}
+
+fn tour_save_in(home: &std::path::Path, json: &str, markdown: &str) -> Result<(), String> {
+    if json.len() > MAX_TOUR_BYTES || markdown.len() > MAX_TOUR_BYTES {
+        return Err("The feedback is too large to save.".into());
+    }
+    serde_json::from_str::<Value>(json).map_err(|_| "The feedback isn't valid JSON.".to_string())?;
+    let (state, md) = tour_paths(home);
+    save_private(&state, json)?;
+    save_private(&md, markdown)
+}
+
+#[tauri::command]
+pub fn tour_save(json: String, markdown: String) -> Result<(), String> {
+    tour_save_in(&home_dir()?, &json, &markdown)
+}
+
+#[tauri::command]
+pub fn tour_load() -> Option<String> {
+    std::fs::read_to_string(tour_paths(&home_dir().ok()?).0).ok().filter(|t| t.len() <= MAX_TOUR_BYTES)
+}
+
 /// `paddock audit` exits 1 when it FINDS problems (that is its job on the deliberately bad demo),
 /// so unlike `run_raw` only a status above 1 or a missing binary is an error.
 fn run_audit() -> Result<Vec<u8>, String> {
@@ -1074,6 +1108,18 @@ fn run_audit() -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tour_feedback_is_written_to_both_files() {
+        let home = std::env::temp_dir().join(format!("paddock-tour-{}", std::process::id()));
+        tour_save_in(&home, "{\"v\":1}", "# feedback\n").unwrap();
+        assert_eq!(std::fs::read_to_string(home.join(".paddock/walkthrough-feedback.md")).unwrap(), "# feedback\n");
+        assert_eq!(std::fs::read_to_string(home.join(".paddock/state/walkthrough-tour.json")).unwrap(), "{\"v\":1}");
+        assert!(tour_save_in(&home, "not json", "x").is_err());
+        assert!(tour_save_in(&home, "{}", &"a".repeat(MAX_TOUR_BYTES + 1)).is_err());
+        assert_eq!(std::fs::read_to_string(home.join(".paddock/walkthrough-feedback.md")).unwrap(), "# feedback\n");
+        std::fs::remove_dir_all(home).unwrap();
+    }
 
     #[test]
     fn action_allow_list() {

@@ -36,7 +36,19 @@ export async function initBackend() {
   if (!IN_TAURI && import.meta.env.DEV) mock = await import("./mock");
 }
 
+/** On while the guided tour drives the app: only reads get through, whatever a screen or dialog tries. */
+export const guard = { on: false };
+const READ_CMDS = new Set(["paddock_json", "dumps_snapshot", "tool_counts", "wp_read"]);
+const READ_RUNS = /^(status|version|ping|paths|changelog|logs|mail show|db list|fpm slow|daemon status|go status|rust status|laravel status|resolution$|tinker languages|tinker conn list|tinker history|tinker snippet list|tinker ai key status)( |$)/;
+function refuse(cmd: string, args: string[] = []) {
+  if (isMock()) (window as any).__calls?.push([cmd, ...args]);
+  if (!guard.on || READ_CMDS.has(cmd) || (cmd === "paddock_run" && READ_RUNS.test(args.join(" ")))) return;
+  if (isMock()) (window as any).__blocked?.push([cmd, ...args]);
+  throw new DplError("The tour only looks. Try that again once the stop has opened.");
+}
+
 async function call<T>(cmd: string, payload: Row, mockFn: (m: MockMod) => Promise<T> | T): Promise<T> {
+  refuse(cmd, payload.args);
   try {
     if (mock) return await mockFn(mock);
     return await invoke<T>(cmd, payload);
@@ -140,6 +152,7 @@ export async function startDaemon() {
  */
 export interface StreamOpts { stdin?: string; signal?: AbortSignal; /** Run a validating Tauri command instead of the generic `paddock_stream`. */ native?: { cmd: string; payload: Row } }
 export async function stream(args: string[], onEvent: (e: Row) => void, opts: StreamOpts = {}): Promise<number> {
+  refuse("paddock_stream", args);
   if (mock) return mock.mockStream(args, onEvent, opts);
   const { listen } = await import("@tauri-apps/api/event");
   const id = `s${Date.now()}${Math.floor(Math.random() * 1e6)}`;

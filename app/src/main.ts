@@ -19,6 +19,7 @@ import { extraScreens } from "./screens/shortcuts";
 import { tinkerScreens } from "./screens/tinker";
 import { devtoolsScreens } from "./screens/devtools";
 import { walkthroughScreens } from "./screens/walkthrough";
+import { initTour, commentHere } from "./screens/tour";
 import { wordpressScreens } from "./screens/wpscreen";
 import { boxScreens } from "./screens/boxes";
 import { pluginScreens } from "./screens/plugins";
@@ -68,7 +69,7 @@ function buildShell() {
     nav,
     h("div", { class: "side-foot" }, healthBtn));
   root.append(h("div", { class: "shell" }, side,
-    h("div", { class: "main-col" }, h("div", { class: "topbar" }, crumbs, themeBtn), main)));
+    h("div", { class: "main-col" }, h("div", { class: "topbar" }, crumbs, btn(null, () => commentHere(), { aria: "Comment on this page", title: `Comment on this page (${isMac ? "⌘⇧M" : "Ctrl+Shift+M"})`, icon: "pen", kind: "ghost" }), themeBtn), main)));
   healthBtn.addEventListener("click", () => go(getHealth().state === "down" ? "sites" : "doctor"));
 }
 
@@ -200,6 +201,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   buildShell();
+  initTour(screens);
   await Promise.all(screens.filter((s) => s.needs).map(async (s) => { if (!(await has(s.needs!))) s.hidden = true; }));
   const want = ALIAS[location.hash.replace(/^#\//, "")] ?? location.hash.replace(/^#\//, "");
   current = screens.some((s) => s.id === want && !s.hidden) ? want : "sites";

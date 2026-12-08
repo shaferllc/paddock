@@ -2,6 +2,23 @@
 
 > The same walkthrough now runs inside the app: **Debug > Walkthrough** (demo-data buttons, automatic checks, ratings, Copy report).
 
+## Guided tour (the whole app)
+
+**Debug > Walkthrough > Guided tour** (or "Start the guided tour" in ⌘K). Paddock goes to each screen, tab, site panel, dialog and daemon web page; you say what you think.
+
+- Mark a stop **Good / Don't like / Missing / Broken**, type a comment, press **Next**. It resumes where you left off; the list at the top jumps anywhere.
+- Keys: `←` `→` move, `1`-`4` mark, `c` comment, `Esc` leaves the box or closes a dialog, `⌘/Ctrl+Enter` next.
+- **Dock** moves the panel (right, bottom, left); **Collapse** shrinks it to a strip.
+- Comment on anything, tour or not: the pencil in the top bar or `⌘⇧M` / `Ctrl+Shift+M`. **Note this view** keeps a second, separate note for exactly what is on screen.
+- Saved as you type to `~/.paddock/walkthrough-feedback.md` (stop, route, mark, comment, app version). **Copy report** gives the same text.
+- While it drives, the app only reads: it never creates, changes, deletes, shares or installs, and opens no confirm dialog. What *you* press is real.
+- During the tour dialogs are not modal, so the panel stays usable. Daemon pages open in their own window beside the panel.
+- A stop your setup cannot show (no WordPress site, no box, daemon off) says what it needs.
+
+Stops live in `app/src/screens/tour-stops.ts`. A new route, tab or daemon page without one fails `tests/tour.spec.ts` or `cargo test`.
+
+## Debug tools checklist
+
 Goal: try every tool once, say what's good, bad or missing. About 45 minutes.
 
 **In the app:** Debug > Walkthrough runs this same list with buttons for the setup steps, automatic checks, ratings and a copyable report. This page is the printable version.

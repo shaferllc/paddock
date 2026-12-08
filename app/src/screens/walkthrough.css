@@ -44,4 +44,7 @@
 .wt-table th { text-align: left; font: 600 var(--fs-xs)/1 var(--font-sans); text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); padding: 8px 10px; border-bottom: 1px solid var(--line); }
 .wt-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .wt-table td.obs { color: var(--text-2); }
+/* Five header buttons: give them their own line instead of squeezing the description. */
+.hero:has(.hero-act > :nth-child(4)) { flex-wrap: wrap; }
+.hero:has(.hero-act > :nth-child(4)) .hero-act { flex-basis: 100%; flex-wrap: wrap; }
 @media (max-width: 900px) { .wt { grid-template-columns: 1fr; } .wt-rail { position: static; max-height: none; } .wt-cols { grid-template-columns: 1fr; } }
