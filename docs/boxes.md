@@ -18,6 +18,16 @@ paddock box discard shop--fix-checkout
 
 Also: `list`, `exec`, `start`, `stop` (alias `kill`; `--all`), `db-reset`. The app has the same under **Boxes**.
 
+### Empty boxes
+
+```sh
+paddock box create --empty spike --runtime python    # box `empty--spike`
+paddock box diff empty--spike
+paddock box keep empty--spike --to ~/Sites/spike     # a folder that doesn't exist yet
+```
+
+A new git workspace in `/work` with only a `.gitignore`: no code, `.env` or database of yours. Runtimes: `php`, `node`, `python`, `ruby`, `go`, `rust`, `base` (default). `keep --to` writes the work as a new repository under the same import rules as a branch (see Finishing) and never writes into anything that exists. Only a terminal or the app can do it, not the API or MCP.
+
 Run several agents in one box (`agent` again) or several boxes side by side.
 
 ### What goes in
@@ -55,13 +65,39 @@ A **local model** is opt-in: `--model-port 11434` lets the box reach that one po
 
 ## API and MCP
 
-`GET /api/v1/boxes`, `.../{box}/diff`, `POST /api/v1/boxes`, `.../exec`, `.../stop`, `.../keep`, `DELETE .../{box}` (`confirm`). In MCP the two reads are always there; the rest need `--allow-manage`.
+`GET /api/v1/boxes`, `.../{box}/diff`, `POST /api/v1/boxes`, `.../exec`, `.../stop`, `.../keep`, `DELETE .../{box}` (`confirm`). `POST /api/v1/boxes/empty` makes an empty one. In MCP the two reads are always there; the rest need `--allow-manage` (for boxes alone, see below).
 
 The API can only make `allow` or `off` boxes with a redacted or empty database. It cannot pass credentials or `.env` keys. And it cannot run in, diff or keep a box you gave more to (open network, raw data, extra hosts, a model port, `.env` keys) or have used yourself: any `exec`, `agent` or `attach` from your terminal. It can still stop or discard it.
 
 The reverse also holds. Once the API or MCP has run a command in a box, `--pass`, `agent` and `attach` are **refused** there: it could have left a process, shell file or `PATH` wrapper waiting for your credentials, and a restart would not remove the files. Keep the work if you want it and make a fresh box. A plain `exec` still works, with a warning.
 
 An API or MCP create runs as a job with a 30 minute limit. If a first image build were killed at that limit, `paddock box discard` may not know the box: remove leftovers with `docker ps -a --filter label=paddock.box`.
+
+## Agents making their own boxes
+
+An assistant on your machine can be given boxes and nothing else:
+
+```sh
+paddock mcp install --with-boxes        # or run `paddock mcp --allow-boxes`
+paddock box allow shop                  # optional: let it copy this site (`deny` withdraws)
+paddock box audit                       # what agents did, refusals included
+```
+
+The tools are `box_create`, `box_list`, `box_exec`, `box_diff`, `box_stop`, `box_discard`. No other Paddock tool is offered, and the flag can't be combined with `--allow-manage`, `--allow-actions` or `--allow-tinker`. The client's `paddock` entry is replaced, so it loses the read-only tools.
+
+The rules are enforced where boxes are made and used (`crates/paddock-core/src/boxes/agent.rs`), not by the tool list:
+
+- Network `allow` (the default list only) or `off`. Never `open`, extra hosts or a model port.
+- No `.env` values, no unredacted database, no credentials, no agent install, no capture into Paddock, no `.test` address (it answers on `127.0.0.1` only).
+- Empty, or a copy of a site you allowed (by folder: re-pointing the name doesn't carry it over). A site's database is copied only if the agent asks, and redacted as above; **names and other personal data are not redacted**, and the agent reads them.
+- 3 live boxes across all agents (10 on disk), 2 CPUs and 2 GB each, 60 minutes unless it asks for up to 240. `exec` stops after 5 minutes and returns at most 25 KB per stream.
+- It sees, runs in, diffs, stops and discards only boxes made by the same server process. Restarting the client ends that: when it closes the server's input, its boxes are stopped and left for you to keep or discard. A client that kills the server instead leaves them running, and holding their slots, until they expire.
+- `keep` is yours, unless you ran `paddock box allow <site> --keep`, which adds a `box_keep` tool that saves a branch in that site only. Empty boxes are never kept by an agent.
+- Once you `exec` in or `start` one of its boxes, the box is yours: the agent can then only stop or discard it. `agent`, `attach` and `--pass` are refused there.
+
+Expired boxes are stopped by the daemon (every minute), by the MCP server while it runs, and by any `paddock box` command. With none of those running, a box outlives its deadline. `paddock box stop --all` stops everything, whoever made it.
+
+**This limits what an assistant can do through MCP.** An assistant that also has a shell on your machine can run `paddock box` as you, and none of the above holds it.
 
 ## Backends
 

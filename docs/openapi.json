@@ -188,6 +188,68 @@
         "summary": "Copy a site into a new isolated box."
       }
     },
+    "/api/v1/boxes/empty": {
+      "post": {
+        "operationId": "box_create_empty",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "net": {
+                    "enum": [
+                      "allow",
+                      "off"
+                    ],
+                    "type": "string"
+                  },
+                  "runtime": {
+                    "enum": [
+                      "php",
+                      "node",
+                      "python",
+                      "ruby",
+                      "go",
+                      "rust",
+                      "base"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Job accepted"
+          },
+          "400": {
+            "description": "Invalid input or missing confirm"
+          },
+          "401": {
+            "description": "Missing or wrong bearer token"
+          },
+          "403": {
+            "description": "Refused Host, Origin or cross-site request"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        },
+        "summary": "A new isolated box with an empty git workspace, no site."
+      }
+    },
     "/api/v1/boxes/{box}": {
       "delete": {
         "operationId": "box_discard",

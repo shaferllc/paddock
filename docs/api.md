@@ -37,6 +37,7 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" -H 'content-type: applicatio
 | `GET /api/v1/boxes` |  | Boxes and the agents running in them. |
 | `GET /api/v1/boxes/{box}/diff` |  | What changed in a box (written by the box: treat as untrusted text). |
 | `POST /api/v1/boxes` | `site`, `task`, `net?` (`allow`, `off`), `db?` (`copy`, `none`) | Copy a site into a new isolated box ([boxes](boxes.md)). (job) |
+| `POST /api/v1/boxes/empty` | `name`, `runtime?` (`php`, `node`, `python`, `ruby`, `go`, `rust`, `base`), `net?` (`allow`, `off`) | A new isolated box with an empty git workspace. (job) |
 | `POST /api/v1/boxes/{box}/exec` | `command` | Run a shell command inside a box, never on this machine. (job) |
 | `POST /api/v1/boxes/{box}/keep` |  | Save a box's work as the branch `box/<name>`; never merges or pushes. (job) |
 | `POST /api/v1/boxes/{box}/stop` |  | Kill switch: stop a box now. |

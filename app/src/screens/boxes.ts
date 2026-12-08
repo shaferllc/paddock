@@ -8,6 +8,8 @@ import type { Screen } from "../lib/types";
 
 const NET: Record<string, string> = { off: "No network", allow: "Allow-list", open: "Open internet" };
 
+const by = (c: unknown) => !c ? "made by you" : String(c).startsWith("agent:") ? `made by an agent (${String(c).slice(6)})` : "made over the API";
+
 async function boxesScreen(): Promise<Node> {
   const boxes = toArray(((await json(["box", "list"])) as Row).boxes);
   const add = btn("New box", () => createDialog(), { kind: "primary", icon: "plus", big: true });
@@ -15,7 +17,7 @@ async function boxesScreen(): Promise<Node> {
     icon: h("div", { class: `row-ico ${b.running ? "on" : ""}` }, icon("box", 18)),
     title: b.name,
     badge: pill(NET[b.net] ?? b.net, b.net === "open" ? "warn" : "info"),
-    desc: [b.running ? "running" : "stopped", b.running && b.port ? `127.0.0.1:${b.port}` : null, toArray(b.sessions).length ? `agents: ${b.sessions.join(", ")}` : null].filter(Boolean).join("  ·  "),
+    desc: [b.running ? "running" : "stopped", by(b.creator), b.running && b.port ? `127.0.0.1:${b.port}` : null, toArray(b.sessions).length ? `agents: ${b.sessions.join(", ")}` : null].filter(Boolean).join("  ·  "),
     label: b.name,
     go: () => boxDialog(b),
   });
@@ -27,23 +29,41 @@ async function boxesScreen(): Promise<Node> {
 
 async function createDialog() {
   const sites = toArray(await json("sites").catch(() => [])).filter((s) => s.source !== "proxy");
-  if (!sites.length) { toast("Add a site first", "bad"); return; }
-  const site = select({ aria: "Site", options: sites.map((s) => s.name) });
+  const site = select({ aria: "Site", options: [...sites.map((s) => ({ value: String(s.name), label: String(s.name) })), { value: "", label: "Empty box (no site)" }], onchange: () => paint() });
   const task = input({ aria: "Task", placeholder: "fix-checkout", mono: true });
   const net = select({ aria: "Network", options: [{ value: "allow", label: "Allow-list: package registries and model APIs" }, { value: "off", label: "No network" }, { value: "open", label: "Open internet (never your Mac or local network)" }] });
   const db = select({ aria: "Database", options: [{ value: "copy", label: "A copy with passwords, tokens and emails redacted" }, { value: "raw", label: "An exact copy, including real data" }, { value: "none", label: "No database" }] });
+  const runtime = select({ aria: "Runtime", options: ["base", "php", "node", "python", "ruby", "go", "rust"] });
   const agent = select({ aria: "Agent", options: [{ value: "", label: "None (install it yourself)" }, { value: "claude", label: "Claude Code" }, { value: "codex", label: "Codex" }] });
+  const dbField = field("Database", db), runtimeField = field("Runtime", runtime);
+  // "" is the empty box.
+  const paint = () => { dbField.style.display = site.value ? "" : "none"; runtimeField.style.display = site.value ? "none" : ""; };
   const create = async () => {
     const t = task.value.trim();
     if (!t) { task.focus(); return; }
-    const args = ["box", "create", `--net=${net.value}`, `--db=${db.value}`, ...(agent.value ? [`--agent=${agent.value}`] : []), "--site-only", "--", site.value, t];
+    const args = ["box", "create", `--net=${net.value}`, ...(agent.value ? [`--agent=${agent.value}`] : []),
+      ...(site.value ? [`--db=${db.value}`, "--site-only", "--", site.value, t] : ["--empty", `--runtime=${runtime.value}`, "--", t])];
     d.close();
     toast("Building the box. The first one for a runtime takes a few minutes.");
     await act(() => run(args), "Box is up");
   };
   const d = dialog({ title: "New box", sub: "Secrets in .env are left out. Nothing of your Mac is mounted.",
-    body: h("div", { class: "grid" }, field("Site", site), field("Task", task), field("Network", net), field("Database", db), field("Agent", agent)),
+    body: h("div", { class: "grid" }, field("Site", site), field("Task", task), field("Network", net), dbField, runtimeField, field("Agent", agent)),
     actions: [btn("Cancel", () => d.close(), { kind: "ghost" }), btn("Create", create, { kind: "primary" })] });
+  paint();
+}
+
+/* An empty box has no repository: its work goes to a folder that doesn't exist yet. */
+function exportDialog(name: string) {
+  const to = input({ aria: "New folder", placeholder: `~/Sites/${name.replace("empty--", "")}`, mono: true });
+  const save = async () => {
+    const path = to.value.trim();
+    if (!/^(\/|~\/)/.test(path)) { toast("Give a full path, such as ~/Sites/name", "bad"); to.focus(); return; }
+    if (await act(() => run(["box", "keep", name, `--to=${path}`]), `Saved to ${path}`)) d.close();
+  };
+  const d = dialog({ title: `Save ${name}`, sub: "A new folder. Nothing existing is overwritten. Read the code before you run it.",
+    body: h("div", { class: "grid" }, field("New folder", to)),
+    actions: [btn("Cancel", () => d.close(), { kind: "ghost" }), btn("Save", save, { kind: "primary" })] });
 }
 
 function textDialog(title: string, sub: string, text: string) {
@@ -73,13 +93,14 @@ function boxDialog(b: Row) {
   const name = String(b.name);
   const after = async (args: string[], done: string) => { if (await act(() => run(args), done)) d.close(); };
   const agentCmd = `paddock box agent ${name} --pass ANTHROPIC_API_KEY -- claude`;
-  const d = dialog({ title: name, sub: `${NET[b.net] ?? b.net}  ·  copy of ${b.root}`, body: h("div", { class: "grid" },
+  const d = dialog({ title: name, sub: `${NET[b.net] ?? b.net}  ·  ${b.empty ? "empty workspace" : `copy of ${b.root}`}  ·  ${by(b.creator)}`, body: h("div", { class: "grid" },
     listCard(
       listRow({ icon: "copy", title: "Start an agent", desc: agentCmd, go: () => copy(agentCmd, "Command copied") }),
       ...toArray(b.sessions).map((s) => listRow({ icon: "copy", title: `Attach to ${s}`, desc: `paddock box attach ${name} ${s}`, go: () => copy(`paddock box attach ${name} ${s}`, "Command copied") }))),
     listCard(
       listRow({ icon: "search", title: "Show changes", desc: "The diff against the moment the box was made.", go: () => showDiff(name) }),
-      listRow({ icon: "check", title: "Keep as a branch", desc: `Creates box/${name} in your repository. Nothing is merged or pushed.`, go: () => after(["box", "keep", name], `Saved as box/${name}`) }),
+      b.empty ? listRow({ icon: "check", title: "Save to a new folder", desc: "Writes the work to a folder you name. Nothing is overwritten.", go: () => exportDialog(name) })
+        : listRow({ icon: "check", title: "Keep as a branch", desc: `Creates box/${name} in your repository. Nothing is merged or pushed.`, go: () => after(["box", "keep", name], `Saved as box/${name}`) }),
       listRow({ icon: "bug", title: "App output", go: () => showLogs(name, false) }),
       listRow({ icon: "route", title: "Network activity", go: () => showLogs(name, true) }),
       b.db ? listRow({ icon: "refresh", title: "Reset the database", desc: b.db.redacted ? "Back to the redacted copy it started with." : "Back to the copy it started with.", go: async () => { if (await confirmDialog({ title: "Reset the database?", message: "Everything the box changed in its database is lost.", confirm: "Reset", danger: true })) after(["box", "db-reset", name], "Database reset"); } }) : null),

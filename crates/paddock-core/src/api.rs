@@ -799,6 +799,22 @@ pub const OPS: &[Op] = &[
     ),
     (
         job(op(
+            "box_create_empty",
+            "POST",
+            "/boxes/empty",
+            "A new isolated box with an empty git workspace, no site.",
+            &[
+                req("name", Name),
+                opt(
+                    "runtime",
+                    Enum(&["php", "node", "python", "ruby", "go", "rust", "base"]),
+                ),
+                opt("net", Enum(&["allow", "off"])),
+            ],
+        ))
+    ),
+    (
+        job(op(
             "box_exec",
             "POST",
             "/boxes/{box}/exec",
@@ -1402,6 +1418,21 @@ pub fn plan(c: &Call) -> Result<Action, ApiError> {
             ],
             false,
             vec![n("site"), n("task")],
+        ),
+        "box_create_empty" => cli(
+            &[
+                "box",
+                "--restricted",
+                "create",
+                "--empty",
+                &format!(
+                    "--runtime={}",
+                    s("runtime").unwrap_or_else(|| "base".into())
+                ),
+                &format!("--net={}", s("net").unwrap_or_else(|| "allow".into())),
+            ],
+            false,
+            vec![n("name")],
         ),
         // `box` is a `Name` (never starts with `-`); the command runs in the box.
         "box_exec" => Ok(Action::Cli {

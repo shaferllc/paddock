@@ -43,6 +43,9 @@ pub enum Command {
         /// Set by the daemon for API and MCP calls.
         #[arg(long, hide = true)]
         restricted: bool,
+        /// Set by `paddock mcp --allow-boxes`: the agent session calling.
+        #[arg(long, hide = true, conflicts_with = "restricted")]
+        as_agent: Option<String>,
         #[command(subcommand)]
         command: BoxCmd,
     },
@@ -394,6 +397,9 @@ pub enum Command {
         /// Also expose the management tools that change this machine (link/unlink sites, PHP and runtimes, services and databases). Off unless you ask.
         #[arg(long)]
         allow_manage: bool,
+        /// Serve ONLY the box tools: the assistant makes and uses its own isolated boxes.
+        #[arg(long, conflicts_with_all = ["allow_tinker", "allow_actions", "allow_manage"])]
+        allow_boxes: bool,
         /// A saved Tinker connection id the assistant may name (repeatable; needs --allow-tinker).
         #[arg(long = "tinker-conn")]
         tinker_conn: Vec<String>,
@@ -2714,6 +2720,9 @@ pub enum McpCmd {
         /// Also register the management tools (asks for confirmation; they change and delete things).
         #[arg(long)]
         with_manage: bool,
+        /// Register a boxes-only server: the assistant can make isolated boxes, nothing else.
+        #[arg(long, conflicts_with_all = ["with_tinker", "with_actions", "with_manage"])]
+        with_boxes: bool,
     },
     /// Remove the `paddock` entry from an AI client's config.
     Uninstall {
@@ -3384,10 +3393,17 @@ pub enum RepoCmd {
 
 #[derive(Debug, clap::Args)]
 pub struct BoxCreate {
-    /// Site name or project folder to copy.
+    /// Site name or project folder to copy. With --empty, the box's name.
     pub site: String,
     /// What the box is for; it answers on `<site>--<task>.test`.
-    pub task: String,
+    #[arg(required_unless_present = "empty", conflicts_with = "empty")]
+    pub task: Option<String>,
+    /// No site: a new, empty git workspace, named `empty--<name>`.
+    #[arg(long)]
+    pub empty: bool,
+    /// Minutes until an agent's box is stopped.
+    #[arg(long, hide = true)]
+    pub minutes: Option<u64>,
     /// Only accept a site name, never a folder (what the API passes).
     #[arg(long, hide = true)]
     pub site_only: bool,
@@ -3412,8 +3428,8 @@ pub struct BoxCreate {
     /// Command that serves the app on port 8000.
     #[arg(long)]
     pub serve: Option<String>,
-    /// php, node or base (default: detected).
-    #[arg(long)]
+    /// What the image has (default: detected; base with --empty).
+    #[arg(long, value_parser = ["php", "node", "python", "ruby", "go", "rust", "base"])]
     pub runtime: Option<String>,
     #[arg(long)]
     pub runtime_version: Option<String>,
@@ -3479,6 +3495,23 @@ pub enum BoxCmd {
         name: String,
         #[arg(long)]
         branch: Option<String>,
+        /// Empty boxes only: save to this folder, which must not exist yet.
+        #[arg(long)]
+        to: Option<std::path::PathBuf>,
+    },
+    /// Let agents (`paddock mcp --allow-boxes`) make boxes of a site. No site: list them.
+    Allow {
+        site: Option<String>,
+        /// Also let an agent save its own box's work as a branch there.
+        #[arg(long, requires = "site")]
+        keep: bool,
+    },
+    /// Withdraw a site from agents.
+    Deny { site: String },
+    /// What agents did with boxes.
+    Audit {
+        #[arg(long, default_value_t = 100)]
+        lines: usize,
     },
     /// Delete the box, its database and everything not kept.
     Discard {

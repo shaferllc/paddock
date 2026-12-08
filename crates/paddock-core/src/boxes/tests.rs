@@ -113,6 +113,9 @@ fn meta(root: &Path, scope: &str) -> Meta {
         port: None,
         grants: vec![],
         api_touched: false,
+        creator: None,
+        expires: None,
+        empty: false,
     }
 }
 
@@ -571,5 +574,249 @@ fn box_databases_load_and_roll_back_on_a_real_engine() {
         discard(Some(home), &be, &m).unwrap();
         reset.unwrap();
         assert_eq!((first.as_str(), after.as_str()), ("7", "7"), "{engine}");
+    }
+}
+
+// ------------------------------------------------------------- agents' boxes
+
+/// An empty box an agent may have; `expires` is a lifetime until `create`.
+fn agents(name: &str, id: &str) -> Meta {
+    let mut m = meta(Path::new(""), "t");
+    m.name = format!("empty--{name}");
+    m.runtime = "base".into();
+    m.capture = None;
+    m.creator = Some(format!("agent:{id}"));
+    m.expires = Some(600);
+    m.empty = true;
+    m
+}
+
+fn make(home: &str, meta: Meta, pass_env: &[&str]) -> Result<Meta> {
+    let req = Create {
+        meta,
+        seed: None,
+        pass_env: pass_env.iter().map(|s| s.to_string()).collect(),
+        url: String::new(),
+        ingest: None,
+    };
+    create(Some(home), &Fake::default(), req).map(|c| c.meta)
+}
+
+#[test]
+fn an_agents_box_cannot_be_given_anything() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().to_str().unwrap();
+    type Change = fn(&mut Meta);
+    let refused: &[(&str, Change)] = &[
+        ("open network", |m| m.net = Net::Open),
+        ("extra allowed hosts", |m| {
+            m.allow.push("evil.example".into())
+        }),
+        ("a port on this machine", |m| m.model_port = Some(11434)),
+        ("unredacted", |m| {
+            m.db = Some(Db {
+                engine: "sqlite".into(),
+                file: None,
+                version: None,
+                redacted: false,
+            })
+        }),
+        (".env", |m| m.grants.push(".env STRIPE_SECRET".into())),
+        ("nothing to Paddock", |m| m.capture = Some("box-1".into())),
+        ("no agents", |m| m.agents = vec!["claude".into()]),
+        ("CPUs", |m| m.cpus = "16".into()),
+        ("CPUs", |m| m.memory = "64g".into()),
+        ("minutes", |m| m.expires = None),
+        ("minutes", |m| m.expires = Some(u64::MAX / 2)),
+        ("no site", |m| m.root = "/etc".into()),
+        ("may not use this site", |m| m.empty = false),
+    ];
+    for (why, change) in refused {
+        let mut m = agents("a", "one");
+        change(&mut m);
+        let e = make(home, m, &[]).unwrap_err().to_string();
+        assert!(e.contains(why), "{why}: {e}");
+    }
+    let e = make(home, agents("a", "one"), &["APP_KEY"]).unwrap_err();
+    assert!(e.to_string().contains(".env"), "{e}");
+    assert!(list(Some(home)).is_empty(), "a refusal leaves nothing");
+
+    let m = make(home, agents("a", "one"), &[]).unwrap();
+    let life = m.expires.unwrap() - crate::snapshot::now_unix() as u64;
+    assert!((590..=600).contains(&life), "{life}");
+    assert!(m.api_touched);
+    // So the user's credentials never follow an agent into its box.
+    let secrets = Use::Terminal {
+        what: "your $KEY".into(),
+        secrets: true,
+    };
+    assert!(claim(Some(home), "empty--a", secrets).is_err());
+}
+
+#[test]
+fn a_site_needs_the_users_opt_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("cfg");
+    let home = home.to_str().unwrap();
+    let root = tmp.path().join("shop");
+    std::fs::create_dir_all(&root).unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["commit", "-qm", "init", "--allow-empty"]);
+    let of_site = |name: &str| {
+        let mut m = agents(name, "one");
+        m.name = format!("shop--{name}");
+        m.empty = false;
+        m.root = root.clone();
+        m
+    };
+    assert!(make(home, of_site("a"), &[]).is_err());
+    let allow = |keep| {
+        let site = agent::Site {
+            root: root.clone(),
+            keep,
+        };
+        agent::set_allowed(Some(home), "shop", Some(site)).unwrap();
+    };
+    allow(false);
+    make(home, of_site("a"), &[]).unwrap();
+    let may = |a| agent::authorize(Some(home), "one", "shop--a", a).is_ok();
+    assert!(may(agent::Action::Diff) && !may(agent::Action::Keep));
+    allow(true);
+    assert!(may(agent::Action::Keep));
+    agent::set_allowed(Some(home), "shop", None).unwrap();
+    assert!(!may(agent::Action::Keep));
+    assert!(make(home, of_site("b"), &[]).is_err());
+}
+
+#[test]
+fn an_agent_has_only_its_own_boxes_a_few_of_them_and_not_for_ever() {
+    use agent::Action::*;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().to_str().unwrap();
+    for n in ["a", "b", "c"] {
+        make(home, agents(n, "one"), &[]).unwrap();
+    }
+    // The limit is across agents, not per agent.
+    let e = make(home, agents("d", "two"), &[]).unwrap_err();
+    assert!(e.to_string().contains("already live"), "{e}");
+
+    let mut users = agents("mine", "x");
+    users.creator = None;
+    users.expires = None;
+    make(home, users, &[]).unwrap();
+    for action in [Exec, Diff, Stop, Discard, Keep] {
+        for (id, name) in [("two", "empty--a"), ("one", "empty--mine"), ("one", "x--y")] {
+            let e = agent::authorize(Some(home), id, name, action).unwrap_err();
+            assert!(e.to_string().contains("you have no box"), "{e}");
+        }
+    }
+    assert!(claim(Some(home), "empty--a", Use::Agent("two".into())).is_err());
+    assert!(claim(Some(home), "empty--a", Use::Agent("one".into())).is_ok());
+    // An empty box is never kept by an agent.
+    assert!(agent::authorize(Some(home), "one", "empty--a", Keep).is_err());
+
+    // The user uses it: it is theirs; the agent may only stop or delete it.
+    let terminal = Use::Terminal {
+        what: "commands from your terminal".into(),
+        secrets: false,
+    };
+    claim(Some(home), "empty--b", terminal).unwrap();
+    assert!(agent::authorize(Some(home), "one", "empty--b", Diff).is_err());
+    assert!(agent::authorize(Some(home), "one", "empty--b", Discard).is_ok());
+
+    let mut old = load(Some(home), "empty--c").unwrap();
+    old.expires = Some(1);
+    save(Some(home), &old).unwrap();
+    let e = claim(Some(home), "empty--c", Use::Agent("one".into())).unwrap_err();
+    assert!(e.to_string().contains("expired"), "{e}");
+    // An expired box frees its slot.
+    make(home, agents("d", "two"), &[]).unwrap();
+}
+
+#[test]
+fn a_finished_session_gives_its_slots_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().to_str().unwrap();
+    for n in ["a", "b", "c"] {
+        let mut m = agents(n, "one");
+        // So the sweep inside never reaches for a real engine.
+        m.backend = "none".into();
+        make(home, m, &[]).unwrap();
+    }
+    assert!(make(home, agents("d", "two"), &[]).is_err());
+    agent::end_session(Some(home), "one");
+    make(home, agents("d", "two"), &[]).unwrap();
+    assert!(claim(Some(home), "empty--a", Use::Agent("one".into())).is_err());
+}
+
+#[test]
+fn an_empty_box_diffs_and_is_exported_to_a_new_folder_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("cfg");
+    let home = home.to_str().unwrap();
+    let mut m = meta(Path::new(""), "t");
+    m.name = "empty--try".into();
+    m.empty = true;
+    let be = Fake::default();
+    let req = Create {
+        meta: m,
+        seed: None,
+        pass_env: vec![],
+        url: String::new(),
+        ingest: None,
+    };
+    let m = create(Some(home), &be, req).unwrap().meta;
+    // No .env, nothing of anyone's: just the ignore file.
+    assert_eq!(
+        be.staged.borrow().keys().collect::<Vec<_>>(),
+        [".gitignore"]
+    );
+    let repo = dir(Some(home), &m.name).unwrap().join("repo.git");
+    let ignore = be.staged.borrow()[".gitignore"].clone();
+    use tar::EntryType::{Regular as F, Symlink as L};
+    *be.export.borrow_mut() = tar_of(&[("work/.gitignore", F, &ignore)]);
+    collect(Some(home), &be, &m).unwrap();
+    assert_eq!(code::diff(&repo, &["--name-only"]).unwrap(), "");
+
+    *be.export.borrow_mut() = tar_of(&[
+        ("work/.gitignore", F, &ignore),
+        ("work/main.py", F, "print(1)"),
+        ("work/.gitattributes", F, "* filter=evil\n"),
+        ("work/.env", F, "STOLEN=1"),
+        ("work/escape", L, "/etc/passwd"),
+        ("work/../up", F, "x"),
+        ("work/.git/hooks/post-checkout", F, "boom"),
+    ]);
+    let warnings = collect(Some(home), &be, &m).unwrap().join("; ");
+    assert!(warnings.contains("symlink escape"), "{warnings}");
+    let dest = tmp.path().join("out");
+    std::fs::create_dir(&dest).unwrap();
+    std::fs::write(dest.join("main.py"), "mine").unwrap();
+    assert!(code::export(&repo, &dest).is_err(), "never overwrites");
+    assert_eq!(
+        std::fs::read_to_string(dest.join("main.py")).unwrap(),
+        "mine"
+    );
+
+    let dest = tmp.path().join("new");
+    code::export(&repo, &dest).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dest.join("main.py")).unwrap(),
+        "print(1)"
+    );
+    for never in [".env", "escape", ".git/hooks/post-checkout"] {
+        assert!(dest.join(never).symlink_metadata().is_err(), "{never}");
+    }
+    assert!(!tmp.path().join("up").exists());
+    assert_eq!(git(&dest, &["log", "--oneline"]).lines().count(), 2);
+}
+
+#[test]
+fn every_runtime_has_an_image() {
+    for r in RUNTIMES {
+        let mut m = meta(Path::new(""), "t");
+        m.runtime = r.to_string();
+        m.version = default_version(r).into();
+        assert!(dockerfile(&m).unwrap().starts_with("FROM "), "{r}");
     }
 }

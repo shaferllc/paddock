@@ -32,25 +32,31 @@ fn is_ours_json(e: &Value) -> bool {
             && a[1..].iter().all(|f| {
                 matches!(
                     f.as_str(),
-                    Some("--allow-tinker" | "--allow-actions" | "--allow-manage")
+                    Some("--allow-tinker" | "--allow-actions" | "--allow-manage" | "--allow-boxes")
                 )
             })
     })
 }
 const LATEST_PROTOCOL: &str = "2025-06-18";
 const KNOWN_PROTOCOLS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+const INSTRUCTIONS: &str = "Inspect and debug the user's local paddock dev environment: .test sites, logs, dumps, mail, PHP versions, database/cache services, and the debug tools (queries and N+1, exceptions, requests, request timeline, performance, traces, webhooks, mocks, cron, flags, snapshots, load tests, page speed). Start with get_exceptions or get_queries when asked why something is slow or broken. The api_* tools read the management API (sites, projects, services, databases, PHP, runtimes, health). Tools that change state exist only when the user started the server with --allow-actions (debug tools) or --allow-manage (the machine: sites, services, databases, PHP). Destructive tools need a `confirm` argument naming the target; ask the user before using one.";
 /// Cap on any one tool's text, so a chatty log can't flood the model's context.
 const MAX_TEXT: usize = 60_000;
 
 // ============================================================ JSON-RPC server
 
 /// Serve MCP on stdin/stdout until the client closes the pipe.
-pub fn serve(home: Option<&str>, opts: McpOpts) -> Result<()> {
+pub fn serve(home: Option<&str>, mut opts: McpOpts) -> Result<()> {
+    opts.home = home.map(str::to_string);
     let tools = Tools {
         home: home.map(str::to_string),
         opts: opts.clone(),
         api: super::mcp_debug::Api::from_env(home),
+        session: super::mcp_boxes::session(),
     };
+    if opts.allow_boxes {
+        super::mcp_boxes::watch(tools.home.clone());
+    }
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
     for line in stdin.lock().lines() {
@@ -59,9 +65,14 @@ pub fn serve(home: Option<&str>, opts: McpOpts) -> Result<()> {
             continue;
         }
         if let Some(reply) = handle_line(&line, &opts, &|name, args| tools.call(name, args)) {
-            writeln!(out, "{reply}")?;
-            out.flush()?;
+            // A client that stopped reading is a client that left.
+            if writeln!(out, "{reply}").and_then(|()| out.flush()).is_err() {
+                break;
+            }
         }
+    }
+    if opts.allow_boxes {
+        paddock_core::boxes::agent::end_session(home, &tools.session);
     }
     Ok(())
 }
@@ -120,7 +131,7 @@ fn handle(
                     "protocolVersion": version,
                     "capabilities": { "tools": { "listChanged": false } },
                     "serverInfo": { "name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
-                    "instructions": "Inspect and debug the user's local paddock dev environment: .test sites, logs, dumps, mail, PHP versions, database/cache services, and the debug tools (queries and N+1, exceptions, requests, request timeline, performance, traces, webhooks, mocks, cron, flags, snapshots, load tests, page speed). Start with get_exceptions or get_queries when asked why something is slow or broken. The api_* tools read the management API (sites, projects, services, databases, PHP, runtimes, health). Tools that change state exist only when the user started the server with --allow-actions (debug tools) or --allow-manage (the machine: sites, services, databases, PHP). Destructive tools need a `confirm` argument naming the target; ask the user before using one.",
+                    "instructions": if opts.allow_boxes { super::mcp_boxes::INSTRUCTIONS } else { INSTRUCTIONS },
                 }),
             )
         }
@@ -187,6 +198,10 @@ pub(super) fn tool(
 }
 
 pub(super) fn tool_definitions(opts: &McpOpts) -> Vec<Value> {
+    // Boxes only, whatever else is set: that is the point of the mode.
+    if opts.allow_boxes {
+        return super::mcp_boxes::tools(opts.home.as_deref());
+    }
     let mut v = base_tool_definitions();
     v.extend(super::mcp_debug::read_tools());
     v.extend(super::mcp_manage::tools(opts.allow_manage));
@@ -324,6 +339,10 @@ pub struct McpOpts {
     pub allow_manage: bool,
     /// `--tinker-conn <id>` (repeatable): the only remote connections a model may name.
     pub tinker_conns: Vec<String>,
+    /// `paddock mcp --allow-boxes`: ONLY the box tools.
+    pub allow_boxes: bool,
+    /// The `--config-dir`, for what the box tools list depends on.
+    pub home: Option<String>,
 }
 
 fn tinker_tool_definitions(opts: &McpOpts) -> Vec<Value> {
@@ -472,7 +491,7 @@ fn tinker_argv(name: &str, args: &Value, opts: &McpOpts) -> Result<(Vec<String>,
 }
 
 /// Run this same binary with `argv`, feeding `stdin`. A runner that fails is a tool error.
-fn run_self(home: Option<&str>, argv: &[String], stdin: Option<&str>) -> Result<String> {
+pub(super) fn run_self(home: Option<&str>, argv: &[String], stdin: Option<&str>) -> Result<String> {
     use std::process::{Command, Stdio};
     let exe = std::env::current_exe().context("finding the paddock binary")?;
     let mut cmd = Command::new(exe);
@@ -485,7 +504,7 @@ fn run_self(home: Option<&str>, argv: &[String], stdin: Option<&str>) -> Result<
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("starting `paddock tinker`")?;
+        .context("starting `paddock`")?;
     if let Some(mut si) = child.stdin.take() {
         if let Some(text) = stdin {
             let _ = si.write_all(text.as_bytes());
@@ -506,6 +525,8 @@ struct Tools {
     home: Option<String>,
     opts: McpOpts,
     api: super::mcp_debug::Api,
+    /// Owner of the boxes made through this server.
+    session: String,
 }
 
 fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
@@ -536,6 +557,9 @@ impl Tools {
     }
 
     fn call(&self, name: &str, args: &Value) -> Result<String> {
+        if self.opts.allow_boxes {
+            return super::mcp_boxes::call(self.home(), name, args, &self.session);
+        }
         match name {
             "list_sites" => self.list_sites(),
             "read_logs" => self.read_logs(args),
@@ -920,6 +944,12 @@ impl Client {
         self.entry_flags(command, tinker, false, false)
     }
 
+    fn boxes_entry(self, command: &str) -> Value {
+        let mut v = self.entry_flags(command, false, false, false);
+        v["args"] = json!(["mcp", "--allow-boxes"]);
+        v
+    }
+
     fn entry_flags(self, command: &str, tinker: bool, actions: bool, manage: bool) -> Value {
         let mut args = vec!["mcp"];
         if tinker {
@@ -1023,7 +1053,7 @@ fn is_ours_toml(e: &toml_edit::Item) -> bool {
             && a.iter().skip(1).all(|v| {
                 matches!(
                     v.as_str(),
-                    Some("--allow-tinker" | "--allow-actions" | "--allow-manage")
+                    Some("--allow-tinker" | "--allow-actions" | "--allow-manage" | "--allow-boxes")
                 )
             })
     })
@@ -1037,6 +1067,14 @@ fn toml_install(existing: Option<&str>, command: &str) -> Result<String> {
 #[cfg(test)]
 fn toml_install_with(existing: Option<&str>, command: &str, tinker: bool) -> Result<String> {
     toml_install_flags(existing, command, tinker, false, false)
+}
+
+fn toml_boxes(existing: Option<&str>, command: &str) -> Result<String> {
+    let text = toml_install_flags(existing, command, false, false, false)?;
+    let mut doc: toml_edit::DocumentMut = text.parse()?;
+    let args: toml_edit::Array = ["mcp", "--allow-boxes"].into_iter().collect();
+    doc["mcp_servers"][SERVER_NAME]["args"] = toml_edit::value(args);
+    Ok(doc.to_string())
 }
 
 fn toml_install_flags(
@@ -1168,6 +1206,23 @@ fn confirm_tinker() -> Result<bool> {
     Ok(line.trim() == "yes")
 }
 
+fn confirm_boxes() -> Result<bool> {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {
+        bail!("--with-boxes lets an assistant start containers on this machine; run it in a terminal to confirm");
+    }
+    eprintln!(
+        "The assistant will be able to make isolated boxes (containers) and run commands in them:"
+    );
+    eprintln!(
+        "empty ones, and copies of sites you open with `paddock box allow <site>`. Nothing else."
+    );
+    eprint!("Allow that? [y/N] ");
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line)?;
+    Ok(matches!(line.trim(), "y" | "Y" | "yes"))
+}
+
 /// The interactive confirmation for `--with-manage`.
 fn confirm_manage() -> Result<bool> {
     use std::io::IsTerminal;
@@ -1206,8 +1261,12 @@ pub fn install(
     with_tinker: bool,
     with_actions: bool,
     with_manage: bool,
+    with_boxes: bool,
 ) -> Result<()> {
     let h = user_home(home)?;
+    if with_boxes && !confirm_boxes()? {
+        bail!("not enabling boxes for MCP; run again without --with-boxes");
+    }
     if with_manage && !confirm_manage()? {
         bail!("not enabling management for MCP; run again without --with-manage");
     }
@@ -1235,8 +1294,13 @@ pub fn install(
                 Format::Json { key } => json_install(
                     existing.as_deref(),
                     key,
-                    c.entry_flags(&command, with_tinker, with_actions, with_manage),
+                    if with_boxes {
+                        c.boxes_entry(&command)
+                    } else {
+                        c.entry_flags(&command, with_tinker, with_actions, with_manage)
+                    },
                 )?,
+                Format::Toml if with_boxes => toml_boxes(existing.as_deref(), &command)?,
                 Format::Toml => toml_install_flags(
                     existing.as_deref(),
                     &command,
@@ -1255,7 +1319,15 @@ pub fn install(
             }
         }
     }
-    println!("Restart the client to pick up the `{SERVER_NAME}` server (it runs `{command} mcp`).");
+    let flag = if with_boxes {
+        println!("The `{SERVER_NAME}` entry now serves the box tools only.");
+        " --allow-boxes"
+    } else {
+        ""
+    };
+    println!(
+        "Restart the client to pick up the `{SERVER_NAME}` server (it runs `{command} mcp{flag}`)."
+    );
     if failed > 0 {
         bail!("{failed} client(s) could not be configured");
     }
@@ -1780,8 +1852,18 @@ mod tests {
             false,
             false,
             false,
+            false,
         )
         .unwrap();
+        // `--with-boxes` writes the boxes-only server, and we still know it as ours.
+        let text = toml_boxes(None, "/x/paddock").unwrap();
+        assert!(
+            text.contains(r#"args = ["mcp", "--allow-boxes"]"#),
+            "{text}"
+        );
+        let entry = Client::ClaudeCode.boxes_entry("/x/paddock");
+        assert_eq!(entry["args"], json!(["mcp", "--allow-boxes"]));
+        assert!(is_ours_json(&entry));
         for c in ClientArg::All.clients() {
             let (path, fmt) = c.config(&home);
             let text = std::fs::read_to_string(&path).unwrap();

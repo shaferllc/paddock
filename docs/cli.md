@@ -163,6 +163,9 @@ Commands:
   logs      The app's output, or with --gateway what the box tried to reach
   diff      What changed in the box
   keep      Save the box's work as a branch in your repository. Never merges or pushes
+  allow     Let agents (`paddock mcp --allow-boxes`) make boxes of a site. No site: list them
+  deny      Withdraw a site from agents
+  audit     What agents did with boxes
   discard   Delete the box, its database and everything not kept
   start     Start a stopped box
   stop      Kill switch: stop a box (or every box) now
@@ -181,23 +184,25 @@ Options:
 ```text
 Copy a site into a new box and start it
 
-Usage: paddock box create [OPTIONS] <SITE> <TASK>
+Usage: paddock box create [OPTIONS] <SITE> [TASK]
 
 Arguments:
-  <SITE>  Site name or project folder to copy
-  <TASK>  What the box is for; it answers on `<site>--<task>.test`
+  <SITE>  Site name or project folder to copy. With --empty, the box's name
+  [TASK]  What the box is for; it answers on `<site>--<task>.test`
 
 Options:
+      --empty
+          No site: a new, empty git workspace, named `empty--<name>`
       --host <HOST>
           Target a specific dply host for this invocation (else the stored default)
       --json
           Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>
+          Override $HOME for config/socket resolution (testing / sandboxes)
       --net <NET>
           off, allow (registries and model APIs) or open (any public host) [default: allow]
       --allow-host <ALLOW_HOST>
           Another host the allow-list lets through (`.example.com` for subdomains)
-      --config-dir <CONFIG_DIR>
-          Override $HOME for config/socket resolution (testing / sandboxes)
       --model-port <MODEL_PORT>
           Let the box reach a local model on this machine's port (e.g. 11434)
       --agent <AGENT>
@@ -209,7 +214,7 @@ Options:
       --serve <SERVE>
           Command that serves the app on port 8000
       --runtime <RUNTIME>
-          php, node or base (default: detected)
+          What the image has (default: detected; base with --empty) [possible values: php, node, python, ruby, go, rust, base]
       --runtime-version <RUNTIME_VERSION>
 
       --no-capture
@@ -345,6 +350,57 @@ Arguments:
 Options:
       --branch <BRANCH>
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --to <TO>                  Empty boxes only: save to this folder, which must not exist yet
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock box allow`
+
+```text
+Let agents (`paddock mcp --allow-boxes`) make boxes of a site. No site: list them
+
+Usage: paddock box allow [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --keep                     Also let an agent save its own box's work as a branch there
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock box deny`
+
+```text
+Withdraw a site from agents
+
+Usage: paddock box deny [OPTIONS] <SITE>
+
+Arguments:
+  <SITE>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock box audit`
+
+```text
+What agents did with boxes
+
+Usage: paddock box audit [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --lines <LINES>            [default: 100]
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help
@@ -3475,6 +3531,7 @@ Options:
       --allow-tinker               Also expose the Tinker tools (they execute PHP in your sites; off unless you ask)
       --allow-actions              Also expose the tools that change local state (send test webhooks, add mocks, set flags, run load tests/audits, create snapshots, triage exceptions). Off unless you ask
       --allow-manage               Also expose the management tools that change this machine (link/unlink sites, PHP and runtimes, services and databases). Off unless you ask
+      --allow-boxes                Serve ONLY the box tools: the assistant makes and uses its own isolated boxes
       --tinker-conn <TINKER_CONN>  A saved Tinker connection id the assistant may name (repeatable; needs --allow-tinker)
   -h, --help                       Print help
 ```
@@ -3520,6 +3577,9 @@ Options:
 
       --with-manage
           Also register the management tools (asks for confirmation; they change and delete things)
+
+      --with-boxes
+          Register a boxes-only server: the assistant can make isolated boxes, nothing else
 
   -h, --help
           Print help (see a summary with '-h')
