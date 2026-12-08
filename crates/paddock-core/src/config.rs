@@ -354,7 +354,7 @@ impl ServicesConfig {
             Ok(raw) if raw.trim().is_empty() => Ok(Self::default()),
             Ok(raw) => toml::from_str(&raw).map_err(|source| CoreError::ConfigParse {
                 path: path.to_path_buf(),
-                source,
+                source: source.into(),
             }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(CoreError::io(path, e)),
@@ -481,7 +481,7 @@ impl LocalConfig {
             Ok(raw) if raw.trim().is_empty() => Ok(Self::default()),
             Ok(raw) => toml::from_str(&raw).map_err(|source| CoreError::ConfigParse {
                 path: path.to_path_buf(),
-                source,
+                source: source.into(),
             }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(CoreError::io(path, e)),

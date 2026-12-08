@@ -122,6 +122,7 @@ struct TempDir(PathBuf);
 impl TempDir {
     fn new() -> Result<TempDir> {
         let p = std::env::temp_dir().join(format!("paddock-run-{}", request::new_nonce()));
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut b = fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
