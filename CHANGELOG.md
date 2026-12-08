@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Browser logs (`paddock browser-logs on <site>`, opt-in): console messages and JavaScript errors reach the debug stream, from local requests only.
+- Worktree auto-start (`paddock worktree auto on <site>`, opt-in): a `git worktree add` is served as `<branch>.<site>.test` and gets the site's workers; repository-defined workers still wait for approval.
 - Pause a site (`paddock pause` / `unpause`, or the switch in its panel): it answers 503 and everything Paddock runs for it stops, with settings kept.
 - Workers: `paddock worker` and the site's Server tab keep any long-running command up per site, from `[workers]` in `paddock.toml` (same approval as repo actions) or typed by you, with a Stripe webhook listener preset (`paddock worker stripe`). See `docs/repo-commands.md`.
 - Boxes: `paddock box` and a Boxes screen make a disposable, isolated copy of a site (code, runtime, redacted database copy, `<site>--<task>.test`) for a coding agent, with an enforced network mode (off, allow-list by default, open), capture through remote ingest, a kill switch, and a diff you can keep as a branch or discard. Also in the API and MCP. Needs Docker Engine 28+. See `docs/boxes.md`.

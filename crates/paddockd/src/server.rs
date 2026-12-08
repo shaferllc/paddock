@@ -270,6 +270,9 @@ pub(crate) async fn dispatch(
         Request::QueueCtl { site, action, args } => {
             crate::queue::ctl(state, &site, &action, &args).await
         }
+        Request::SetWorktreeAuto { site, on } => {
+            mutate(state, |r| r.set_worktree_auto(&site, on)).await
+        }
         Request::SetPaused { site, on } => mutate(state, |r| r.set_paused(&site, on)).await,
         Request::WorkerCtl {
             site,

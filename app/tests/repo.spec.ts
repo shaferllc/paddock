@@ -69,3 +69,12 @@ test("a site can be paused and unpaused", async ({ page }) => {
   await side.getByRole("switch", { name: "Pause beacon" }).click();
   await expect(side).toContainText("Not served.");
 });
+
+test("browser logs are a per-site switch", async ({ page }) => {
+  await openApp(page, "sites");
+  await page.getByRole("button", { name: "beacon", exact: true }).first().click();
+  const sw = page.locator("dialog.side").getByRole("switch", { name: "Browser logs for beacon" });
+  await expect(sw).not.toBeChecked();
+  await sw.click();
+  await expect(sw).toBeChecked();
+});

@@ -464,6 +464,13 @@ pub enum Command {
         /// Site name (default: current directory's name).
         name: Option<String>,
     },
+    /// Send a site's browser console and JavaScript errors to the debug stream
+    /// (local requests only). Off by default, per site.
+    #[command(name = "browser-logs")]
+    BrowserLogs {
+        #[command(subcommand)]
+        command: DebugbarCmd,
+    },
     /// Custom supervised workers per site (any long-running command), from
     /// `[workers]` in `paddock.toml` or added here, plus a Stripe webhook listener.
     Worker {
@@ -2806,6 +2813,14 @@ pub enum ApiCmd {
 /// Git worktrees of a linked site, each served as `<branch>.<site>.test`.
 #[derive(Subcommand)]
 pub enum WorktreeCmd {
+    /// Notice `git worktree add` for a site: serve each new worktree and start
+    /// the workers the site has on. Off by default.
+    Auto {
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+        /// Site name (default: current directory's name).
+        site: Option<String>,
+    },
     /// Create a worktree for a branch and serve it.
     Add {
         /// Branch to check out (created from --base if it doesn't exist).

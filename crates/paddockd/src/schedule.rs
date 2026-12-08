@@ -345,6 +345,14 @@ pub fn shutdown() {
     }
 }
 
+pub fn is_enabled(site: &str) -> bool {
+    lock(global()).enabled_sites().iter().any(|s| s == site)
+}
+
+pub fn set_enabled(site: &str, on: bool) {
+    lock(global()).set_enabled(site, on);
+}
+
 pub fn infos(targets: &[Target]) -> Vec<ScheduleInfo> {
     let g = lock(global());
     targets.iter().filter_map(|t| g.info(t)).collect()

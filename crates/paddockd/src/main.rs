@@ -20,6 +20,7 @@
 mod access;
 mod apiclient;
 mod appserver;
+mod autoworktree;
 mod branchdb;
 mod ca;
 #[cfg(any(windows, test))]
@@ -46,6 +47,7 @@ mod fpm;
 mod frontend;
 mod interim;
 mod jetty;
+mod jscapture;
 mod langtrace;
 mod launchd;
 mod lighthouse;
@@ -415,6 +417,11 @@ fn main() -> anyhow::Result<()> {
             tokio::spawn(async move { siteworkers::watch(state).await })
         };
 
+        let worktree_task = {
+            let state = state.clone();
+            tokio::spawn(async move { autoworktree::watch(state).await })
+        };
+
         // Per-site `schedule:run`, on the minute.
         let schedule_task = {
             let state = state.clone();
@@ -441,6 +448,7 @@ fn main() -> anyhow::Result<()> {
         jetty_task.abort();
         events::daemon_stopped("shutdown");
         queue_task.abort();
+        worktree_task.abort();
         siteworkers_task.abort();
         schedule_task.abort();
         result

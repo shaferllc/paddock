@@ -324,6 +324,22 @@ impl Manager {
         Ok(msg)
     }
 
+    /// A worktree gets its parent's switched-on workers. Not Stripe: every
+    /// listener receives every event, so a second one would only duplicate.
+    fn copy(&mut self, from: &str, to: &str) {
+        let defs: BTreeMap<_, _> = self
+            .state
+            .get(from)
+            .into_iter()
+            .flatten()
+            .filter(|(_, d)| d.on && !matches!(d.source, WorkerSource::Stripe { .. }))
+            .map(|(n, d)| (n.clone(), d.clone()))
+            .collect();
+        if !defs.is_empty() {
+            self.state.entry(to.into()).or_default().extend(defs);
+        }
+    }
+
     /// Forget a give-up or a pending approval wait.
     fn reset(&mut self, key: &(String, String)) {
         if let Some(w) = self.workers.get_mut(key) {
@@ -451,6 +467,24 @@ pub fn kill_orphans() {
 
 pub fn shutdown() {
     mgr().shutdown();
+}
+
+pub fn copy(from: &str, to: &str) {
+    let mut m = mgr();
+    m.copy(from, to);
+    if let Err(e) = m.save() {
+        tracing::warn!("{e}");
+    }
+}
+
+/// Drop a site's workers; the next tick stops them.
+pub fn forget(site: &str) {
+    let mut m = mgr();
+    if m.state.remove(site).is_some() {
+        if let Err(e) = m.save() {
+            tracing::warn!("{e}");
+        }
+    }
 }
 
 /// Every site, and the names of those that may run something.

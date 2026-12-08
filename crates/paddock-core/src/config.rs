@@ -123,6 +123,9 @@ pub struct LocalConfig {
     /// Paused sites: kept registered, but not served and nothing supervised.
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub paused: std::collections::BTreeSet<String>,
+    /// Sites whose new git worktrees are linked and started automatically.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub worktree_auto: std::collections::BTreeSet<String>,
     /// Site name → project (a client or product). See [`crate::organize`].
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub projects: BTreeMap<String, String>,

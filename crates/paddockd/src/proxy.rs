@@ -222,6 +222,24 @@ pub(crate) async fn handle_boxed(
         .as_deref()
         .is_some_and(|n| paddock_core::boxes::is_box(None, n));
 
+    // Browser console capture (`paddock browser-logs on <site>`). Local requests
+    // only; anything else falls through to the app as if it did not exist.
+    let js_site = site_name.as_deref().filter(|site| {
+        !boxed
+            && !shared
+            && lan.is_none()
+            && !upgrade
+            && crate::jscapture::direct(req.headers())
+            && crate::jscapture::enabled(site)
+    });
+    if let Some(site) = js_site {
+        if req.uri().path() == crate::jscapture::PATH {
+            let (parts, body) = req.into_parts();
+            return Ok(crate::jscapture::receive(site, &parts.method, &parts.headers, body).await);
+        }
+    }
+    let js = js_site.is_some() && crate::debugbar::wants_request(req.method(), req.headers());
+
     // Debug bar (`paddock debugbar on <site>`): decided from the request, applied to the response.
     let bar = match site_name.as_deref() {
         Some(site)
@@ -322,6 +340,11 @@ pub(crate) async fn handle_boxed(
         None => response,
     };
     let response = crate::errorpage::apply(response, errpage).await;
+    let response = if js {
+        crate::jscapture::apply(response).await
+    } else {
+        response
+    };
 
     if let (Some(pre), Some(site)) = (pre, site_name.as_deref()) {
         crate::requests::finish(site, pre, &response, start.elapsed());

@@ -89,3 +89,98 @@ fn repo_workers_need_approval_and_user_workers_do_not() {
     sb.paddock_ok(&["worker", "off", "shop", "mine"]);
     wait_for("it to stop", || worker(&sb, "mine")["running"] == false);
 }
+
+#[test]
+fn a_new_git_worktree_is_served_and_repo_workers_still_wait_for_approval() {
+    if !common::have("git") {
+        return common::skip("git is not installed");
+    }
+    let sb = Sandbox::new("autowt");
+    let dir = sb.static_site("shop", "hi");
+    std::fs::write(
+        dir.join("paddock.toml"),
+        "[workers]\nssr = \"touch ran; exec sleep 300\"\n",
+    )
+    .unwrap();
+    let git = |args: &[&str]| {
+        let st = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(st.status.success(), "git {args:?}: {st:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "init"]);
+    sb.start_daemon();
+    sb.paddock_ok(&["link", dir.to_str().unwrap(), "--name", "shop"]);
+    // The parent's worker is approved and on; the worktree is a new folder.
+    let out = sb.paddock(&["worker", "on", "shop", "ssr"]);
+    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+    let token = text.rsplit("--approve ").next().unwrap();
+    let token = token.split_whitespace().next().unwrap();
+    sb.paddock_ok(&["worker", "on", "shop", "ssr", "--approve", token]);
+    sb.paddock_ok(&["worktree", "auto", "on", "shop"]);
+
+    let wt = sb.root.join("wt-login");
+    git(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "feat/login",
+        wt.to_str().unwrap(),
+    ]);
+    let names = |sb: &Sandbox| sb.json(&["sites"]).to_string();
+    wait_for("the worktree site", || {
+        names(&sb).contains("feat-login.shop")
+    });
+    let ssr = || sb.json(&["worker", "list", "feat-login.shop"])["workers"][0].clone();
+    wait_for("the copied worker", || ssr()["needs_approval"] == true);
+    assert!(!wt.join("ran").exists(), "unapproved repository code ran");
+
+    git(&["worktree", "remove", "--force", wt.to_str().unwrap()]);
+    wait_for("it to be unlinked", || {
+        !names(&sb).contains("feat-login.shop")
+    });
+}
+
+#[test]
+fn browser_logs_are_local_only_and_opt_in() {
+    use std::io::{Read, Write};
+    let sb = Sandbox::new("jslogs");
+    let dir = sb.static_site("shop", "<html><head></head><body>hi</body></html>");
+    sb.start_daemon();
+    sb.paddock_ok(&["link", dir.to_str().unwrap(), "--name", "shop"]);
+    let http = |req: String| {
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", sb.ports.http)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        s.write_all(req.as_bytes()).unwrap();
+        let mut out = Vec::new();
+        let _ = s.read_to_end(&mut out);
+        String::from_utf8_lossy(&out).into_owned()
+    };
+    let page = |extra: &str| {
+        http(format!(
+            "GET / HTTP/1.1\r\nHost: shop.test\r\nAccept: text/html\r\n{extra}Connection: close\r\n\r\n"
+        ))
+    };
+    let report = |extra: &str| {
+        let body = r#"{"level":"error","message":"boom-from-browser"}"#;
+        http(format!(
+            "POST /__paddock/js HTTP/1.1\r\nHost: shop.test\r\nOrigin: http://shop.test\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ))
+    };
+    assert!(!page("").contains("data-paddock-js"), "off by default");
+    sb.paddock_ok(&["browser-logs", "on", "shop"]);
+    assert!(page("").contains("data-paddock-js"));
+    assert!(report("").starts_with("HTTP/1.1 204"), "{}", report(""));
+    let tunnelled = "X-Forwarded-For: 203.0.113.9\r\n";
+    assert!(!page(tunnelled).contains("data-paddock-js"));
+    assert!(!report(tunnelled).starts_with("HTTP/1.1 204"));
+}

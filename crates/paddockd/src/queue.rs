@@ -665,6 +665,15 @@ async fn supervised(state: &crate::server::DaemonState) -> Vec<Target> {
         .collect()
 }
 
+pub fn is_enabled(site: &str) -> bool {
+    mgr().is_enabled(site)
+}
+
+/// Switch without the artisan check `ctl` does; a non-Laravel site is skipped by the tick.
+pub fn set_enabled(site: &str, on: bool) {
+    mgr().set_enabled(site, on);
+}
+
 /// Statuses for every PHP site that could have a worker.
 pub fn infos(targets: &[Target]) -> Vec<QueueInfo> {
     let mut m = mgr();

@@ -20,7 +20,7 @@
     },
     {
       "key": "MAIL_PORT",
-      "new": "60893",
+      "new": "62744",
       "old": null,
       "secret": false,
       "status": "add",
@@ -33,8 +33,8 @@
   "framework": "laravel_php",
   "notes": [
     "s3: no such service is set up (see `paddock service create`)",
-    "search: no such service is set up (see `paddock service create`)",
-    "database: using `postgres`; also running: mysql, mysql-3308"
+    "redis: no such service is set up (see `paddock service create`)",
+    "search: no such service is set up (see `paddock service create`)"
   ],
   "site": "shop",
   "wp_constants": []

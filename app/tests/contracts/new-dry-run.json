@@ -42,12 +42,12 @@
       "label": "Create the Laravel project"
     },
     {
-      "cmd": "<HOME>/Projects/Apps/desktop/dply-local/.claude/worktrees/agent-a8c3f002663bed1ec/target/debug/paddock link <SANDBOX>/parked/contract-probe --name contract-probe",
+      "cmd": "<HOME>/Projects/Apps/desktop/dply-local/.claude/worktrees/agent-a33f3c7fa1f2899c9/target/debug/paddock link <SANDBOX>/parked/contract-probe --name contract-probe",
       "id": "link",
       "label": "Add contract-probe.test to Paddock"
     },
     {
-      "cmd": "<HOME>/Projects/Apps/desktop/dply-local/.claude/worktrees/agent-a8c3f002663bed1ec/target/debug/paddock secure contract-probe",
+      "cmd": "<HOME>/Projects/Apps/desktop/dply-local/.claude/worktrees/agent-a33f3c7fa1f2899c9/target/debug/paddock secure contract-probe",
       "id": "secure",
       "label": "Turn on HTTPS"
     }

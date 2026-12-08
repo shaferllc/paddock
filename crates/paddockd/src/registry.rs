@@ -382,6 +382,58 @@ impl Registry {
         link.share_opts.share_auth.clone()
     }
 
+    pub fn set_worktree_auto(&mut self, site: &str, on: bool) -> Result<String> {
+        let site = site.to_lowercase();
+        let Some(found) = sites::resolve_one(&self.config, &site) else {
+            anyhow::bail!("no local site named `{site}`. See `paddock sites`.");
+        };
+        if on {
+            if !found.path.join(".git").is_dir() {
+                anyhow::bail!("`{site}` isn't the main checkout of a git repository");
+            }
+            crate::autoworktree::remember_existing(&site, &found.path);
+            self.config.worktree_auto.insert(site.clone());
+        } else {
+            self.config.worktree_auto.remove(&site);
+        }
+        self.save()?;
+        Ok(if on {
+            format!("New git worktrees of `{site}` will be served and started automatically.")
+        } else {
+            format!("Worktree auto-start off for `{site}`.")
+        })
+    }
+
+    /// Opted-in parents (not paused) with their folders, and every site's folder.
+    #[allow(clippy::type_complexity)]
+    pub fn worktree_auto_view(&self) -> (Vec<(String, PathBuf)>, Vec<(String, PathBuf)>) {
+        let all: Vec<(String, PathBuf)> = sites::resolve(&self.config)
+            .into_iter()
+            .map(|s| (s.name, s.path.canonicalize().unwrap_or(s.path)))
+            .collect();
+        let parents = all
+            .iter()
+            .filter(|(n, _)| {
+                self.config.worktree_auto.contains(n) && !self.config.paused.contains(n)
+            })
+            .cloned()
+            .collect();
+        (parents, all)
+    }
+
+    /// Link a worktree with its parent's PHP version and HTTPS setting.
+    pub fn link_worktree(&mut self, parent: &str, name: &str, path: &Path) -> Result<()> {
+        let from = sites::resolve_one(&self.config, parent);
+        self.link(Some(name), &path.to_string_lossy())?;
+        if let (Some(from), Some(link)) = (from, self.config.links.get_mut(name)) {
+            link.php = from.php;
+            link.secure = from.secure;
+            self.save()?;
+            self.reconcile_site(name);
+        }
+        Ok(())
+    }
+
     pub fn is_paused(&self, site: &str) -> bool {
         self.config.paused.contains(site)
     }
@@ -790,6 +842,7 @@ impl Registry {
                 let reverb = self.reverb_state(&s.name);
                 SiteInfo {
                     paused: self.config.paused.contains(&s.name),
+                    worktree_auto: self.config.worktree_auto.contains(&s.name),
                     command: None,
                     host: s.host(),
                     url: s.url(),
@@ -852,6 +905,7 @@ impl Registry {
             let secure = opts.map(|o| o.secure).unwrap_or(false);
             infos.push(SiteInfo {
                 paused: false,
+                worktree_auto: false,
                 command: opts.and_then(|o| o.command.clone()),
                 host: format!("{name}.{tld}"),
                 url: format!("{}://{name}.{tld}", if secure { "https" } else { "http" }),

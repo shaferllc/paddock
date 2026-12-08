@@ -88,6 +88,35 @@ The management API, dashboard and MCP run these too, behind the same approval; s
 - Stop leaves databases and Redis running (other sites use them) unless
   `--services`.
 
+## Browser console in the debug stream
+
+`paddock browser-logs on shop` adds a small script to the site's HTML pages.
+`console.*`, uncaught errors, rejected promises and resources that fail to load
+then appear in the Dumps view as `js` events.
+
+Only for a browser on this machine: nothing is added or accepted for a shared
+site, a LAN or tunnelled request, or a box. Pages that send a
+`Content-Security-Policy` are left alone. Reports are capped at 16 KB each and
+300 a minute per site.
+
+## Auto-start new worktrees
+
+`paddock worktree auto on shop` (or the switch in the site's worktree list)
+watches for `git worktree add` in that repository. Each worktree created after
+opting in is linked as `<branch>.shop.test` with the site's PHP version and
+HTTPS setting. Once its dependencies and `.env` are there, it gets the queue
+worker, scheduler and custom workers the site has on (not the Stripe listener,
+and not the dev server). Removing the worktree unlinks it.
+
+- A `[workers]` command waits for approval in the new folder.
+- Everything else (queue worker, scheduler, workers you typed) runs the new
+  branch's code without asking. Do not opt in if you check out branches you do
+  not trust.
+- Paddock does not write `.env` here. If you copy the site's, the worktree's
+  queue worker takes jobs from the same queue: give it its own.
+
+`paddock worktree add` is unchanged and still sets up `.env` and the database.
+
 ## Pause
 
 `paddock pause shop` keeps the site registered but answers 503 and stops its

@@ -226,6 +226,7 @@ function newPlan(args: string[]): Row {
   return { event: "plan", name, stack, stack_label: label, dir: `${parent}/${name}`, docroot: `${parent}/${name}`, url: `${secure ? "https" : "http"}://${name}.test`, db, db_name: dbn, missing, notes: db === "none" && stack.startsWith("laravel-") ? ["Laravel Go/Rust apps use a database server, so no database was set up. Pick PostgreSQL or MySQL to wire one in."] : [], steps,
     defaults: { dir: "/Users/tom/Sites", parked: "/Users/tom/Sites", db, tld: "test" }, machine: machine(), services: sql.map((s) => ({ name: s.name, engine: s.engine, port: s.port })), daemon_up: daemonUp };
 }
+const browserLogs = new Set<string>();
 let failedOnce = new Set<string>();
 /** A timed fake of `paddock new --json`. */
 export async function mockStream(args: string[], on: (e: Row) => void, opts: { stdin?: string; signal?: AbortSignal } = {}): Promise<number> {
@@ -301,6 +302,7 @@ export async function mockJson(args: string[]): Promise<any> {
     case "runtime": return runtimeJson(args, site);
     case "wp": { const s = site(args[2]); if (b !== "status" || !s) throw new DplError(`no site named \`${args[2]}\` (see \`paddock sites\`)`); return wpStatus(s); }
     case "doctor": return b ? siteDoctor(b) : doctor();
+    case "browser-logs": return [...browserLogs];
     case "repo": return { actions: repoActions(args[2]) };
     case "worker": return workerJson(args[2]);
     case "mcp": return mcpClients;
@@ -396,6 +398,8 @@ export async function mockRun(args: string[]): Promise<string> {
     case "preload": { const x = s(c); if (x && (b === "on" || b === "off")) x.preload = b === "on" ? "dpl-preload.php" : null; return "ok"; }
     case "dev": { const x = s(c); if (x) { x.dev_running = b !== "off"; x.dev_port = b === "off" ? null : 5173; } return "ok"; }
     case "worker": return workerRun(args);
+    case "browser-logs": { if (b === "on") browserLogs.add(c!); else browserLogs.delete(c!); return "ok"; }
+    case "worktree": { const x = s(args[3]); if (x && b === "auto") x.worktree_auto = c === "on"; return "ok"; }
     case "pause": case "unpause": { const x = s(b); if (x) x.paused = a === "pause"; return "ok"; }
     case "share": return shareRun(args);
     case "deploy": return deployRun(args);

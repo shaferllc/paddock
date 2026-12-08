@@ -468,6 +468,9 @@ fn run() -> Result<()> {
                     db,
                     open,
                 } => commands::worktree::add(home, branch, site, base, path, db, open),
+                WorktreeCmd::Auto { state, site } => {
+                    commands::worktree::auto(home, site, state == "on")
+                }
                 WorktreeCmd::List { site } => commands::worktree::list(home, site, args.json),
                 WorktreeCmd::Open { branch, site } => commands::worktree::open(home, branch, site),
                 WorktreeCmd::Remove {
@@ -511,6 +514,9 @@ fn run() -> Result<()> {
         Command::Queue { command } => commands::queue::run(home.as_deref(), args.json, command),
         Command::Pause { name } => commands::worker::pause(home.as_deref(), name, true),
         Command::Unpause { name } => commands::worker::pause(home.as_deref(), name, false),
+        Command::BrowserLogs { command } => {
+            commands::debugbar::browser_logs(home.as_deref(), command, args.json)
+        }
         Command::Worker { command } => commands::worker::run(home.as_deref(), args.json, command),
         Command::Schedule { command } => {
             commands::schedule::run(home.as_deref(), args.json, command)

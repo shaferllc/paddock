@@ -9,14 +9,37 @@ use paddock_core::debugbar;
 use crate::cli::DebugbarCmd;
 
 pub fn run(home: Option<&str>, cmd: DebugbarCmd, json: bool) -> Result<()> {
-    let path = debugbar::path(home)?;
+    toggle(
+        home,
+        debugbar::path(home)?,
+        "debug bar",
+        "debugbar",
+        cmd,
+        json,
+    )
+}
+
+/// `paddock browser-logs`: the same per-site switch, for console capture.
+pub fn browser_logs(home: Option<&str>, cmd: DebugbarCmd, json: bool) -> Result<()> {
+    let path = debugbar::browser_logs_path(home)?;
+    toggle(home, path, "browser logs", "browser-logs", cmd, json)
+}
+
+fn toggle(
+    home: Option<&str>,
+    path: std::path::PathBuf,
+    what: &str,
+    command: &str,
+    cmd: DebugbarCmd,
+    json: bool,
+) -> Result<()> {
     let mut sites = debugbar::load(&path);
     let (site, on) = match cmd {
         DebugbarCmd::Status => {
             if json {
                 println!("{}", serde_json::to_string_pretty(&sites)?);
             } else if sites.is_empty() {
-                println!("debug bar is off for every site (`paddock debugbar on <site>`)");
+                println!("{what}: off for every site (`paddock {command} on <site>`)");
             } else {
                 for s in &sites {
                     println!("{s}");
@@ -26,7 +49,7 @@ pub fn run(home: Option<&str>, cmd: DebugbarCmd, json: bool) -> Result<()> {
         }
         DebugbarCmd::Off { all: true, .. } => {
             debugbar::save(&Default::default(), &path)?;
-            println!("✓ debug bar off for every site");
+            println!("✓ {what} off for every site");
             return Ok(());
         }
         DebugbarCmd::On { site } => (site, true),
@@ -36,12 +59,12 @@ pub fn run(home: Option<&str>, cmd: DebugbarCmd, json: bool) -> Result<()> {
     if debugbar::set(&mut sites, &site, on).map_err(anyhow::Error::msg)? {
         debugbar::save(&sites, &path)?;
     } else if !on {
-        bail!("{site}: the debug bar was not on");
+        bail!("{site}: {what} was not on");
     }
     if on {
-        println!("✓ {site}: debug bar on (HTML pages only, live on the next page load; kill-switch: `paddock debugbar off --all`)");
+        println!("✓ {site}: {what} on (HTML pages only, live on the next page load; kill-switch: `paddock {command} off --all`)");
     } else {
-        println!("✓ {site}: debug bar off");
+        println!("✓ {site}: {what} off");
     }
     Ok(())
 }

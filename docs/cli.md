@@ -75,6 +75,7 @@ Commands:
   queue         Laravel queue workers and Horizon, supervised per site with the site's own PHP: `on`/`off`, `restart`, `status`, and the failed-jobs table (`failed`/`retry`/`flush`). `paddock queue` alone shows every site
   pause         Pause a site: it answers "paused" and its workers, dev server and tunnel stop. Settings are kept
   unpause       Undo `paddock pause`
+  browser-logs  Send a site's browser console and JavaScript errors to the debug stream (local requests only). Off by default, per site
   worker        Custom supervised workers per site (any long-running command), from `[workers]` in `paddock.toml` or added here, plus a Stripe webhook listener
   schedule      The Laravel scheduler per site: the daemon runs `schedule:run` every minute, on the minute. `on`/`off`/`status`/`run-now`
   profile       SPX flame-graph profiler per site. `paddock profile` with no subcommand shows each site's status; `on`/`off` toggle it; `open` launches the flame graphs
@@ -3828,11 +3829,30 @@ Serve each git worktree of a site on its own `<branch>.<site>.test`
 Usage: paddock worktree [OPTIONS] <COMMAND>
 
 Commands:
+  auto    Notice `git worktree add` for a site: serve each new worktree and start the workers the site has on. Off by default
   add     Create a worktree for a branch and serve it
   list    List a site's worktrees and the URL each is served on
   open    Open a worktree's site in the browser
   remove  Remove a worktree and unlink its site
   help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock worktree auto`
+
+```text
+Notice `git worktree add` for a site: serve each new worktree and start the workers the site has on. Off by default
+
+Usage: paddock worktree auto [OPTIONS] <STATE> [SITE]
+
+Arguments:
+  <STATE>  [possible values: on, off]
+  [SITE]   Site name (default: current directory's name)
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
@@ -4341,6 +4361,75 @@ Arguments:
   [NAME]  Site name (default: current directory's name)
 
 Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock browser-logs`
+
+```text
+Send a site's browser console and JavaScript errors to the debug stream (local requests only). Off by default, per site
+
+Usage: paddock browser-logs [OPTIONS] <COMMAND>
+
+Commands:
+  status  Show which sites have the bar on
+  on      Inject the bar into the site's HTML pages (live on the next page load)
+  off     Stop injecting it. `--all` is the kill-switch: every site, at once
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock browser-logs status`
+
+```text
+Show which sites have the bar on
+
+Usage: paddock browser-logs status [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock browser-logs on`
+
+```text
+Inject the bar into the site's HTML pages (live on the next page load)
+
+Usage: paddock browser-logs on [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock browser-logs off`
+
+```text
+Stop injecting it. `--all` is the kill-switch: every site, at once
+
+Usage: paddock browser-logs off [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --all
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)

@@ -81,6 +81,7 @@
     "tags": [],
     "url": "http://bare.test",
     "watch": true,
+    "worktree_auto": false,
     "xdebug": "off",
     "xdebug_installed": true
   },
@@ -139,6 +140,7 @@
     "tags": [],
     "url": "http://docs.test",
     "watch": true,
+    "worktree_auto": false,
     "xdebug": "off",
     "xdebug_installed": true
   },
@@ -224,6 +226,7 @@
     "tags": [],
     "url": "http://shop.test",
     "watch": true,
+    "worktree_auto": false,
     "xdebug": "off",
     "xdebug_installed": true
   }
