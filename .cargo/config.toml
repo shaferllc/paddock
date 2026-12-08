@@ -1,3 +1,10 @@
+# One build cache for every worktree (needs cargo 1.91+; older ones ignore it).
+# Final binaries still land in each worktree's ./target.
+[build]
+build-dir = "{cargo-cache-home}/build/paddock"
+# Not a real wrapper: do not remove. See the script.
+rustc-workspace-wrapper = ".cargo/per-worktree.sh"
+
 [env]
 # The CLI command enum is big enough that clap-derive overflows the 2 MB default test-thread stack.
 RUST_MIN_STACK = "16777216"

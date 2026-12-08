@@ -123,6 +123,11 @@ cargo build -p paddock --no-default-features
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
+All worktrees share one cargo build cache, `~/.cargo/build/paddock`
+(see `.cargo/config.toml`). Binaries still land in each worktree's `./target`.
+Builds from different worktrees wait for each other, and `cargo clean` in any
+one of them empties the cache for all.
+
 ## License
 
 Licensed under either of
