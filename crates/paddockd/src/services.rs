@@ -2077,9 +2077,18 @@ fn strip_definers(sql: &str) -> String {
         .collect()
 }
 
+/// One per database name, short enough for MySQL's 32 characters.
+fn limited_user(db: &str) -> String {
+    format!(
+        "pdk_{}",
+        &paddock_core::snapshot::sha256_hex(db.as_bytes())[..24]
+    )
+}
+
 /// Load a dump that came from outside: screened for client commands, into a
-/// database that must not exist yet, by a user that owns only that database.
-/// The user stays (locked) because views and triggers run as it.
+/// database that must not exist yet, by a new user that owns only that database.
+/// Returns `user password`: the app must connect as that user, because triggers,
+/// views and functions in the data run with the rights of whoever uses them.
 fn db_restore_limited(engine: Engine, port: u16, db: &str, file: &str) -> Result<String> {
     valid_db_name(db)?;
     let sql = std::fs::read_to_string(file).with_context(|| format!("reading {file}"))?;
@@ -2096,7 +2105,10 @@ fn db_restore_limited(engine: Engine, port: u16, db: &str, file: &str) -> Result
     if let Err(why) = screened {
         bail!("refusing to load this dump: {why}");
     }
-    let user: String = format!("pdk_{db}").chars().take(32).collect();
+    let user = limited_user(db);
+    let mut raw = [0u8; 18];
+    getrandom::getrandom(&mut raw).map_err(|e| anyhow::anyhow!("no randomness: {e}"))?;
+    let password: String = raw.iter().map(|b| format!("{b:02x}")).collect();
     let tool = client(engine, if pg { "psql" } else { "mysql" })?;
     let port_s = port.to_string();
     let feed = |args: &[&str], input: &str| -> Result<()> {
@@ -2123,13 +2135,15 @@ fn db_restore_limited(engine: Engine, port: u16, db: &str, file: &str) -> Result
         if pg_db_exists(port, db)? {
             bail!("`{db}` already exists");
         }
+        // No `IF NOT EXISTS`: a role that is already there is never reused.
         admin(&format!(
-            "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{user}') THEN CREATE ROLE \"{user}\"; END IF; END $$"
-        ))?;
-        admin(&format!(
-            "ALTER ROLE \"{user}\" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
-        ))?;
-        admin(&format!("CREATE DATABASE \"{db}\" OWNER \"{user}\""))?;
+            "CREATE ROLE \"{user}\" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '{password}'"
+        ))
+        .with_context(|| format!("creating the role for `{db}` (if left from an earlier import: DROP ROLE \"{user}\")"))?;
+        if let Err(e) = admin(&format!("CREATE DATABASE \"{db}\" OWNER \"{user}\"")) {
+            let _ = admin(&format!("DROP ROLE \"{user}\""));
+            return Err(e);
+        }
         let loaded = feed(
             &[
                 "-X",
@@ -2149,19 +2163,25 @@ fn db_restore_limited(engine: Engine, port: u16, db: &str, file: &str) -> Result
         );
         if loaded.is_err() {
             let _ = admin(&format!("DROP DATABASE \"{db}\""));
+            let _ = admin(&format!("DROP ROLE \"{user}\""));
         }
-        let _ = admin(&format!("ALTER ROLE \"{user}\" NOLOGIN"));
         loaded?;
     } else {
         let admin = |q: &str| feed(&["-h", "127.0.0.1", "-P", &port_s, "-uroot"], q);
-        // Without `IF NOT EXISTS`: an existing database stops us here.
+        // No `IF NOT EXISTS`: an existing database or user stops us here.
         admin(&format!("CREATE DATABASE `{db}`;"))?;
-        let grant = db.replace('_', "\\_");
         let account = format!("'{user}'@'127.0.0.1', '{user}'@'localhost'");
-        let loaded = admin(&format!(
-            "CREATE USER IF NOT EXISTS {account}; ALTER USER {account} ACCOUNT UNLOCK; GRANT ALL ON `{grant}`.* TO {account};"
-        ))
-        .and_then(|()| {
+        let create = format!(
+            "CREATE USER '{user}'@'127.0.0.1' IDENTIFIED BY '{password}', '{user}'@'localhost' IDENTIFIED BY '{password}';"
+        );
+        if let Err(e) = admin(&create) {
+            let _ = admin(&format!("DROP DATABASE `{db}`;"));
+            return Err(e).with_context(|| {
+                format!("creating the user for `{db}` (if left from an earlier import: DROP USER {account})")
+            });
+        }
+        let grant = db.replace('_', "\\_");
+        let loaded = admin(&format!("GRANT ALL ON `{grant}`.* TO {account};")).and_then(|()| {
             // Triggers from a non-SUPER user need this when binary logging is on.
             // Server-wide, so it is put back afterwards.
             let was = std::process::Command::new(&tool)
@@ -2181,6 +2201,8 @@ fn db_restore_limited(engine: Engine, port: u16, db: &str, file: &str) -> Result
                     &port_s,
                     "-u",
                     &user,
+                    // Local, throwaway-grade secret, visible in argv only while loading.
+                    &format!("--password={password}"),
                     db,
                 ],
                 &strip_definers(&sql),
@@ -2192,11 +2214,11 @@ fn db_restore_limited(engine: Engine, port: u16, db: &str, file: &str) -> Result
         });
         if loaded.is_err() {
             let _ = admin(&format!("DROP DATABASE `{db}`;"));
+            let _ = admin(&format!("DROP USER {account};"));
         }
-        let _ = admin(&format!("ALTER USER {account} ACCOUNT LOCK;"));
         loaded?;
     }
-    Ok(format!("Restored `{db}` from {file}."))
+    Ok(format!("{user} {password}"))
 }
 
 /// Restore a dump so a bad dump can't leave a half-loaded live database.
@@ -3251,6 +3273,13 @@ mod branch_db_tests {
 
 #[cfg(test)]
 mod definer_tests {
+    #[test]
+    fn long_database_names_do_not_share_a_user() {
+        let a = super::limited_user(&format!("{}_one", "x".repeat(40)));
+        let b = super::limited_user(&format!("{}_two", "x".repeat(40)));
+        assert!(a != b && a.len() <= 32 && a.starts_with("pdk_"), "{a} {b}");
+    }
+
     #[test]
     fn definers_are_removed_from_schema_lines_only() {
         let sql = "CREATE DEFINER=`root`@`%` PROCEDURE p()\n/*!50003 CREATE*/ /*!50017 DEFINER=`a`@`b`*/ /*!50003 TRIGGER t\nINSERT INTO x VALUES ('DEFINER=`root`@`%`');\n";

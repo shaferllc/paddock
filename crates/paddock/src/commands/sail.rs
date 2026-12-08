@@ -21,6 +21,7 @@ use serde_json::Value;
 use crate::daemon;
 
 const LABEL: &str = "dev.paddock.import=1";
+const CREATED: &str = "(a limited user made at import)";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Db {
@@ -567,7 +568,12 @@ fn target(home: Option<&str>, db: &Db, into: Option<&str>) -> Result<(String, u1
     Ok((s.name.clone(), s.port))
 }
 
-fn import_db(home: Option<&str>, plan: &Plan, db: &Db, into: Option<&str>) -> Result<()> {
+fn import_db(
+    home: Option<&str>,
+    plan: &Plan,
+    db: &Db,
+    into: Option<&str>,
+) -> Result<(String, String)> {
     let (service, port) = target(home, db, into)?;
     let engine = if db.engine == "postgres" {
         "postgres"
@@ -600,22 +606,33 @@ fn import_db(home: Option<&str>, plan: &Plan, db: &Db, into: Option<&str>) -> Re
     println!("Copying `{}` out of {} ...", db.database, db.source);
     let result = dump(&plan.project, Path::new(&plan.dir), db, &out).and_then(|()| {
         println!("Loading it into {service} ...");
-        call(home, req("restore-limited", Some(&out))).map(|_| ())
+        match call(home, req("restore-limited", Some(&out)))? {
+            Response::Message { text } => text
+                .split_once(' ')
+                .map(|(u, p)| (u.to_string(), p.to_string()))
+                .context("no user came back from the import"),
+            other => bail!("unexpected reply: {other:?}"),
+        }
     });
     let _ = std::fs::remove_file(&out);
-    result?;
+    let (user, password) = result?;
     println!("Imported `{}` into {service} (port {port}).", db.database);
-    Ok(())
+    println!("Connect as user {user}, password {password}.");
+    println!(
+        "Triggers, views and functions in this data run with the rights of whoever uses them: do not use it as postgres/root unless you trust the project."
+    );
+    Ok((user, password))
 }
 
+/// The user and password are filled in by the import: never the superuser,
+/// which would run whatever triggers and functions the data carries.
 fn db_env(db: &Db, port: u16) -> Vec<(String, String)> {
-    let pg = db.engine == "postgres";
     [
         ("DB_HOST", "127.0.0.1".to_string()),
         ("DB_PORT", port.to_string()),
         ("DB_DATABASE", db.database.clone()),
-        ("DB_USERNAME", if pg { "postgres" } else { "root" }.into()),
-        ("DB_PASSWORD", String::new()),
+        ("DB_USERNAME", CREATED.to_string()),
+        ("DB_PASSWORD", CREATED.to_string()),
     ]
     .map(|(k, v)| (k.to_string(), v))
     .to_vec()
@@ -663,9 +680,11 @@ pub fn run(home: Option<&str>, o: Opts) -> Result<()> {
     let site = paddock_core::sites::name_for(&dir).context("no site name for that folder")?;
     let (mut plan, token) = discover(&dir, &site)?;
     // The database `.env` entries need the port Paddock will actually use.
+    let mut env_db = None;
     for db in &plan.databases {
         if let Ok((_, port)) = target(home, db, o.into) {
             plan.env.extend(db_env(db, port));
+            env_db = Some(db.compose_service.clone());
             break;
         }
     }
@@ -733,14 +752,28 @@ pub fn run(home: Option<&str>, o: Opts) -> Result<()> {
         }
     }
     let mut failed = false;
+    let mut login = None;
     for db in &plan.databases {
-        if let Err(e) = import_db(home, &plan, db, o.into) {
-            println!("Could not import `{}`: {e:#}", db.database);
-            failed = true;
+        match import_db(home, &plan, db, o.into) {
+            Ok(made) if env_db.as_ref() == Some(&db.compose_service) => login = Some(made),
+            Ok(_) => {}
+            Err(e) => {
+                println!("Could not import `{}`: {e:#}", db.database);
+                failed = true;
+            }
         }
     }
     if failed {
         bail!("some data was not imported; .env was left alone");
+    }
+    if let Some((user, password)) = login {
+        for (k, v) in &mut plan.env {
+            match k.as_str() {
+                "DB_USERNAME" => v.clone_from(&user),
+                "DB_PASSWORD" => v.clone_from(&password),
+                _ => {}
+            }
+        }
     }
     if o.write_env && !plan.env.is_empty() {
         let backup = write_env(&dir, &plan.env)?;

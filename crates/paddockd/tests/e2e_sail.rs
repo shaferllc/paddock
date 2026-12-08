@@ -195,6 +195,10 @@ fn run(c: Case) {
         "{env}"
     );
     assert!(Path::new(&dir.join(".env.sail-backup")).is_file());
+    assert!(
+        env.contains("DB_USERNAME=pdk_") && !env.contains("DB_PASSWORD=\n"),
+        "{env}"
+    );
     let (_, left) = docker(&[
         "volume",
         "ls",

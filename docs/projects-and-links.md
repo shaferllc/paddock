@@ -84,9 +84,12 @@ or `mariadb` image matching the data (so data needing extensions such as
 pgvector or PostGIS cannot be dumped). Data folders must resolve inside the
 project; external volumes, and volumes created from another folder, are
 refused. A dump containing client commands or file/program access is refused,
-and it is loaded by a locked-afterwards user (`pdk_<database>`) that owns only
-that database. Triggers and functions in the data still run with the rights of
-whoever uses them, as with any imported database.
+and it is loaded by a new user (`pdk_<hash of the database name>`) that owns
+only that database. `--write-env` points the app at that user with a generated
+password, never at `postgres`/`root`; an existing user of that name is refused.
+Triggers, views and functions in the data run with the rights of whoever uses
+them, so opening an untrusted import as `postgres`/`root` (including Paddock's
+own database browser) runs them with full rights.
 
 The source is only read: its volume is mounted read-only and copied into a
 temporary volume, a temporary server with no network dumps that copy, and both

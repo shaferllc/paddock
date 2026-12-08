@@ -29,7 +29,7 @@ const mk = (name: string, o: Row = {}): Row => ({
   name, host: `${name}.test`, url: `http://${name}.test`, path: `/Users/tom/Projects/${name}`, docroot: `/Users/tom/Projects/${name}/public`,
   source: "linked", php: "8.4", secure: true, serving: true, command: null, runtime: null, watch: true, framework: "Laravel 12", requires_php: "^8.2",
   xdebug: "off", xdebug_installed: true, profile: false, profile_installed: true, preload: null, php_ext_on: [], php_ext_off: [], node: "22.11.0", node_source: ".nvmrc", node_agent: "npm", node_agent_source: "package-lock.json",
-  dev: null, dev_running: false, dev_port: null, kind: "php", node_framework: "Vite (^6)", stack: null, tags: [], project: null, group: null, links: {}, database: null, db_branch: null, site_type: null, site_type_label: null, suggested_type: null, suggested_label: null, ...o,
+  dev: null, dev_running: false, dev_port: null, paused: false, worktree_auto: false, kind: "php", node_framework: "Vite (^6)", stack: null, tags: [], project: null, group: null, links: {}, database: null, db_branch: null, site_type: null, site_type_label: null, suggested_type: null, suggested_label: null, ...o,
 });
 const sites: Row[] = [
   mk("beacon", { tags: ["client", "billing"], database: "beacon", db_branch: "main", runtime: "octane-frankenphp", php: "8.5", xdebug: "debug", framework: "Laravel 12 + Livewire" }),
