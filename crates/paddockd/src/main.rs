@@ -20,6 +20,7 @@
 mod access;
 mod apiclient;
 mod appserver;
+mod autoworktree;
 mod branchdb;
 mod ca;
 #[cfg(any(windows, test))]
@@ -46,6 +47,7 @@ mod fpm;
 mod frontend;
 mod interim;
 mod jetty;
+mod jscapture;
 mod langtrace;
 mod launchd;
 mod lighthouse;
@@ -74,6 +76,7 @@ mod schedule;
 mod server;
 mod services;
 mod shareauth;
+mod siteworkers;
 mod sms;
 mod snapshots;
 mod storage;
@@ -207,6 +210,7 @@ fn main() -> anyhow::Result<()> {
                 // `exit` skips the normal shutdown path, so stop the supervised
                 // workers here or they outlive the daemon.
                 queue::shutdown();
+                siteworkers::shutdown();
                 schedule::shutdown();
                 events::daemon_stopped("SIGTERM");
                 std::process::exit(0);
@@ -243,6 +247,7 @@ fn main() -> anyhow::Result<()> {
         jetty::Tunnels::kill_orphans();
         // And queue workers / Horizon, for the same reason.
         queue::kill_orphans();
+        siteworkers::kill_orphans();
 
         // Build the site registry and start backends for the saved config.
         // Before the first reconcile: it starts the mock servers and needs the runtime.
@@ -422,6 +427,17 @@ fn main() -> anyhow::Result<()> {
             tokio::spawn(async move { queue::watch(state).await })
         };
 
+        // Custom per-site workers and the Stripe listener.
+        let siteworkers_task = {
+            let state = state.clone();
+            tokio::spawn(async move { siteworkers::watch(state).await })
+        };
+
+        let worktree_task = {
+            let state = state.clone();
+            tokio::spawn(async move { autoworktree::watch(state).await })
+        };
+
         // Per-site `schedule:run`, on the minute.
         let schedule_task = {
             let state = state.clone();
@@ -431,6 +447,7 @@ fn main() -> anyhow::Result<()> {
         let result = server::run(state).await;
         snapshots_task.abort();
         queue::shutdown();
+        siteworkers::shutdown();
         schedule::shutdown();
 
         proxy_task.abort();
@@ -447,6 +464,8 @@ fn main() -> anyhow::Result<()> {
         jetty_task.abort();
         events::daemon_stopped("shutdown");
         queue_task.abort();
+        worktree_task.abort();
+        siteworkers_task.abort();
         schedule_task.abort();
         result
     })

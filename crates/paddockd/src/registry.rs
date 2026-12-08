@@ -382,6 +382,101 @@ impl Registry {
         link.share_opts.share_auth.clone()
     }
 
+    pub fn set_worktree_auto(&mut self, site: &str, on: bool) -> Result<String> {
+        let site = site.to_lowercase();
+        let Some(found) = sites::resolve_one(&self.config, &site) else {
+            anyhow::bail!("no local site named `{site}`. See `paddock sites`.");
+        };
+        if on {
+            if !found.path.join(".git").is_dir() {
+                anyhow::bail!("`{site}` isn't the main checkout of a git repository");
+            }
+            crate::autoworktree::remember_existing(&site, &found.path);
+            self.config.worktree_auto.insert(site.clone());
+        } else {
+            self.config.worktree_auto.remove(&site);
+        }
+        self.save()?;
+        Ok(if on {
+            format!("New git worktrees of `{site}` will be served and started automatically.")
+        } else {
+            format!("Worktree auto-start off for `{site}`.")
+        })
+    }
+
+    /// Opted-in parents (not paused) with their folders, and every site's folder.
+    #[allow(clippy::type_complexity)]
+    pub fn worktree_auto_view(&self) -> (Vec<(String, PathBuf)>, Vec<(String, PathBuf)>) {
+        let all: Vec<(String, PathBuf)> = sites::resolve(&self.config)
+            .into_iter()
+            .map(|s| (s.name, s.path.canonicalize().unwrap_or(s.path)))
+            .collect();
+        let parents = all
+            .iter()
+            .filter(|(n, _)| {
+                self.config.worktree_auto.contains(n) && !self.config.paused.contains(n)
+            })
+            .cloned()
+            .collect();
+        (parents, all)
+    }
+
+    /// Link a worktree with its parent's PHP version and HTTPS setting.
+    pub fn link_worktree(&mut self, parent: &str, name: &str, path: &Path) -> Result<()> {
+        let from = sites::resolve_one(&self.config, parent);
+        self.link(Some(name), &path.to_string_lossy())?;
+        if let (Some(from), Some(link)) = (from, self.config.links.get_mut(name)) {
+            link.php = from.php;
+            link.secure = from.secure;
+            self.save()?;
+            self.reconcile_site(name);
+        }
+        Ok(())
+    }
+
+    pub fn is_paused(&self, site: &str) -> bool {
+        self.config.paused.contains(site)
+    }
+
+    pub fn set_paused(&mut self, site: &str, on: bool) -> Result<String> {
+        let site = site.to_lowercase();
+        if !sites::resolve(&self.config).iter().any(|s| s.name == site) {
+            anyhow::bail!("no local site named `{site}`. See `paddock sites`.");
+        }
+        let changed = if on {
+            self.config.paused.insert(site.clone())
+        } else {
+            self.config.paused.remove(&site)
+        };
+        if changed {
+            self.save()?;
+            // A full pass: it is what stops (or restores) every side-car.
+            self.reconcile();
+        }
+        Ok(if on {
+            format!("`{site}` is paused. `paddock unpause {site}` brings it back.")
+        } else {
+            format!("`{site}` is running again.")
+        })
+    }
+
+    /// A paused site keeps its settings but is given nothing to run.
+    fn quiet(&self, mut site: ResolvedSite) -> ResolvedSite {
+        if self.config.paused.contains(&site.name) {
+            site.dev = None;
+            site.share = None;
+            site.runtime = None;
+        }
+        site
+    }
+
+    /// [`Self::worker_targets`] without paused sites, for the supervisors.
+    pub fn supervised_targets(&self) -> Vec<(String, PathBuf, PathBuf, Option<String>)> {
+        let mut t = self.worker_targets();
+        t.retain(|t| !self.is_paused(&t.0));
+        t
+    }
+
     /// Whether the site has a tunnel switched on.
     pub fn is_shared(&self, site: &str) -> bool {
         self.config
@@ -503,7 +598,34 @@ impl Registry {
                     None => (sh::QUICK_MARKER.to_string(), sh::PROVIDER_CLOUDFLARE),
                 }
             }
-            other => anyhow::bail!("unknown provider `{other}` — use `jetty` or `cloudflare`"),
+            other => {
+                let Some(tool) = sh::AGENTS.into_iter().find(|a| *a == other) else {
+                    anyhow::bail!(
+                        "unknown provider `{other}` — use jetty, cloudflare, ngrok, expose or pinggy"
+                    )
+                };
+                if crate::jetty::agent_bin(tool).is_none() {
+                    anyhow::bail!("{}", crate::jetty::install_hint(tool));
+                }
+                let given =
+                    |v: Option<&str>| v.map(|v| v.trim().to_lowercase()).filter(|v| !v.is_empty());
+                let name = match (tool, given(label), given(hostname)) {
+                    (_, None, None) => None,
+                    (sh::PROVIDER_NGROK, None, Some(h)) if sh::valid_hostname(&h) => Some(h),
+                    (sh::PROVIDER_EXPOSE, Some(l), None)
+                        if l.len() <= 63
+                            && !l.starts_with('-')
+                            && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') =>
+                    {
+                        Some(l)
+                    }
+                    _ => anyhow::bail!(
+                        "ngrok takes --hostname (a domain on your account), Expose takes --label \
+                         (a subdomain), Pinggy takes neither"
+                    ),
+                };
+                (name.unwrap_or_else(|| sh::QUICK_MARKER.to_string()), tool)
+            }
         };
 
         let (new_auth, password) = match auth {
@@ -530,6 +652,13 @@ impl Registry {
         self.reconcile();
 
         let (message, url) = match (provider, share.as_str()) {
+            (p, _) if sh::AGENTS.contains(&p) => (
+                format!(
+                    "`{site}` is being shared through {p}. The URL appears in `paddock share` in \
+                     a few seconds."
+                ),
+                None,
+            ),
             (sh::PROVIDER_JETTY, l) => {
                 let url = format!("https://{l}.tunnels.usejetty.online");
                 (format!("`{site}` is shared at {url}"), Some(url))
@@ -750,6 +879,8 @@ impl Registry {
                 let dev_port = self.devservers.port(&s.name);
                 let reverb = self.reverb_state(&s.name);
                 SiteInfo {
+                    paused: self.config.paused.contains(&s.name),
+                    worktree_auto: self.config.worktree_auto.contains(&s.name),
                     command: None,
                     host: s.host(),
                     url: s.url(),
@@ -811,6 +942,8 @@ impl Registry {
             let opts = self.config.proxy_opts.get(name);
             let secure = opts.map(|o| o.secure).unwrap_or(false);
             infos.push(SiteInfo {
+                paused: false,
+                worktree_auto: false,
                 command: opts.and_then(|o| o.command.clone()),
                 host: format!("{name}.{tld}"),
                 url: format!("{}://{name}.{tld}", if secure { "https" } else { "http" }),
@@ -895,7 +1028,10 @@ impl Registry {
         let _timer = crate::events::time_reconcile();
         self.tlds = self.config.tlds();
         self.sync_mocks();
-        let resolved = sites::resolve(&self.config);
+        let resolved: Vec<ResolvedSite> = sites::resolve(&self.config)
+            .into_iter()
+            .map(|s| self.quiet(s))
+            .collect();
 
         // Detect PHP ONCE per reconcile — `php::detect()` spawns a process per
         // installed version, so resolving it per-site (previously twice each)
@@ -1054,12 +1190,14 @@ impl Registry {
 
         // Laravel Reverb side-cars (lazy: they start on the first websocket hit).
         for (site, bin) in resolved.iter().zip(&site_bins) {
-            self.ensure_reverb(site, bin);
+            if !self.config.paused.contains(&site.name) {
+                self.ensure_reverb(site, bin);
+            }
         }
         let reverb_keep: BTreeSet<String> = resolved
             .iter()
             .map(|s| s.name.clone())
-            .filter(|n| self.config.reverb.contains(n))
+            .filter(|n| self.config.reverb.contains(n) && !self.config.paused.contains(n))
             .collect();
         self.reverb.retain(&reverb_keep);
 
@@ -1117,7 +1255,7 @@ impl Registry {
     /// are still stopped without resolving anybody else.
     pub fn reconcile_site(&mut self, name: &str) {
         let name = name.to_lowercase();
-        match sites::resolve_one(&self.config, &name) {
+        match sites::resolve_one(&self.config, &name).map(|s| self.quiet(s)) {
             Some(site) => {
                 // Binary from the cached detection; a pin to a version that
                 // appeared since the last full reconcile triggers ONE refresh.
@@ -1174,7 +1312,11 @@ impl Registry {
                     }
                 }
 
-                self.ensure_reverb(&site, &bin);
+                if self.config.paused.contains(&site.name) {
+                    self.reverb.remove(&site.name);
+                } else {
+                    self.ensure_reverb(&site, &bin);
+                }
 
                 let project = sites::detect_project(&site.path);
                 let suggestion = suggest_adapter(
@@ -2549,6 +2691,17 @@ impl Registry {
                 )
             })
             .collect()
+    }
+
+    /// The URL a local process uses to reach a site.
+    pub fn local_url(&self, name: &str) -> String {
+        let host = format!("{name}.{}", self.primary_tld());
+        let secure = sites::resolve_one(&self.config, name).is_some_and(|s| s.secure);
+        match (secure, self.http_port) {
+            (true, _) => format!("https://{host}"),
+            (false, 80) => format!("http://{host}"),
+            (false, p) => format!("http://{host}:{p}"),
+        }
     }
 
     /// Every supervised Octane server's current state.

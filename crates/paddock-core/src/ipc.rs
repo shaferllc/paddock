@@ -411,6 +411,19 @@ pub enum Request {
         #[serde(default)]
         args: Vec<String>,
     },
+    /// `paddock worktree auto on|off`.
+    SetWorktreeAuto { site: String, on: bool },
+    /// `paddock pause` / `unpause`.
+    SetPaused { site: String, on: bool },
+    /// Custom per-site workers. `action`: list, add, stripe, remove, on, off, restart.
+    WorkerCtl {
+        site: String,
+        action: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        source: Option<crate::workers::WorkerSource>,
+    },
     /// List a site's failed jobs.
     QueueFailed { site: String },
     /// `action` ∈ on|off|run-now.
@@ -496,6 +509,9 @@ pub enum Response {
         message: String,
     },
 
+    SiteWorkers {
+        workers: Vec<crate::workers::CustomWorkerInfo>,
+    },
     /// Queue workers and schedulers, one entry per site that has either.
     Workers {
         queues: Vec<crate::workers::QueueInfo>,
@@ -753,6 +769,12 @@ pub struct SiteInfo {
     pub php: Option<String>,
     #[serde(default)]
     pub secure: bool,
+    /// `paddock pause`: answers 503 and runs nothing.
+    #[serde(default)]
+    pub paused: bool,
+    /// New git worktrees of this site are linked and started automatically.
+    #[serde(default)]
+    pub worktree_auto: bool,
     /// True when a PHP backend is currently running for this site.
     #[serde(default)]
     pub serving: bool,

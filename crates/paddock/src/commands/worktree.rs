@@ -570,3 +570,9 @@ pub fn remove(
     }
     Ok(())
 }
+
+/// `paddock worktree auto on|off`.
+pub fn auto(home: Option<&str>, site: Option<String>, on: bool) -> Result<()> {
+    let site = super::queue::site_or_cwd(site)?;
+    say(daemon::call(Request::SetWorktreeAuto { site, on }, home)?)
+}

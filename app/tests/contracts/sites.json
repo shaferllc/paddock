@@ -26,6 +26,7 @@
     "node_framework": null,
     "node_source": null,
     "path": "<SANDBOX>/sites/bare",
+    "paused": false,
     "php": null,
     "php_ext_off": [],
     "php_ext_on": [],
@@ -80,6 +81,7 @@
     "tags": [],
     "url": "http://bare.test",
     "watch": true,
+    "worktree_auto": false,
     "xdebug": "off",
     "xdebug_installed": true
   },
@@ -110,6 +112,7 @@
     "node_framework": null,
     "node_source": null,
     "path": "<SANDBOX>/sites/docs",
+    "paused": false,
     "php": null,
     "php_ext_off": [],
     "php_ext_on": [],
@@ -137,6 +140,7 @@
     "tags": [],
     "url": "http://docs.test",
     "watch": true,
+    "worktree_auto": false,
     "xdebug": "off",
     "xdebug_installed": true
   },
@@ -167,6 +171,7 @@
     "node_framework": null,
     "node_source": null,
     "path": "<SANDBOX>/sites/shop",
+    "paused": false,
     "php": null,
     "php_ext_off": [],
     "php_ext_on": [],
@@ -221,6 +226,7 @@
     "tags": [],
     "url": "http://shop.test",
     "watch": true,
+    "worktree_auto": false,
     "xdebug": "off",
     "xdebug_installed": true
   }

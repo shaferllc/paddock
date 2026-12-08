@@ -47,3 +47,48 @@ test("reset asks before anything, and a project starts from its overview", async
   await dlg(page, "acme").getByRole("button", { name: "Stop all" }).click();
   await expect(dlg(page, "Stop acme")).toContainText("stop finished.");
 });
+
+test("a worker from paddock.toml asks for approval; your own and Stripe do not", async ({ page }) => {
+  await openApp(page, "sites");
+  await page.getByRole("button", { name: "beacon", exact: true }).first().click();
+  const side = page.locator("dialog.side");
+  await side.getByRole("tab", { name: "Server" }).click();
+  await side.getByRole("switch", { name: "Worker ssr" }).click();
+  await expect(dlg(page, "Start ssr")).toContainText("Only continue if you trust it");
+  await dlg(page, "Start ssr").getByRole("button", { name: "Trust and run" }).click();
+  await expect(dlg(page, "Start ssr")).toContainText("finished");
+  await dlg(page, "Start ssr").getByRole("button", { name: "Close" }).last().click();
+  await side.getByRole("button", { name: "Listen for Stripe webhooks" }).click();
+  await expect(side.getByRole("switch", { name: "Worker stripe" })).toBeChecked();
+});
+
+test("a site can be paused and unpaused", async ({ page }) => {
+  await openApp(page, "sites");
+  await page.getByRole("button", { name: "beacon", exact: true }).first().click();
+  const side = page.locator("dialog.side");
+  await side.getByRole("switch", { name: "Pause beacon" }).click();
+  await expect(side).toContainText("Not served.");
+});
+
+test("browser logs are a per-site switch", async ({ page }) => {
+  await openApp(page, "sites");
+  await page.getByRole("button", { name: "beacon", exact: true }).first().click();
+  const sw = page.locator("dialog.side").getByRole("switch", { name: "Browser logs for beacon" });
+  await expect(sw).not.toBeChecked();
+  await sw.click();
+  await expect(sw).toBeChecked();
+});
+
+test("a Sail project is previewed before it is imported", async ({ page }) => {
+  await openApp(page, "sites");
+  await page.getByRole("button", { name: "Import from Sail" }).click();
+  const d = dlg(page, "Import from Sail");
+  await d.getByRole("textbox", { name: "Project folder" }).fill("/Users/tom/Projects/shop");
+  await d.getByRole("button", { name: "Preview" }).click();
+  await expect(d.getByLabel("Import plan")).toContainText("read-only");
+  await d.getByRole("button", { name: "Import", exact: true }).click();
+  const confirm = dlg(page, "Import shop?");
+  await expect(confirm).toContainText("official postgres:17 image");
+  await confirm.getByRole("button", { name: "Trust and import" }).click();
+  await expect(d.getByLabel("Import plan")).toContainText("Imported");
+});

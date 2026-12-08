@@ -263,7 +263,27 @@ fn dispatch(args: Cli) -> Result<()> {
             tool,
             apply,
             path,
+            into,
+            write_env,
+            approve,
+            match_tld: _,
+        } if matches!(tool.as_str(), "sail" | "compose") => commands::sail::run(
+            home.as_deref(),
+            commands::sail::Opts {
+                apply,
+                path: path.as_deref(),
+                into: into.as_deref(),
+                write_env,
+                json: args.json,
+                approve: approve.as_deref(),
+            },
+        ),
+        Command::Import {
+            tool,
+            apply,
+            path,
             match_tld,
+            ..
         } => commands::import::run(
             home.as_deref(),
             &tool,
@@ -502,6 +522,9 @@ fn dispatch(args: Cli) -> Result<()> {
                     db,
                     open,
                 } => commands::worktree::add(home, branch, site, base, path, db, open),
+                WorktreeCmd::Auto { state, site } => {
+                    commands::worktree::auto(home, site, state == "on")
+                }
                 WorktreeCmd::List { site } => commands::worktree::list(home, site, args.json),
                 WorktreeCmd::Open { branch, site } => commands::worktree::open(home, branch, site),
                 WorktreeCmd::Remove {
@@ -543,6 +566,12 @@ fn dispatch(args: Cli) -> Result<()> {
             }) => commands::octane::logs(home.as_deref(), site, lines, follow),
         },
         Command::Queue { command } => commands::queue::run(home.as_deref(), args.json, command),
+        Command::Pause { name } => commands::worker::pause(home.as_deref(), name, true),
+        Command::Unpause { name } => commands::worker::pause(home.as_deref(), name, false),
+        Command::BrowserLogs { command } => {
+            commands::debugbar::browser_logs(home.as_deref(), command, args.json)
+        }
+        Command::Worker { command } => commands::worker::run(home.as_deref(), args.json, command),
         Command::Schedule { command } => {
             commands::schedule::run(home.as_deref(), args.json, command)
         }

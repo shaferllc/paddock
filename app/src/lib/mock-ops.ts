@@ -619,6 +619,9 @@ const parseDur = (d: string): number => {
 };
 const shareProviders = () => [
   { id: "jetty", name: "Jetty", installed: true, version: "jetty 0.1.61", path: "/Users/tom/.local/bin/jetty", configured: true, token: false, hint: null },
+  { id: "ngrok", name: "ngrok", installed: true, version: null, path: "/opt/homebrew/bin/ngrok", configured: true, token: false, hint: null },
+  { id: "expose", name: "Expose", installed: false, version: null, path: null, configured: false, token: false, hint: "Install Expose (`composer global require beyondcode/expose`) and sign in with `expose token`." },
+  { id: "pinggy", name: "Pinggy", installed: true, version: null, path: "/usr/bin/ssh", configured: true, token: false, hint: null },
   { id: "cloudflare", name: "Cloudflare", installed: !cfMissing, version: cfMissing ? null : "cloudflared version 2025.2.1", path: cfMissing ? null : "/opt/homebrew/bin/cloudflared", configured: !cfMissing, token: !cfNoToken,
     hint: cfMissing ? "Install cloudflared with `brew install cloudflared`." : cfNoToken ? "Quick tunnels are ready. For a named tunnel, store a connector token: `paddock share token set cloudflare`." : null },
 ];

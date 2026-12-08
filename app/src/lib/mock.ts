@@ -3,7 +3,7 @@
  * `?daemon=down` starts with the daemon down, `?theme=light|dark` picks a theme. */
 import { pluginJson, pluginRun } from "./mock-plugins";
 import { isOpenIn, openInMock } from "./mock-openin";
-import { repoStream, repoActions, siteDoctor } from "./mock-repo";
+import { repoStream, repoActions, siteDoctor, workerJson, workerRun } from "./mock-repo";
 import { DplError, type Row } from "./api";
 import { mailJson, mailRun } from "./mock-mail";
 import { deployJson, deployRun } from "./mock-deploy";
@@ -30,7 +30,7 @@ const mk = (name: string, o: Row = {}): Row => ({
   name, host: `${name}.test`, url: `http://${name}.test`, path: `/Users/tom/Projects/${name}`, docroot: `/Users/tom/Projects/${name}/public`,
   source: "linked", php: "8.4", secure: true, serving: true, command: null, runtime: null, watch: true, framework: "Laravel 12", requires_php: "^8.2",
   xdebug: "off", xdebug_installed: true, profile: false, profile_installed: true, preload: null, php_ext_on: [], php_ext_off: [], node: "22.11.0", node_source: ".nvmrc", node_agent: "npm", node_agent_source: "package-lock.json",
-  dev: null, dev_running: false, dev_port: null, kind: "php", node_framework: "Vite (^6)", stack: null, tags: [], project: null, group: null, links: {}, database: null, db_branch: null, site_type: null, site_type_label: null, suggested_type: null, suggested_label: null, ...o,
+  dev: null, dev_running: false, dev_port: null, paused: false, worktree_auto: false, kind: "php", node_framework: "Vite (^6)", stack: null, tags: [], project: null, group: null, links: {}, database: null, db_branch: null, site_type: null, site_type_label: null, suggested_type: null, suggested_label: null, ...o,
 });
 const sites: Row[] = [
   mk("beacon", { tags: ["client", "billing"], database: "beacon", db_branch: "main", runtime: "octane-frankenphp", php: "8.5", xdebug: "debug", framework: "Laravel 12 + Livewire" }),
@@ -227,12 +227,14 @@ function newPlan(args: string[]): Row {
   return { event: "plan", name, stack, stack_label: label, dir: `${parent}/${name}`, docroot: `${parent}/${name}`, url: `${secure ? "https" : "http"}://${name}.test`, db, db_name: dbn, missing, notes: db === "none" && stack.startsWith("laravel-") ? ["Laravel Go/Rust apps use a database server, so no database was set up. Pick PostgreSQL or MySQL to wire one in."] : [], steps,
     defaults: { dir: "/Users/tom/Sites", parked: "/Users/tom/Sites", db, tld: "test" }, machine: machine(), services: sql.map((s) => ({ name: s.name, engine: s.engine, port: s.port })), daemon_up: daemonUp };
 }
+const browserLogs = new Set<string>();
 let failedOnce = new Set<string>();
 /** A timed fake of `paddock new --json`. */
 export async function mockStream(args: string[], on: (e: Row) => void, opts: { stdin?: string; signal?: AbortSignal } = {}): Promise<number> {
   if (args[0] === "tinker") return (await import("./mock-tinker")).tinkerStream(args, on, opts);
   if (args[0] === "wp" && args[1] === "import") return wpImportStream(args, on);
   if (args[0] === "repo") return repoStream(args, on, opts);
+  if (args[0] === "worker") return repoStream(["repo", ...args], on, opts).then((code) => { if (code === 0) workerRun(args); return code; });
   if (args[0] !== "new") { await sleep(300); return 0; }
   const plan = newPlan(args);
   const from = flag(args, "--from");
@@ -286,7 +288,7 @@ export async function mockJson(args: string[]): Promise<any> {
     case "sites": return decorateSites(params.get("nowp") === "1" ? sites.filter((s) => !/^WordPress/.test(s.framework ?? "")) : sites);
     case "php": if (b === "ini") return phpIni(args); if (b === "ext") return phpExtJson(args, sites); if (b === "ext-available") return ["redis", "imagick", "swoole", "xdebug", "mongodb", "memcached"].map((name) => ({ name })); return b === "available" ? phpVersions : phpVersions.filter((p) => p.installed).map((p) => ({ binary: `/opt/homebrew/opt/php@${p.version}/bin/php`, default: p.active, source: "homebrew", version: p.version }));
     case "new": return newPlan(args);
-    case "import": return importPlan(b);
+    case "import": return b === "sail" ? { site: "shop", approve: "tok", databases: [{ database: "shop", engine: "postgres", source: "shop_sail-pgsql", image: "postgres:17" }] } : importPlan(b);
     case "adapters": return adapters;
     case "services": return services;
     case "service": return b === "versions" ? versions : (await serviceJson(args, services, versions)) ?? services;
@@ -302,7 +304,9 @@ export async function mockJson(args: string[]): Promise<any> {
     case "runtime": return runtimeJson(args, site);
     case "wp": { const s = site(args[2]); if (b !== "status" || !s) throw new DplError(`no site named \`${args[2]}\` (see \`paddock sites\`)`); return wpStatus(s); }
     case "doctor": return b ? siteDoctor(b) : doctor();
+    case "browser-logs": return [...browserLogs];
     case "repo": return { actions: repoActions(args[2]) };
+    case "worker": return workerJson(args[2]);
     case "mcp": return mcpClients;
     case "tld": return tlds;
     case "proxies": return proxies.map(({ name, ...p }) => p); // real rows have `host`, not `name`
@@ -399,6 +403,11 @@ export async function mockRun(args: string[]): Promise<string> {
     case "profile": { const x = s(c); if (x && (b === "on" || b === "off")) x.profile = b === "on"; return "ok"; }
     case "preload": { const x = s(c); if (x && (b === "on" || b === "off")) x.preload = b === "on" ? "dpl-preload.php" : null; return "ok"; }
     case "dev": { const x = s(c); if (x) { x.dev_running = b !== "off"; x.dev_port = b === "off" ? null : 5173; } return "ok"; }
+    case "worker": return workerRun(args);
+    case "import": if (b === "sail") return args.includes("--apply") ? "Imported `shop` into postgres (port 5432)." : "Compose project `shop`\n  link as shop.test\n  postgres database `shop` from shop_sail-pgsql (read-only)"; return "ok";
+    case "browser-logs": { if (b === "on") browserLogs.add(c!); else browserLogs.delete(c!); return "ok"; }
+    case "worktree": { const x = s(args[3]); if (x && b === "auto") x.worktree_auto = c === "on"; return "ok"; }
+    case "pause": case "unpause": { const x = s(b); if (x) x.paused = a === "pause"; return "ok"; }
     case "share": return shareRun(args);
     case "deploy": return deployRun(args);
     case "logs": return Array.from({ length: Number(args[args.indexOf("-n") + 1]) || 50 }, (_, i) => logLine(i)).join("\n");

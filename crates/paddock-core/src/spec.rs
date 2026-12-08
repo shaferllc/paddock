@@ -98,6 +98,11 @@ pub struct SiteSpec {
     /// `[schedule]` — how the daemon runs this project's scheduler.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<crate::workers::ScheduleSpec>,
+    /// `[workers]` — long-running commands the daemon can supervise, e.g.
+    /// `ssr = "php artisan inertia:start-ssr"`. Repository code: started only
+    /// after `paddock worker on` and the same approval as `[actions]`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub workers: std::collections::BTreeMap<String, String>,
     /// `[deploy]` — where this project deploys. Never holds a credential.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deploy: Option<crate::deploy::DeploySpec>,
@@ -167,6 +172,7 @@ mod tests {
                 ..Default::default()
             }),
             schedule: None,
+            workers: [("ssr".to_string(), "node ssr.js".to_string())].into(),
             deploy: Some(crate::deploy::DeploySpec {
                 pre: Some("composer test".into()),
                 targets: vec![crate::deploy::Target {

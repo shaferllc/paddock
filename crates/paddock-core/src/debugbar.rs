@@ -14,6 +14,11 @@ pub fn path(override_home: Option<&str>) -> Result<PathBuf> {
     Ok(crate::paths::paddock_dir(override_home)?.join("debugbar.json"))
 }
 
+/// The same kind of file for `paddock browser-logs`.
+pub fn browser_logs_path(override_home: Option<&str>) -> Result<PathBuf> {
+    Ok(crate::paths::paddock_dir(override_home)?.join("browser-logs.json"))
+}
+
 pub fn load(p: &Path) -> BTreeSet<String> {
     std::fs::read(p)
         .ok()

@@ -77,6 +77,10 @@ Commands:
   fpm           php-fpm pools: how loaded they are, and reloading or restarting them
   octane        Laravel Octane sites: install one, see what's running, reload the workers holding your application in memory, and control the file watching that reloads them for you. `paddock octane` with no subcommand lists them
   queue         Laravel queue workers and Horizon, supervised per site with the site's own PHP: `on`/`off`, `restart`, `status`, and the failed-jobs table (`failed`/`retry`/`flush`). `paddock queue` alone shows every site
+  pause         Pause a site: it answers "paused" and its workers, dev server and tunnel stop. Settings are kept
+  unpause       Undo `paddock pause`
+  browser-logs  Send a site's browser console and JavaScript errors to the debug stream (local requests only). Off by default, per site
+  worker        Custom supervised workers per site (any long-running command), from `[workers]` in `paddock.toml` or added here, plus a Stripe webhook listener
   schedule      The Laravel scheduler per site: the daemon runs `schedule:run` every minute, on the minute. `on`/`off`/`status`/`run-now`
   profile       SPX flame-graph profiler per site. `paddock profile` with no subcommand shows each site's status; `on`/`off` toggle it; `open` launches the flame graphs
   preload       Opcache preload per site — compile a site's (typically vendor) code into shared memory once at php-fpm start, so the first request is warm. `paddock preload` shows status; `generate` scaffolds a script; `on`/`off` toggle it
@@ -3636,7 +3640,7 @@ Options:
       --provider <PROVIDER>
           Tunnel provider (default: jetty)
 
-          [possible values: jetty, cloudflare]
+          [possible values: jetty, cloudflare, ngrok, expose, pinggy]
 
       --json
           Emit raw JSON instead of tables (dply commands)
@@ -4329,11 +4333,30 @@ Serve each git worktree of a site on its own `<branch>.<site>.test`
 Usage: paddock worktree [OPTIONS] <COMMAND>
 
 Commands:
+  auto    Notice `git worktree add` for a site: serve each new worktree and start the workers the site has on. Off by default
   add     Create a worktree for a branch and serve it
   list    List a site's worktrees and the URL each is served on
   open    Open a worktree's site in the browser
   remove  Remove a worktree and unlink its site
   help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock worktree auto`
+
+```text
+Notice `git worktree add` for a site: serve each new worktree and start the workers the site has on. Off by default
+
+Usage: paddock worktree auto [OPTIONS] <STATE> [SITE]
+
+Arguments:
+  <STATE>  [possible values: on, off]
+  [SITE]   Site name (default: current directory's name)
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
@@ -4809,6 +4832,280 @@ Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
       --lines <LINES>            [default: 50]
       --follow
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock pause`
+
+```text
+Pause a site: it answers "paused" and its workers, dev server and tunnel stop. Settings are kept
+
+Usage: paddock pause [OPTIONS] [NAME]
+
+Arguments:
+  [NAME]  Site name (default: current directory's name)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock unpause`
+
+```text
+Undo `paddock pause`
+
+Usage: paddock unpause [OPTIONS] [NAME]
+
+Arguments:
+  [NAME]  Site name (default: current directory's name)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock browser-logs`
+
+```text
+Send a site's browser console and JavaScript errors to the debug stream (local requests only). Off by default, per site
+
+Usage: paddock browser-logs [OPTIONS] <COMMAND>
+
+Commands:
+  status  Show which sites have the bar on
+  on      Inject the bar into the site's HTML pages (live on the next page load)
+  off     Stop injecting it. `--all` is the kill-switch: every site, at once
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock browser-logs status`
+
+```text
+Show which sites have the bar on
+
+Usage: paddock browser-logs status [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock browser-logs on`
+
+```text
+Inject the bar into the site's HTML pages (live on the next page load)
+
+Usage: paddock browser-logs on [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock browser-logs off`
+
+```text
+Stop injecting it. `--all` is the kill-switch: every site, at once
+
+Usage: paddock browser-logs off [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --all
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock worker`
+
+```text
+Custom supervised workers per site (any long-running command), from `[workers]` in `paddock.toml` or added here, plus a Stripe webhook listener
+
+Usage: paddock worker [OPTIONS] <COMMAND>
+
+Commands:
+  list     A site's workers and their state
+  add      Define a worker of your own: `paddock worker add shop ssr -- node ssr.js`
+  stripe   Forward Stripe test webhooks to the site (`stripe listen`)
+  on       Start a worker and keep it running. A `paddock.toml` command is shown for approval first
+  restart  Restart it, asking for approval again if the repository changed
+  off
+  remove   Forget a worker you added (or the Stripe listener)
+  logs     The worker's output
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock worker list`
+
+```text
+A site's workers and their state
+
+Usage: paddock worker list [OPTIONS] [SITE]
+
+Arguments:
+  [SITE]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock worker add`
+
+```text
+Define a worker of your own: `paddock worker add shop ssr -- node ssr.js`
+
+Usage: paddock worker add [OPTIONS] <SITE> <NAME> -- <COMMAND>...
+
+Arguments:
+  <SITE>
+  <NAME>
+  <COMMAND>...
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock worker stripe`
+
+```text
+Forward Stripe test webhooks to the site (`stripe listen`)
+
+Usage: paddock worker stripe [OPTIONS] <SITE>
+
+Arguments:
+  <SITE>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --path <PATH>              Webhook route (default /stripe/webhook, Laravel Cashier's)
+      --events <EVENTS>          Comma-separated events (default: the ones Cashier uses)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock worker on`
+
+```text
+Start a worker and keep it running. A `paddock.toml` command is shown for approval first
+
+Usage: paddock worker on [OPTIONS] <SITE> <NAME>
+
+Arguments:
+  <SITE>
+  <NAME>
+
+Options:
+      --approve <APPROVE>
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock worker restart`
+
+```text
+Restart it, asking for approval again if the repository changed
+
+Usage: paddock worker restart [OPTIONS] <SITE> <NAME>
+
+Arguments:
+  <SITE>
+  <NAME>
+
+Options:
+      --approve <APPROVE>
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock worker off`
+
+```text
+Usage: paddock worker off [OPTIONS] <SITE> <NAME>
+
+Arguments:
+  <SITE>
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock worker remove`
+
+```text
+Forget a worker you added (or the Stripe listener)
+
+Usage: paddock worker remove [OPTIONS] <SITE> <NAME>
+
+Arguments:
+  <SITE>
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock worker logs`
+
+```text
+The worker's output
+
+Usage: paddock worker logs [OPTIONS] <SITE> <NAME>
+
+Arguments:
+  <SITE>
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --lines <LINES>            [default: 100]
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help
@@ -8262,7 +8559,7 @@ Import sites from another local dev tool (dry run unless --apply)
 Usage: paddock import [OPTIONS] <TOOL>
 
 Arguments:
-  <TOOL>  herd | valet | laragon | xampp | lerd | flock
+  <TOOL>  herd | valet | laragon | xampp | lerd | flock | sail (a docker compose project; --path is the project folder)
 
 Options:
       --apply                    Actually link the sites (default: only print what would happen)
@@ -8270,6 +8567,9 @@ Options:
       --json                     Emit raw JSON instead of tables (dply commands)
       --path <PATH>              Install/config directory of the other tool, if not in the usual place
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+      --into <INTO>              sail: the Paddock database service to load the data into
+      --approve <APPROVE>        sail: the token printed by a refused or --json run
+      --write-env                sail: point the project's .env at Paddock (a backup is kept)
       --match-tld                Also adopt the other tool's TLD as paddock's primary domain (with --apply)
   -h, --help                     Print help
 ```

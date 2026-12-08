@@ -63,3 +63,38 @@ The check runs in the CLI, again in the daemon when the links are stored (the on
 
 - Assignment is from the drawer or CLI; there is no drag and drop.
 - Health checks are on demand; nothing polls them.
+
+## Importing a Laravel Sail or docker compose project
+
+```bash
+sail stop                                  # a running database is refused
+paddock import sail --path ~/Projects/shop              # preview
+paddock import sail --path ~/Projects/shop --apply      # link and copy data
+paddock import sail --path ~/Projects/shop --apply --write-env
+```
+
+The folder is linked as a site with Sail's PHP version, and each MySQL, MariaDB
+or PostgreSQL database named in the compose file is copied into a running
+Paddock service of the same engine (`--into <service>` picks one).
+
+The compose file is treated as untrusted. `--apply` shows the images and data
+sources and asks first (scripts pass the printed `--approve` token). Paddock
+never runs the image the project names, only the official `postgres`, `mysql`
+or `mariadb` image matching the data (so data needing extensions such as
+pgvector or PostGIS cannot be dumped). Data folders must resolve inside the
+project; external volumes, and volumes created from another folder, are
+refused. A dump containing client commands or file/program access is refused,
+and it is loaded by a new user (`pdk_<hash of the database name>`) that owns
+only that database. `--write-env` points the app at that user with a generated
+password, never at `postgres`/`root`; an existing user of that name is refused.
+Triggers, views and functions in the data run with the rights of whoever uses
+them, so opening an untrusted import as `postgres`/`root` (including Paddock's
+own database browser) runs them with full rights.
+
+The source is only read: its volume is mounted read-only and copied into a
+temporary volume, a temporary server with no network dumps that copy, and both
+are removed afterwards (they carry the label `dev.paddock.import=1` if an
+interrupted run leaves them). An existing database of the same name is never
+overwritten. `.env` changes only with `--write-env`, which keeps
+`.env.sail-backup`. Redis, Mailpit and Meilisearch get `.env` entries but their
+data is not copied. Other containers are listed and skipped.

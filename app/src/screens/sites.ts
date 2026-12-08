@@ -5,7 +5,7 @@ import { json, run, toArray, lines, has, IN_TAURI, type Row, friendly } from "..
 import { act, app } from "../lib/ctx";
 import { setupState, welcome, allSet, welcomeState, setWelcome, toolsState, detectImports } from "../lib/onboarding";
 import { openNewSite } from "../lib/newsite";
-import { openClone, repoRun, repoSection } from "../lib/repo";
+import { openClone, openSailImport, repoRun, repoSection } from "../lib/repo";
 import { APP_NAME } from "../lib/brand";
 import type { Screen } from "../lib/types";
 import { section } from "../lib/ui";
@@ -109,7 +109,7 @@ async function sitesScreen(): Promise<Node> {
   return h("div", {},
     showWelcome ? welcome({ setup, sites: list.length, tools, imports }) : celebrate ? allSet(list.length, list[0]?.name) : null,
     heroHead("globe", "Sites", "Every project you add gets its own address ending in .test. Turn on HTTPS and pick a PHP version right here.",
-      btn("Clone repo", openClone, { icon: "download" }), btn("Add existing", () => openNewSite("existing"), { icon: "folder" }), btn("New site", add, { kind: "primary", icon: "plus", big: true })),
+      btn("Clone repo", openClone, { icon: "download" }), btn("Import from Sail", openSailImport, { icon: "download" }), btn("Add existing", () => openNewSite("existing"), { icon: "folder" }), btn("New site", add, { kind: "primary", icon: "plus", big: true })),
     list.some(unhealthy) ? healthBanner(list.filter(unhealthy).length) : null,
     list.length > 6 || organized ? h("div", { class: "toolbar" }, h("div", { class: "search-wrap grow" }, icon("search", 14), search), organized ? viewSeg : null) : null,
     organized ? chipsEl : null,
@@ -168,6 +168,8 @@ async function overview(s: Row, dact: DAct): Promise<Node[]> {
     h("div", { class: "toolbar", style: "margin:0" }, btn("Open in browser", () => act(() => run(["open", s.name]), undefined, { reload: false }), { icon: "external", kind: "primary", big: true }), openInButton(s.name)),
     listCard(
       listRow({ icon: s.serving ? "check" : "stop", tone: s.serving ? "ok" : undefined, title: s.serving ? "Running" : "Paused", desc: s.serving ? "Opens instantly at the address above." : "Turned off right now.", trailing: [s.site_type_label ? pill(s.site_type_label, "accent") : s.framework ? pill(s.framework, "dim") : null] }),
+      listRow({ icon: "stop", title: "Paused", desc: s.paused ? "Not served. Workers, dev server and tunnel are stopped." : "Pause to stop serving it and everything it runs, keeping its settings.", trailing: [toggle(!!s.paused, `Pause ${s.name}`, (on) => dact(() => run([on ? "pause" : "unpause", s.name]), on ? `${s.name} paused` : `${s.name} is running`))] }),
+      browserLogsRow(s),
       listRow({ icon: "lock", title: "Secure with HTTPS", desc: s.secure ? "Opens with a padlock, no browser warnings." : "Opens over plain http.", trailing: [toggle(!!s.secure, `HTTPS for ${s.name}`, (on) => dact(() => run([on ? "secure" : "unsecure", s.name]), on ? "HTTPS is on" : "HTTPS is off"))] }),
       ...(isPhp(s) ? [listRow({ icon: "php", title: "PHP version", desc: s.requires_php ? `This project asks for ${s.requires_php}.` : "The version this site runs on.",
         trailing: [select({ aria: "PHP version", value: s.php, options: phps.map((p) => ({ value: p.version, label: `PHP ${p.version}` })), onchange: (v) => dact(() => run(["use", v, s.name]), `PHP ${v} selected`) })] })] : []),
@@ -281,12 +283,21 @@ async function frameworkTools(s: Row, dact: DAct): Promise<Node[]> {
   return out;
 }
 
+/** `paddock browser-logs`: filled in once the current state is known. */
+function browserLogsRow(s: Row): Node {
+  const slot = h("div", {});
+  json(["browser-logs", "status"]).then((on) => slot.replaceChildren(listRow({ icon: "terminal", title: "Browser console in Dumps", desc: "Console messages and JavaScript errors from your own browser. Never for shared or tunnelled visits.", trailing: [toggle(toArray(on).includes(s.name as never), `Browser logs for ${s.name}`, (v) => act(() => run(["browser-logs", v ? "on" : "off", s.name]), v ? "Browser logs on" : "Browser logs off", { reload: false }))] }))).catch(() => {});
+  return slot;
+}
+
 async function worktrees(s: Row, dact: DAct): Promise<Node[]> {
   let list: Row[] = [];
   try { list = toArray(await json(["worktree", "list", "--site", s.name])); } catch (e) { return [empty("branch", "No git worktrees", friendly(e).message)]; }
   const branch = input({ aria: "Branch name", placeholder: "feature/my-branch", mono: true, onenter: () => add() });
+  const auto = listRow({ icon: "branch", title: "Start new worktrees automatically", desc: "A git worktree add gets its own address and this site's workers.", trailing: [toggle(!!s.worktree_auto, "Start new worktrees automatically", (on) => dact(() => run(["worktree", "auto", on ? "on" : "off", s.name]), on ? "New worktrees will be served" : "Turned off"))] });
   const add = () => branch.value.trim() && dact(() => run(["worktree", "add", "--site", s.name, branch.value.trim()]), "Worktree created and served");
   return [
+    listCard(auto),
     h("div", { class: "form-row" }, field("New worktree", branch, "Creates the branch if needed and serves it at <branch>.<site>.test"), btn("Add worktree", add, { kind: "primary", icon: "plus" })),
     card(list.length ? h("div", { class: "rows" }, list.map((w) => h("div", { class: "item" },
       icon("branch", 16),

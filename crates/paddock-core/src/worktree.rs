@@ -68,6 +68,36 @@ pub fn default_path(paddock_dir: &Path, site: &str, branch: &str) -> PathBuf {
         .join(branch_slug(branch))
 }
 
+/// The linked worktrees of the repository whose main checkout is `root`, as
+/// `(folder, branch)`, read from `.git/worktrees` without running git (a
+/// detached one is named after its folder).
+pub fn linked_on_disk(root: &Path) -> Vec<(PathBuf, String)> {
+    let Ok(dir) = std::fs::read_dir(root.join(".git").join("worktrees")) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(PathBuf, String)> = dir
+        .flatten()
+        .filter_map(|e| {
+            let gitdir = std::fs::read_to_string(e.path().join("gitdir")).ok()?;
+            let dot = PathBuf::from(gitdir.trim_end_matches(['\r', '\n']));
+            let dot = if dot.is_absolute() {
+                dot
+            } else {
+                e.path().join(dot)
+            };
+            let path = dot.parent()?.canonicalize().ok()?;
+            let head = std::fs::read_to_string(e.path().join("HEAD")).unwrap_or_default();
+            let branch = match head.trim().strip_prefix("ref: refs/heads/") {
+                Some(b) => b.to_string(),
+                None => path.file_name()?.to_string_lossy().into_owned(),
+            };
+            path.join(".git").is_file().then_some((path, branch))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
 /// Pick the site name a host lookup should resolve a prefix to: the whole
 /// prefix when it is a known site (a worktree's `slug.site`), else the
 /// left-most label (the historical behaviour).
@@ -261,6 +291,29 @@ fn fnv1a(bytes: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worktrees_are_read_from_the_git_folder() {
+        let d = std::env::temp_dir().join(format!("paddock-wt-disk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (meta, wt) = (d.join("main/.git/worktrees/x"), d.join("x"));
+        std::fs::create_dir_all(&meta).unwrap();
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join(".git"), "gitdir: elsewhere\n").unwrap();
+        std::fs::write(
+            meta.join("gitdir"),
+            format!("{}\n", wt.join(".git").display()),
+        )
+        .unwrap();
+        std::fs::write(meta.join("HEAD"), "ref: refs/heads/feat/Login\n").unwrap();
+        let got = linked_on_disk(&d.join("main"));
+        assert_eq!(
+            got,
+            [(wt.canonicalize().unwrap(), "feat/Login".to_string())]
+        );
+        std::fs::remove_dir_all(&wt).unwrap();
+        assert!(linked_on_disk(&d.join("main")).is_empty());
+    }
 
     #[test]
     fn slug_is_one_dns_label() {

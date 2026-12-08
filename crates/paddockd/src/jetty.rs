@@ -75,12 +75,26 @@ pub enum Kind {
     /// `cloudflared tunnel run` with a connector token; `hostname` is the
     /// public name the user mapped to the tunnel in Cloudflare.
     CfNamed { hostname: String },
+    /// ngrok, Expose or Pinggy. `name` is the ngrok hostname or Expose
+    /// subdomain asked for; empty for a random one.
+    Agent { tool: &'static str, name: String },
 }
 
 impl Kind {
     /// Build a kind from what config stores: the provider, plus the site's
     /// `share` value (Jetty label / Cloudflare hostname / `quick`).
     pub fn from_config(provider: &str, share: &str) -> Kind {
+        if let Some(tool) = paddock_core::share::AGENTS
+            .into_iter()
+            .find(|a| *a == provider)
+        {
+            let name = if share == paddock_core::share::QUICK_MARKER {
+                String::new()
+            } else {
+                share.to_lowercase()
+            };
+            return Kind::Agent { tool, name };
+        }
         if provider == paddock_core::share::PROVIDER_CLOUDFLARE {
             if share == paddock_core::share::QUICK_MARKER || !share.contains('.') {
                 Kind::CfQuick
@@ -100,6 +114,7 @@ impl Kind {
         match self {
             Kind::Jetty { .. } => paddock_core::share::PROVIDER_JETTY,
             Kind::CfQuick | Kind::CfNamed { .. } => paddock_core::share::PROVIDER_CLOUDFLARE,
+            Kind::Agent { tool, .. } => tool,
         }
     }
 
@@ -108,10 +123,13 @@ impl Kind {
             Kind::Jetty { .. } => "reserved",
             Kind::CfQuick => "quick",
             Kind::CfNamed { .. } => "named",
+            Kind::Agent { name, .. } if name.is_empty() => "quick",
+            Kind::Agent { .. } => "reserved",
         }
     }
 
-    fn is_cloudflare(&self) -> bool {
+    /// Every agent but Jetty's: recorded by process group, URL re-read.
+    fn recorded_agent(&self) -> bool {
         !matches!(self, Kind::Jetty { .. })
     }
 
@@ -121,6 +139,8 @@ impl Kind {
             Kind::Jetty { label } => label.clone(),
             Kind::CfQuick => "quick".into(),
             Kind::CfNamed { hostname } => hostname.clone(),
+            Kind::Agent { name, .. } if name.is_empty() => "quick".into(),
+            Kind::Agent { name, .. } => name.clone(),
         }
     }
 
@@ -130,6 +150,7 @@ impl Kind {
             Kind::Jetty { label } => Some(format!("https://{label}.{TUNNEL_SUFFIX}")),
             Kind::CfQuick => None,
             Kind::CfNamed { hostname } => Some(format!("https://{hostname}")),
+            Kind::Agent { .. } => None,
         }
     }
 
@@ -138,6 +159,7 @@ impl Kind {
         match self {
             Kind::Jetty { .. } => scrape_jetty_url(text),
             Kind::CfQuick => parse_quick_url(text),
+            Kind::Agent { tool, name } => scrape_agent_url(tool, name, text),
             Kind::CfNamed { hostname } => {
                 // A named tunnel's hostname is configured, not announced; the
                 // agent only tells us it registered a connection.
@@ -340,9 +362,12 @@ impl Tunnels {
                 .output()
                 .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
                 .unwrap_or_default();
-            if leader.contains("cloudflared") {
+            if ["cloudflared", "ngrok", "expose", "pinggy"]
+                .iter()
+                .any(|a| leader.contains(a))
+            {
                 crate::proc::signal_group(pgid, "-TERM");
-                tracing::info!(pgid, "reaped orphaned cloudflared tunnel agent");
+                tracing::info!(pgid, "reaped orphaned tunnel agent");
             }
         }
         let _ = std::fs::remove_file(&path);
@@ -353,7 +378,7 @@ impl Tunnels {
         let mut live: Vec<u32> = self
             .tunnels
             .values()
-            .filter(|t| t.kind.is_cloudflare())
+            .filter(|t| t.kind.recorded_agent())
             .filter_map(|t| t.pgid)
             .collect();
         live.sort_unstable();
@@ -397,7 +422,7 @@ impl Tunnels {
                 continue;
             };
             if t.is_alive() {
-                if t.url.is_none() || t.kind.is_cloudflare() {
+                if t.url.is_none() || t.kind.recorded_agent() {
                     t.refresh_url();
                 }
                 if t.failures > 0 && t.started.elapsed() >= HEALTHY_AFTER {
@@ -475,6 +500,11 @@ impl Tunnels {
                     .strip_suffix(&format!(".{TUNNEL_SUFFIX}"))
                     .is_some_and(|l| l == label.to_lowercase()),
                 Kind::CfNamed { hostname } => bare == *hostname,
+                Kind::Agent { .. } => t
+                    .url
+                    .as_deref()
+                    .and_then(|u| u.strip_prefix("https://"))
+                    .is_some_and(|h| h == bare),
                 Kind::CfQuick => t
                     .url
                     .as_deref()
@@ -517,6 +547,13 @@ struct Diagnosis {
 fn diagnose(kind: &Kind, line: &str) -> Option<Diagnosis> {
     let lower = line.to_lowercase();
     match kind {
+        Kind::Agent { tool: "ngrok", .. } if lower.contains("err_ngrok_4018") => Some(Diagnosis {
+            problem: "token_missing",
+            message: "ngrok isn't signed in. Run `ngrok config add-authtoken <token>`, then \
+                      `paddock share restart`."
+                .into(),
+            permanent: true,
+        }),
         Kind::Jetty { label } if lower.contains("not reserved") => Some(Diagnosis {
             problem: "label_not_reserved",
             message: format!(
@@ -608,6 +645,10 @@ impl Tunnel {
     }
 
     fn refresh_url(&mut self) {
+        // An agent announces once; nothing it logs later may move the URL.
+        if matches!(self.kind, Kind::Agent { .. }) && self.url.is_some() {
+            return;
+        }
         let text = self.run_output();
         if let Some(u) = self.kind.scrape(&text) {
             self.url = Some(u);
@@ -648,6 +689,7 @@ impl Tunnel {
             Kind::Jetty { label } => self.start_jetty(site, &label),
             Kind::CfQuick => self.start_cloudflared(site, false),
             Kind::CfNamed { .. } => self.start_cloudflared(site, true),
+            Kind::Agent { tool, name } => self.start_agent(site, tool, &name),
         };
         if let Some((mut cmd, bin)) = spawned {
             cmd.stdin(std::process::Stdio::null())
@@ -771,6 +813,22 @@ impl Tunnel {
         Some((cmd, bin))
     }
 
+    fn start_agent(&mut self, site: &str, tool: &str, name: &str) -> Option<(Command, PathBuf)> {
+        let Some(bin) = agent_bin(tool) else {
+            self.fail(
+                site,
+                "agent_missing",
+                format!("{} Then `paddock share restart`.", install_hint(tool)),
+                false,
+            );
+            return None;
+        };
+        let mut cmd = Command::new(&bin);
+        cmd.args(agent_args(tool, name, &self.host, self.port))
+            .env("PATH", crate::devserver::path_with_toolchains());
+        Some((cmd, bin))
+    }
+
     fn stop(&mut self) {
         if let Some(pgid) = self.pgid.take() {
             crate::proc::signal_group(pgid, "-TERM");
@@ -780,6 +838,149 @@ impl Tunnel {
         }
         self.url = None;
         self.secret = None;
+    }
+}
+
+// ---- ngrok, Expose, Pinggy --------------------------------------------------------
+
+/// Each one forwards to paddock's http port with the site's own name as `Host`,
+/// which is how the proxy picks the site.
+fn agent_args(tool: &str, name: &str, host: &str, port: u16) -> Vec<String> {
+    let owned = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    match tool {
+        paddock_core::share::PROVIDER_NGROK => {
+            let mut a = owned(&["http", &format!("127.0.0.1:{port}")]);
+            a.push(format!("--host-header={host}"));
+            a.extend(owned(&["--log=stdout", "--log-format=logfmt"]));
+            if !name.is_empty() {
+                a.push(format!("--url=https://{name}"));
+            }
+            a
+        }
+        paddock_core::share::PROVIDER_EXPOSE => {
+            // No Host option: Expose sends the shared target as `Host`.
+            let mut a = owned(&["share", &format!("http://{host}:{port}")]);
+            if !name.is_empty() {
+                a.push(format!("--subdomain={name}"));
+            }
+            a
+        }
+        // Pinggy is a third party: it gets no key, agent or X11 from the
+        // user, and the user's ssh config is not read.
+        _ => owned(&[
+            "-F",
+            "/dev/null",
+            "-a",
+            "-x",
+            "-o",
+            "IdentityAgent=none",
+            "-o",
+            "IdentityFile=none",
+            "-o",
+            "PubkeyAuthentication=no",
+            "-o",
+            "ForwardX11=no",
+            "-o",
+            &format!("UserKnownHostsFile=\"{}\"", known_hosts().display()),
+            "-o",
+            "GlobalKnownHostsFile=/dev/null",
+            "-p",
+            "443",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "StrictHostKeyChecking=accept-new",
+            "-o",
+            "ServerAliveInterval=30",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            &format!("-R0:127.0.0.1:{port}"),
+            "free.pinggy.io",
+            &format!("u:Host:{host}"),
+        ]),
+    }
+}
+
+/// Paddock's own, so the user's `known_hosts` is neither read nor written.
+fn known_hosts() -> PathBuf {
+    let dir = paddock_core::paths::paddock_dir(None).unwrap_or_else(|_| PathBuf::from("/tmp"));
+    std::fs::create_dir_all(&dir).ok();
+    dir.join("pinggy_known_hosts")
+}
+
+/// The public URL from the first startup announcement. Later log lines carry
+/// visitors' request paths, so only the announcement's own shape counts, on the
+/// provider's domains or the hostname the user asked for.
+fn scrape_agent_url(tool: &str, name: &str, text: &str) -> Option<String> {
+    let domains: &[&str] = match tool {
+        paddock_core::share::PROVIDER_NGROK => &[
+            ".ngrok-free.app",
+            ".ngrok-free.dev",
+            ".ngrok.app",
+            ".ngrok.dev",
+            ".ngrok.io",
+        ],
+        paddock_core::share::PROVIDER_EXPOSE => &[".sharedwithexpose.com", ".expose.dev"],
+        _ => &[".pinggy.link", ".pinggy.online", ".pinggy-free.link"],
+    };
+    strip_ansi(text).lines().find_map(|line| {
+        let url = match tool {
+            paddock_core::share::PROVIDER_NGROK => {
+                line.split_once(" msg=\"started tunnel\" obj=tunnels")?
+                    .1
+                    .rsplit_once(" url=")?
+                    .1
+            }
+            paddock_core::share::PROVIDER_EXPOSE => {
+                line.trim().strip_prefix("Public URL")?.trim_start()
+            }
+            _ => line.trim(),
+        };
+        let host = url
+            .trim_end()
+            .strip_prefix("https://")?
+            .trim_end_matches('/')
+            .to_lowercase();
+        let plain = !host.is_empty()
+            && host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+        let ours = domains.iter().any(|d| host.ends_with(d))
+            || (tool == paddock_core::share::PROVIDER_NGROK && host == name);
+        (plain && ours).then(|| format!("https://{host}"))
+    })
+}
+
+/// `NGROK_BIN`, `EXPOSE_BIN`, `PINGGY_SSH_BIN` win. An isolated daemon (tests)
+/// uses nothing else, so a test can never open a real tunnel.
+pub fn agent_bin(tool: &str) -> Option<PathBuf> {
+    let (var, name) = match tool {
+        paddock_core::share::PROVIDER_NGROK => ("NGROK_BIN", "ngrok"),
+        paddock_core::share::PROVIDER_EXPOSE => ("EXPOSE_BIN", "expose"),
+        _ => ("PINGGY_SSH_BIN", "ssh"),
+    };
+    if let Some(explicit) = std::env::var_os(var) {
+        let p = PathBuf::from(explicit);
+        return p.is_file().then_some(p);
+    }
+    if crate::proc::isolated() {
+        return None;
+    }
+    std::env::split_paths(&crate::devserver::path_with_toolchains())
+        .map(|d| d.join(name))
+        .find(|p| p.is_file())
+}
+
+pub fn install_hint(tool: &str) -> &'static str {
+    match tool {
+        paddock_core::share::PROVIDER_NGROK => {
+            "Install ngrok (`brew install ngrok`) and sign in with `ngrok config add-authtoken`."
+        }
+        paddock_core::share::PROVIDER_EXPOSE => {
+            "Install Expose (`composer global require beyondcode/expose`) and sign in with `expose token`."
+        }
+        _ => "Pinggy only needs the OpenSSH client.",
     }
 }
 
@@ -875,7 +1076,27 @@ pub fn providers() -> Vec<paddock_core::ipc::ShareProviderInfo> {
             None
         },
     };
-    vec![jetty_info, cf_info]
+    let agents = paddock_core::share::AGENTS.map(|tool| {
+        let bin = agent_bin(tool);
+        let name = match tool {
+            paddock_core::share::PROVIDER_NGROK => "ngrok",
+            paddock_core::share::PROVIDER_EXPOSE => "Expose",
+            _ => "Pinggy",
+        };
+        ShareProviderInfo {
+            id: tool.into(),
+            name: name.into(),
+            installed: bin.is_some(),
+            version: None,
+            path: bin.as_ref().map(|b| b.display().to_string()),
+            configured: bin.is_some(),
+            token: false,
+            hint: bin.is_none().then(|| install_hint(tool).to_string()),
+        }
+    });
+    let mut all = vec![jetty_info, cf_info];
+    all.extend(agents);
+    all
 }
 
 /// Find the `jetty` binary.
@@ -1113,6 +1334,64 @@ pub async fn watch(state: crate::server::DaemonState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn other_agents_get_the_site_as_host_and_their_url_is_read() {
+        let a = agent_args("ngrok", "", "shop.test", 80);
+        assert!(a.contains(&"--host-header=shop.test".to_string()), "{a:?}");
+        assert!(agent_args("pinggy", "", "shop.test", 80).contains(&"u:Host:shop.test".to_string()));
+        assert_eq!(
+            agent_args("expose", "demo", "shop.test", 8080),
+            ["share", "http://shop.test:8080", "--subdomain=demo"]
+        );
+        fn url(t: &str, s: &str) -> Option<String> {
+            scrape_agent_url(t, "me.example.com", s)
+        }
+        let ngrok = "t=1 lvl=info msg=\"update available\" url=https://ngrok.com/dl\nt=2 lvl=info msg=\"started tunnel\" obj=tunnels name=command_line addr=http://127.0.0.1:80 url=https://ab-12.ngrok-free.app\nt=3 lvl=info msg=\"started tunnel\" obj=tunnels url=https://later.ngrok-free.app\n";
+        assert_eq!(
+            url("ngrok", ngrok).as_deref(),
+            Some("https://ab-12.ngrok-free.app"),
+            "the first announcement, not a later line"
+        );
+        let started = " msg=\"started tunnel\" obj=tunnels url=https://";
+        let line = |h: &str| format!("lvl=info{started}{h}\n");
+        assert_eq!(url("ngrok", &line("evil.example")), None);
+        assert!(url("ngrok", &line("me.example.com")).is_some());
+        assert_eq!(
+            url(
+                "ngrok",
+                "path=\"/?u=started tunnel url=https://x.ngrok.app\"\n"
+            ),
+            None
+        );
+        assert_eq!(
+            url("expose", "  Shared site  http://shop.test\n  Public URL  https://shop.sharedwithexpose.com\n").as_deref(),
+            Some("https://shop.sharedwithexpose.com")
+        );
+        assert_eq!(
+            url("expose", "GET /Public URL https://x.sharedwithexpose.com\n"),
+            None
+        );
+        assert_eq!(url("expose", "Public URL https://evil.example\n"), None);
+        assert_eq!(
+            url("pinggy", "Upgrade: https://dashboard.pinggy.io\nhttp://abc.a.free.pinggy.link\nhttps://abc.a.free.pinggy.link\n").as_deref(),
+            Some("https://abc.a.free.pinggy.link")
+        );
+        assert_eq!(url("pinggy", "https://evil.example/x.pinggy.link\n"), None);
+        let ssh = agent_args("pinggy", "", "shop.test", 80).join(" ");
+        for must in [
+            "-F /dev/null",
+            "-a ",
+            "IdentityAgent=none",
+            "IdentityFile=none",
+            "PubkeyAuthentication=no",
+            "ForwardX11=no",
+            "pinggy_known_hosts",
+        ] {
+            assert!(ssh.contains(must), "{must}: {ssh}");
+        }
+        assert_eq!(Kind::from_config("ngrok", "quick").mode(), "quick");
+    }
 
     fn tunnel(kind: Kind) -> Tunnel {
         Tunnel {

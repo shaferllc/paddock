@@ -491,6 +491,30 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<QueueCmd>,
     },
+    /// Pause a site: it answers "paused" and its workers, dev server and tunnel
+    /// stop. Settings are kept.
+    Pause {
+        /// Site name (default: current directory's name).
+        name: Option<String>,
+    },
+    /// Undo `paddock pause`.
+    Unpause {
+        /// Site name (default: current directory's name).
+        name: Option<String>,
+    },
+    /// Send a site's browser console and JavaScript errors to the debug stream
+    /// (local requests only). Off by default, per site.
+    #[command(name = "browser-logs")]
+    BrowserLogs {
+        #[command(subcommand)]
+        command: DebugbarCmd,
+    },
+    /// Custom supervised workers per site (any long-running command), from
+    /// `[workers]` in `paddock.toml` or added here, plus a Stripe webhook listener.
+    Worker {
+        #[command(subcommand)]
+        command: WorkerCmd,
+    },
     /// The Laravel scheduler per site: the daemon runs `schedule:run` every
     /// minute, on the minute. `on`/`off`/`status`/`run-now`.
     Schedule {
@@ -911,7 +935,8 @@ pub enum Command {
     },
     /// Import sites from another local dev tool (dry run unless --apply).
     Import {
-        /// herd | valet | laragon | xampp | lerd | flock
+        /// herd | valet | laragon | xampp | lerd | flock | sail (a docker
+        /// compose project; --path is the project folder)
         tool: String,
         /// Actually link the sites (default: only print what would happen).
         #[arg(long)]
@@ -919,6 +944,15 @@ pub enum Command {
         /// Install/config directory of the other tool, if not in the usual place.
         #[arg(long)]
         path: Option<String>,
+        /// sail: the Paddock database service to load the data into.
+        #[arg(long)]
+        into: Option<String>,
+        /// sail: the token printed by a refused or --json run.
+        #[arg(long)]
+        approve: Option<String>,
+        /// sail: point the project's .env at Paddock (a backup is kept).
+        #[arg(long)]
+        write_env: bool,
         /// Also adopt the other tool's TLD as paddock's primary domain (with --apply).
         #[arg(long)]
         match_tld: bool,
@@ -1868,7 +1902,7 @@ pub enum ShareCmd {
         #[arg(value_name = "LABEL")]
         label_pos: Option<String>,
         /// Tunnel provider (default: jetty).
-        #[arg(long, value_parser = ["jetty", "cloudflare"])]
+        #[arg(long, value_parser = ["jetty", "cloudflare", "ngrok", "expose", "pinggy"])]
         provider: Option<String>,
         /// Jetty reserved subdomain label. See `jetty domains`.
         #[arg(long)]
@@ -1977,6 +2011,62 @@ pub enum FpmCmd {
         /// Follow the log as it grows.
         #[arg(short, long)]
         follow: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum WorkerCmd {
+    /// A site's workers and their state.
+    List {
+        site: Option<String>,
+    },
+    /// Define a worker of your own: `paddock worker add shop ssr -- node ssr.js`.
+    Add {
+        site: String,
+        name: String,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
+    /// Forward Stripe test webhooks to the site (`stripe listen`).
+    Stripe {
+        site: String,
+        /// Webhook route (default /stripe/webhook, Laravel Cashier's).
+        #[arg(long)]
+        path: Option<String>,
+        /// Comma-separated events (default: the ones Cashier uses).
+        #[arg(long)]
+        events: Option<String>,
+    },
+    /// Start a worker and keep it running. A `paddock.toml` command is shown
+    /// for approval first.
+    On {
+        site: String,
+        name: String,
+        #[arg(long)]
+        approve: Option<String>,
+    },
+    /// Restart it, asking for approval again if the repository changed.
+    Restart {
+        site: String,
+        name: String,
+        #[arg(long)]
+        approve: Option<String>,
+    },
+    Off {
+        site: String,
+        name: String,
+    },
+    /// Forget a worker you added (or the Stripe listener).
+    Remove {
+        site: String,
+        name: String,
+    },
+    /// The worker's output.
+    Logs {
+        site: String,
+        name: String,
+        #[arg(long, default_value_t = 100)]
+        lines: usize,
     },
 }
 
@@ -2805,6 +2895,14 @@ pub enum ApiCmd {
 /// Git worktrees of a linked site, each served as `<branch>.<site>.test`.
 #[derive(Subcommand)]
 pub enum WorktreeCmd {
+    /// Notice `git worktree add` for a site: serve each new worktree and start
+    /// the workers the site has on. Off by default.
+    Auto {
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+        /// Site name (default: current directory's name).
+        site: Option<String>,
+    },
     /// Create a worktree for a branch and serve it.
     Add {
         /// Branch to check out (created from --base if it doesn't exist).

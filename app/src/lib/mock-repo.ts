@@ -11,6 +11,20 @@ export const siteDoctor = (site: string) => ({ title: `paddock doctor ${site}`, 
   { id: "vendor.missing", category: "Sites", title: site, status: "warn", detail: "Composer dependencies are not installed", fix: { label: "Fix", command: `paddock health ${site} --fix` } },
 ] });
 
+const workers: Record<string, Row[]> = {};
+const workersOf = (site: string) => (workers[site] ??= [{ name: "ssr", source: "paddock.toml", command: "php artisan inertia:start-ssr", on: false, running: false }]);
+export const workerJson = (site: string) => ({ workers: workersOf(site) });
+export function workerRun(args: string[]) {
+  const [, verb, site, name] = args;
+  if (verb === "logs") return "Ready.";
+  const list = workersOf(site);
+  if (verb === "add") list.push({ name, source: "you", command: args[args.length - 1], on: false, running: false });
+  else if (verb === "stripe") list.push({ name: "stripe", source: "stripe", command: `stripe listen --forward-to https://${site}.test/stripe/webhook`, on: true, running: true });
+  else if (verb === "remove") workers[site] = list.filter((w) => w.name !== name);
+  else { const w = list.find((x) => x.name === name); if (w) w.on = w.running = verb !== "off"; }
+  return "ok";
+}
+
 const STEPS: Record<string, string[]> = {
   clone: ["git clone", "composer install --no-interaction", "php artisan migrate --seed --force", "paddock secure"],
   setup: ["composer install --no-interaction", "npm install", "php artisan migrate --force", "paddock secure"],

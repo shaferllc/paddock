@@ -87,3 +87,68 @@ The management API, dashboard and MCP run these too, behind the same approval; s
   including touch other databases; read it before approving.
 - Stop leaves databases and Redis running (other sites use them) unless
   `--services`.
+
+## Browser console in the debug stream
+
+`paddock browser-logs on shop` adds a small script to the site's HTML pages.
+`console.*`, uncaught errors, rejected promises and resources that fail to load
+then appear in the Dumps view as `js` events.
+
+Only for a browser on this machine: nothing is added or accepted for a shared
+site, a LAN or tunnelled request, or a box. Pages that send a
+`Content-Security-Policy` are left alone. Reports are capped at 16 KB each and
+300 a minute per site.
+
+## Auto-start new worktrees
+
+`paddock worktree auto on shop` (or the switch in the site's worktree list)
+watches for `git worktree add` in that repository. Each worktree created after
+opting in is linked as `<branch>.shop.test` with the site's PHP version and
+HTTPS setting. Once its dependencies and `.env` are there, it gets the queue
+worker, scheduler and custom workers the site has on (not the Stripe listener,
+and not the dev server). Removing the worktree unlinks it.
+
+- A `[workers]` command waits for approval in the new folder.
+- Everything else (queue worker, scheduler, workers you typed) runs the new
+  branch's code without asking. Do not opt in if you check out branches you do
+  not trust.
+- Paddock does not write `.env` here. If you copy the site's, the worktree's
+  queue worker takes jobs from the same queue: give it its own.
+
+`paddock worktree add` is unchanged and still sets up `.env` and the database.
+
+## Pause
+
+`paddock pause shop` keeps the site registered but answers 503 and stops its
+queue worker, scheduler, custom workers, dev server, app server, Reverb and
+tunnel. `paddock unpause shop` restores whatever was switched on. Shared
+services (databases, Redis) keep running.
+
+## Workers
+
+A worker is a long-running command Paddock keeps up for one site: it starts in
+the project folder, restarts with backoff when it exits, and gives up after five
+quick failures.
+
+```toml
+[workers]
+ssr = "php artisan inertia:start-ssr"
+```
+
+```bash
+paddock worker list shop
+paddock worker on shop ssr              # shows the command and asks for approval
+paddock worker add shop mail -- 'node mail.js'   # your own; no approval needed
+paddock worker stripe shop              # stripe listen -> /stripe/webhook
+paddock worker logs shop stripe         # the whsec_ signing secret is printed here
+paddock worker off shop ssr
+```
+
+A `[workers]` command goes through the same approval as `[actions]`. The daemon
+checks it before every start and restart: after a new commit or a change to the
+config files, a worker that stops will not start again until you run
+`paddock worker on` or `restart` and approve. One that is already running keeps
+running unless its command changed, in which case it is stopped.
+
+The Stripe preset needs the Stripe CLI, logged in (`stripe login`). `--path` and
+`--events` change the route and the event list.

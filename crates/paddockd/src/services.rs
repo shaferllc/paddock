@@ -485,6 +485,12 @@ impl Services {
                 };
                 db_restore_in(e, port, db, file, bin.as_deref()).map(|d| with_note(d, kept))
             }
+            "restore-limited" => db_restore_limited(
+                e,
+                port,
+                name.context("database name required")?,
+                file.context("--file required")?,
+            ),
             "restore-swap" => db_restore_swap(
                 e,
                 port,
@@ -2221,6 +2227,170 @@ fn db_restore(engine: Engine, port: u16, db: &str, file: &str) -> Result<String>
     db_restore_in(engine, port, db, file, None)
 }
 
+/// `DEFINER=` clauses name accounts a limited user may not impersonate. Only
+/// schema lines are touched, never data.
+fn strip_definers(sql: &str) -> String {
+    sql.split_inclusive('\n')
+        .map(|line| {
+            if !(line.starts_with("CREATE ") || line.starts_with("/*!5")) {
+                return line.to_string();
+            }
+            let Some(i) = line.find("DEFINER=`") else {
+                return line.to_string();
+            };
+            // DEFINER=`user`@`host`: four backticks.
+            match line[i..].match_indices('`').nth(3) {
+                Some((end, _)) => format!("{}{}", &line[..i], &line[i + end + 1..]),
+                None => line.to_string(),
+            }
+        })
+        .collect()
+}
+
+/// One per database name, short enough for MySQL's 32 characters.
+fn limited_user(db: &str) -> String {
+    format!(
+        "pdk_{}",
+        &paddock_core::snapshot::sha256_hex(db.as_bytes())[..24]
+    )
+}
+
+/// Load a dump that came from outside: screened for client commands, into a
+/// database that must not exist yet, by a new user that owns only that database.
+/// Returns `user password`: the app must connect as that user, because triggers,
+/// views and functions in the data run with the rights of whoever uses them.
+fn db_restore_limited(engine: Engine, port: u16, db: &str, file: &str) -> Result<String> {
+    valid_db_name(db)?;
+    let sql = std::fs::read_to_string(file).with_context(|| format!("reading {file}"))?;
+    let pg = match engine.sql {
+        Some(Sql::Postgres) => true,
+        Some(Sql::Mysql) => false,
+        None => bail!("restore not supported for this service"),
+    };
+    let screened = if pg {
+        paddock_core::dbshare::scan_dump(sql.as_bytes())
+    } else {
+        paddock_core::dbshare::scan_mysql_dump(sql.as_bytes())
+    };
+    if let Err(why) = screened {
+        bail!("refusing to load this dump: {why}");
+    }
+    let user = limited_user(db);
+    let mut raw = [0u8; 18];
+    getrandom::getrandom(&mut raw).map_err(|e| anyhow::anyhow!("no randomness: {e}"))?;
+    let password: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+    let tool = client(engine, if pg { "psql" } else { "mysql" })?;
+    let port_s = port.to_string();
+    let feed = |args: &[&str], input: &str| -> Result<()> {
+        use std::io::Write;
+        let mut child = std::process::Command::new(&tool)
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()?;
+        let mut stdin = child.stdin.take().context("no stdin")?;
+        let out = std::thread::scope(|s| {
+            // The client may stop reading at its first error.
+            s.spawn(move || stdin.write_all(input.as_bytes()));
+            child.wait_with_output()
+        })?;
+        if !out.status.success() {
+            bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+        }
+        Ok(())
+    };
+    if pg {
+        let admin = |q: &str| pg_admin(port, q);
+        if pg_db_exists(port, db)? {
+            bail!("`{db}` already exists");
+        }
+        // No `IF NOT EXISTS`: a role that is already there is never reused.
+        admin(&format!(
+            "CREATE ROLE \"{user}\" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '{password}'"
+        ))
+        .with_context(|| format!("creating the role for `{db}` (if left from an earlier import: DROP ROLE \"{user}\")"))?;
+        if let Err(e) = admin(&format!("CREATE DATABASE \"{db}\" OWNER \"{user}\"")) {
+            let _ = admin(&format!("DROP ROLE \"{user}\""));
+            return Err(e);
+        }
+        let loaded = feed(
+            &[
+                "-X",
+                "-q",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-h",
+                "127.0.0.1",
+                "-p",
+                &port_s,
+                "-U",
+                &user,
+                "-d",
+                db,
+            ],
+            &sql,
+        );
+        if loaded.is_err() {
+            let _ = admin(&format!("DROP DATABASE \"{db}\""));
+            let _ = admin(&format!("DROP ROLE \"{user}\""));
+        }
+        loaded?;
+    } else {
+        let admin = |q: &str| feed(&["-h", "127.0.0.1", "-P", &port_s, "-uroot"], q);
+        // No `IF NOT EXISTS`: an existing database or user stops us here.
+        admin(&format!("CREATE DATABASE `{db}`;"))?;
+        let account = format!("'{user}'@'127.0.0.1', '{user}'@'localhost'");
+        let create = format!(
+            "CREATE USER '{user}'@'127.0.0.1' IDENTIFIED BY '{password}', '{user}'@'localhost' IDENTIFIED BY '{password}';"
+        );
+        if let Err(e) = admin(&create) {
+            let _ = admin(&format!("DROP DATABASE `{db}`;"));
+            return Err(e).with_context(|| {
+                format!("creating the user for `{db}` (if left from an earlier import: DROP USER {account})")
+            });
+        }
+        let grant = db.replace('_', "\\_");
+        let loaded = admin(&format!("GRANT ALL ON `{grant}`.* TO {account};")).and_then(|()| {
+            // Triggers from a non-SUPER user need this when binary logging is on.
+            // Server-wide, so it is put back afterwards.
+            let was = std::process::Command::new(&tool)
+                .args(["-h", "127.0.0.1", "-P", &port_s, "-uroot", "-N", "-B", "-e"])
+                .arg("SELECT @@GLOBAL.log_bin_trust_function_creators")
+                .output()
+                .is_ok_and(|o| o.stdout.starts_with(b"1"));
+            let _ = admin("SET GLOBAL log_bin_trust_function_creators = 1;");
+            let loaded = feed(
+                &[
+                    "--binary-mode",
+                    "--local-infile=0",
+                    "--protocol=TCP",
+                    "-h",
+                    "127.0.0.1",
+                    "-P",
+                    &port_s,
+                    "-u",
+                    &user,
+                    // Local, throwaway-grade secret, visible in argv only while loading.
+                    &format!("--password={password}"),
+                    db,
+                ],
+                &strip_definers(&sql),
+            );
+            if !was {
+                let _ = admin("SET GLOBAL log_bin_trust_function_creators = 0;");
+            }
+            loaded
+        });
+        if loaded.is_err() {
+            let _ = admin(&format!("DROP DATABASE `{db}`;"));
+            let _ = admin(&format!("DROP USER {account};"));
+        }
+        loaded?;
+    }
+    Ok(format!("{user} {password}"))
+}
+
 /// Restore a dump so a bad dump can't leave a half-loaded live database.
 ///
 /// Postgres: load into `<db>_pdk_tmp` with `ON_ERROR_STOP`, then swap by catalog
@@ -3282,5 +3452,23 @@ mod branch_db_tests {
             .collect();
         assert_eq!(bdb_branch_prune(port, "bt", &keep).unwrap(), ["bt@main"]);
         q("DROP DATABASE bt");
+    }
+}
+
+#[cfg(test)]
+mod definer_tests {
+    #[test]
+    fn long_database_names_do_not_share_a_user() {
+        let a = super::limited_user(&format!("{}_one", "x".repeat(40)));
+        let b = super::limited_user(&format!("{}_two", "x".repeat(40)));
+        assert!(a != b && a.len() <= 32 && a.starts_with("pdk_"), "{a} {b}");
+    }
+
+    #[test]
+    fn definers_are_removed_from_schema_lines_only() {
+        let sql = "CREATE DEFINER=`root`@`%` PROCEDURE p()\n/*!50003 CREATE*/ /*!50017 DEFINER=`a`@`b`*/ /*!50003 TRIGGER t\nINSERT INTO x VALUES ('DEFINER=`root`@`%`');\n";
+        let out = super::strip_definers(sql);
+        assert_eq!(out.matches("DEFINER=").count(), 1, "{out}");
+        assert!(out.contains("CREATE  PROCEDURE p()"));
     }
 }

@@ -576,3 +576,73 @@ fn an_expiry_switches_sharing_off_by_itself() {
     });
     wait_for("the agent to exit", 20, || shim_processes(&sb).is_empty());
 }
+
+/// Fake ngrok / expose / ssh. Nothing leaves the machine: the daemon is
+/// isolated, so it only ever runs the binary the env var names.
+#[test]
+fn ngrok_expose_and_pinggy_run_through_the_shim() {
+    let sb = Sandbox::new("agents");
+    let dir = sb.root.join("agent-shims");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (var, name, line) in [
+        (
+            "NGROK_BIN",
+            "ngrok",
+            "lvl=info msg=\\\"started tunnel\\\" obj=tunnels url=https://a1.ngrok-free.app",
+        ),
+        (
+            "EXPOSE_BIN",
+            "expose",
+            "Public URL https://a2.sharedwithexpose.com",
+        ),
+        (
+            "PINGGY_SSH_BIN",
+            "pinggy-ssh",
+            "https://a3.a.free.pinggy.link",
+        ),
+    ] {
+        let bin = dir.join(name);
+        std::fs::write(
+            &bin,
+            format!("#!/bin/sh\necho \"$@\" > \"$0.argv\"\necho \"{line}\"\nexec sleep 600\n"),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        sb.set_env(var, bin.to_str().unwrap());
+    }
+    let site = sb.static_site("shop", "hi");
+    sb.start_daemon();
+    sb.paddock_ok(&["link", site.to_str().unwrap(), "--name", "shop"]);
+    for (provider, url, argv, host) in [
+        (
+            "ngrok",
+            "https://a1.ngrok-free.app",
+            "ngrok.argv",
+            "--host-header=shop.test",
+        ),
+        (
+            "expose",
+            "https://a2.sharedwithexpose.com",
+            "expose.argv",
+            "http://shop.test:",
+        ),
+        (
+            "pinggy",
+            "https://a3.a.free.pinggy.link",
+            "pinggy-ssh.argv",
+            "u:Host:shop.test",
+        ),
+    ] {
+        sb.paddock_ok(&["share", "on", "shop", "--provider", provider]);
+        wait_for(provider, 30, || {
+            share_of(&sb, "shop").is_some_and(|s| s["url"] == url)
+        });
+        let got = std::fs::read_to_string(dir.join(argv)).unwrap();
+        assert!(got.contains(host), "{provider}: {got}");
+    }
+    sb.paddock_ok(&["share", "off", "shop"]);
+}

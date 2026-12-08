@@ -116,7 +116,7 @@ pub struct RepoCommand {
 }
 
 /// A control or bidi character could repaint the screen and hide text.
-pub(crate) fn printable(s: &str) -> String {
+pub fn printable(s: &str) -> String {
     s.chars()
         .map(|c| {
             if c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
@@ -151,6 +151,9 @@ pub fn commands(dir: &Path, spec: &SiteSpec) -> Vec<RepoCommand> {
     }
     for (name, c) in &spec.actions {
         add(format!("paddock.toml [actions] {name}"), c);
+    }
+    for (name, c) in &spec.workers {
+        add(format!("paddock.toml [workers] {name}"), c);
     }
     for file in ["composer.json", "package.json"] {
         let Some(json) = std::fs::read_to_string(dir.join(file))
@@ -923,6 +926,18 @@ pub fn reset(f: &Facts) -> Result<Plan, String> {
         Some(r) => r.reset.iter().for_each(|c| p.shell(f, c)),
         None => p.run(f, "php", &["artisan", "migrate:fresh", "--seed", "--force"]),
     }
+    Ok(p)
+}
+
+/// The plan shown when approving a `[workers]` entry. The daemon runs it.
+pub fn worker(f: &Facts, name: &str) -> Result<Plan, String> {
+    let spec = load_spec(&f.dir)?;
+    let command = spec
+        .workers
+        .get(name)
+        .ok_or_else(|| printable(&format!("no worker `{name}` in paddock.toml")))?;
+    let mut p = Plan::default();
+    p.shell(f, command);
     Ok(p)
 }
 

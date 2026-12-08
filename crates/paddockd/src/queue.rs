@@ -411,7 +411,7 @@ fn settings_for(project: &Path) -> (QueueSettings, Option<String>) {
     }
 }
 
-fn backoff_for(failures: u32) -> Duration {
+pub(crate) fn backoff_for(failures: u32) -> Duration {
     BACKOFF[(failures.max(1) as usize - 1).min(BACKOFF.len() - 1)]
 }
 
@@ -608,7 +608,7 @@ impl Worker {
     }
 }
 
-fn open_log(path: &Path) -> std::fs::File {
+pub(crate) fn open_log(path: &Path) -> std::fs::File {
     let _ = std::fs::create_dir_all(path.parent().unwrap_or(Path::new("/tmp")));
     std::fs::OpenOptions::new()
         .create(true)
@@ -654,6 +654,26 @@ async fn targets(state: &crate::server::DaemonState) -> Vec<Target> {
         .collect()
 }
 
+async fn supervised(state: &crate::server::DaemonState) -> Vec<Target> {
+    state
+        .registry
+        .lock()
+        .await
+        .supervised_targets()
+        .into_iter()
+        .map(Target::from)
+        .collect()
+}
+
+pub fn is_enabled(site: &str) -> bool {
+    mgr().is_enabled(site)
+}
+
+/// Switch without the artisan check `ctl` does; a non-Laravel site is skipped by the tick.
+pub fn set_enabled(site: &str, on: bool) {
+    mgr().set_enabled(site, on);
+}
+
 /// Statuses for every PHP site that could have a worker.
 pub fn infos(targets: &[Target]) -> Vec<QueueInfo> {
     let mut m = mgr();
@@ -664,7 +684,7 @@ pub fn infos(targets: &[Target]) -> Vec<QueueInfo> {
 pub async fn watch(state: crate::server::DaemonState) {
     loop {
         tokio::time::sleep(TICK).await;
-        let targets = targets(&state).await;
+        let targets = supervised(&state).await;
         let watch = mgr().watch_targets();
         let scans = if watch.is_empty() {
             Vec::new()
@@ -699,8 +719,8 @@ pub async fn ctl(
     use paddock_core::ipc::Response;
     let site = site.to_lowercase();
     let res: anyhow::Result<String> = async {
-        let ts = targets(state).await;
-        let t = find(&ts, &site)?.clone();
+        let t = find(&targets(state).await, &site)?.clone();
+        let ts = supervised(state).await;
         let kind = detect_kind(&t.path, t.runtime.as_deref());
         match kind {
             WorkerKind::None => {

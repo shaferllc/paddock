@@ -99,7 +99,7 @@ fn sites(home: Option<&str>) -> Option<(Vec<SiteInfo>, String)> {
     }
 }
 
-fn services(home: Option<&str>) -> Vec<Service> {
+pub(crate) fn services(home: Option<&str>) -> Vec<Service> {
     let req = Request::Service {
         action: "list".into(),
         name: None,
@@ -206,15 +206,17 @@ fn need_daemon(c: &Ctx) -> Result<()> {
 
 // ------------------------------------------------------------------ trust UI
 
+/// Repository text reaches the terminal here, so it is cleaned.
 fn command_line(s: &Step) -> String {
-    match &s.action {
+    let line = match &s.action {
         Action::Run => std::iter::once(&s.command)
             .chain(&s.args)
             .map(String::as_str)
             .collect::<Vec<_>>()
             .join(" "),
         _ => s.label.clone(),
-    }
+    };
+    repo::printable(&line)
 }
 
 fn steps_json(plan: &Plan) -> Value {
@@ -308,6 +310,22 @@ fn gate(
         bail!("not run");
     }
     bail!("not approved. If this is what you want, run again with --approve {token}");
+}
+
+/// The trust gate for one `[workers]` entry, before the daemon is told to run it.
+pub fn approve_worker(
+    home: Option<&str>,
+    json: bool,
+    site: &str,
+    action: &str,
+    name: &str,
+    approve: Option<&str>,
+) -> Result<()> {
+    let c = Ctx { home, json };
+    let dir = resolve(&c, Some(site))?;
+    let plan = repo::worker(&facts(&c, &dir)?, name).map_err(|e| anyhow!(e))?;
+    let rerun = ["worker", action, site, name].map(String::from);
+    gate(&c, std::slice::from_ref(&dir), &plan, approve, &rerun)
 }
 
 // ----------------------------------------------------------------- execution
@@ -860,7 +878,7 @@ fn actions(c: &Ctx, target: Option<String>) -> Result<()> {
         println!("No actions. Add them under [actions] in paddock.toml.");
     } else {
         for (n, cmd) in &spec.actions {
-            println!("{n}: {cmd}");
+            println!("{}", repo::printable(&format!("{n}: {cmd}")));
         }
     }
     Ok(())

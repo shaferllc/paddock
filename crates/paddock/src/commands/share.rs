@@ -139,10 +139,12 @@ pub fn on(home: Option<&str>, json: bool, a: OnArgs) -> Result<()> {
     }
     // A hostname or a token only mean something to Cloudflare, so naming one
     // chooses it; an explicit contradictory provider is an error.
-    let wants_cf = a.hostname.is_some() || a.token_stdin;
+    // ngrok also takes --hostname; the daemon checks what each one accepts.
+    let wants_cf =
+        a.token_stdin || a.hostname.is_some() && !matches!(a.provider.as_deref(), Some("ngrok"));
     let provider = match (a.provider.as_deref(), wants_cf) {
-        (Some("jetty"), true) => {
-            anyhow::bail!("--hostname and --token-stdin are Cloudflare options, not Jetty ones")
+        (Some(p), true) if p != "cloudflare" => {
+            anyhow::bail!("--hostname and --token-stdin are Cloudflare options, not {p} ones")
         }
         (Some(p), _) => p.to_string(),
         (None, true) => "cloudflare".to_string(),

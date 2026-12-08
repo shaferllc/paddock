@@ -287,10 +287,34 @@ fn full(b: Vec<u8>) -> ProxyBody {
 
 /// Add the bar to `resp` when every rule in the module docs holds; otherwise return it as is.
 pub async fn apply(resp: Response<ProxyBody>, ctx: &Ctx) -> Response<ProxyBody> {
+    let ms = ctx.started.elapsed().as_secs_f64() * 1000.0;
+    rewrite(resp, |bytes, parts| {
+        let rid = header(&parts.headers, "x-request-id")
+            .filter(|r| r.len() <= 128)
+            .map(str::to_string);
+        let (st, have) = match crate::dumps::global() {
+            Some(d) => (
+                d.scan(|r| stats(r.iter(), &ctx.site, ctx.wall_start_ms, rid.as_deref())),
+                true,
+            ),
+            None => (Stats::default(), false),
+        };
+        let exc =
+            crate::exceptions::count_since(&ctx.site, ctx.wall_start_ms.saturating_sub(SKEW_MS));
+        let snip = snippet(ctx, parts.status.as_u16(), ms, &st, exc, have);
+        inject_bytes(bytes, &snip)
+    })
+    .await
+}
+
+/// Buffer an eligible HTML response and let `edit` rewrite it (`None`: unchanged).
+pub async fn rewrite(
+    resp: Response<ProxyBody>,
+    edit: impl FnOnce(&[u8], &hyper::http::response::Parts) -> Option<Vec<u8>>,
+) -> Response<ProxyBody> {
     if !eligible_response(resp.status(), resp.headers()) {
         return resp;
     }
-    let ms = ctx.started.elapsed().as_secs_f64() * 1000.0;
     // The length must be known up front: from the body itself, or a declared Content-Length
     // (static files stream, but say how long they are).
     let declared = resp.body().size_hint().exact().or_else(|| {
@@ -313,19 +337,7 @@ pub async fn apply(resp: Response<ProxyBody>, ctx: &Ctx) -> Response<ProxyBody> 
         }
     }
     let bytes = Bytes::from(buf);
-    let rid = header(&parts.headers, "x-request-id")
-        .filter(|r| r.len() <= 128)
-        .map(str::to_string);
-    let (st, have) = match crate::dumps::global() {
-        Some(d) => (
-            d.scan(|r| stats(r.iter(), &ctx.site, ctx.wall_start_ms, rid.as_deref())),
-            true,
-        ),
-        None => (Stats::default(), false),
-    };
-    let exc = crate::exceptions::count_since(&ctx.site, ctx.wall_start_ms.saturating_sub(SKEW_MS));
-    let snip = snippet(ctx, parts.status.as_u16(), ms, &st, exc, have);
-    match inject_bytes(&bytes, &snip) {
+    match edit(&bytes, &parts) {
         Some(out) => {
             parts
                 .headers
