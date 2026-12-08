@@ -256,7 +256,16 @@ fn word(w: &str) -> String {
 /// unusual becomes `scheme://[redacted]`, because parsers disagree about where
 /// a login ends once a password holds `@`, `/`, `?` or `#`.
 fn url(scheme: &str, rest: &str) -> String {
-    let hidden = || format!("{}://{MASK}", mask_runs(scheme));
+    // Whatever else sits before `://` is not a scheme and may be a secret.
+    let rfc3986 = scheme.len() <= 16
+        && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+.-".contains(&b));
+    if !rfc3986 {
+        return MASK.to_string();
+    }
+    let hidden = || format!("{scheme}://{MASK}");
     let (login, after) = match rest.rsplit_once('@') {
         Some((before, after)) if !before.contains(['/', '?', '#']) => (true, after),
         Some(_) => return hidden(),
@@ -264,7 +273,7 @@ fn url(scheme: &str, rest: &str) -> String {
     };
     let end = after.find(['/', '?', '#']).unwrap_or(after.len());
     let (host, tail) = after.split_at(end);
-    if scheme.contains('@') || !is_host(host) {
+    if !is_host(host) {
         return hidden();
     }
     // Webhook and ping URLs carry their token in the path or query.
@@ -468,5 +477,24 @@ from person@example.com
         ] {
             assert_eq!(scrub(url, &[], "/h/x"), want);
         }
+    }
+
+    #[test]
+    fn nothing_before_the_scheme_survives() {
+        for text in [
+            "Zq7=https://h.example",
+            "k:Zq7://h.example",
+            "Zq7@https://h.example",
+            "Zq7,postgres://u:pw@db.local",
+            "Zq7_Zq7://h.example",
+            "7Zq7://h.example",
+            "Zq7aaaaaaaaaaaaaaaaaaaa://h.example",
+        ] {
+            assert_eq!(scrub(text, &[], "/h/x"), "[redacted]", "{text}");
+        }
+        assert_eq!(
+            scrub("git+ssh://h.example", &[], "/h/x"),
+            "git+ssh://h.example"
+        );
     }
 }
