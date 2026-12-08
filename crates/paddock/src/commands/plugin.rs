@@ -225,10 +225,12 @@ fn process(home: Option<&str>, i: &Info, command: &str) -> Result<Command> {
         .with_context(|| format!("`{}` has no command `{command}`", i.name))?;
     let data = store(home)?.data_dir(&i.name);
     std::fs::create_dir_all(&data)?;
-    // `./x` is a file in the plugin; a bare word is looked up on PATH.
-    let program = match c.run[0].strip_prefix("./") {
-        Some(rel) => i.dir.join(rel),
-        None => PathBuf::from(&c.run[0]),
+    // A relative path is a file in the plugin; a bare word is looked up on PATH.
+    let program = if c.run[0].contains('/') {
+        // `join` keeps an absolute path as it is.
+        i.dir.join(&c.run[0])
+    } else {
+        PathBuf::from(&c.run[0])
     };
     let mut p = Command::new(program);
     p.args(&c.run[1..])

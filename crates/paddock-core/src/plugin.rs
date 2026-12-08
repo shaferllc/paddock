@@ -164,6 +164,14 @@ impl Manifest {
             if c.run.first().is_none_or(|a| a.is_empty()) {
                 return fail(format!("command `{n}` needs a non-empty `run`"));
             }
+            // A relative program is a plugin file, so the hash must cover it.
+            let program = &c.run[0];
+            if program.contains('/')
+                && !Path::new(program).is_absolute()
+                && !inside(program.strip_prefix("./").unwrap_or(program))
+            {
+                return fail(format!("command `{n}`: `{program}` leaves the plugin"));
+            }
         }
         let uses = |c: &str| {
             if self.commands.contains_key(c) {
@@ -825,6 +833,8 @@ run = ["sh", "go.sh"]
     fn bad_names_paths_and_hidden_text_are_refused() {
         for bad in [
             "name = \"../x\"",
+            "name = \"ok\"\n[commands.x]\nrun = [\"./../../x\"]",
+            "name = \"ok\"\n[commands.x]\nrun = [\"bin/../../x\"]",
             "name = \"a_b\"",
             "name = \"A\"",
             "name = \"a:b\"",

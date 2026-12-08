@@ -121,12 +121,19 @@ after 5 minutes.
   the plugin, control and text-direction characters are refused, and a plugin
   cannot take a built-in command's name. Limit 2000 files / 20 MB.
 
+## What approval does not cover
+
+The hash covers the plugin's own files. It does not cover what a command calls
+outside them: programs on your `PATH` or at absolute paths, files named in
+arguments (`["sh", "/somewhere/x.sh"]`), or anything downloaded when it runs.
+
 ## What triggers hooks and schedules
 
 Hooks fire from the `paddock` command line after `new`, `link`, `unlink`,
 `secure` and `unsecure` succeed, which includes those switches in the app.
 Changes made straight through the daemon (the HTTP API, dashboard, most MCP
-tools, parked folders) do not fire them. Only `link` knows the folder
+tools, parked folders) do not fire them. `paddock repo setup` runs the command
+line for its link and HTTPS steps, so those do, however it was started. Only `link` knows the folder
 (`PADDOCK_SITE_PATH`).
 
 Scheduled jobs run while the daemon is running: it starts `paddock plugin tick`
