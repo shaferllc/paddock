@@ -66,6 +66,11 @@ cargo test -p dpl-dply          # client + config-store tests
 Target a non-default dply host per invocation with `--host`, e.g.
 `--host=https://dplyi.test` for a local instance.
 
+All worktrees share one cargo build cache, `~/.cargo/build/paddock`
+(see `.cargo/config.toml`). Binaries still land in each worktree's `./target`.
+Builds from different worktrees wait for each other, and `cargo clean` in any
+one of them empties the cache for all.
+
 ## License
 
 Proprietary. Licensed builds are distributed through Chandlery.
