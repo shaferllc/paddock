@@ -1118,7 +1118,9 @@ pub fn service(
 pub fn services_custom(home: Option<&str>, json: bool) -> Result<()> {
     use paddock_core::custom;
     let path = paddock_core::paths::local_config(home)?;
-    let cfg = paddock_core::config::LocalConfig::load(&path)?;
+    let mut cfg = paddock_core::config::LocalConfig::load(&path)?;
+    paddock_core::plugin::Store::new(&paddock_core::paths::paddock_dir(home)?)
+        .add_services(&mut cfg.services.custom);
     let list = &cfg.services.custom;
     let errors = custom::validate_all(list);
     if json {

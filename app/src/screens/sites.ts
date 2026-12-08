@@ -1,4 +1,5 @@
 import { h, btn, pill, toggle, select, input, field, card, empty, tabs, dialog, confirmDialog, promptDialog, toast, copy, sectionTitle, mono, heroHead, listRow, listCard, footerCard, advanced, type Kid } from "../lib/dom";
+import { sitePages, pluginTab } from "./plugins";
 import { icon } from "../lib/icons";
 import { json, run, toArray, lines, has, IN_TAURI, type Row, friendly } from "../lib/api";
 import { act, app } from "../lib/ctx";
@@ -131,7 +132,8 @@ export function openSite(name: string, startTab = "overview") {
     if (!s) { body.replaceChildren(empty("globe", "Site not found", "It may have been removed.", btn("Close", () => dlg.close()))); return; }
     titleEl.replaceChildren(h("h2", {}, s.name), h("p", { class: "sub mono" }, s.url));
     const canDeploy = await has("deploy");
-    const tabEl = tabs([{ id: "overview", label: "Overview" }, { id: "server", label: "Server" }, { id: "debug", label: "Debug" }, { id: "backups", label: "Backups" }, { id: "tools", label: "Share & tools" }, { id: "worktrees", label: "Branches" }, ...(canDeploy ? [{ id: "deploy", label: "Deploy" }] : [])], tab, (id) => { tab = id; paint(); });
+    const hasPlugins = (await sitePages()).length > 0;
+    const tabEl = tabs([{ id: "overview", label: "Overview" }, { id: "server", label: "Server" }, { id: "debug", label: "Debug" }, { id: "backups", label: "Backups" }, { id: "tools", label: "Share & tools" }, { id: "worktrees", label: "Branches" }, ...(canDeploy ? [{ id: "deploy", label: "Deploy" }] : []), ...(hasPlugins ? [{ id: "plugins", label: "Plugins" }] : [])], tab, (id) => { tab = id; paint(); });
     const panel = h("div", { class: "grid" });
     body.replaceChildren(tabEl, panel);
     const dact = async (fn: () => Promise<unknown>, msg?: string) => { if (await act(fn, msg, { reload: false })) { await paint(); app.reload(); } };
@@ -141,6 +143,7 @@ export function openSite(name: string, startTab = "overview") {
     else if (tab === "server") panel.replaceChildren(...(await serverTab(s, dact)));
     else if (tab === "debug") panel.replaceChildren(...(await debugTab(s, dact)), advanced("Access log", ...logs(s)));
     else if (tab === "backups") panel.replaceChildren(...(await backupsTab(s, dact)));
+    else if (tab === "plugins" && hasPlugins) panel.replaceChildren(...(await pluginTab(s.name)));
     else if (tab === "deploy" && canDeploy) panel.replaceChildren(...(await deployTab(s, dact)));
     else panel.replaceChildren(...(await overview(s, dact)));
   };

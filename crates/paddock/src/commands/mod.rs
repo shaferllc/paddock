@@ -51,6 +51,7 @@ pub mod outbound;
 #[cfg(feature = "dply")]
 pub mod parity;
 pub mod phpext;
+pub mod plugin;
 pub mod podman;
 pub mod preload;
 pub mod profile;

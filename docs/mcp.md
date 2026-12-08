@@ -82,6 +82,8 @@ Absent from `tools/list` otherwise, and refused if called by name.
 
 `tinker_run`, `tinker_complete`, `tinker_history`.
 
+Approved [plugins](plugins.md) add `plugin_<name>_<tool>` tools. They need `--allow-actions` or `--allow-manage`, unless the tool declares itself read-only and you accepted that when approving it.
+
 ## Example prompts
 
 - "Why is /orders slow?" (`get_timeline`, `get_queries`)

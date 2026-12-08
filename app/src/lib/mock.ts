@@ -1,6 +1,7 @@
 /* Dev-only fixtures so every screen renders in plain `vite dev` (no Tauri, no daemon).
  * Shapes mirror real `dpl ... --json` output. Load with `npm run dev` (any browser);
  * `?daemon=down` starts with the daemon down, `?theme=light|dark` picks a theme. */
+import { pluginJson, pluginRun } from "./mock-plugins";
 import { isOpenIn, openInMock } from "./mock-openin";
 import { repoStream, repoActions, siteDoctor } from "./mock-repo";
 import { DplError, type Row } from "./api";
@@ -297,6 +298,7 @@ export async function mockJson(args: string[]): Promise<any> {
       return mails.map(({ id, mailbox, subject, from, to, date, size, preview, has_html, attachments }) => ({ id, mailbox, subject, from, to, date, size, preview, has_html, attachments: attachments.length }));
     case "sms": return smsJson(args);
     case "box": return boxJson(args);
+    case "plugin": return pluginJson(args);
     case "runtime": return runtimeJson(args, site);
     case "wp": { const s = site(args[2]); if (b !== "status" || !s) throw new DplError(`no site named \`${args[2]}\` (see \`paddock sites\`)`); return wpStatus(s); }
     case "doctor": return b ? siteDoctor(b) : doctor();
@@ -330,6 +332,7 @@ export async function mockRun(args: string[]): Promise<string> {
   const [a, b, c] = args;
   const s = (n?: string) => (n ? site(n) : undefined);
   switch (a) {
+    case "plugin": return pluginRun(args);
     case "ping": return "pong";
     case "status": return "dpld 0.5.3\nuptime 3786300s\nproxy running\nsites 14";
     case "version": return "dpl 0.5.3\ndpld 0.5.3";

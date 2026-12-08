@@ -1,0 +1,18 @@
+name = "env-check"
+version = "0.1.0"
+description = "Find keys that are in .env.example but missing from .env (names only, never values)."
+
+[commands.check]
+run = ["sh", "check.sh"]
+description = "paddock env-check:check [folder]"
+
+# Warns right after you link a project.
+[[hooks]]
+on = "site.linked"
+command = "check"
+
+[[mcp]]
+name = "missing"
+command = "check"
+description = "Names of .env keys a project is missing. Input: {\"args\": \"/path/to/project\"}."
+read_only = true
