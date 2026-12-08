@@ -124,6 +124,41 @@ pub fn certs_dir(override_home: Option<&str>) -> Result<PathBuf> {
     Ok(paddock_dir(override_home)?.join("certs"))
 }
 
+/// `~/.paddock/backups[/<kind>]`, created readable by this user only: it holds
+/// whole databases. Every backup path goes through here.
+pub fn private_backup_dir(override_home: Option<&str>, kind: &str) -> Result<PathBuf> {
+    let root = paddock_dir(override_home)?.join("backups");
+    let dir = if kind.is_empty() {
+        root.clone()
+    } else {
+        root.join(kind)
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| crate::error::CoreError::io(&dir, e))?;
+    #[cfg(unix)]
+    for d in [&root, &dir] {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| crate::error::CoreError::io(d, e))?;
+    }
+    Ok(dir)
+}
+
+/// Open `path` for writing as a 0600 file, restrictive from the first byte.
+pub fn create_private(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let f = o.open(path)?;
+    // `mode` only applies to a new file; tighten one that was already there.
+    #[cfg(unix)]
+    if f.metadata()?.is_file() {
+        use std::os::unix::fs::PermissionsExt;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(f)
+}
+
 /// `~/.paddock/logs` — daemon and per-service logs.
 pub fn logs_dir(override_home: Option<&str>) -> Result<PathBuf> {
     Ok(paddock_dir(override_home)?.join("logs"))
@@ -269,5 +304,29 @@ mod tests {
             a,
             pipe_hash(std::path::Path::new(r"C:\Users\Ann\AppData\Local\paddock"))
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod private_backup_tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn backups_are_readable_by_the_owner_only() {
+        let home = std::env::temp_dir().join(format!("pdk-private-{}", std::process::id()));
+        let h = home.to_str().unwrap();
+        let mode = |p: &std::path::Path| p.metadata().unwrap().permissions().mode() & 0o777;
+        // A loose folder and file from an earlier version are tightened.
+        let loose = super::paddock_dir(Some(h)).unwrap().join("backups/auto");
+        std::fs::create_dir_all(&loose).unwrap();
+        std::fs::set_permissions(&loose, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(loose.join("old.sql"), "x").unwrap();
+        let dir = super::private_backup_dir(Some(h), "auto").unwrap();
+        assert_eq!((mode(&dir), mode(dir.parent().unwrap())), (0o700, 0o700));
+        for name in ["new.sql", "old.sql"] {
+            super::create_private(&dir.join(name)).unwrap();
+            assert_eq!(mode(&dir.join(name)), 0o600, "{name}");
+        }
+        std::fs::remove_dir_all(home).ok();
     }
 }

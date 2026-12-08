@@ -89,8 +89,10 @@ pub fn branch_of_db(base: &str, db: &str) -> Option<String> {
 /// Guard a name that will be interpolated into quoted Postgres identifiers and
 /// string literals. Rejects both quote characters, backslash, and control
 /// characters; everything else (`@`, `/`, `-`, `.`) is fine inside `"..."`.
+/// A leading `-` is refused: client tools would read the name as an option.
 pub fn safe_identifier(name: &str) -> bool {
     !name.is_empty()
+        && !name.starts_with('-')
         && name.len() <= 63
         && !name.contains(['"', '\'', '\\'])
         && !name.chars().any(|c| c.is_control())
@@ -203,5 +205,13 @@ mod tests {
         assert!(!safe_identifier("app\"; DROP DATABASE x; --"));
         assert!(!safe_identifier(""));
         assert!(!safe_identifier(&"x".repeat(64)));
+    }
+
+    #[test]
+    fn a_name_that_looks_like_an_option_is_refused() {
+        for bad in ["-x", "--result-file=/tmp/x", "-"] {
+            assert!(!safe_identifier(bad), "{bad}");
+        }
+        assert!(safe_identifier("shop@feature-x"));
     }
 }

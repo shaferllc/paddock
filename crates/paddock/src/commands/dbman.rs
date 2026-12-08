@@ -263,8 +263,7 @@ fn op(home: Option<&str>, a: &Args, name: &str) -> Result<()> {
                 let file = match &a.file {
                     Some(f) => abs(f),
                     None => {
-                        let dir = paddock_core::paths::paddock_dir(home)?.join("backups");
-                        std::fs::create_dir_all(&dir).ok();
+                        let dir = paddock_core::paths::private_backup_dir(home, "")?;
                         dir.join(format!("{name}-{db}.sql"))
                             .to_string_lossy()
                             .into_owned()

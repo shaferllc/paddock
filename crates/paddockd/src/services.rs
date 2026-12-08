@@ -1869,6 +1869,7 @@ fn db_create(engine: Engine, port: u16, name: &str) -> Result<String> {
                     &port.to_string(),
                     "-U",
                     "postgres",
+                    "--",
                     name,
                 ],
             )?;
@@ -1908,6 +1909,7 @@ fn db_drop(engine: Engine, port: u16, name: &str) -> Result<String> {
                     "-U",
                     "postgres",
                     "--if-exists",
+                    "--",
                     name,
                 ],
             )?;
@@ -1956,11 +1958,7 @@ fn db_backup_opts(
     valid_db_name(db)?;
     let out_path = match file {
         Some(f) => PathBuf::from(f),
-        None => {
-            let dir = paddock_core::paths::paddock_dir(None)?.join("backups");
-            std::fs::create_dir_all(&dir).ok();
-            dir.join(format!("{}-{db}.sql", engine.name))
-        }
+        None => backups_subdir("")?.join(format!("{}-{db}.sql", engine.name)),
     };
     let extra: &[&str] = match (schema_only, engine.sql) {
         (false, _) => &[],
@@ -1996,6 +1994,7 @@ fn dump_to(
                 port.to_string(),
                 "-U".into(),
                 "postgres".into(),
+                "--".into(),
                 db.into(),
             ],
         ),
@@ -2007,6 +2006,7 @@ fn dump_to(
                 "-P".into(),
                 port.to_string(),
                 "-uroot".into(),
+                "--".into(),
                 db.into(),
             ],
         ),
@@ -2017,7 +2017,7 @@ fn dump_to(
     let args = all;
     let bin = client_in(engine, bin_dir, tool)?;
     // Stream straight to the file: a dump can be far bigger than memory.
-    let out_file = std::fs::File::create(out_path)
+    let out_file = paddock_core::paths::create_private(out_path)
         .with_context(|| format!("writing {}", out_path.display()))?;
     let dump = std::process::Command::new(&bin)
         .args(&args)
@@ -2037,19 +2037,9 @@ fn dump_to(
 
 // ---- safety backups before anything destructive ----
 
-/// A folder under `~/.paddock/backups` that only this user can read.
+/// A private folder under `~/.paddock/backups`.
 fn backups_subdir(kind: &str) -> Result<PathBuf> {
-    let dir = paddock_core::paths::paddock_dir(None)?
-        .join("backups")
-        .join(kind);
-    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
-            .with_context(|| format!("securing {}", dir.display()))?;
-    }
-    Ok(dir)
+    Ok(paddock_core::paths::private_backup_dir(None, kind)?)
 }
 
 fn unique_in(dir: &Path, stem: &str, ext: &str) -> PathBuf {
@@ -2191,7 +2181,7 @@ fn db_restore_in(
                 "-P".into(),
                 port.to_string(),
                 "-uroot".into(),
-                db.into(),
+                format!("--database={db}"),
             ],
         ),
         None => bail!("restore not supported for this service"),
@@ -2671,13 +2661,13 @@ fn my_copy_db(port: u16, from: &str, to: &str) -> Result<()> {
     my_admin(port, &format!("CREATE DATABASE `{to}`"))?;
     let p = port.to_string();
     let mut dump = std::process::Command::new(client(mysql_def()?, "mysqldump")?)
-        .args(["-h", "127.0.0.1", "-P", &p, "-uroot", from])
+        .args(["-h", "127.0.0.1", "-P", &p, "-uroot", "--", from])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .context("running mysqldump")?;
     let load = std::process::Command::new(client(mysql_def()?, "mysql")?)
-        .args(["-h", "127.0.0.1", "-P", &p, "-uroot", to])
+        .args(["-h", "127.0.0.1", "-P", &p, "-uroot", "--", to])
         .stdin(dump.stdout.take().context("no dump stdout")?)
         .output()
         .context("running mysql")?;

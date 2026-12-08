@@ -412,13 +412,14 @@ fn import_dump(home: Option<&str>, ctx: &Ctx, dump: &Path, from: Option<String>)
         ctx.run(&["db", "create"]).context("the database does not exist and could not be created: run `paddock wire <site> database --apply` and check the service is running")?;
     } else {
         // The import overwrites the live database: export it first, or stop.
-        let dir = paddock_core::paths::paddock_dir(home)?.join("backups/auto");
-        std::fs::create_dir_all(&dir)?;
+        let dir = paddock_core::paths::private_backup_dir(home, "auto")?;
         let kept = dir.join(format!(
             "wp-{}-{}.sql",
             ctx.name,
             paddock_core::snapshot::now_unix()
         ));
+        // Created 0600 first: the export writes into it and keeps its mode.
+        paddock_core::paths::create_private(&kept)?;
         ctx.run(&["db", "export", &kept.to_string_lossy()])
             .context("backing up the database failed, so nothing was imported")?;
         println!(

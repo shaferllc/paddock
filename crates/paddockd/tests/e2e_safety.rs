@@ -97,6 +97,16 @@ fn drop_load_and_purge_back_up_first_and_can_be_undone() {
     follow(&sb, hint(&out));
     assert_eq!(psql(&bin, port, "shop", "SELECT count(*) FROM t"), "2");
 
+    // Dumps are whole databases: owner-only, folder and file.
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &std::path::Path| p.metadata().unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&auto), 0o700);
+        for f in std::fs::read_dir(&auto).unwrap() {
+            assert_eq!(mode(&f.unwrap().path()), 0o600);
+        }
+    }
+
     // Restore over a live database keeps a copy of what was there.
     let kept = hint(&out).split('\'').nth(1).unwrap().to_string();
     psql(&bin, port, "shop", "DROP TABLE t; CREATE TABLE newer(x int)");
@@ -122,4 +132,29 @@ fn drop_load_and_purge_back_up_first_and_can_be_undone() {
     assert_eq!(psql(&bin, port, "shop", "SELECT count(*) FROM t"), "2");
 
     sb.paddock_ok(&["service", "stop", "pg"]);
+}
+
+/// The MySQL tool arguments (`--`, `--database=`) against a real MariaDB.
+#[test]
+fn mariadb_drop_backs_up_and_restores() {
+    let have_server = ["/opt/homebrew/opt/mariadb/bin", "/usr/local/opt/mariadb/bin"]
+        .iter()
+        .any(|d| PathBuf::from(d).join("mariadbd").is_file());
+    if !have_server {
+        return skip("no Homebrew MariaDB");
+    }
+    let sb = Sandbox::new("safemy");
+    sb.start_daemon();
+    let p = free_port().to_string();
+    sb.paddock_ok(&["service", "create", "my", "--engine", "mariadb", "--port", &p]);
+    let target = ["--engine", "mariadb", "--port", &p];
+    let ok = |args: &[&str]| sb.paddock_ok(&[args, &target[..]].concat());
+    ok(&["db", "create", "shop"]);
+    let q = |sql: &str| sb.paddock_ok(&["db", "--write", "browse", "my", "shop", "query", sql]);
+    q("CREATE TABLE t(x INT)");
+    q("INSERT INTO t VALUES (41),(42)");
+    let out = ok(&["db", "drop", "shop"]);
+    follow(&sb, hint(&out));
+    assert!(q("SELECT x FROM t").contains("42"));
+    sb.paddock_ok(&["service", "stop", "my"]);
 }
