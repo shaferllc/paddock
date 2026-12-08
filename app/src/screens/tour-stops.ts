@@ -36,8 +36,8 @@ const tune = (tab: string, look: string) => s("Settings", `tuning-${tab.split(" 
 const mail = (tab: string, look: string) => s("Debug", `mail-${tab.toLowerCase()}`, "mail", `Mail message: ${tab}`, look, { open: [{ tab }], needs: "a captured email" });
 
 export const TOUR: TourStop[] = [
-  s("Sites", "sites", "sites", "Sites list", "Rows, badges, search, grouping, per-row controls. Could you find a site fast?"),
-  s("Sites", "health-banner", "sites", "Health banner and Fix", "The banner and row 'Fix' buttons. Is it clear what a fix will change before you press it?", { open: [{ see: "to look at" }], needs: "a site with a health warning" }),
+  s("Sites", "sites", "sites", "Sites list", "One header, search, sort (Recently used or Name), pin stars, grouping, per-row controls. Could you find a site fast?"),
+  s("Sites", "health-banner", "sites", "Health banner and Fix", "The header chip (it filters) and row 'Fix' buttons. Is it clear what a fix will change before you press it?", { open: [{ see: "to look at" }], needs: "a site with a health warning" }),
   s("Sites", "project-overview", "sites", "Project overview", "Every site in one project with its environments.", { open: [{ button: /^Overview of / }], needs: "a site in a project" }),
   s("Sites", "new-site", "sites", "New site: templates", "The template gallery: grouping, search, names.", { open: [{ call: "newsite" }] }),
   s("Sites", "new-site-form", "sites", "New site: details", "The form after picking a template. Do not press Create.", { open: [{ call: "newsite" }, { press: ".stack-card" }] }),
@@ -48,6 +48,7 @@ export const TOUR: TourStop[] = [
   s("Sites", "open-in", "sites", "Open in…", "Editors, terminals and database apps listed for a site.", { open: [{ call: "openin" }], needs: "a site" }),
   s("Sites", "proxies", "proxies", "Hostnames", "Adding a name for an app on a port."),
   s("Sites", "import", "import", "Import", "What it offers from Valet and others."),
+  s("Dashboard", "dashboard", "dashboard", "Dashboard", "Can you tell at a glance what is running, what is wrong and where to click next? Try it narrow too."),
 
   drawer("overview", "site-overview", "Overview", "Status, HTTPS, PHP, project commands, links."),
   drawer("overview", "site-health", "Overview: Health and fixes", "Findings and their Fix / Copy command buttons.", [{ see: "Health" }]),

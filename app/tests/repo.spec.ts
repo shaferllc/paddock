@@ -3,10 +3,15 @@ import { test, expect, openApp } from "./fixtures";
 /* One-click project commands against the mock (mock-repo.ts). Nothing runs. */
 
 const dlg = (page: import("@playwright/test").Page, name: RegExp | string) => page.getByRole("dialog", { name });
+/** The other ways to add a site live in the header's "Add" menu. */
+const addMenu = async (page: import("@playwright/test").Page, item: string) => {
+  await page.locator("header.slim summary").click();
+  await page.getByRole("button", { name: item }).click();
+};
 
 test("clone shows every command and runs only after approval", async ({ page }) => {
   await openApp(page, "sites");
-  await page.getByRole("button", { name: "Clone repo" }).click();
+  await addMenu(page, "Clone repo");
   await page.getByRole("textbox", { name: "Repository URL" }).fill("git@example.com:acme/app.git");
   await page.getByRole("textbox", { name: "Clone into folder" }).fill("/Users/tom/Sites");
   await page.getByRole("button", { name: "Clone and run" }).click();
@@ -20,7 +25,7 @@ test("clone shows every command and runs only after approval", async ({ page }) 
 
 test("a hostile URL is refused", async ({ page }) => {
   await openApp(page, "sites");
-  await page.getByRole("button", { name: "Clone repo" }).click();
+  await addMenu(page, "Clone repo");
   await page.getByRole("textbox", { name: "Repository URL" }).fill("ext::sh");
   await page.getByRole("textbox", { name: "Clone into folder" }).fill("/tmp/x");
   await page.getByRole("button", { name: "Clone and run" }).click();
@@ -81,7 +86,7 @@ test("browser logs are a per-site switch", async ({ page }) => {
 
 test("a Sail project is previewed before it is imported", async ({ page }) => {
   await openApp(page, "sites");
-  await page.getByRole("button", { name: "Import from Sail" }).click();
+  await addMenu(page, "Import from Sail");
   const d = dlg(page, "Import from Sail");
   await d.getByRole("textbox", { name: "Project folder" }).fill("/Users/tom/Projects/shop");
   await d.getByRole("button", { name: "Preview" }).click();

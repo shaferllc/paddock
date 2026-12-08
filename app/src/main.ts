@@ -7,6 +7,7 @@ import { openPalette, registerCommands, type Cmd } from "./lib/palette";
 import { openNewSite } from "./lib/newsite";
 import type { Screen, NavItem } from "./lib/types";
 import { APP_NAME } from "./lib/brand";
+import { dashboardScreens } from "./screens/dashboard";
 import { siteScreens, sitesCache, primeSites, fixAllSites } from "./screens/sites";
 import { toolScreens, exportSetup, importSetup } from "./screens/tools";
 import { pickSite } from "./lib/ui";
@@ -26,6 +27,7 @@ import { pluginScreens } from "./screens/plugins";
 
 /** The whole sidebar. Everything else is a tab or a detail page inside one of these. */
 const NAV: NavItem[] = [
+  { id: "dashboard", title: "Dashboard", icon: "gauge", to: "dashboard" },
   { id: "sites", title: "Sites", icon: "globe", to: "sites" },
   { id: "runtimes", title: "Runtimes", icon: "cpu", to: "runtimes" },
   { id: "services", title: "Services", icon: "layers", to: "services" },
@@ -44,7 +46,7 @@ const ALIAS: Record<string, string> = { php: "rt-php", node: "rt-node", mcp: "ai
 // Settings tabs read General, Backups, Advanced, About; Updates and History are pages under About and Advanced.
 const [backupsScreen, ...toolPages] = toolScreens;
 const settingsScreens = systemScreens.flatMap((s) => (s.id === "settings" ? [s, backupsScreen] : [s]));
-const screens: Screen[] = [...siteScreens, ...runtimeScreens, ...serviceScreens, ...databaseScreens, ...wordpressScreens, ...boxScreens, ...tinkerScreens, ...debugScreens, ...devtoolsScreens, ...walkthroughScreens, ...extraScreens, ...settingsScreens, ...pluginScreens, ...toolPages];
+const screens: Screen[] = [...dashboardScreens, ...siteScreens, ...runtimeScreens, ...serviceScreens, ...databaseScreens, ...wordpressScreens, ...boxScreens, ...tinkerScreens, ...debugScreens, ...devtoolsScreens, ...walkthroughScreens, ...extraScreens, ...settingsScreens, ...pluginScreens, ...toolPages];
 let current = "";
 let leave: (() => void)[] = [];
 let token = 0;
@@ -75,7 +77,7 @@ function buildShell() {
 
 function buildNav() {
   nav.replaceChildren(...NAV.map((n, i) => h("button", { type: "button", class: "nav-item", "data-id": n.id, "aria-current": n.id === screens.find((s) => s.id === current)?.home ? "page" : null, onclick: () => go(n.to) },
-    icon(n.icon, 17), h("span", {}, n.title), h("span", { class: "nav-key" }, `${isMac ? "⌘" : "Ctrl+"}${i + 1}`))));
+    icon(n.icon, 17), h("span", {}, n.title), i < 10 ? h("span", { class: "nav-key" }, `${isMac ? "⌘" : "Ctrl+"}${i}`) : null)));
 }
 function paintCrumbs() {
   const s = screens.find((x) => x.id === current);
@@ -190,7 +192,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
   else if (e.key === ",") { e.preventDefault(); go("settings"); }
   else if (e.key.toLowerCase() === "n" && !e.shiftKey && !e.altKey) { e.preventDefault(); openNewSite(); }
-  else if (/^[1-9]$/.test(e.key)) { const n = NAV[Number(e.key) - 1]; if (n) { e.preventDefault(); go(n.to); } }
+  else if (/^[0-9]$/.test(e.key)) { const n = NAV[Number(e.key)]; if (n) { e.preventDefault(); go(n.to); } }
 });
 
 /* ---- boot ------------------------------------------------------------------ */
@@ -204,7 +206,7 @@ document.addEventListener("keydown", (e) => {
   initTour(screens);
   await Promise.all(screens.filter((s) => s.needs).map(async (s) => { if (!(await has(s.needs!))) s.hidden = true; }));
   const want = ALIAS[location.hash.replace(/^#\//, "")] ?? location.hash.replace(/^#\//, "");
-  current = screens.some((s) => s.id === want && !s.hidden) ? want : "sites";
+  current = screens.some((s) => s.id === want && !s.hidden) ? want : "dashboard";
   buildNav();
   onHealth((x) => paintHealth(x));
   paintHealth();

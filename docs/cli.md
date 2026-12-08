@@ -868,6 +868,7 @@ Usage: paddock sites [OPTIONS]
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --no-health                With --json, leave out the per-site health check (much quicker)
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help

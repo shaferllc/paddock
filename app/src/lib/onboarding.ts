@@ -40,7 +40,7 @@ export async function adminDialog(): Promise<void> {
 
 /* ---- remembered progress ---------------------------------------------------- *
  * null = never shown; "active" = the welcome has been showing; "done" = finished or dismissed.
- * People who already have sites when they update never see the celebration: it needs "active". */
+ */
 const KEY = "paddock.welcome", SKIP = "paddock.welcome.import";
 export const welcomeState = (): "active" | "done" | null => { try { return localStorage.getItem(KEY) as any; } catch { return null; } };
 export const setWelcome = (v: "active" | "done") => { try { localStorage.setItem(KEY, v); } catch { /* private mode: just show it again */ } };
@@ -140,17 +140,4 @@ export function welcome(d: WelcomeData): HTMLElement {
       row(3, "Create your first site", "Start from scratch in one click, or add a folder you already have.", siteDone, null,
         h("div", { class: "row-trail" }, btn("Add a folder", () => openNewSite("existing"), { kind: "ghost" }), btn("New site", () => openNewSite(), { kind: current === 3 ? "primary" : "soft", icon: "plus", big: current === 3 })))),
     toolsRow);
-}
-
-/** Shown once, right after the last step. Dismissing remembers it. */
-export function allSet(sites: number, first?: string): HTMLElement {
-  const dismiss = () => { setWelcome("done"); app.reload(); };
-  return h("section", { class: "start celebrate", "aria-label": "You're all set" },
-    h("div", { class: "celebrate-ico" }, icon("check", 30)),
-    h("h2", {}, "You're all set"),
-    h("p", {}, `${plural(sites, "site")} ${sites === 1 ? "is" : "are"} up and running. Every project you add gets its own .test address, HTTPS and the PHP version you pick.`),
-    h("div", { class: "row-actions" },
-      first ? btn(`Open ${first}`, () => run(["open", first]).catch((e) => toast(friendly(e).message, "bad")), { kind: "primary", big: true, icon: "external" }) : null,
-      btn("New site", () => openNewSite(), { icon: "plus" }),
-      btn("Done", dismiss, { kind: "ghost" })));
 }

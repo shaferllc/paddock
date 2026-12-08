@@ -31,7 +31,17 @@ pub(crate) fn resolve_name(arg: Option<String>) -> Result<String> {
     }
 }
 
-pub fn sites(home: Option<&str>, json: bool) -> Result<()> {
+/// When each site last served a request: the mtime of its access log, which the
+/// daemon appends to on every one. Absent for a site that never has.
+fn last_used(home: Option<&str>, name: &str) -> Option<u64> {
+    let log = paddock_core::paths::logs_dir(home)
+        .ok()?
+        .join(format!("{name}.log"));
+    let at = std::fs::metadata(log).and_then(|m| m.modified()).ok()?;
+    Some(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())
+}
+
+pub fn sites(home: Option<&str>, json: bool, no_health: bool) -> Result<()> {
     match daemon::call(Request::ListSites, home)? {
         Response::Sites {
             sites,
@@ -40,8 +50,13 @@ pub fn sites(home: Option<&str>, json: bool) -> Result<()> {
         } => {
             if json {
                 // The array shape is unchanged; each site gains `health`
-                // (computed here, not in the daemon, so site polls stay cheap).
-                let health = crate::commands::health::summaries(home);
+                // (computed here, not in the daemon, so site polls stay cheap)
+                // unless `--no-health` asks for the quick list.
+                let health = if no_health {
+                    Default::default()
+                } else {
+                    crate::commands::health::summaries(home)
+                };
                 let profiles = crate::commands::env::site_profiles(home);
                 let mut rows = serde_json::to_value(&sites)?;
                 for row in rows.as_array_mut().into_iter().flatten() {
@@ -49,6 +64,7 @@ pub fn sites(home: Option<&str>, json: bool) -> Result<()> {
                     if let Some(h) = health.get(&name) {
                         row["health"] = serde_json::to_value(h)?;
                     }
+                    row["last_used"] = last_used(home, &name).into();
                     row["env_profile"] = match profiles.get(&name) {
                         Some((p, _)) => p.clone().into(),
                         None => serde_json::Value::Null,

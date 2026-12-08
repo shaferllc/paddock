@@ -61,6 +61,11 @@ const orgSeed: Record<string, Row> = {
   docs: { group: "internal", links: { production: "https://docs.example.com" } },
 };
 for (const s of sites) Object.assign(s, orgSeed[s.name] ?? {});
+// Requests seen by the daemon (`last_used`, seconds): a few sites have some, the rest never have.
+const ago = (min: number) => Math.floor(Date.now() / 1000) - min * 60;
+sites.forEach((s) => { s.last_used = ({ harbor: ago(2), beacon: ago(50), fathom: ago(600) } as Row)[s.name] ?? null; });
+// `?sites=126`: a big machine, for the list's performance.
+for (let i = sites.length; i < Number(params.get("sites") ?? 0); i++) sites.push(mk(`project-${String(i).padStart(3, "0")}`, { source: "parked", last_used: null }));
 if (fresh || params.get("sites") === "none") sites.length = 0;
 seedSites(sites);
 const phpVersions = [

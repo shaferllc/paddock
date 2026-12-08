@@ -138,6 +138,20 @@ export function advanced(label: string, ...kids: Kid[]) {
 }
 export const listCard = (...rows: Kid[]) => h("section", { class: "card list" }, ...rows);
 
+/** One slim page header: title, a short count, then whatever sits on the same line. */
+export const slimHead = (title: string, meta: string, ...kids: Kid[]) =>
+  h("header", { class: "slim" }, h("h1", {}, title), meta ? h("span", { class: "slim-meta" }, meta) : null, ...kids);
+/** A button that drops a short list of actions. Native <details>, closed on pick, Escape or a click elsewhere. */
+export function menu(label: string, ico: string, items: [label: string, icon: string, run: () => unknown][]) {
+  const el = h("details", { class: "menu" }, h("summary", { class: "btn" }, icon(ico, 15), h("span", {}, label)),
+    h("div", { class: "menu-list" }, ...items.map(([l, i, run]) => btn(l, () => { (el as HTMLDetailsElement).open = false; return run(); }, { icon: i, kind: "ghost" })))) as HTMLDetailsElement;
+  el.addEventListener("keydown", (e) => { if (e.key === "Escape" && el.open) { e.stopPropagation(); el.open = false; el.querySelector("summary")!.focus(); } });
+  // Not `focusout`: WebKit doesn't focus what you click.
+  const outside = (e: Event) => { if (!el.contains(e.target as Node)) el.open = false; };
+  el.addEventListener("toggle", () => document[el.open ? "addEventListener" : "removeEventListener"]("pointerdown", outside, true));
+  return el;
+}
+
 /* ---- toasts ----------------------------------------------------------------------- */
 let toastHost: HTMLElement | null = null;
 export function toast(message: string, kind: "ok" | "bad" | "info" = "ok", ms = 3600) {

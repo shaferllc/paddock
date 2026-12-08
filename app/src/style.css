@@ -334,11 +334,11 @@ nav.nav { padding: 6px 10px 12px; display: flex; flex-direction: column; gap: 2p
 .view-top { display: flex; align-items: center; gap: 8px; margin-bottom: var(--s-3); }
 .view-tabs { margin-bottom: var(--s-5); }
 
-.hero { display: flex; align-items: center; gap: var(--s-5); padding: var(--s-6); border-radius: 18px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-1); margin-bottom: var(--s-4); background-image: var(--glow); }
-.hero-ico { width: 60px; height: 60px; border-radius: 16px; display: grid; place-items: center; flex: none; background: var(--accent-soft); color: var(--accent-text); box-shadow: 0 0 0 1px var(--accent-line) inset; }
+.hero { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-5); border-radius: 16px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-1); margin-bottom: var(--s-4); background-image: var(--glow); }
+.hero-ico { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; flex: none; background: var(--accent-soft); color: var(--accent-text); box-shadow: 0 0 0 1px var(--accent-line) inset; }
 .hero-txt { flex: 1; min-width: 0; }
-.hero h1 { font-size: 22px; font-weight: 650; letter-spacing: -.02em; line-height: 1.2; }
-.hero p { color: var(--text-2); margin-top: 4px; max-width: 58ch; font-size: var(--fs-md); }
+.hero h1 { font-size: 19px; font-weight: 650; letter-spacing: -.02em; line-height: 1.2; }
+.hero p { color: var(--text-2); margin-top: 2px; max-width: 70ch; }
 .hero-act { display: flex; gap: 8px; align-items: center; flex: none; flex-wrap: wrap; justify-content: flex-end; }
 .btn.lg { height: 40px; padding: 0 18px; font-size: var(--fs-md); border-radius: var(--r-md); }
 .btn.soft { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-line); }
@@ -547,3 +547,32 @@ pre.qr { margin: 0; padding: 10px 14px; background: #fff; color: #000; border-ra
 .link-v .input { flex: 1; min-width: 0; }
 .links-kv .notes { width: 100%; resize: vertical; height: auto; padding: 6px 8px; }
 .org-table td, .org-table th { white-space: nowrap; }
+
+/* slim page header + menu */
+.slim { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: var(--s-3); }
+.slim h1 { font-size: 20px; font-weight: 650; letter-spacing: -.02em; }
+.slim-meta { color: var(--text-2); font-size: var(--fs-sm); margin-right: 4px; }
+.slim .grow { flex: 1; }
+.chip-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid transparent; font-size: var(--fs-sm); font-weight: 560; background: var(--warn-soft); color: var(--warn); }
+.chip-btn[aria-pressed="true"] { border-color: currentColor; }
+.menu { position: relative; }
+.menu > summary { list-style: none; cursor: pointer; }
+.menu > summary::-webkit-details-marker { display: none; }
+.menu-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; display: grid; gap: 2px; min-width: 190px; padding: 4px; background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r-md); box-shadow: var(--shadow-1); }
+.menu-list .btn { justify-content: flex-start; }
+/* 100+ sites: off-screen rows skip layout and paint. */
+.site-rows .lrow { content-visibility: auto; contain-intrinsic-size: auto var(--row-h); }
+.pinned { margin-bottom: var(--s-3); }
+
+/* dashboard */
+.dash { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-4); align-items: start; }
+.dash > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); min-width: 0; }
+@media (max-width: 900px) { .dash { grid-template-columns: minmax(0, 1fr); } }
+.dash .card.list, .dash .card { margin: 0; }
+.dash .sec-title { margin: 0 0 6px; }
+.dash .row-main { min-height: 48px; padding-block: 6px; }
+.dash .lrow { min-height: 48px; gap: 8px; padding-right: var(--s-3); }
+.dash .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; }
+.dash button.stat { text-align: left; color: inherit; cursor: pointer; }
+.dash button.stat:hover { background: var(--surface-hover); }
+.dash .skel-title { display: none; }
