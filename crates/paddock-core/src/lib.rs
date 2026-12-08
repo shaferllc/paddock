@@ -54,6 +54,7 @@ pub mod paths;
 pub mod php;
 pub mod phpext;
 pub mod platform;
+pub mod plugin;
 pub mod probe;
 pub mod querydetect;
 pub mod redis;

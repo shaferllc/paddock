@@ -1,0 +1,13 @@
+name = "starters"
+version = "0.1.0"
+description = "Two tiny project templates. Copies files; runs nothing."
+
+[[templates]]
+name = "static"
+path = "templates/static"
+description = "One HTML page and a stylesheet"
+
+[[templates]]
+name = "php-api"
+path = "templates/php-api"
+description = "A JSON endpoint in plain PHP"

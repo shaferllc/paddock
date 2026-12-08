@@ -46,6 +46,8 @@ const MAX_TEXT: usize = 60_000;
 
 /// Serve MCP on stdin/stdout until the client closes the pipe.
 pub fn serve(home: Option<&str>, opts: McpOpts) -> Result<()> {
+    // Nothing this server starts may install, approve or enable a plugin.
+    std::env::set_var(paddock_core::plugin::NO_TRUST_ENV, "1");
     let tools = Tools {
         home: home.map(str::to_string),
         opts: opts.clone(),
@@ -199,6 +201,12 @@ pub(super) fn tool_definitions(opts: &McpOpts) -> Vec<Value> {
     if opts.allow_tinker {
         v.extend(tinker_tool_definitions(opts));
     }
+    if let Some(dir) = &opts.plugins {
+        v.extend(super::plugin::mcp_tools(
+            dir,
+            opts.allow_actions || opts.allow_manage,
+        ));
+    }
     v
 }
 
@@ -324,6 +332,8 @@ pub struct McpOpts {
     pub allow_manage: bool,
     /// `--tinker-conn <id>` (repeatable): the only remote connections a model may name.
     pub tinker_conns: Vec<String>,
+    /// The paddock folder to load plugin tools from (`None`: no plugins).
+    pub plugins: Option<std::path::PathBuf>,
 }
 
 fn tinker_tool_definitions(opts: &McpOpts) -> Vec<Value> {
@@ -536,6 +546,13 @@ impl Tools {
     }
 
     fn call(&self, name: &str, args: &Value) -> Result<String> {
+        if let Some((plugin, tool)) = name.strip_prefix("plugin_").and_then(|n| n.split_once('_')) {
+            return run_self(
+                self.home(),
+                &["plugin", "mcp-call", plugin, tool].map(str::to_string),
+                Some(&args.to_string()),
+            );
+        }
         match name {
             "list_sites" => self.list_sites(),
             "read_logs" => self.read_logs(args),

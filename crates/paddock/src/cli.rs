@@ -38,6 +38,14 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Plugins: install, approve and run extensions (they run as you; see docs/plugins.md).
+    Plugin {
+        #[command(subcommand)]
+        cmd: PluginCmd,
+    },
+    /// `paddock <plugin>:<command> [args]`.
+    #[command(external_subcommand)]
+    External(Vec<String>),
     /// Disposable, isolated copies of a site for a coding agent.
     Box {
         /// Set by the daemon for API and MCP calls.
@@ -3492,4 +3500,62 @@ pub enum BoxCmd {
     },
     /// Put the box's database back to how it started.
     DbReset { name: String },
+}
+
+#[derive(Subcommand)]
+pub enum PluginCmd {
+    /// Start a new plugin folder to edit.
+    New {
+        /// Lowercase letters, digits and `-`.
+        name: String,
+        /// Where to create the folder (default: here).
+        #[arg(long)]
+        dir: Option<String>,
+    },
+    /// Copy a folder or clone a git URL. Runs nothing; the plugin stays off until approved.
+    Install { source: String },
+    /// Installed plugins and their state.
+    List,
+    /// Everything a plugin declares, its files and the hash you would approve.
+    Info { name: String },
+    /// Review and approve a plugin's current files, and turn it on.
+    Approve {
+        name: String,
+        /// The hash `info` showed, for scripts and the app (otherwise you are asked).
+        #[arg(long)]
+        hash: Option<String>,
+        /// Also accept its "read-only" MCP tools, so any MCP client may call them.
+        #[arg(long)]
+        read_only_mcp: bool,
+    },
+    /// Turn an approved plugin on.
+    Enable { name: String },
+    /// Turn a plugin off.
+    Disable { name: String },
+    /// Fetch the source again. Changed files need approving again.
+    Update { name: String },
+    /// Delete a plugin and its data.
+    Remove { name: String },
+    /// Run a plugin command (same as `paddock <plugin>:<command>`).
+    Run {
+        name: String,
+        command: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Print a plugin page's HTML.
+    Page {
+        name: String,
+        id: String,
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Create a project from a plugin template: `<plugin>:<template> <folder>`.
+    Template { template: String, dest: String },
+    /// Run scheduled jobs that are due (the daemon calls this every minute).
+    #[command(hide = true)]
+    Tick,
+    /// Run an MCP tool; arguments as JSON on stdin.
+    #[command(hide = true)]
+    McpCall { name: String, tool: String },
 }

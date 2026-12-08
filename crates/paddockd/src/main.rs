@@ -59,6 +59,7 @@ mod notify;
 mod openapi;
 mod outbound;
 mod perf;
+mod plugins;
 mod proc;
 mod procs;
 mod proxy;
@@ -156,6 +157,10 @@ fn main() -> anyhow::Result<()> {
         Err(e) => tracing::error!("could not migrate the old data directory: {e}"),
     }
 
+    // The API, dashboard and anything else this daemon starts may never
+    // install, approve or enable a plugin. Set before any thread exists.
+    std::env::set_var(paddock_core::plugin::NO_TRUST_ENV, "1");
+
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -207,6 +212,8 @@ fn main() -> anyhow::Result<()> {
                 std::process::exit(0);
             }
         });
+
+        plugins::schedule();
 
         // Bind the proxy first so we know which port we actually got.
         let (listener, http_port) = proxy::bind_preferred().await?;

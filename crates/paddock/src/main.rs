@@ -48,6 +48,17 @@ fn run() -> Result<()> {
     }
 
     let args = Cli::parse();
+    // Plugin hooks fire here, in the CLI (never in the daemon), after success.
+    let event = commands::plugin::event_for(&args.command);
+    let home = args.config_dir.clone();
+    dispatch(args)?;
+    if let Some(e) = event {
+        commands::plugin::fire(home.as_deref(), &e);
+    }
+    Ok(())
+}
+
+fn dispatch(args: Cli) -> Result<()> {
     #[cfg(feature = "dply")]
     let host = args.host.as_deref();
     let home = args.config_dir.clone();
@@ -59,6 +70,8 @@ fn run() -> Result<()> {
     }
 
     match args.command {
+        Command::Plugin { cmd } => commands::plugin::run(home.as_deref(), cmd, args.json),
+        Command::External(argv) => commands::plugin::external(home.as_deref(), argv),
         Command::Migrate => commands::migrate::run(home.as_deref()),
         Command::Ping => daemon_ping(home.as_deref()),
         Command::Status => daemon_status(home.as_deref()),
@@ -406,6 +419,7 @@ fn run() -> Result<()> {
                         allow_actions,
                         allow_manage,
                         tinker_conns: if allow_tinker { tinker_conn } else { vec![] },
+                        plugins: paddock_core::paths::paddock_dir(home).ok(),
                     },
                 ),
                 Some(McpCmd::Install {

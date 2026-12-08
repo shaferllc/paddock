@@ -1,0 +1,29 @@
+name = "disk-report"
+version = "0.1.0"
+description = "How big a project's folders are: a site tab, and a daily size log for Paddock's own folder."
+
+[commands.site]
+run = ["sh", "report.sh", "site"]
+description = "paddock disk-report:site [folder]"
+
+[commands.record]
+run = ["sh", "report.sh", "record"]
+description = "Add today's size of the Paddock folder to the log"
+
+[commands.history]
+run = ["sh", "report.sh", "history"]
+
+[[schedules]]
+every = "1d"
+command = "record"
+
+[[pages]]
+id = "sizes"
+title = "Disk use"
+command = "site"
+site = true
+
+[[pages]]
+id = "history"
+title = "Paddock disk history"
+command = "history"

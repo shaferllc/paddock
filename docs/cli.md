@@ -14,6 +14,7 @@ paddock serves your .test sites locally (via the paddockd daemon) and talks to y
 Usage: paddock [OPTIONS] <COMMAND>
 
 Commands:
+  plugin        Plugins: install, approve and run extensions (they run as you; see docs/plugins.md)
   box           Disposable, isolated copies of a site for a coding agent
   ping          Check the daemon is alive
   status        Show daemon status
@@ -144,6 +145,244 @@ Options:
 
   -V, --version
           Print version
+```
+
+### `paddock plugin`
+
+```text
+Plugins: install, approve and run extensions (they run as you; see docs/plugins.md)
+
+Usage: paddock plugin [OPTIONS] <COMMAND>
+
+Commands:
+  new       Start a new plugin folder to edit
+  install   Copy a folder or clone a git URL. Runs nothing; the plugin stays off until approved
+  list      Installed plugins and their state
+  info      Everything a plugin declares, its files and the hash you would approve
+  approve   Review and approve a plugin's current files, and turn it on
+  enable    Turn an approved plugin on
+  disable   Turn a plugin off
+  update    Fetch the source again. Changed files need approving again
+  remove    Delete a plugin and its data
+  run       Run a plugin command (same as `paddock <plugin>:<command>`)
+  page      Print a plugin page's HTML
+  template  Create a project from a plugin template: `<plugin>:<template> <folder>`
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock plugin new`
+
+```text
+Start a new plugin folder to edit
+
+Usage: paddock plugin new [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  Lowercase letters, digits and `-`
+
+Options:
+      --dir <DIR>                Where to create the folder (default: here)
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock plugin install`
+
+```text
+Copy a folder or clone a git URL. Runs nothing; the plugin stays off until approved
+
+Usage: paddock plugin install [OPTIONS] <SOURCE>
+
+Arguments:
+  <SOURCE>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock plugin list`
+
+```text
+Installed plugins and their state
+
+Usage: paddock plugin list [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock plugin info`
+
+```text
+Everything a plugin declares, its files and the hash you would approve
+
+Usage: paddock plugin info [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock plugin approve`
+
+```text
+Review and approve a plugin's current files, and turn it on
+
+Usage: paddock plugin approve [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --hash <HASH>              The hash `info` showed, for scripts and the app (otherwise you are asked)
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --read-only-mcp            Also accept its "read-only" MCP tools, so any MCP client may call them
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock plugin enable`
+
+```text
+Turn an approved plugin on
+
+Usage: paddock plugin enable [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock plugin disable`
+
+```text
+Turn a plugin off
+
+Usage: paddock plugin disable [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock plugin update`
+
+```text
+Fetch the source again. Changed files need approving again
+
+Usage: paddock plugin update [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock plugin remove`
+
+```text
+Delete a plugin and its data
+
+Usage: paddock plugin remove [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock plugin run`
+
+```text
+Run a plugin command (same as `paddock <plugin>:<command>`)
+
+Usage: paddock plugin run [OPTIONS] <NAME> <COMMAND> [ARGS]...
+
+Arguments:
+  <NAME>
+  <COMMAND>
+  [ARGS]...
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock plugin page`
+
+```text
+Print a plugin page's HTML
+
+Usage: paddock plugin page [OPTIONS] <NAME> <ID>
+
+Arguments:
+  <NAME>
+  <ID>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --site <SITE>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock plugin template`
+
+```text
+Create a project from a plugin template: `<plugin>:<template> <folder>`
+
+Usage: paddock plugin template [OPTIONS] <TEMPLATE> <DEST>
+
+Arguments:
+  <TEMPLATE>
+  <DEST>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
 ```
 
 ### `paddock box`

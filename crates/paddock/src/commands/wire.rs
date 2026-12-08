@@ -23,7 +23,9 @@ pub fn run(
     json: bool,
 ) -> Result<()> {
     let cfg_path = paddock_core::paths::local_config(home)?;
-    let cfg = paddock_core::config::LocalConfig::load(&cfg_path)?;
+    let mut cfg = paddock_core::config::LocalConfig::load(&cfg_path)?;
+    paddock_core::plugin::Store::new(&paddock_core::paths::paddock_dir(home)?)
+        .add_services(&mut cfg.services.custom);
     let custom = &cfg.services.custom;
     let targets = wire::parse_target(target, custom).map_err(|e| anyhow::anyhow!(e))?;
 
