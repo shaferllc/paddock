@@ -44,6 +44,7 @@ export const TOUR: TourStop[] = [
   s("Sites", "add-existing", "sites", "Add an existing folder", "Linking a folder you already have.", { open: [{ call: "existing" }, { tab: "Use an existing folder" }] }),
   s("Sites", "new-tab", "sites", "New site: Create new tab", "Switching between the two ways of adding a site.", { open: [{ call: "existing" }, { tab: "Create new" }] }),
   s("Sites", "clone", "sites", "Clone repo", "URL, folder and what it promises to show you.", { open: [{ call: "clone" }] }),
+  s("Sites", "sail", "sites", "Import from Sail", "Folder, preview and what it promises. Do not press Import.", { open: [{ button: /^Import from Sail$/ }] }),
   s("Sites", "open-in", "sites", "Open in…", "Editors, terminals and database apps listed for a site.", { open: [{ call: "openin" }], needs: "a site" }),
   s("Sites", "proxies", "proxies", "Hostnames", "Adding a name for an app on a port."),
   s("Sites", "import", "import", "Import", "What it offers from Valet and others."),
@@ -56,7 +57,12 @@ export const TOUR: TourStop[] = [
   drawer("server", "site-ini", "Server: PHP settings", "Per-site php.ini values.", [{ see: "PHP settings" }], "a PHP site"),
   drawer("server", "site-wire", "Connect to services (preview)", "The planned .env changes. Nothing is written unless you press Write.", [{ button: /^Preview$/ }], "a PHP site and a running service"),
   drawer("server", "site-failed", "Failed jobs", "Failed job list and its Retry / Delete buttons.", [{ button: /^Failed jobs/ }], "a site with a queue"),
+  drawer("server", "site-reverb-log", "Reverb and queue logs", "The log window (Reverb's; the queue log looks the same).", [{ button: /^Log$/ }], "a site running Reverb or a queue"),
+  drawer("server", "site-workers", "Server: Workers", "Custom workers and the Stripe listener.", [{ see: "Workers" }]),
+  drawer("server", "site-worker-add", "Add a worker", "Name and command. Do not press Add.", [{ button: /^Add worker$/ }]),
+  drawer("server", "site-worker-log", "Worker log", "One worker's output.", [{ button: /\S log$/ }], "a custom worker"),
   drawer("debug", "site-debug", "Debug", "Request capture, phone testing, access log."),
+  drawer("debug", "site-request", "Captured request", "Headers, body and Replay. Do not replay.", [{ press: '[role=button][aria-label^="GET "], [role=button][aria-label^="POST "]' }], "request capture turned on and one captured request"),
   drawer("backups", "site-backups", "Backups", "Snapshots, schedule, templates."),
   drawer("backups", "site-restore", "Restore a snapshot", "The choices before restoring. Do not press Restore.", [{ button: /^Restore$/ }], "a snapshot"),
   drawer("tools", "site-tools", "Share & tools", "Public link, dev server, Xdebug, framework tools."),
@@ -65,8 +71,10 @@ export const TOUR: TourStop[] = [
   drawer("plugins", "site-plugins", "Plugins", "Pages that plugins add to a site.", [], "an enabled plugin with a site page"),
 
   s("Runtimes", "runtimes", "runtimes", "Runtimes", "The list of languages and what each row says."),
+  s("Runtimes", "rt-install", "rt-python", "Install a version", "The version picker for a managed runtime. Do not press Install.", { open: [{ button: /^Install a version$/ }] }),
   s("Runtimes", "rt-php", "rt-php", "PHP versions", "Default, install, upgrade, repair."),
   s("Runtimes", "php-extensions", "rt-php", "PHP extensions dialog", "Extension list and switches.", { open: [{ button: /^Extensions for PHP / }], needs: "an installed PHP" }),
+  s("Runtimes", "php-ext-check", "rt-php", "PHP extension check", "What the check reports.", { open: [{ button: /^Extensions for PHP / }, { button: /^Run the check$/ }], needs: "an installed PHP" }),
   s("Runtimes", "php-ini", "rt-php", "PHP settings for every site", "The php.ini editor. Are the common values easy?", { open: [{ see: "PHP settings for every site" }] }),
   ...(["node:Node.js", "rust:Rust", "go:Go", "python:Python", "ruby:Ruby", "java:Java", "bun:Bun", "deno:Deno", "dotnet:.NET", "elixir:Elixir", "laravel:Laravel Installer"].map((x) => {
     const [id, name] = x.split(":");
@@ -77,6 +85,7 @@ export const TOUR: TourStop[] = [
   s("Services", "service-add", "services", "Add a service", "The engine list.", { open: [{ button: /^Add a service$/ }] }),
   s("Services", "service-version", "services", "Add a service: version", "Name, version, port. Do not press Add.", { open: [{ button: /^Add a service$/ }, { press: `dialog ${row}` }] }),
   s("Services", "service-detail", "services", "Service detail", "Connection settings and actions.", { open: [{ press: row }], needs: "a service" }),
+  s("Services", "ollama-models", "services", "Ollama models", "Downloaded models and pulling another. Do not pull.", { open: [{ button: /^ollama$/ }, { button: /^Models/ }], needs: "a running Ollama service" }),
   s("Services", "podman", "podman", "Podman", "Machine, containers, images, volumes."),
 
   s("Databases", "databases", "databases", "Database instances", "Every database, its switch and port."),
@@ -101,6 +110,8 @@ export const TOUR: TourStop[] = [
 
   s("Sharing", "sharing", "sharing", "Sharing: Jetty", "Starting a public link. Do not press Start sharing.", { open: [{ tab: "Jetty" }], needs: "a linked site" }),
   s("Sharing", "sharing-quick", "sharing", "Sharing: Cloudflare quick", "The quick tunnel form and help.", { open: [{ tab: "Cloudflare quick" }], needs: "a linked site" }),
+  ...["ngrok", "Expose", "Pinggy"].map((name) => s("Sharing", `sharing-${name.toLowerCase()}`, "sharing", `Sharing: ${name}`, "The form and help for this provider. Do not press Start sharing.", { open: [{ tab: name }], needs: "a linked site" })),
+  s("Sharing", "sharing-log", "sharing", "Tunnel log", "A shared site's tunnel output.", { open: [{ button: /^Logs for / }], needs: "a shared site" }),
   s("Sharing", "sharing-named", "sharing", "Sharing: Cloudflare named", "The named tunnel form and help.", { open: [{ tab: "Cloudflare named" }], needs: "a linked site" }),
 
   s("Debug", "mail", "mail", "Mail", "Inbox, message view, toolbar."),
@@ -123,6 +134,8 @@ export const TOUR: TourStop[] = [
   s("Boxes", "box-detail", "boxes", "Box detail", "Agent command, changes, stop, discard.", { open: [{ press: row }], needs: "a box" }),
   s("Boxes", "box-diff", "boxes", "Box changes", "The diff view.", { open: [{ press: row }, { button: /^Show changes$/ }], needs: "a box" }),
 
+  s("Boxes", "box-output", "boxes", "Box app output", "The box's app log.", { open: [{ press: row }, { button: /^App output$/ }], needs: "a box" }),
+  s("Boxes", "box-network", "boxes", "Box network activity", "What the box tried to reach.", { open: [{ press: row }, { button: /^Network activity$/ }], needs: "a box" }),
   s("Shortcuts", "shortcuts", "shortcuts", "Shortcuts", "Is every shortcut you want listed?"),
   s("Shortcuts", "palette", "shortcuts", "Command palette", "Search for what you do most. Does it come up?", { open: [{ call: "palette" }] }),
 
@@ -135,6 +148,7 @@ export const TOUR: TourStop[] = [
   s("Settings", "import-setup", "backups", "Import a setup", "The preview-first import.", { open: [{ button: /^Import…$/ }] }),
   s("Settings", "advanced", "advanced", "Advanced", "Restart, repair, domains. Do not press them."),
   s("Settings", "tuning", "tuning", "Performance: FPM pools", "Pool stats.", { open: [{ tab: "FPM pools" }] }),
+  s("Settings", "fpm-slow", "tuning", "Slow-request log", "The slow requests window.", { open: [{ tab: "FPM pools" }, { button: /^Show slow-request log$/ }] }),
   tune("Octane", "Octane servers."),
   tune("Dev servers", "Running dev servers."),
   tune("Xdebug", "Per-site step debugging."),

@@ -39,10 +39,12 @@ export async function initBackend() {
 /** On while the guided tour drives the app: only reads get through, whatever a screen or dialog tries. */
 export const guard = { on: false };
 const READ_CMDS = new Set(["paddock_json", "dumps_snapshot", "tool_counts", "wp_read"]);
-const READ_RUNS = /^(status|version|ping|paths|changelog|logs|mail show|db list|fpm slow|daemon status|go status|rust status|laravel status|resolution$|tinker languages|tinker conn list|tinker history|tinker snippet list|tinker ai key status)( |$)/;
+const READ_RUNS = /^(status|version|ping|paths|changelog|logs|mail show|db list|fpm slow|daemon status|go status|rust status|laravel status|resolution$|tinker languages|tinker conn list|tinker history|tinker snippet list|tinker ai key status|reverb logs|queue logs|worker logs|box logs|share logs)( |$)/;
 function refuse(cmd: string, args: string[] = []) {
   if (isMock()) (window as any).__calls?.push([cmd, ...args]);
-  if (!guard.on || READ_CMDS.has(cmd) || (cmd === "paddock_run" && READ_RUNS.test(args.join(" ")))) return;
+  // A few `--json` calls act (replay, link checks, imports), so reads by name are not enough there.
+  const acts = cmd === "paddock_json" && /\b(replay|check-links)\b|--apply|--yes/.test(args.join(" "));
+  if (!guard.on || (READ_CMDS.has(cmd) && !acts) || (cmd === "paddock_run" && READ_RUNS.test(args.join(" ")))) return;
   if (isMock()) (window as any).__blocked?.push([cmd, ...args]);
   throw new DplError("The tour only looks. Try that again once the stop has opened.");
 }

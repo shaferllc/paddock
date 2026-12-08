@@ -110,7 +110,9 @@ function load(): Promise<void> {
 /* ---- driving ------------------------------------------------------------------------------ */
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function waitFor<T>(find: () => T | null | undefined): Promise<T | null> {
-  for (let i = 0; i < 50; i++) { const x = find(); if (x) return x; await sleep(80); }
+  // Gives up as soon as the person moves on, so a slow stop never presses anything on the next one.
+  const my = seq;
+  for (let i = 0; i < 50 && my === seq; i++) { const x = find(); if (x) return x; await sleep(80); }
   return null;
 }
 const scope = (): HTMLElement => topDialog() ?? document.getElementById("main")!;
@@ -141,7 +143,7 @@ async function perform(step: TourStep): Promise<boolean> {
     else void adminDialog();
     return !!(await waitFor(topDialog));
   }
-  const before = topDialog();
+  const had = new Set(document.querySelectorAll("dialog[open]"));
   const el = await waitFor<Element>(() => {
     if ("press" in step) return step.press.startsWith("dialog ") ? topDialog()?.querySelector(step.press.slice(7)) : scope().querySelector(step.press);
     if ("button" in step) return [...scope().querySelectorAll("button:not([disabled])")].find((b) => step.button.test(named(b)));
@@ -151,9 +153,11 @@ async function perform(step: TourStep): Promise<boolean> {
   if (!el) return false;
   if ("see" in step) el.scrollIntoView({ block: "start" });
   else (el as HTMLElement).click();
-  // Openers load their data before showing; give the dialog a moment to arrive.
-  if ("button" in step || "press" in step) { await sleep(150); if (topDialog() === before) await sleep(250); }
-  return true;
+  if ("see" in step || "tab" in step || el.matches(".stack-card")) return true;
+  // Openers load their data first. A button that opens nothing (it only toasted, say) has failed.
+  const opened = await waitFor(() => [...document.querySelectorAll("dialog[open]")].some((d) => !had.has(d)));
+  // A press may instead change the dialog in place (picking a template).
+  return !!opened || "press" in step;
 }
 
 function closeDialogs() { document.querySelectorAll<HTMLDialogElement>("dialog[open]").forEach((d) => d.close()); }

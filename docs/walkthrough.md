@@ -14,6 +14,7 @@
 - While it drives, the app only reads: it never creates, changes, deletes, shares or installs, and opens no confirm dialog. What *you* press is real.
 - During the tour dialogs are not modal, so the panel stays usable. Daemon pages open in their own window beside the panel.
 - A stop your setup cannot show (no WordPress site, no box, daemon off) says what it needs.
+- No stops for pages your *browser* gets from a site: the error page, the injected debug bar, the shared-link password page and the phone-testing page. Comment on those with a note on any screen. Confirm dialogs are also left out on purpose.
 
 Stops live in `app/src/screens/tour-stops.ts`. A new route, tab or daemon page without one fails `tests/tour.spec.ts` or `cargo test`.
 
