@@ -137,6 +137,13 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "backend": {
+                    "enum": [
+                      "docker",
+                      "podman"
+                    ],
+                    "type": "string"
+                  },
                   "db": {
                     "enum": [
                       "copy",
@@ -198,6 +205,13 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "backend": {
+                    "enum": [
+                      "docker",
+                      "podman"
+                    ],
+                    "type": "string"
+                  },
                   "name": {
                     "type": "string"
                   },

@@ -130,7 +130,7 @@ OrbStack) or `engine = "podman"` (`paddock tinker conn add … --engine podman`)
 nothing else is accepted. Both are found even when `PATH` is short.
 `podman compose` needs a compose provider (`docker-compose` or `podman-compose`)
 installed, and every engine needs its machine running (`paddock podman status`).
-Inside a container this Mac is `host.containers.internal`.
+Inside an ordinary container this Mac is `host.containers.internal`.
 
 Connection definitions live in `~/.paddock/tinker/connections.toml`
 (`id`, `label`, `kind`, transport fields, `path`, `php`). Secrets (Forge token,

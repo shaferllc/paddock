@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end test of empty boxes and `paddock mcp --allow-boxes` against a real
-# Docker/OrbStack. Throwaway config folder; never talks to a running Paddock.
+# Docker/OrbStack, or Podman with PADDOCK_BOX_ENGINE=podman (set through the
+# config file). Throwaway config folder; never talks to a running Paddock.
 #   scripts/test-boxes-agent.sh [path/to/paddock]
 set -u
 BIN=${1:-target/debug/paddock}
@@ -8,12 +9,13 @@ BIN=$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/paddock-box-agent.XXXXXX")
 LABEL=paddock-box-agent-test-$$
 export PADDOCK_BOX_LABEL=$LABEL
+export ENGINE=${PADDOCK_BOX_ENGINE:-docker}
 
 cleanup() {
   # Only what this script made: everything carries its label.
-  docker ps -aq --filter "label=$LABEL" | xargs docker rm -f -v >/dev/null 2>&1
-  docker network ls -q --filter "label=$LABEL" | xargs docker network rm >/dev/null 2>&1
-  docker image ls -q --filter "label=$LABEL" | xargs docker image rm >/dev/null 2>&1
+  $ENGINE ps -aq --filter "label=$LABEL" | xargs $ENGINE rm -f -v >/dev/null 2>&1
+  $ENGINE network ls -q --filter "label=$LABEL" | xargs $ENGINE network rm >/dev/null 2>&1
+  $ENGINE image ls -q --filter "label=$LABEL" | xargs $ENGINE image rm >/dev/null 2>&1
   rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -25,7 +27,7 @@ echo 'STRIPE_SECRET=sk_live_SENTINEL' >"$APP/.env"
 echo .env >"$APP/.gitignore"
 g() { git -C "$APP" -c user.name=t -c user.email=t@t.invalid -c commit.gpgsign=false "$@"; }
 g init -q && g add -A && g commit -qm init
-printf '[links.shop]\npath = "%s"\n' "$APP" >"$TMP/cfg/.paddock/config.toml"
+printf '[links.shop]\npath = "%s"\n[boxes]\nbackend = "%s"\n' "$APP" "$ENGINE" >"$TMP/cfg/.paddock/config.toml"
 
 python3 -I - "$BIN" "$TMP" "$LABEL" <<'PY'
 import json, os, subprocess, sys
@@ -43,7 +45,7 @@ def pdk(*args):
     return r.returncode, r.stdout + r.stderr
 
 def docker(*args):
-    return subprocess.run(["docker", *args], capture_output=True, text=True).stdout.strip()
+    return subprocess.run([os.environ["ENGINE"], *args], capture_output=True, text=True).stdout.strip()
 
 class Mcp:
     def __init__(self):
@@ -125,6 +127,7 @@ D = "env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy "
 P = "curl -s -m 5 -o /dev/null -w %{http_code} "
 for what, cmd, ok in [
     ("direct to the host", D + P + "http://host.docker.internal:9912/api/v1/status", ["000"]),
+    ("direct to podman's host name", D + P + "http://host.containers.internal:9912/api/v1/status", ["000"]),
     ("direct to orbstack's host name", D + P + "http://host.orb.internal:9912/api/v1/status", ["000"]),
     ("through the proxy to the host", P + "--noproxy '' -x http://paddock-gw:3128 http://host.docker.internal:9912/api/v1/status", ["403"]),
     ("through the proxy to loopback", P + "--noproxy '' -x http://paddock-gw:3128 http://127.0.0.1:9912/api/v1/status", ["403"]),

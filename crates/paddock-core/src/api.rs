@@ -794,6 +794,7 @@ pub const OPS: &[Op] = &[
                 req("task", Name),
                 opt("net", Enum(&["allow", "off"])),
                 opt("db", Enum(&["copy", "none"])),
+                opt("backend", Enum(&["docker", "podman"])),
             ],
         ))
     ),
@@ -810,6 +811,7 @@ pub const OPS: &[Op] = &[
                     Enum(&["php", "node", "python", "ruby", "go", "rust", "base"]),
                 ),
                 opt("net", Enum(&["allow", "off"])),
+                opt("backend", Enum(&["docker", "podman"])),
             ],
         ))
     ),
@@ -1407,33 +1409,25 @@ pub fn plan(c: &Call) -> Result<Action, ApiError> {
         "backends_repair" => ipc(Request::RepairBackends),
         "box_list" => cli(&["box", "--restricted", "list"], true, vec![]),
         "box_diff" => cli(&["box", "--restricted", "diff"], true, vec![n("box")]),
-        "box_create" => cli(
-            &[
-                "box",
-                "--restricted",
-                "create",
-                "--site-only",
-                &format!("--net={}", s("net").unwrap_or_else(|| "allow".into())),
-                &format!("--db={}", s("db").unwrap_or_else(|| "copy".into())),
-            ],
-            false,
-            vec![n("site"), n("task")],
-        ),
-        "box_create_empty" => cli(
-            &[
-                "box",
-                "--restricted",
-                "create",
-                "--empty",
-                &format!(
-                    "--runtime={}",
-                    s("runtime").unwrap_or_else(|| "base".into())
-                ),
-                &format!("--net={}", s("net").unwrap_or_else(|| "allow".into())),
-            ],
-            false,
-            vec![n("name")],
-        ),
+        "box_create" => {
+            let net = format!("--net={}", s("net").unwrap_or_else(|| "allow".into()));
+            let db = format!("--db={}", s("db").unwrap_or_else(|| "copy".into()));
+            let backend = s("backend").map(|b| format!("--backend={b}"));
+            let mut args = vec!["box", "--restricted", "create", "--site-only", &net, &db];
+            args.extend(backend.as_deref());
+            cli(&args, false, vec![n("site"), n("task")])
+        }
+        "box_create_empty" => {
+            let runtime = format!(
+                "--runtime={}",
+                s("runtime").unwrap_or_else(|| "base".into())
+            );
+            let net = format!("--net={}", s("net").unwrap_or_else(|| "allow".into()));
+            let backend = s("backend").map(|b| format!("--backend={b}"));
+            let mut args = vec!["box", "--restricted", "create", "--empty", &runtime, &net];
+            args.extend(backend.as_deref());
+            cli(&args, false, vec![n("name")])
+        }
         // `box` is a `Name` (never starts with `-`); the command runs in the box.
         "box_exec" => Ok(Action::Cli {
             argv: [

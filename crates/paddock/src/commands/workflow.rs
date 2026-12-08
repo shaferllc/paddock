@@ -638,7 +638,7 @@ pub fn open(home: Option<&str>, site: Option<String>, json: bool) -> Result<()> 
 /// server is Docker-only, so this wires a `.test` host to it.
 pub fn server_url(name: &str, port: u16, json: bool) -> Result<()> {
     let host = name.trim_end_matches(".test");
-    let steps = wf::server_steps(port);
+    let steps = wf::server_steps(port, paddock_core::boxes::default_backend(None));
     let proxy = format!("paddock proxy {host} {port}");
     if json {
         println!(

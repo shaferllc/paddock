@@ -467,13 +467,19 @@ pub const SERVER_COMPOSE_URL: &str =
 pub const SERVER_DEFAULT_PORT: u16 = 8080;
 
 /// Shell steps to start the standalone server (from its README).
-pub fn server_steps(port: u16) -> Vec<String> {
+pub fn server_steps(port: u16, engine: &str) -> Vec<String> {
     let mut v = vec![
         format!("curl -fsSLO {SERVER_COMPOSE_URL}"),
         "export DW_AUTH_TOKEN=dev-token   # development only; use a strong token otherwise".into(),
-        "docker compose -f docker-compose.published.yml up -d --wait".into(),
+        format!("{engine} compose -f docker-compose.published.yml up -d --wait"),
         format!("curl http://localhost:{port}/api/health"),
     ];
+    if engine == "podman" {
+        v.insert(
+            2,
+            "# `podman compose` needs a compose provider installed (docker-compose)".into(),
+        );
+    }
     if port != SERVER_DEFAULT_PORT {
         v.insert(
             2,
@@ -644,6 +650,8 @@ mod tests {
 
     #[test]
     fn server_steps_mention_health() {
-        assert!(server_steps(8080).iter().any(|s| s.contains("/api/health")));
+        assert!(server_steps(8080, "docker")
+            .iter()
+            .any(|s| s.contains("/api/health")));
     }
 }

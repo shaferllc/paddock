@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Podman next to Docker and OrbStack: `docker` and `sail` Tinker connections take `--engine podman`; `paddock podman status|start|ps|images|volumes` and a Podman tab under Services show the machine and what is on it; `paddock doctor` reports it. Containers can send dumps through `host.containers.internal`. Boxes still need Docker.
+- Podman next to Docker and OrbStack: `docker` and `sail` Tinker connections take `--engine podman`; `paddock podman status|start|ps|images|volumes` and a Podman tab under Services show the machine and what is on it; `paddock doctor` reports it. Containers can send dumps through `host.containers.internal`.
+- Boxes run on Podman: `--backend podman` (app, API and MCP too), or `[boxes] backend = "podman"`; it is picked by itself only when it is the only engine. Needs a rootful Podman 6 machine on macOS. See `docs/boxes.md`.
 - Empty boxes: `paddock box create --empty <name> [--runtime php|node|python|ruby|go|rust|base]` (also in the app, API and MCP) makes a fresh git workspace with no site; `keep --to <new folder>` saves it.
 - Agent self-service: `paddock mcp --allow-boxes` (`mcp install --with-boxes`) offers only box tools. The agent's boxes are off or allow-list, hold nothing of yours, are limited and expire; sites need `paddock box allow <site>`. `box list` and the app show who made each box; `box audit` shows what agents did.
 - Boxes: `paddock box` and a Boxes screen make a disposable, isolated copy of a site (code, runtime, redacted database copy, `<site>--<task>.test`) for a coding agent, with an enforced network mode (off, allow-list by default, open), capture through remote ingest, a kill switch, and a diff you can keep as a branch or discard. Also in the API and MCP. Needs Docker Engine 28+. See `docs/boxes.md`.

@@ -31,6 +31,7 @@ pub fn tools(home: Option<&str>) -> Vec<Value> {
                 "runtime": { "type": "string", "enum": boxes::RUNTIMES },
                 "net": { "type": "string", "enum": ["allow", "off"], "description": "Default allow: package registries and model APIs" },
                 "db": { "type": "string", "enum": ["none", "copy"], "description": "Site boxes: a redacted copy of the database (default none)" },
+                "backend": { "type": "string", "enum": ["docker", "podman"], "description": "Container engine; omit for the user's default" },
                 "lifetime_minutes": { "type": "integer", "description": format!("Default {}, at most {}", agent::DEFAULT_MINUTES, agent::MAX_MINUTES) },
             }),
             &["name"],
@@ -93,6 +94,9 @@ fn argv(tool: &str, args: &Value, session: &str) -> Result<Vec<String>> {
             )]);
             if let Some(r) = one_of("runtime", boxes::RUNTIMES)? {
                 push(&[&format!("--runtime={r}")]);
+            }
+            if let Some(b) = one_of("backend", &["docker", "podman"])? {
+                push(&[&format!("--backend={b}")]);
             }
             if let Some(m) = args.get("lifetime_minutes").and_then(Value::as_u64) {
                 push(&[&format!("--minutes={m}")]);
@@ -166,6 +170,12 @@ mod tests {
         }
         assert!(argv("box_create", &json!({"name": "t", "net": "open"}), "a1").is_err());
         assert!(argv("box_create", &json!({"name": "t", "db": "raw"}), "a1").is_err());
+        assert!(argv(
+            "box_create",
+            &json!({"name": "t", "backend": "apple"}),
+            "a1"
+        )
+        .is_err());
         // A site or label that looks like a flag stays a value, after `--`.
         let a = argv(
             "box_create",
