@@ -310,6 +310,22 @@ fn gate(
     bail!("not approved. If this is what you want, run again with --approve {token}");
 }
 
+/// The trust gate for one `[workers]` entry, before the daemon is told to run it.
+pub fn approve_worker(
+    home: Option<&str>,
+    json: bool,
+    site: &str,
+    action: &str,
+    name: &str,
+    approve: Option<&str>,
+) -> Result<()> {
+    let c = Ctx { home, json };
+    let dir = resolve(&c, Some(site))?;
+    let plan = repo::worker(&facts(&c, &dir)?, name).map_err(|e| anyhow!(e))?;
+    let rerun = ["worker", action, site, name].map(String::from);
+    gate(&c, std::slice::from_ref(&dir), &plan, approve, &rerun)
+}
+
 // ----------------------------------------------------------------- execution
 
 fn print(c: &Ctx, e: &Event) {

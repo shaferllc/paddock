@@ -2547,6 +2547,17 @@ impl Registry {
             .collect()
     }
 
+    /// The URL a local process uses to reach a site.
+    pub fn local_url(&self, name: &str) -> String {
+        let host = format!("{name}.{}", self.primary_tld());
+        let secure = sites::resolve_one(&self.config, name).is_some_and(|s| s.secure);
+        match (secure, self.http_port) {
+            (true, _) => format!("https://{host}"),
+            (false, 80) => format!("http://{host}"),
+            (false, p) => format!("http://{host}:{p}"),
+        }
+    }
+
     /// Every supervised Octane server's current state.
     pub fn octane_statuses(&self) -> Vec<crate::appserver::AppServerInfo> {
         self.appservers.statuses()

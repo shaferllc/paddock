@@ -186,6 +186,87 @@ pub fn load_specs_cached(
     v
 }
 
+// ---- custom per-site workers -------------------------------------------------
+
+/// The reserved name of the Stripe webhook listener preset.
+pub const STRIPE: &str = "stripe";
+/// Laravel Cashier's route.
+pub const STRIPE_PATH: &str = "/stripe/webhook";
+/// What `php artisan cashier:webhook` subscribes to. Stripe CLI 1.55+ refuses to
+/// forward without an explicit list.
+pub const STRIPE_EVENTS: &str = "customer.subscription.created,customer.subscription.updated,\
+customer.subscription.deleted,customer.updated,customer.deleted,\
+payment_method.automatically_updated,invoice.payment_action_required,invoice.payment_succeeded";
+
+/// Where a worker's command comes from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "from")]
+pub enum WorkerSource {
+    /// `[workers]` in `paddock.toml`: needs repository approval.
+    Repo,
+    /// Typed by the user (`paddock worker add`).
+    User { command: String },
+    /// `stripe listen`, built by Paddock.
+    Stripe { path: String, events: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkerDef {
+    #[serde(flatten)]
+    pub source: WorkerSource,
+    #[serde(default)]
+    pub on: bool,
+}
+
+/// `custom-workers.json`: site -> name -> definition.
+pub type CustomState = BTreeMap<String, BTreeMap<String, WorkerDef>>;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CustomWorkerInfo {
+    pub name: String,
+    /// `paddock.toml`, `you` or `stripe`.
+    pub source: String,
+    pub command: String,
+    pub on: bool,
+    pub running: bool,
+    #[serde(default)]
+    pub needs_approval: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub log: String,
+}
+
+pub fn valid_worker_name(n: &str) -> bool {
+    !n.is_empty()
+        && n.len() <= 32
+        && n.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+/// The webhook path and event list end up in `stripe`'s argv.
+pub fn valid_stripe(path: &str, events: &str) -> Result<(), String> {
+    let ok = |s: &str, extra: &str| {
+        s.len() <= 2000
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
+    };
+    if !path.starts_with('/') || !ok(path, "/-_.~%?=&") {
+        return Err(format!(
+            "`{path}` isn't a webhook path like /stripe/webhook"
+        ));
+    }
+    if events.is_empty() || events.starts_with('-') || !ok(events, "._,*") {
+        return Err("events are a comma-separated list like invoice.paid,customer.updated".into());
+    }
+    Ok(())
+}
+
+pub fn custom_log_name(site: &str, name: &str) -> String {
+    format!("{site}-worker-{name}.log")
+}
+
 // ---- what kind of worker a project needs -------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

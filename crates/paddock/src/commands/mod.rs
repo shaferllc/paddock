@@ -74,6 +74,7 @@ pub mod update;
 pub mod valet;
 pub mod webhooks;
 pub mod wire;
+pub mod worker;
 pub mod workflow;
 pub mod worktree;
 pub mod wp;

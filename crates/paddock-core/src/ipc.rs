@@ -405,6 +405,15 @@ pub enum Request {
         #[serde(default)]
         args: Vec<String>,
     },
+    /// Custom per-site workers. `action`: list, add, stripe, remove, on, off, restart.
+    WorkerCtl {
+        site: String,
+        action: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        source: Option<crate::workers::WorkerSource>,
+    },
     /// List a site's failed jobs.
     QueueFailed { site: String },
     /// `action` ∈ on|off|run-now.
@@ -490,6 +499,9 @@ pub enum Response {
         message: String,
     },
 
+    SiteWorkers {
+        workers: Vec<crate::workers::CustomWorkerInfo>,
+    },
     /// Queue workers and schedulers, one entry per site that has either.
     Workers {
         queues: Vec<crate::workers::QueueInfo>,

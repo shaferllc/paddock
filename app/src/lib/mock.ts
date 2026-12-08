@@ -2,7 +2,7 @@
  * Shapes mirror real `dpl ... --json` output. Load with `npm run dev` (any browser);
  * `?daemon=down` starts with the daemon down, `?theme=light|dark` picks a theme. */
 import { isOpenIn, openInMock } from "./mock-openin";
-import { repoStream, repoActions, siteDoctor } from "./mock-repo";
+import { repoStream, repoActions, siteDoctor, workerJson, workerRun } from "./mock-repo";
 import { DplError, type Row } from "./api";
 import { mailJson, mailRun } from "./mock-mail";
 import { deployJson, deployRun } from "./mock-deploy";
@@ -232,6 +232,7 @@ export async function mockStream(args: string[], on: (e: Row) => void, opts: { s
   if (args[0] === "tinker") return (await import("./mock-tinker")).tinkerStream(args, on, opts);
   if (args[0] === "wp" && args[1] === "import") return wpImportStream(args, on);
   if (args[0] === "repo") return repoStream(args, on, opts);
+  if (args[0] === "worker") return repoStream(["repo", ...args], on, opts).then((code) => { if (code === 0) workerRun(args); return code; });
   if (args[0] !== "new") { await sleep(300); return 0; }
   const plan = newPlan(args);
   const from = flag(args, "--from");
@@ -301,6 +302,7 @@ export async function mockJson(args: string[]): Promise<any> {
     case "wp": { const s = site(args[2]); if (b !== "status" || !s) throw new DplError(`no site named \`${args[2]}\` (see \`paddock sites\`)`); return wpStatus(s); }
     case "doctor": return b ? siteDoctor(b) : doctor();
     case "repo": return { actions: repoActions(args[2]) };
+    case "worker": return workerJson(args[2]);
     case "mcp": return mcpClients;
     case "tld": return tlds;
     case "proxies": return proxies.map(({ name, ...p }) => p); // real rows have `host`, not `name`
@@ -393,6 +395,7 @@ export async function mockRun(args: string[]): Promise<string> {
     case "profile": { const x = s(c); if (x && (b === "on" || b === "off")) x.profile = b === "on"; return "ok"; }
     case "preload": { const x = s(c); if (x && (b === "on" || b === "off")) x.preload = b === "on" ? "dpl-preload.php" : null; return "ok"; }
     case "dev": { const x = s(c); if (x) { x.dev_running = b !== "off"; x.dev_port = b === "off" ? null : 5173; } return "ok"; }
+    case "worker": return workerRun(args);
     case "share": return shareRun(args);
     case "deploy": return deployRun(args);
     case "logs": return Array.from({ length: Number(args[args.indexOf("-n") + 1]) || 50 }, (_, i) => logLine(i)).join("\n");

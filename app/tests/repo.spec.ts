@@ -47,3 +47,17 @@ test("reset asks before anything, and a project starts from its overview", async
   await dlg(page, "acme").getByRole("button", { name: "Stop all" }).click();
   await expect(dlg(page, "Stop acme")).toContainText("stop finished.");
 });
+
+test("a worker from paddock.toml asks for approval; your own and Stripe do not", async ({ page }) => {
+  await openApp(page, "sites");
+  await page.getByRole("button", { name: "beacon", exact: true }).first().click();
+  const side = page.locator("dialog.side");
+  await side.getByRole("tab", { name: "Server" }).click();
+  await side.getByRole("switch", { name: "Worker ssr" }).click();
+  await expect(dlg(page, "Start ssr")).toContainText("Only continue if you trust it");
+  await dlg(page, "Start ssr").getByRole("button", { name: "Trust and run" }).click();
+  await expect(dlg(page, "Start ssr")).toContainText("finished");
+  await dlg(page, "Start ssr").getByRole("button", { name: "Close" }).last().click();
+  await side.getByRole("button", { name: "Listen for Stripe webhooks" }).click();
+  await expect(side.getByRole("switch", { name: "Worker stripe" })).toBeChecked();
+});

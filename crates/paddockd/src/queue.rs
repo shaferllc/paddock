@@ -411,7 +411,7 @@ fn settings_for(project: &Path) -> (QueueSettings, Option<String>) {
     }
 }
 
-fn backoff_for(failures: u32) -> Duration {
+pub(crate) fn backoff_for(failures: u32) -> Duration {
     BACKOFF[(failures.max(1) as usize - 1).min(BACKOFF.len() - 1)]
 }
 
@@ -608,7 +608,7 @@ impl Worker {
     }
 }
 
-fn open_log(path: &Path) -> std::fs::File {
+pub(crate) fn open_log(path: &Path) -> std::fs::File {
     let _ = std::fs::create_dir_all(path.parent().unwrap_or(Path::new("/tmp")));
     std::fs::OpenOptions::new()
         .create(true)

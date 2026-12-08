@@ -509,6 +509,7 @@ fn run() -> Result<()> {
             }) => commands::octane::logs(home.as_deref(), site, lines, follow),
         },
         Command::Queue { command } => commands::queue::run(home.as_deref(), args.json, command),
+        Command::Worker { command } => commands::worker::run(home.as_deref(), args.json, command),
         Command::Schedule { command } => {
             commands::schedule::run(home.as_deref(), args.json, command)
         }

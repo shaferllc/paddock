@@ -87,3 +87,32 @@ The management API, dashboard and MCP run these too, behind the same approval; s
   including touch other databases; read it before approving.
 - Stop leaves databases and Redis running (other sites use them) unless
   `--services`.
+
+## Workers
+
+A worker is a long-running command Paddock keeps up for one site: it starts in
+the project folder, restarts with backoff when it exits, and gives up after five
+quick failures.
+
+```toml
+[workers]
+ssr = "php artisan inertia:start-ssr"
+```
+
+```bash
+paddock worker list shop
+paddock worker on shop ssr              # shows the command and asks for approval
+paddock worker add shop mail -- 'node mail.js'   # your own; no approval needed
+paddock worker stripe shop              # stripe listen -> /stripe/webhook
+paddock worker logs shop stripe         # the whsec_ signing secret is printed here
+paddock worker off shop ssr
+```
+
+A `[workers]` command goes through the same approval as `[actions]`. The daemon
+checks it before every start and restart: after a new commit or a change to the
+config files, a worker that stops will not start again until you run
+`paddock worker on` or `restart` and approve. One that is already running keeps
+running unless its command changed, in which case it is stopped.
+
+The Stripe preset needs the Stripe CLI, logged in (`stripe login`). `--path` and
+`--events` change the route and the event list.
