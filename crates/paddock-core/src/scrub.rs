@@ -238,30 +238,8 @@ fn word(w: &str) -> String {
     if KEY_PREFIXES.iter().any(|p| w.contains(p)) {
         return MASK.to_string();
     }
-    // A URL keeps its scheme, host and path only.
     if let Some((scheme, rest)) = w.split_once("://") {
-        // Userinfo goes first: a password may itself hold `/`, `?` or `#`.
-        let (login, rest) = match rest.rsplit_once('@') {
-            Some((_, after)) => (true, after),
-            None => (false, rest),
-        };
-        // Then the host only: webhook and ping URLs carry their token in the path.
-        let authority = rest.split(['?', '#']).next().unwrap_or_default();
-        let (host, path) = match authority.split_once('/') {
-            Some((h, p)) => (h, if p.is_empty() { "/" } else { "/..." }),
-            None => (authority, ""),
-        };
-        // `user:word` with no `@` is a login cut off by a space, not a port.
-        let odd_port = !host.ends_with(']')
-            && host
-                .rsplit_once(':')
-                .is_some_and(|(_, p)| !p.bytes().all(|b| b.is_ascii_digit()));
-        let host = match (login, odd_port) {
-            (true, _) => format!("{MASK}@{}", mask_runs(host)),
-            (false, true) => MASK.to_string(),
-            (false, false) => mask_runs(host),
-        };
-        return format!("{scheme}://{}{path}", host);
+        return url(scheme, rest);
     }
     if let Some((path, _)) = w.split_once('?').filter(|(p, _)| p.contains('/')) {
         return format!("{}?{MASK}", mask_runs(path));
@@ -272,6 +250,54 @@ fn word(w: &str) -> String {
         return MASK.to_string();
     }
     mask_runs(w)
+}
+
+/// A URL keeps its scheme and host, and nothing it is not sure about. Anything
+/// unusual becomes `scheme://[redacted]`, because parsers disagree about where
+/// a login ends once a password holds `@`, `/`, `?` or `#`.
+fn url(scheme: &str, rest: &str) -> String {
+    let hidden = || format!("{}://{MASK}", mask_runs(scheme));
+    let (login, after) = match rest.rsplit_once('@') {
+        Some((before, after)) if !before.contains(['/', '?', '#']) => (true, after),
+        Some(_) => return hidden(),
+        None => (false, rest),
+    };
+    let end = after.find(['/', '?', '#']).unwrap_or(after.len());
+    let (host, tail) = after.split_at(end);
+    if scheme.contains('@') || !is_host(host) {
+        return hidden();
+    }
+    // Webhook and ping URLs carry their token in the path or query.
+    match (login, tail) {
+        (true, _) => format!("{scheme}://{MASK}@{}", mask_runs(host)),
+        (false, "") => format!("{scheme}://{}", mask_runs(host)),
+        (false, "/") => format!("{scheme}://{}/", mask_runs(host)),
+        (false, _) => format!("{scheme}://{}/...", mask_runs(host)),
+    }
+}
+
+/// Exactly `name[:port]` or `[ipv6][:port]`.
+fn is_host(h: &str) -> bool {
+    let digits = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    if let Some(v6) = h.strip_prefix('[') {
+        let Some((addr, port)) = v6.split_once(']') else {
+            return false;
+        };
+        return !addr.is_empty()
+            && addr
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.')
+            && (port.is_empty() || port.strip_prefix(':').is_some_and(digits));
+    }
+    let (name, port) = match h.split_once(':') {
+        Some((n, p)) => (n, Some(p)),
+        None => (h, None),
+    };
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        && port.is_none_or(digits)
 }
 
 /// Mask runs of 16+ token characters that mix letters and digits.
@@ -403,5 +429,44 @@ from person@example.com
         std::os::unix::fs::symlink("/dev/null", root.join("ai-keys.json")).unwrap();
         assert!(secret_words(Some(h), &[]).is_err());
         std::fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
+    fn adversarial_urls_leak_nothing() {
+        // `Zq7` marks every secret part.
+        for url in [
+            "postgres://u:Zq7?x@db.local/x",
+            "postgres://u:Zq7#x@db.local/x",
+            "postgres://u:Zq7/x@db.local/x",
+            "postgres://u:a@Zq7@db.local/x",
+            "postgres://u:a?b@Zq7",
+            "postgres://u:a#b@Zq7.example",
+            "https://u:pw@h.example/p?next=a@Zq7",
+            "https://h.example/p?email=a@Zq7",
+            "https://h.example/p#a@Zq7",
+            "https://h.example?k=Zq7",
+            "https://h.example#Zq7",
+            "https://u:pw@h.example?k=Zq7#Zq7",
+            "https://u:pw@h.example/Zq7",
+            "https://h.example/?r=http://u:Zq7@x",
+            "redis://:Zq7",
+            "redis://:Zq7@",
+            "http://[::1]Zq7",
+            "http://h.example:Zq7/",
+            "http://a%40Zq7/",
+        ] {
+            let out = scrub(url, &[], "/h/x");
+            assert!(!out.contains("Zq7"), "{url} -> {out}");
+        }
+        for (url, want) in [
+            ("http://127.0.0.1:80", "http://127.0.0.1:80"),
+            ("http://[::1]:5432/db", "http://[::1]:5432/..."),
+            (
+                "redis://u:pw@cache:6379?x=1",
+                "redis://[redacted]@cache:6379",
+            ),
+        ] {
+            assert_eq!(scrub(url, &[], "/h/x"), want);
+        }
     }
 }
