@@ -1223,4 +1223,76 @@ mod tests {
         assert!(!text.contains("real@person.com") && !text.contains("hunter2hunter2"));
         assert!(text.contains("Ann"));
     }
+
+    fn parse(args: &str) -> BoxCmd {
+        use clap::Parser;
+        let line = ["paddock", "box"].into_iter().chain(args.split(' '));
+        match crate::cli::Cli::try_parse_from(line).unwrap().command {
+            crate::cli::Command::Box { command, .. } => command,
+            _ => unreachable!(),
+        }
+    }
+
+    // All refused before any engine is touched.
+    #[test]
+    fn an_agent_has_a_closed_list_of_verbs() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_str().unwrap();
+        for args in [
+            "stop --all",
+            "allow shop --keep",
+            "deny shop",
+            "audit",
+            "start empty--a",
+            "logs empty--a",
+            "attach empty--a",
+            "agent empty--a -- sh",
+            "db-reset empty--a",
+            "exec empty--a --pass HOME -- env",
+            "keep empty--a --to /tmp/x",
+            "keep empty--a --branch main",
+            "create --empty a --net open",
+            "create --empty a --db raw",
+            "create --empty a --allow-host evil.example",
+            "create --empty a --model-port 11434",
+            "create --empty a --pass-env-key KEY",
+            "create --empty a --agent claude",
+            "create --empty a --serve true",
+            "create --empty a --runtime-version 1",
+            "create --empty a --backend apple",
+        ] {
+            let e = run_agent(Some(home), "a1", parse(args)).unwrap_err();
+            let e = e.to_string();
+            assert!(e.contains("agent"), "{args}: {e}");
+        }
+    }
+
+    #[test]
+    fn the_api_cannot_open_sites_or_write_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_str().unwrap();
+        let m: Meta = serde_json::from_value(json!({
+            "name": "empty--a", "scope": "t", "root": "", "backend": "docker", "net": "allow",
+            "allow": [], "model_port": null, "runtime": "base", "version": "", "serve": null,
+            "db": null, "capture": null, "agents": [], "cpus": "1", "memory": "1g",
+            "created": 0, "port": null, "empty": true
+        }))
+        .unwrap();
+        boxes::save(Some(home), &m).unwrap();
+        for args in [
+            "allow shop",
+            "deny shop",
+            "audit",
+            "keep empty--a",
+            "keep empty--a --to /tmp/x",
+            "create --empty b --net open",
+            "create --empty b --agent claude",
+        ] {
+            assert!(
+                allowed_over_api(Some(home), &parse(args)).is_err(),
+                "{args}"
+            );
+        }
+        assert!(allowed_over_api(Some(home), &parse("create --empty b")).is_ok());
+    }
 }

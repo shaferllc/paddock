@@ -91,7 +91,7 @@ The rules are enforced where boxes are made and used (`crates/paddock-core/src/b
 - No `.env` values, no unredacted database, no credentials, no agent install, no capture into Paddock, no `.test` address (it answers on `127.0.0.1` only).
 - Empty, or a copy of a site you allowed (by folder: re-pointing the name doesn't carry it over). A site's database is copied only if the agent asks, and redacted as above; **names and other personal data are not redacted**, and the agent reads them.
 - 3 live boxes across all agents (10 on disk), 2 CPUs and 2 GB each, 60 minutes unless it asks for up to 240. `exec` stops after 5 minutes and returns at most 25 KB per stream.
-- It sees, runs in, diffs, stops and discards only boxes made by the same server process. Restarting the client ends that: its boxes are stopped and left for you to keep or discard.
+- It sees, runs in, diffs, stops and discards only boxes made by the same server process. Restarting the client ends that: when it closes the server's input, its boxes are stopped and left for you to keep or discard. A client that kills the server instead leaves them running, and holding their slots, until they expire.
 - `keep` is yours, unless you ran `paddock box allow <site> --keep`, which adds a `box_keep` tool that saves a branch in that site only. Empty boxes are never kept by an agent.
 - Once you `exec` in or `start` one of its boxes, the box is yours: the agent can then only stop or discard it. `agent`, `attach` and `--pass` are refused there.
 

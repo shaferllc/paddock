@@ -72,7 +72,7 @@ pub fn serve(home: Option<&str>, mut opts: McpOpts) -> Result<()> {
         }
     }
     if opts.allow_boxes {
-        super::mcp_boxes::close(home, &tools.session);
+        paddock_core::boxes::agent::end_session(home, &tools.session);
     }
     Ok(())
 }

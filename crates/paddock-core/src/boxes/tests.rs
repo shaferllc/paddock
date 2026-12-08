@@ -734,6 +734,22 @@ fn an_agent_has_only_its_own_boxes_a_few_of_them_and_not_for_ever() {
 }
 
 #[test]
+fn a_finished_session_gives_its_slots_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().to_str().unwrap();
+    for n in ["a", "b", "c"] {
+        let mut m = agents(n, "one");
+        // So the sweep inside never reaches for a real engine.
+        m.backend = "none".into();
+        make(home, m, &[]).unwrap();
+    }
+    assert!(make(home, agents("d", "two"), &[]).is_err());
+    agent::end_session(Some(home), "one");
+    make(home, agents("d", "two"), &[]).unwrap();
+    assert!(claim(Some(home), "empty--a", Use::Agent("one".into())).is_err());
+}
+
+#[test]
 fn an_empty_box_diffs_and_is_exported_to_a_new_folder_only() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("cfg");

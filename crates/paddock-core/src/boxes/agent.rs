@@ -131,7 +131,7 @@ pub(super) fn check_create(home: Option<&str>, m: &Meta, pass_env: &[String]) ->
     }
     let theirs: Vec<Meta> = list(home).into_iter().filter(is_agent).collect();
     if theirs.len() >= MAX_BOXES {
-        bail!("there are already {MAX_BOXES} agent boxes; discard some first");
+        bail!("there are already {MAX_BOXES} agent boxes; ask the user to discard some (`paddock box list`)");
     }
     let live = theirs.iter().filter(|b| b.expires.is_some() && !expired(b));
     if live.count() >= MAX_RUNNING {
@@ -169,6 +169,21 @@ pub fn authorize(home: Option<&str>, id: &str, name: &str, action: Action) -> Re
         bail!("keeping work is the user's decision: ask them to run `paddock box keep {name}`");
     }
     Ok(m)
+}
+
+/// The session is over and nothing can use its boxes again: they expire now,
+/// which frees their slots, and stop. They stay on disk for the user.
+pub fn end_session(home: Option<&str>, id: &str) {
+    let Ok(me) = creator(id) else { return };
+    for mut m in list(home) {
+        if m.creator.as_deref() != Some(&me) || m.expires.is_none() {
+            continue;
+        }
+        m.expires = Some(now());
+        let saved = super::save(home, &m);
+        audit(home, &me, "session-end", &m.name, "", saved.as_ref().err());
+    }
+    sweep(home);
 }
 
 /// Stop every agent box whose time is up. Returns the names stopped.

@@ -128,25 +128,6 @@ pub fn watch(home: Option<String>) {
     });
 }
 
-/// The client went away: nothing can use these boxes again, so stop them. They
-/// stay on disk for the user to keep or discard.
-pub fn close(home: Option<&str>, session: &str) {
-    let Ok(me) = agent::creator(session) else {
-        return;
-    };
-    for m in boxes::list(home) {
-        if m.creator.as_deref() != Some(&me) {
-            continue;
-        }
-        if let Ok(be) = boxes::backend(&m.backend) {
-            if be.running(&m) {
-                let r = be.stop(&m);
-                agent::audit(home, &me, "session-end", &m.name, "", r.as_ref().err());
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
