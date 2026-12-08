@@ -844,8 +844,8 @@ mod tests {
         );
         // A longer sibling must not match.
         assert_eq!(
-            tokenize_path(Path::new("/Users/tomshafer/Code"), home),
-            ("/Users/tomshafer/Code".into(), false)
+            tokenize_path(Path::new("/Users/tommy/Code"), home),
+            ("/Users/tommy/Code".into(), false)
         );
         assert_eq!(
             tokenize_path(Path::new("/srv/www"), home),
