@@ -5,7 +5,7 @@ import { act, app } from "../lib/ctx";
 import { goSummary, rustSummary, laravelSummary, NAMES, type ToolSummary, type ToolLine } from "../lib/tools";
 import { APP_NAME } from "../lib/brand";
 import type { Screen } from "../lib/types";
-import { extensionsDialog } from "./phpext";
+import { extensionsDialog, iniPanel } from "./phpext";
 import { managedList, installDialog, LANGS } from "./site-runtimes";
 
 const settled = <T,>(r: PromiseSettledResult<T>) => (r.status === "fulfilled" ? r.value : null);
@@ -49,6 +49,7 @@ async function runtimesHub(): Promise<Node> {
 /* ========================== PHP ========================== */
 async function phpDetail(): Promise<Node> {
   const avail = toArray(await json(["php", "available"]));
+  const ini = await iniPanel();
   const inst = avail.filter((p) => p.installed), other = avail.filter((p) => !p.installed);
   const broken = inst.filter((p) => p.broken);
   const def = inst.find((p) => p.active);
@@ -67,6 +68,7 @@ async function phpDetail(): Promise<Node> {
     inst.length ? listCard(...inst.map(row)) : card(empty("php", "No PHP yet", `${APP_NAME} installs PHP through Homebrew.`, newest ? btn(`Install PHP ${newest.version}`, () => act(() => run(["php", "install", newest.version]), `PHP ${newest.version} installed`), { kind: "primary", icon: "download" }) : null)),
     other.length ? [sectionTitle("Available"), listCard(...other.map(row))] : null,
     footerCard(icon("check", 16), h("span", { class: "grow" }, def ? `PHP ${def.version} is your default.` : "No default chosen yet.")),
+    sectionTitle("PHP settings for every site"), ini,
     advanced("Advanced",
       listCard(...inst.map((p) => listRow({ icon: h("div", { class: "row-ico" }, p.version), title: `PHP ${p.version}`, desc: p.formula,
         trailing: [btn("Extensions", () => extensions(p.version), { small: true, icon: "box" }), btn("Upgrade", () => act(() => run(["php", "upgrade", p.version]), `PHP ${p.version} upgraded`), { small: true, icon: "refresh", title: "Get the newest patch release" }),
@@ -183,7 +185,7 @@ async function tuningScreen(): Promise<Node> {
       pools.length ? h("div", { class: "grid cols-2" }, pools.map((p) => {
         const st = p.stats ?? {}, pct = st.total ? Math.round((st.active / st.total) * 100) : 0;
         return card(h("div", { class: "card pad", style: "border:0;box-shadow:none;display:grid;gap:10px" },
-          h("div", { style: "display:flex;align-items:center;gap:8px" }, h("b", {}, `PHP ${p.php}`), p.running ? pill("running", "ok", true) : pill("stopped", "bad", true), p.mode && p.mode !== "off" ? pill(`xdebug ${p.mode}`, "accent") : null, toArray(p.exts).length ? pill(`extensions ${toArray(p.exts).join(" ")}`, "accent") : null, h("span", { style: "flex:1" }), h("span", { class: "dim" }, `${p.sites} sites`)),
+          h("div", { style: "display:flex;align-items:center;gap:8px" }, h("b", {}, `PHP ${p.php}`), p.running ? pill("running", "ok", true) : pill("stopped", "bad", true), p.mode && p.mode !== "off" ? pill(`xdebug ${p.mode}`, "accent") : null, toArray(p.exts).some((t) => !String(t).startsWith("=")) ? pill(`extensions ${toArray(p.exts).filter((t) => !String(t).startsWith("=")).join(" ")}`, "accent") : null, toArray(p.exts).some((t) => String(t).startsWith("=")) ? pill("custom settings", "accent") : null, h("span", { style: "flex:1" }), h("span", { class: "dim" }, `${p.sites} sites`)),
           h("div", {}, h("div", { class: "meter", role: "meter", "aria-label": "Worker saturation", "aria-valuenow": String(pct), "aria-valuemin": "0", "aria-valuemax": "100" }, h("i", { style: `width:${pct}%` })),
             h("div", { class: "dim", style: "margin-top:6px;display:flex;justify-content:space-between;font-size:12px" }, h("span", {}, `${st.active ?? 0} active · ${st.idle ?? 0} idle of ${st.total ?? 0}`), h("span", {}, `queue ${st.listen_queue ?? 0}`))),
           h("div", { class: "dim", style: "font-size:12px" }, `${Number(st.slow_requests ?? 0)} slow requests · ${Number(st.accepted_conn ?? 0).toLocaleString()} connections${st.max_children_reached ? ` · worker ceiling hit ${st.max_children_reached}x` : ""}`)));

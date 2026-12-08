@@ -230,6 +230,10 @@ function paintInstance(body: HTMLElement, s: Row, c: Row, close: () => void, ref
     sql && s.running ? listRow({ icon: "refresh", title: "Restore a backup", desc: "Roll every database back to a saved point.", go: () => restoreDialog(s) }) : null,
     sql && s.running ? listRow({ icon: "upload", title: "Import a .sql or .dump file", desc: "Load a dump into a database here.", go: () => importDump(s) }) : null,
     sql && s.running ? listRow({ icon: "file", title: "Export a dump", desc: "Writes a .sql file made by this version's own pg_dump or mysqldump.", go: () => exportDump(s) }) : null,
+    sql && s.running && !adopted ? listRow({ icon: "upload", title: "Upgrade version", desc: "Copies every database to a newer version and checks it. The old data is kept.", go: () => upgradeDialog(s, refresh) }) : null,
+    sql && !adopted ? listRow({ icon: "refresh", title: "Roll back an upgrade", desc: "Return to the version and data from before the last upgrade.", go: async () => {
+      if (await confirmDialog({ title: `Roll back ${s.name}?`, message: "It restarts on the previous version with the data it had then. Anything written since is kept in ~/.paddock/backups/purged, not in the server.", confirm: "Roll back", danger: true })) { if (await act(() => run(["service", "rollback", s.name]), `${s.name} rolled back`, { reload: false })) refresh(); }
+    } }) : null,
     !adopted ? listRow({ icon: "layers", title: "Clone", desc: "A full copy on its own port. This one pauses for a moment while it's copied.", go: async () => {
       const n = await promptDialog({ title: `Clone ${s.name}`, label: "Name for the copy", value: uniqueName(`${s.name}-copy`, cache), mono: true, confirm: "Clone" });
       if (!n) return; toast(`Cloning ${s.name}...`, "info");
@@ -240,8 +244,8 @@ function paintInstance(body: HTMLElement, s: Row, c: Row, close: () => void, ref
     ? listRow({ icon: "unlink", tone: "bad", title: "Stop tracking it here", desc: "Removes it from this list. The server itself keeps running, untouched.", go: async () => {
       if (await confirmDialog({ title: `Stop tracking ${s.name}?`, message: "It keeps running where it is. It just won't be listed here.", confirm: "Stop tracking" })) { if (await act(() => run(["service", "delete", s.name]), `${s.name} removed from the list`, { reload: false })) refresh(); }
     } })
-    : listRow({ icon: "trash", tone: "bad", title: "Delete", desc: "Stops it and erases its data folder. This can't be undone.", go: async () => {
-      if (await confirmDialog({ title: `Delete ${s.name}?`, message: `${s.name} stops and every database on it, ${bytes(c.size_bytes)} of data, is erased. Back it up first if you need anything.`, confirm: "Delete and erase", danger: true })) { if (await act(() => run(["service", "purge", s.name]), `${s.name} deleted`, { reload: false })) refresh(); }
+    : listRow({ icon: "trash", tone: "bad", title: "Delete", desc: "Stops it and removes it. A copy of its data folder is kept.", go: async () => {
+      if (await confirmDialog({ title: `Delete ${s.name}?`, message: `${s.name} stops and every database on it, ${bytes(c.size_bytes)} of data, is removed. The data folder is moved to ~/.paddock/backups/purged first, so you can get it back.`, confirm: "Delete (keep backup)", danger: true })) { if (await act(() => run(["service", "purge", s.name]), `${s.name} deleted. Data kept in ~/.paddock/backups/purged`, { reload: false })) refresh(); }
     } });
 
   body.replaceChildren(
@@ -249,6 +253,22 @@ function paintInstance(body: HTMLElement, s: Row, c: Row, close: () => void, ref
     ...(adopted ? [h("p", { class: "sec-note" }, "Another app runs this one, so it's started, stopped and moved there. You can still copy its settings, open it and back it up from here.")] : []),
     advanced("Danger zone", listCard(del)));
   void close;
+}
+
+async function upgradeDialog(s: Row, done: () => void) {
+  const num = (v: string) => v.split(".").map(Number);
+  const newer = (a: string, b: string) => { const x = num(a), y = num(b); for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0); return false; };
+  let all: Row[] = [];
+  try { all = toArray(await json(["service", "versions", s.engine])); } catch (e) { toast(friendly(e).message, "bad"); return; }
+  const opts = all.filter((v) => v.engine === s.engine && newer(String(v.version), String(s.version)));
+  if (!opts.length) { toast(`No newer ${label(s.engine)} version is installed.`, "bad"); return; }
+  const ver = select({ aria: "New version", options: opts.map((o) => ({ value: o.version, label: o.version })) });
+  const go = btn("Upgrade", async () => {
+    go.disabled = true;
+    toast(`Upgrading ${s.name}...`, "info");
+    if (await act(() => run(["service", "upgrade", s.name, ver.value]), `${s.name} is on ${ver.value}`, { reload: false })) { d.close(); done(); } else go.disabled = false;
+  }, { kind: "primary" });
+  const d = dialog({ title: `Upgrade ${s.name}`, sub: "Stop your apps from writing while it runs.", body: field("New version", ver, "Only installed versions are listed."), actions: [go] });
 }
 
 /* ---- backups, dumps ----------------------------------------------------------------------------------- */

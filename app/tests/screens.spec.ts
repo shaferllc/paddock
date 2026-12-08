@@ -126,7 +126,7 @@ test.describe("databases", () => {
     await dlg.getByRole("button", { name: /Delete/ }).first().click();
     const confirm = page.locator("dialog.dlg[open]").last();
     await expect(confirm.locator(".dlg-head h2")).toHaveText("Delete postgres-17?");
-    await expect(confirm.getByRole("button", { name: "Delete and erase" })).toBeVisible();
+    await expect(confirm.getByRole("button", { name: "Delete (keep backup)" })).toBeVisible();
     await confirm.getByRole("button", { name: "Cancel" }).click();
     await expect(page.locator("dialog.dlg[open] .dlg-head h2")).toHaveText("postgres-17");
   });

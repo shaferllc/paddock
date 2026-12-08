@@ -288,7 +288,26 @@ pub enum Command {
     Paths,
     /// Check the local environment and report problems (`--json` for a report).
     /// With a site: why that site won't start, with fixes.
-    Doctor { site: Option<String> },
+    Doctor {
+        site: Option<String>,
+        /// Apply the safe fixes (reload the daemon, start stopped services); nothing is installed or removed.
+        #[arg(long)]
+        fix: bool,
+    },
+    /// Write a redacted text report to attach to a bug: no .env values, tokens or site names.
+    BugReport {
+        /// Where to write it (default: ~/.paddock/reports/).
+        #[arg(long)]
+        file: Option<std::path::PathBuf>,
+    },
+    /// Free disk space: old automatic backups and oversized logs. Only lists them unless --apply.
+    Cleanup {
+        #[arg(long)]
+        apply: bool,
+        /// Keep backups newer than this many days.
+        #[arg(long, default_value_t = 30)]
+        older_than: u32,
+    },
     /// One-click project commands: clone, set up, start, stop, update, reset.
     Repo {
         #[command(subcommand)]
@@ -754,6 +773,8 @@ pub enum Command {
         #[arg(long, conflicts_with = "apply")]
         remove: bool,
     },
+    /// Print shell completions, e.g. `paddock completions zsh > ~/.zfunc/_paddock`.
+    Completions { shell: clap_complete::Shell },
     /// Print the changelog (embedded, works offline).
     Changelog {
         /// Only versions newer than this one (Unreleased is always shown).
@@ -770,7 +791,7 @@ pub enum Command {
     Service {
         /// list | versions | install | create | start | stop | restart | delete | info, or the
         /// per-instance tools: connection | open | autostart | port | clone | import | purge |
-        /// dump | load | backup | backups | restore; for Ollama: models | pull <name> <model>.
+        /// dump | load | backup | backups | restore | upgrade <name> <version> | rollback; for Ollama: models | pull <name> <model>.
         action: String,
         /// Instance name; engine (versions); or engine[@version] (install).
         name: Option<String>,
@@ -801,7 +822,7 @@ pub enum Command {
     },
     /// Manage databases on a running service/instance.
     Db {
-        /// list|create|drop|backup|restore <db>, pgvector `vector|vector-status <db>`, or the branch-aware family:
+        /// list|create|drop|backup|restore <db>, `shell [db]` (psql or mysql on it), pgvector `vector|vector-status <db>`, or the branch-aware family:
         /// attach|detach|switch|branches|drop-branch|prune <site> [branch], or the
         /// testing/sharing family: `test <site> [create|refresh|drop|list|env]`,
         /// `share <owner> --with <site>`, `unshare <site>`, `shares`,
@@ -2381,6 +2402,11 @@ pub enum PhpCmd {
         /// PHP version, e.g. 8.1.
         version: String,
     },
+    /// Your own php.ini settings for web requests, for every site or one.
+    Ini {
+        #[command(subcommand)]
+        cmd: PhpIniCmd,
+    },
     /// PHP extensions: list, install, enable/disable (globally or per site), doctor.
     Ext {
         #[command(subcommand)]
@@ -2407,6 +2433,30 @@ pub enum PhpCmd {
         version: String,
         /// Extension name.
         name: String,
+    },
+}
+
+/// `paddock php ini ...`.
+#[derive(Subcommand)]
+pub enum PhpIniCmd {
+    /// Show the settings Paddock adds (with --site: what that site gets).
+    List {
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Set a value, e.g. `paddock php ini set memory_limit 1G --site shop`.
+    Set {
+        key: String,
+        value: String,
+        /// Only this site (it gets its own php-fpm pool).
+        #[arg(long)]
+        site: Option<String>,
+    },
+    /// Remove a value you set, back to the global one or PHP's own.
+    Unset {
+        key: String,
+        #[arg(long)]
+        site: Option<String>,
     },
 }
 

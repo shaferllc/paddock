@@ -233,7 +233,7 @@ async fn prune(state: &DaemonState, site: &str, port_override: Option<u16>) -> R
         "Nothing to prune — every parked database has a branch.".into()
     } else {
         format!(
-            "Pruned {} parked database(s): {}",
+            "Pruned {} parked database(s) (each backed up in ~/.paddock/backups/auto): {}",
             dropped.len(),
             dropped.join(", ")
         )

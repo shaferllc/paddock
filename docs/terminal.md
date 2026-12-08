@@ -111,3 +111,15 @@ that calls `php` gets the same version.
 Windows launchers are `.cmd` files calling `paddock.exe __shim`; the
 PowerShell snippet adds the directory with `[IO.Path]::PathSeparator`. They are
 generated and unit-tested, but have not been run on Windows yet.
+
+## Database shell
+
+`paddock db shell [database] [--engine postgres|mysql|mariadb] [--port N]` runs the engine's own client on a running server, using the version that matches the instance. Piped SQL works: `echo 'select 1' | paddock db shell shop`.
+
+## Shell completions
+
+```
+paddock completions zsh  > "${fpath[1]}/_paddock"      # then restart the shell
+paddock completions bash > ~/.local/share/bash-completion/completions/paddock
+paddock completions fish > ~/.config/fish/completions/paddock.fish
+```

@@ -31,7 +31,7 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" -H 'content-type: applicatio
 | `POST /api/v1/backends/repair` | `confirm` | Stop and rebuild every php-fpm/Octane backend. (job) |
 | `GET /api/v1/databases` | `engine`, `port?` | Databases of one engine. |
 | `POST /api/v1/databases` | `engine`, `name`, `port?` | Create a database. |
-| `DELETE /api/v1/databases/{name}` | `confirm`, `engine`, `port?` | Drop a database. |
+| `DELETE /api/v1/databases/{name}` | `confirm`, `engine`, `port?` | Drop a database (a SQL dump is saved to ~/.paddock/backups/auto first). |
 | `GET /api/v1/doctor` | `site?` | `paddock doctor`: what is wrong with this install, or why one site won't start. |
 | `DELETE /api/v1/boxes/{box}` | `confirm` | Delete a box, its database and any work not kept. |
 | `GET /api/v1/boxes` |  | Boxes and the agents running in them. |
@@ -79,7 +79,7 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" -H 'content-type: applicatio
 | `GET /api/v1/services/versions` | `engine?` | Engine versions a new instance can use. |
 | `DELETE /api/v1/services/{name}` | `confirm` | Delete an instance (its data is kept). |
 | `POST /api/v1/services/{name}/backups` | `label?` | Back an instance up. (job) |
-| `DELETE /api/v1/services/{name}/data` | `confirm` | Delete an instance AND its data. |
+| `DELETE /api/v1/services/{name}/data` | `confirm` | Delete an instance. Its data is moved to ~/.paddock/backups/purged. |
 | `POST /api/v1/services/{name}/restart` |  | Restart a service. |
 | `POST /api/v1/services/{name}/restore` | `backup?`, `confirm` | Restore an instance from a backup, overwriting it. (job) |
 | `POST /api/v1/services/{name}/start` |  | Start a service. |

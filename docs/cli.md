@@ -51,6 +51,8 @@ Commands:
   repair        Hard-reset all backends (stop + reap php-fpm/Octane, rebuild) — the fix when the machine gets into a churned/wedged state
   paths         Show config, socket, and data paths
   doctor        Check the local environment and report problems (`--json` for a report). With a site: why that site won't start, with fixes
+  bug-report    Write a redacted text report to attach to a bug: no .env values, tokens or site names
+  cleanup       Free disk space: old automatic backups and oversized logs. Only lists them unless --apply
   repo          One-click project commands: clone, set up, start, stop, update, reset
   mock          Serve canned third-party APIs locally at `<name>.mock.test` (Stripe, etc.)
   audit         Security check of one project: committed .env, debug mode in production, blank APP_KEY, secrets in the web root (`--json` for a report)
@@ -112,6 +114,7 @@ Commands:
   wp            Run wp-cli for a WordPress site with the site's own PHP, in the right directory: `paddock wp blog -- plugin list`. `paddock wp import <site> <dump.sql|.sql.gz|url> [--from <old URL>]` loads a dump and rewrites its URLs (serialized data included) to this site's
   studio        Detect a site's ORM / data tool and print the command (and env) that opens it on the site's Paddock database: Prisma, Drizzle, Django, Rails, Laravel, Diesel/SeaORM/sqlx, Go (migrate/sqlc/ent/gorm), Phoenix/Ecto
   wire          Point a site's .env at the running services and the mail catcher
+  completions   Print shell completions, e.g. `paddock completions zsh > ~/.zfunc/_paddock`
   changelog     Print the changelog (embedded, works offline)
   update        Check for a newer release, or choose the update channel. Never downloads or installs anything
   service       Manage services and multi-version instances
@@ -1475,6 +1478,7 @@ Commands:
   uninstall  Uninstall a PHP version via Homebrew
   repair     Repair a broken PHP install (reinstall keg and/or disable broken extensions), e.g. `paddock php repair 7.4`
   fix        Disable extensions that fail to load (missing `.so`) without a reinstall
+  ini        Your own php.ini settings for web requests, for every site or one
   ext        PHP extensions: list, install, enable/disable (globally or per site), doctor
   help       Print this message or the help of the given subcommand(s)
 
@@ -1579,6 +1583,78 @@ Arguments:
 
 Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+#### `paddock php ini`
+
+```text
+Your own php.ini settings for web requests, for every site or one
+
+Usage: paddock php ini [OPTIONS] <COMMAND>
+
+Commands:
+  list   Show the settings Paddock adds (with --site: what that site gets)
+  set    Set a value, e.g. `paddock php ini set memory_limit 1G --site shop`
+  unset  Remove a value you set, back to the global one or PHP's own
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock php ini list`
+
+```text
+Show the settings Paddock adds (with --site: what that site gets)
+
+Usage: paddock php ini list [OPTIONS]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --site <SITE>
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock php ini set`
+
+```text
+Set a value, e.g. `paddock php ini set memory_limit 1G --site shop`
+
+Usage: paddock php ini set [OPTIONS] <KEY> <VALUE>
+
+Arguments:
+  <KEY>
+  <VALUE>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --site <SITE>              Only this site (it gets its own php-fpm pool)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+##### `paddock php ini unset`
+
+```text
+Remove a value you set, back to the global one or PHP's own
+
+Usage: paddock php ini unset [OPTIONS] <KEY>
+
+Arguments:
+  <KEY>
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --site <SITE>
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help
@@ -2488,8 +2564,40 @@ Arguments:
   [SITE]
 
 Options:
+      --fix                      Apply the safe fixes (reload the daemon, start stopped services); nothing is installed or removed
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
       --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock bug-report`
+
+```text
+Write a redacted text report to attach to a bug: no .env values, tokens or site names
+
+Usage: paddock bug-report [OPTIONS]
+
+Options:
+      --file <FILE>              Where to write it (default: ~/.paddock/reports/)
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock cleanup`
+
+```text
+Free disk space: old automatic backups and oversized logs. Only lists them unless --apply
+
+Usage: paddock cleanup [OPTIONS]
+
+Options:
+      --apply
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --older-than <OLDER_THAN>  Keep backups newer than this many days [default: 30]
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help
 ```
@@ -7277,6 +7385,23 @@ Options:
           Print help (see a summary with '-h')
 ```
 
+### `paddock completions`
+
+```text
+Print shell completions, e.g. `paddock completions zsh > ~/.zfunc/_paddock`
+
+Usage: paddock completions [OPTIONS] <SHELL>
+
+Arguments:
+  <SHELL>  [possible values: bash, elvish, fish, powershell, zsh]
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
 ### `paddock changelog`
 
 ```text
@@ -7350,7 +7475,7 @@ Manage services and multi-version instances
 Usage: paddock service [OPTIONS] <ACTION> [NAME] [ARG]
 
 Arguments:
-  <ACTION>  list | versions | install | create | start | stop | restart | delete | info, or the per-instance tools: connection | open | autostart | port | clone | import | purge | dump | load | backup | backups | restore; for Ollama: models | pull <name> <model>
+  <ACTION>  list | versions | install | create | start | stop | restart | delete | info, or the per-instance tools: connection | open | autostart | port | clone | import | purge | dump | load | backup | backups | restore | upgrade <name> <version> | rollback; for Ollama: models | pull <name> <model>
   [NAME]    Instance name; engine (versions); or engine[@version] (install)
   [ARG]     Second argument: on|off (autostart), a port, a new name (clone/import), a label (backup) or a backup id (restore)
 
@@ -7376,7 +7501,7 @@ Manage databases on a running service/instance
 Usage: paddock db [OPTIONS] <ACTION> [NAME] [BRANCH] [REST]...
 
 Arguments:
-  <ACTION>   list|create|drop|backup|restore <db>, pgvector `vector|vector-status <db>`, or the branch-aware family: attach|detach|switch|branches|drop-branch|prune <site> [branch], or the testing/sharing family: `test <site> [create|refresh|drop|list|env]`, `share <owner> --with <site>`, `unshare <site>`, `shares`, `export <site> [--no-data] [--redact]`, `import <bundle> --site <site>`, or the read-only browser: `browse <service> <database> tables | describe <table> | rows <table> [--limit N] | query "<sql>" [--write] [--json]`
+  <ACTION>   list|create|drop|backup|restore <db>, `shell [db]` (psql or mysql on it), pgvector `vector|vector-status <db>`, or the branch-aware family: attach|detach|switch|branches|drop-branch|prune <site> [branch], or the testing/sharing family: `test <site> [create|refresh|drop|list|env]`, `share <owner> --with <site>`, `unshare <site>`, `shares`, `export <site> [--no-data] [--redact]`, `import <bundle> --site <site>`, or the read-only browser: `browse <service> <database> tables | describe <table> | rows <table> [--limit N] | query "<sql>" [--write] [--json]`
   [NAME]     Database name (create/drop/backup/restore) or site name (branch family)
   [BRANCH]   Branch for `switch` (default: the checked-out branch) / `drop-branch`
   [REST]...  `browse` only: the verb and its argument (tables | describe T | rows T | query SQL)

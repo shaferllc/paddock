@@ -201,6 +201,9 @@ fn dispatch(args: Cli) -> Result<()> {
             Some(cli::PhpCmd::Uninstall { version }) => commands::local::php_uninstall(&version),
             Some(cli::PhpCmd::Repair { version }) => commands::local::php_repair(&version),
             Some(cli::PhpCmd::Fix { version }) => commands::local::php_fix(&version),
+            Some(cli::PhpCmd::Ini { cmd }) => {
+                commands::phpini::run(home.as_deref(), cmd, args.json)
+            }
             Some(cli::PhpCmd::Ext { cmd }) => {
                 commands::phpext::run(home.as_deref(), cmd, args.json)
             }
@@ -307,9 +310,16 @@ fn dispatch(args: Cli) -> Result<()> {
         Command::Audit { site } => commands::audit::run(home.as_deref(), site, args.json),
         Command::Minio { cmd } => commands::minio::run(home.as_deref(), cmd, args.json),
         Command::Redis { cmd } => commands::redis::run(home.as_deref(), cmd, args.json),
-        Command::Doctor { site: None } => commands::doctor::run(home.as_deref(), args.json),
-        Command::Doctor { site: Some(site) } => {
-            commands::doctor::site(home.as_deref(), &site, args.json)
+        Command::Doctor { site, fix: true } => {
+            commands::doctor::fix(home.as_deref(), site.as_deref(), args.json)
+        }
+        Command::Doctor { site: None, .. } => commands::doctor::run(home.as_deref(), args.json),
+        Command::Doctor {
+            site: Some(site), ..
+        } => commands::doctor::site(home.as_deref(), &site, args.json),
+        Command::BugReport { file } => commands::support::bug_report(home.as_deref(), file),
+        Command::Cleanup { apply, older_than } => {
+            commands::support::cleanup(home.as_deref(), apply, older_than, args.json)
         }
         Command::Repo { cmd } => commands::repo::run(home.as_deref(), args.json, cmd),
         Command::Env { cmd } => match cmd {
@@ -733,6 +743,12 @@ fn dispatch(args: Cli) -> Result<()> {
         } => commands::wire::run(home.as_deref(), &site, &target, apply, remove, args.json),
         Command::Studio { site, tool, run } => {
             commands::studio::run(home.as_deref(), site.as_deref(), tool.as_deref(), run, args.json)
+        }
+        Command::Completions { shell } => {
+            use clap::CommandFactory;
+            let mut cmd = cli::Cli::command();
+            clap_complete::generate(shell, &mut cmd, "paddock", &mut std::io::stdout());
+            Ok(())
         }
         Command::Changelog { since } => commands::update::changelog(since.as_deref(), args.json),
         Command::Update { cmd } => match cmd {

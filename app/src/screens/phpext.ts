@@ -89,3 +89,26 @@ export async function extensionsDialog(version: string, extra?: Kid) {
   const d = dialog({ title: `PHP ${version} extensions`, sub: "Add-ons for this PHP version, for every site that uses it.", wide: true, body,
     actions: [btn("Close", () => d.close(), { kind: "primary" })] });
 }
+
+/** Your own php.ini settings: for one site, or (no `site`) for all of them. */
+export async function iniPanel(site?: string): Promise<Node> {
+  const box = h("div", {});
+  const where = site ? ["--site", site] : [];
+  const load = async () => {
+    let rows: Row[];
+    try { rows = toArray((await json(["php", "ini", "list", ...where])).settings); } catch (e) { box.replaceChildren(empty("alert", "Couldn't read PHP settings", friendly(e).message)); return; }
+    const key = h("input", { class: "input", placeholder: "memory_limit", "aria-label": "Setting name" }) as HTMLInputElement;
+    const value = h("input", { class: "input", placeholder: "512M", "aria-label": "Setting value" }) as HTMLInputElement;
+    const add = btn("Set", async () => {
+      if (!key.value.trim()) return;
+      if (await act(() => run(["php", "ini", "set", key.value.trim(), value.value, ...where]), `${key.value.trim()} set`, { reload: false })) await load();
+    }, { small: true, icon: "check" });
+    const items = rows.map((x) => listRow({ icon: "wrench", title: x.key, desc: x.value, badge: site ? pill(x.scope === "site" ? "this site" : "all sites", "dim") : null,
+      trailing: !site || x.scope === "site" ? [btn(null, async () => { if (await act(() => run(["php", "ini", "unset", x.key, ...where]), `${x.key} removed`, { reload: false })) await load(); }, { icon: "trash", aria: `Remove ${x.key}`, kind: "ghost", small: true })] : [] }));
+    box.replaceChildren(
+      items.length ? listCard(...items) : h("p", { class: "dim" }, site ? "This site uses PHP's own settings." : "No settings of your own yet."),
+      h("div", { class: "row" }, key, value, add));
+  };
+  await load();
+  return box;
+}

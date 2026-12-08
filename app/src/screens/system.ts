@@ -1,4 +1,4 @@
-import { h, btn, pill, input, field, card, empty, toggle, confirmDialog, copy, mono, sectionTitle, toast, heroHead, listRow, listCard, footerCard, advanced, type Tone, type Kid } from "../lib/dom";
+import { h, btn, pill, input, field, card, empty, toggle, confirmDialog, copy, mono, sectionTitle, toast, dialog, heroHead, listRow, listCard, footerCard, advanced, type Tone, type Kid } from "../lib/dom";
 import { icon } from "../lib/icons";
 import { json, run, runFix, toArray, lines, dpl_path, getHealth, startDaemon, refreshHealth, friendly, has, type Row } from "../lib/api";
 import { act, app } from "../lib/ctx";
@@ -42,7 +42,7 @@ async function doctorScreen(): Promise<Node> {
   };
   const checkRow = (c: Row) => {
     const fix = c.fix;
-    const runnable = fix?.command && !fix.sudo && !fix.placeholder && !String(fix.command).includes("<") && String(fix.command).split(/\s+/)[0] === "dpl";
+    const runnable = fix?.command && !fix.sudo && !fix.placeholder && !String(fix.command).includes("<") && ["paddock", "dpl"].includes(String(fix.command).split(/\s+/)[0]);
     return h("div", { class: "item", style: "align-items:flex-start;padding-block:10px" },
       h("span", { style: `color:var(--${TONE[c.status] === "dim" ? "text-3" : TONE[c.status]});margin-top:2px`, role: "img", "aria-label": LABEL[c.status] }, icon(ICON[c.status] ?? "info", 16)),
       h("div", { class: "main" }, h("div", { class: "t" }, h("span", {}, c.title)),
@@ -56,8 +56,19 @@ async function doctorScreen(): Promise<Node> {
     heroHead("pulse", "Health check", "A full look at the background service, addresses, HTTPS, PHP and your tools. Safe fixes run in one click.", btn("Check again", () => app.reload(), { kind: "primary", icon: "refresh", big: true })),
     h("div", { class: "stats" }, ...[["Healthy", sum.pass, "ok"], ["Warnings", sum.warn, "warn"], ["Problems", sum.fail, "bad"], ["Info", sum.info, "dim"]].map(([k, v, t]) =>
       h("div", { class: "stat" }, h("div", { class: "k" }, k), h("div", { class: "v", style: v && t !== "dim" ? `color:var(--${t})` : "" }, String(v ?? 0))))),
+    h("div", { class: "toolbar" },
+      btn("Fix safe problems", async () => { try { const out = await run(["doctor", "--fix"]); dialog({ title: "Safe fixes", body: h("pre", {}, out.trim()) }); } catch (e) { toast(friendly(e).message, "bad"); } }, { icon: "wrench", title: "Reloads Paddock and starts stopped services. Installs and removes nothing." }),
+      btn("Save bug report", async () => { try { const out = await run(["bug-report"]); dialog({ title: "Bug report saved", body: h("pre", {}, out.trim()) }); } catch (e) { toast(friendly(e).message, "bad"); } }, { icon: "file" }),
+      btn("Free up space", cleanupDialog, { icon: "trash" })),
     h("div", { class: "toolbar" }, h("span", { class: "dim" }, "Only show warnings and problems"), toggle(false, "Only show issues", (v) => { onlyIssues = v; paint(); })),
     body);
+}
+
+async function cleanupDialog() {
+  let plan = "";
+  try { plan = (await run(["cleanup"])).trim(); } catch (e) { toast(friendly(e).message, "bad"); return; }
+  const ok = await confirmDialog({ title: "Free up space?", message: plan, confirm: "Clean up", danger: true });
+  if (ok) await act(() => run(["cleanup", "--apply"]), "Cleaned up", { reload: false });
 }
 
 /* ========================== Set up (trust, addresses, ports) ========================== */

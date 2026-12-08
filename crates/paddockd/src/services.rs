@@ -358,6 +358,16 @@ impl Services {
         ))
     }
 
+    /// The bin dir of the managed instance on `port`, so dumps match its version.
+    fn bin_dir_on(&self, port: u16) -> Option<PathBuf> {
+        let i = self
+            .config
+            .instances
+            .iter()
+            .find(|i| i.port == port && !i.external)?;
+        bin_dir_for(engine_by_name(&i.engine)?, &i.version)
+    }
+
     fn engine_of(&self, name: &str) -> Option<Engine> {
         self.config
             .instances
@@ -425,9 +435,31 @@ impl Services {
             bail!("nothing is listening on {engine} port {port} — start it (or DBngin) first.");
         }
         match action {
+            // Only the path, for `db shell`: the CLI checks it and builds the
+            // arguments itself.
+            "client" => {
+                let tool = match e.sql {
+                    Some(Sql::Postgres) => "psql",
+                    _ => "mysql",
+                };
+                client_in(e, self.bin_dir_on(port).as_deref(), tool)
+                    .map(|p| p.display().to_string())
+            }
             "list" => db_list(e, port),
             "create" => db_create(e, port, name.context("database name required")?),
-            "drop" => db_drop(e, port, name.context("database name required")?),
+            // The `-scratch` forms skip the safety backup, and only for databases
+            // `db test` / `db export` made themselves.
+            "drop" | "drop-scratch" => {
+                let db = name.context("database name required")?;
+                valid_db_name(db)?;
+                let kept = if action == "drop" {
+                    safety_backup(e, port, db, self.bin_dir_on(port).as_deref())?
+                } else {
+                    require_scratch(db)?;
+                    None
+                };
+                db_drop(e, port, db).map(|done| with_note(done, kept))
+            }
             "vector" => pg_vector(e, port, name.context("database name required")?, true),
             "vector-status" => pg_vector(e, port, name.context("database name required")?, false),
             "backup" => db_backup(e, port, name.context("database name required")?, file),
@@ -439,12 +471,20 @@ impl Services {
                 None,
                 true,
             ),
-            "restore" => db_restore(
-                e,
-                port,
-                name.context("database name required")?,
-                file.context("--file required")?,
-            ),
+            "restore" | "restore-scratch" => {
+                let db = name.context("database name required")?;
+                let file = file.context("--file required")?;
+                valid_db_name(db)?;
+                std::fs::File::open(file).with_context(|| format!("reading {file}"))?;
+                let bin = self.bin_dir_on(port);
+                let kept = if action == "restore" {
+                    safety_backup(e, port, db, bin.as_deref())?
+                } else {
+                    require_scratch(db)?;
+                    None
+                };
+                db_restore_in(e, port, db, file, bin.as_deref()).map(|d| with_note(d, kept))
+            }
             "restore-swap" => db_restore_swap(
                 e,
                 port,
@@ -1325,31 +1365,36 @@ impl Services {
         ))
     }
 
-    /// Delete an instance and erase its data folder.
+    /// Delete an instance. Its data folder is moved into the backups, not erased.
     pub fn purge(&mut self, name: &str) -> Result<String> {
         valid_name(name)?;
+        let dir = paddock_core::paths::services_dir(None)?.join(name);
         // A deleted instance leaves its data behind on purpose; purging it by
         // name must still work, or the name can never be reused.
-        if !self.config.instances.iter().any(|i| i.name == name) {
-            let dir = paddock_core::paths::services_dir(None)?.join(name);
-            if dir.is_dir() {
-                std::fs::remove_dir_all(&dir)
-                    .with_context(|| format!("removing {}", dir.display()))?;
-                return Ok(format!(
-                    "Removed the leftover data of deleted instance `{name}`."
-                ));
-            }
+        if !self.config.instances.iter().any(|i| i.name == name) && dir.is_dir() {
+            let kept = set_aside(name, &dir, None)?;
+            return Ok(format!(
+                "Removed the leftover data of deleted instance `{name}`.\n{kept}"
+            ));
         }
         let i = self.managed_idx(name)?;
-        let port = self.config.instances[i].port;
-        self.stop_and_wait(name, port);
+        let inst = self.config.instances[i].clone();
+        self.stop_and_wait(name, inst.port);
+        if let Some(pid) = left_running(&inst) {
+            stop_pid(pid, engine_by_name(&inst.engine));
+        }
+        if left_running(&inst).is_some() {
+            bail!("`{name}` is still running, so its data can't be backed up; nothing was deleted");
+        }
+        // Back up (move) first: if that fails the instance stays as it was.
+        let kept = if dir.is_dir() {
+            set_aside(name, &dir, Some(&inst))?
+        } else {
+            "It had no data to back up.".into()
+        };
         self.config.instances.remove(i);
         self.save()?;
-        let dir = paddock_core::paths::services_dir(None)?.join(name);
-        if dir.is_dir() {
-            std::fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()))?;
-        }
-        Ok(format!("Deleted `{name}` and its data."))
+        Ok(format!("Deleted `{name}`.\n{kept}"))
     }
 
     /// Engine, port and the instance's own bin dir, for a running SQL instance.
@@ -1388,6 +1433,15 @@ impl Services {
     pub fn load(&self, name: &str, db: &str, file: &str) -> Result<String> {
         valid_db_name(db)?;
         let (e, port, bin) = self.sql_target(name)?;
+        // Fail on a bad path before dumping anything.
+        std::fs::File::open(file).with_context(|| format!("opening {file}"))?;
+        let kept = safety_backup(e, port, db, bin.as_deref())?;
+        let done = self.load_file(name, db, file)?;
+        Ok(with_note(done, kept))
+    }
+
+    fn load_file(&self, name: &str, db: &str, file: &str) -> Result<String> {
+        let (e, port, bin) = self.sql_target(name)?;
         let mut head = [0u8; 8];
         let n = {
             use std::io::Read;
@@ -1400,7 +1454,7 @@ impl Services {
                 let tmp = scratch_file("load.sql");
                 paddock_core::snapshot::gunzip_file(Path::new(file), &tmp, true)
                     .map_err(|m| anyhow::anyhow!(m))?;
-                let r = self.load(name, db, &tmp.to_string_lossy());
+                let r = self.load_file(name, db, &tmp.to_string_lossy());
                 let _ = std::fs::remove_file(&tmp);
                 r.map(|_| format!("Loaded {file} into `{db}`."))
             }
@@ -1504,6 +1558,8 @@ impl Services {
         ))
     }
 }
+
+mod upgrade;
 
 /// A fresh path in the system temp dir that does not exist yet.
 fn scratch_file(tail: &str) -> PathBuf {
@@ -1825,6 +1881,7 @@ fn db_create(engine: Engine, port: u16, name: &str) -> Result<String> {
                     &port.to_string(),
                     "-U",
                     "postgres",
+                    "--",
                     name,
                 ],
             )?;
@@ -1864,6 +1921,7 @@ fn db_drop(engine: Engine, port: u16, name: &str) -> Result<String> {
                     "-U",
                     "postgres",
                     "--if-exists",
+                    "--",
                     name,
                 ],
             )?;
@@ -1912,12 +1970,32 @@ fn db_backup_opts(
     valid_db_name(db)?;
     let out_path = match file {
         Some(f) => PathBuf::from(f),
-        None => {
-            let dir = paddock_core::paths::paddock_dir(None)?.join("backups");
-            std::fs::create_dir_all(&dir).ok();
-            dir.join(format!("{}-{db}.sql", engine.name))
-        }
+        None => backups_subdir("")?.join(format!("{}-{db}.sql", engine.name)),
     };
+    let extra: &[&str] = match (schema_only, engine.sql) {
+        (false, _) => &[],
+        (true, Some(Sql::Postgres)) => &["--schema-only"],
+        (true, _) => &["--no-data"],
+    };
+    dump_to(engine, port, db, &out_path, bin_dir, extra)?;
+    let size = std::fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+    Ok(format!(
+        "Backed up `{db}` to {} ({} KB).",
+        out_path.display(),
+        size / 1024
+    ))
+}
+
+/// Run `pg_dump`/`mysqldump` into `out_path`; a failed dump leaves no file.
+/// `db` is already validated (a plain name, or a safe parked-branch identifier).
+fn dump_to(
+    engine: Engine,
+    port: u16,
+    db: &str,
+    out_path: &Path,
+    bin_dir: Option<&Path>,
+    extra: &[&str],
+) -> Result<()> {
     let (tool, args): (&str, Vec<String>) = match engine.sql {
         Some(Sql::Postgres) => (
             "pg_dump",
@@ -1928,6 +2006,7 @@ fn db_backup_opts(
                 port.to_string(),
                 "-U".into(),
                 "postgres".into(),
+                "--".into(),
                 db.into(),
             ],
         ),
@@ -1939,26 +2018,18 @@ fn db_backup_opts(
                 "-P".into(),
                 port.to_string(),
                 "-uroot".into(),
+                "--".into(),
                 db.into(),
             ],
         ),
         None => bail!("backup not supported for this service"),
     };
-    let mut args = args;
-    if schema_only {
-        args.insert(
-            0,
-            if tool == "pg_dump" {
-                "--schema-only"
-            } else {
-                "--no-data"
-            }
-            .into(),
-        );
-    }
+    let mut all: Vec<String> = extra.iter().map(|s| s.to_string()).collect();
+    all.extend(args);
+    let args = all;
     let bin = client_in(engine, bin_dir, tool)?;
     // Stream straight to the file: a dump can be far bigger than memory.
-    let out_file = std::fs::File::create(&out_path)
+    let out_file = paddock_core::paths::create_private(out_path)
         .with_context(|| format!("writing {}", out_path.display()))?;
     let dump = std::process::Command::new(&bin)
         .args(&args)
@@ -1967,18 +2038,117 @@ fn db_backup_opts(
         .output()
         .with_context(|| format!("running {tool}"))?;
     if !dump.status.success() {
-        let _ = std::fs::remove_file(&out_path);
+        let _ = std::fs::remove_file(out_path);
         bail!(
             "{tool} failed: {}",
             String::from_utf8_lossy(&dump.stderr).trim()
         );
     }
-    let size = std::fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+    Ok(())
+}
+
+// ---- safety backups before anything destructive ----
+
+/// A private folder under `~/.paddock/backups`.
+fn backups_subdir(kind: &str) -> Result<PathBuf> {
+    Ok(paddock_core::paths::private_backup_dir(None, kind)?)
+}
+
+fn unique_in(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    let stem = format!("{stem}-{}", paddock_core::snapshot::now_unix());
+    let mut path = dir.join(format!("{stem}{ext}"));
+    let mut n = 1;
+    while path.exists() {
+        n += 1;
+        path = dir.join(format!("{stem}-{n}{ext}"));
+    }
+    path
+}
+
+/// Dump `db` before it is dropped or overwritten. `None` when there is no such
+/// database. An error here must stop the caller: nothing is destroyed unbacked.
+/// The returned text says where the dump is and how to load it back.
+fn safety_backup(
+    engine: Engine,
+    port: u16,
+    db: &str,
+    bin_dir: Option<&Path>,
+) -> Result<Option<String>> {
+    let backup = || -> Result<Option<String>> {
+        let (exists, extra): (bool, &[&str]) = match engine.sql {
+            Some(Sql::Postgres) => (pg_db_exists(port, db)?, &[]),
+            Some(Sql::Mysql) => (my_db_exists(port, db)?, &["--routines", "--events"]),
+            None => return Ok(None),
+        };
+        if !exists {
+            return Ok(None);
+        }
+        // `shop@feature/x` can't be a `db restore` target; offer a plain name.
+        let plain: String = db
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        let path = unique_in(
+            &backups_subdir("auto")?,
+            &format!("{}-{port}-{plain}", engine.name),
+            ".sql",
+        );
+        dump_to(engine, port, db, &path, bin_dir, extra)?;
+        Ok(Some(format!(
+            "Backup of `{db}`: {}\nTo get it back: paddock db restore {plain} --engine {} --port {port} --file '{}'",
+            path.display(),
+            engine.name,
+            path.display()
+        )))
+    };
+    backup().with_context(|| format!("backing up `{db}` failed, so nothing was changed"))
+}
+
+/// Move a purged instance's folder into the backups (a rename: it is the exact
+/// data, costs no extra space and either happens completely or not at all).
+fn set_aside(name: &str, dir: &Path, inst: Option<&ServiceInstance>) -> Result<String> {
+    let nothing = "so nothing was deleted";
+    let dest = unique_in(
+        &backups_subdir("purged")
+            .with_context(|| format!("backing up `{name}` failed, {nothing}"))?,
+        name,
+        "",
+    );
+    std::fs::rename(dir, &dest).with_context(|| {
+        format!(
+            "backing up {} to {} failed, {nothing}",
+            dir.display(),
+            dest.display()
+        )
+    })?;
+    let create = match inst {
+        Some(i) => format!(
+            "paddock service create {name} --engine {} --version {} --port {}",
+            i.engine, i.version, i.port
+        ),
+        None => format!("paddock service create {name} --engine <engine> --version <version>"),
+    };
     Ok(format!(
-        "Backed up `{db}` to {} ({} KB).",
-        out_path.display(),
-        size / 1024
+        "Its data was moved to {} (it still uses disk space; `paddock cleanup` removes old backups).\nTo get it back: mv '{}' '{}' && {create}",
+        dest.display(),
+        dest.display(),
+        dir.display()
     ))
+}
+
+fn with_note(done: String, note: Option<String>) -> String {
+    match note {
+        Some(n) => format!("{done}\n{n}"),
+        None => done,
+    }
+}
+
+fn require_scratch(db: &str) -> Result<()> {
+    use paddock_core::dbshare as d;
+    if d::is_test_db(db) || d::is_export_tmp(db) {
+        return Ok(());
+    }
+    bail!("`{db}` is not a test or export database; use the normal drop/restore, which backs it up")
 }
 
 fn db_backup(engine: Engine, port: u16, db: &str, file: Option<&str>) -> Result<String> {
@@ -2024,7 +2194,7 @@ fn db_restore_in(
                 "-P".into(),
                 port.to_string(),
                 "-uroot".into(),
-                db.into(),
+                format!("--database={db}"),
             ],
         ),
         None => bail!("restore not supported for this service"),
@@ -2391,6 +2561,7 @@ pub fn pg_branch_prune(
         .filter(|d| !d.is_empty() && !keep.contains(*d))
     {
         let db = pg_ident(db)?;
+        branch_backup(port, db)?;
         pg_terminate(port, db)?;
         pg_admin(port, &format!("DROP DATABASE \"{db}\""))?;
         dropped.push(db.to_string());
@@ -2503,13 +2674,13 @@ fn my_copy_db(port: u16, from: &str, to: &str) -> Result<()> {
     my_admin(port, &format!("CREATE DATABASE `{to}`"))?;
     let p = port.to_string();
     let mut dump = std::process::Command::new(client(mysql_def()?, "mysqldump")?)
-        .args(["-h", "127.0.0.1", "-P", &p, "-uroot", from])
+        .args(["-h", "127.0.0.1", "-P", &p, "-uroot", "--", from])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .context("running mysqldump")?;
     let load = std::process::Command::new(client(mysql_def()?, "mysql")?)
-        .args(["-h", "127.0.0.1", "-P", &p, "-uroot", to])
+        .args(["-h", "127.0.0.1", "-P", &p, "-uroot", "--", to])
         .stdin(dump.stdout.take().context("no dump stdout")?)
         .output()
         .context("running mysql")?;
@@ -2623,9 +2794,18 @@ pub fn bdb_branch_list(port: u16, base: &str) -> Result<Vec<String>> {
         .collect())
 }
 
+/// Back up a parked branch database before it is dropped.
+fn branch_backup(port: u16, db: &str) -> Result<Option<String>> {
+    let name = if is_mysql(port) { "mysql" } else { "postgres" };
+    let engine = catalog::find(name).context("engine missing from catalog")?;
+    safety_backup(engine, port, db, None)
+}
+
 pub fn bdb_branch_drop(port: u16, base: &str, branch: &str) -> Result<String> {
+    let park = paddock_core::branchdb::branch_db_name(base, branch);
+    let kept = branch_backup(port, pg_ident(&park)?)?;
     if !is_mysql(port) {
-        return pg_branch_drop(port, base, branch);
+        return pg_branch_drop(port, base, branch).map(|d| with_note(d, kept));
     }
     let park = paddock_core::branchdb::branch_db_name(my_ident(base)?, branch);
     let park = my_ident(&park)?;
@@ -2633,7 +2813,10 @@ pub fn bdb_branch_drop(port: u16, base: &str, branch: &str) -> Result<String> {
         return Ok(format!("no parked database for branch `{branch}`."));
     }
     my_admin(port, &format!("DROP DATABASE `{park}`"))?;
-    Ok(format!("Dropped parked database for `{branch}`."))
+    Ok(with_note(
+        format!("Dropped parked database for `{branch}`."),
+        kept,
+    ))
 }
 
 pub fn bdb_branch_prune(
@@ -2649,7 +2832,8 @@ pub fn bdb_branch_prune(
         .into_iter()
         .filter(|(d, _)| !keep.contains(d))
     {
-        my_admin(port, &format!("DROP DATABASE `{}`", my_ident(&db)?))?;
+        branch_backup(port, my_ident(&db)?)?;
+        my_admin(port, &format!("DROP DATABASE `{db}`"))?;
         dropped.push(db);
     }
     Ok(dropped)

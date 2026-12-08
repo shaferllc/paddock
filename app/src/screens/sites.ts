@@ -194,7 +194,7 @@ async function overview(s: Row, dact: DAct): Promise<Node[]> {
           s.database || s.db_branch ? [mono(s.database ?? "none"), s.db_branch ? pill(`branch ${s.db_branch}`, "accent") : null,
             btn("Use this branch's copy", () => dact(() => run(["db", "switch", s.name]), "Switched to this branch's database"), { small: true, icon: "branch" }), btn("Turn off", () => dact(() => run(["db", "detach", s.name]), "Branch databases turned off"), { small: true, kind: "ghost" })]
             : [h("span", { class: "dim" }, "Give every git branch its own copy of the database."), btn("Turn on", () => dact(() => run(["db", "attach", s.name]), "Branch databases turned on"), { small: true, icon: "branch" })]),
-        h("div", { class: "k" }, "Terminal"), h("div", { class: "v" }, h("span", { class: "dim" }, "Tinker needs a terminal."), btn("Copy command", () => copy(`dpl tinker ${s.name}`, "Command copied"), { small: true, icon: "terminal" })))),
+        h("div", { class: "k" }, "Terminal"), h("div", { class: "v" }, h("span", { class: "dim" }, "Tinker needs a terminal."), btn("Copy command", () => copy(`paddock tinker ${s.name}`, "Command copied"), { small: true, icon: "terminal" })))),
       listCard(
         listRow({ icon: "link", title: "Move to another folder", desc: "Point this site at a different project folder.", go: async () => { const p = await promptDialog({ title: "Move site", label: "New project folder", value: s.path, mono: true, confirm: "Move" }); if (p) dact(() => run(["relink", s.name, p]), "Site moved"); } }),
         listRow({ icon: "unlink", title: "Remove site", desc: `${APP_NAME} stops serving it. Your files stay exactly where they are.`, tone: "bad", go: async () => { if (await confirmDialog({ title: `Remove ${s.name}?`, message: `${APP_NAME} stops serving it. Your project files are untouched.`, confirm: "Remove site", danger: true })) { await act(() => run(["unlink", s.name]), "Site removed"); document.querySelector<HTMLDialogElement>("dialog.side")?.close(); } } }))),
@@ -264,7 +264,7 @@ async function frameworkTools(s: Row, dact: DAct): Promise<Node[]> {
   }
   if (f.db) {
     rows.push(h("div", { class: "k" }, "Database"), h("div", { class: "v" },
-      h("span", { class: "dim" }, "dpl points DATABASE_URL / DB_* at a running local service unless your .env already chose one."),
+      h("span", { class: "dim" }, "Paddock points DATABASE_URL / DB_* at a running local service unless your .env already chose one."),
       btn("Create database", async () => {
         const svcs = (await json("services").then(toArray).catch(() => [] as Row[])).filter((x) => x.running && /postgres|mysql|mariadb/.test(String(x.engine)));
         if (!svcs.length) { toast("Start a Postgres or MySQL service first (Services).", "bad"); return; }

@@ -1671,6 +1671,52 @@ pub fn up(home: Option<&str>, path: Option<String>, save: bool) -> Result<()> {
     }
 }
 
+/// `paddock db shell [database]`: the engine's own client, on this terminal.
+/// The daemon only says which install (it knows the instance's version); the
+/// path is checked here and the arguments are ours.
+fn db_shell(
+    home: Option<&str>,
+    engine: String,
+    database: Option<String>,
+    port: Option<u16>,
+) -> Result<()> {
+    use paddock_core::dbtools;
+    let def = paddock_core::catalog::find(&engine)
+        .with_context(|| format!("unknown database engine `{engine}`"))?;
+    let port = port.unwrap_or(def.default_port);
+    if let Some(d) = &database {
+        if d.is_empty() || !d.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            anyhow::bail!("database name must be alphanumeric/underscore: {d}");
+        }
+    }
+    let req = Request::Db {
+        action: "client".into(),
+        engine,
+        name: None,
+        port: Some(port),
+        file: None,
+    };
+    let reply = match daemon::call(req, home)? {
+        Response::Message { text } => text,
+        other => return crate::commands::unexpected(other),
+    };
+    let program = std::path::PathBuf::from(&reply);
+    if !dbtools::trusted_client(&program, def, &paddock_core::paths::engines_dir(home)?) {
+        anyhow::bail!(
+            "refusing to run `{}`: not a database client from a known install",
+            reply.escape_debug()
+        );
+    }
+    let status = std::process::Command::new(&program)
+        .args(dbtools::shell_args(def, port, database.as_deref()))
+        .status()
+        .with_context(|| format!("running {}", program.display()))?;
+    if !status.success() {
+        std::process::exit(status.code().unwrap_or(1));
+    }
+    Ok(())
+}
+
 /// Run a `paddock db` operation (optionally against a specific instance port).
 /// The branch-aware actions (attach/detach/switch/branches/drop-branch) take a
 /// *site* where the classic ones take a database, and speak their own request.
@@ -1704,6 +1750,8 @@ pub fn db(
             database,
             port,
         }
+    } else if action == "shell" {
+        return db_shell(home, engine, name, port);
     } else {
         Request::Db {
             action: action.clone(),

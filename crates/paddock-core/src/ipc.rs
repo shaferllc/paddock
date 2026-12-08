@@ -105,6 +105,12 @@ pub enum Request {
         site: String,
         script: Option<String>,
     },
+    /// Set (`value`) or clear a php.ini setting, for one site or all of them.
+    SetPhpIni {
+        site: Option<String>,
+        key: String,
+        value: Option<String>,
+    },
     /// Set one site's override for a PHP extension: `on` loads it for this site
     /// only, `off` masks it for this site only, `inherit` clears the override.
     /// The site gets (or loses) its own php-fpm master.
@@ -265,7 +271,7 @@ pub enum Request {
         port: Option<u16>,
     },
     /// Instance operations that need more than `Service` carries.
-    /// `action` ∈ autostart|port|clone|import|purge|dump|load|backup|restore.
+    /// `action` ∈ autostart|port|clone|import|purge|dump|load|backup|restore|upgrade|rollback.
     ServiceOp {
         action: String,
         /// The instance (for `import`, the external service's listed name).

@@ -340,7 +340,7 @@ fn import(home: Option<&str>, args: Vec<String>) -> Result<()> {
             .context("creating a private work directory")?;
     }
     let dump = fetch(src, &work);
-    let result = dump.and_then(|dump| import_dump(&ctx, &dump, from));
+    let result = dump.and_then(|dump| import_dump(home, &ctx, &dump, from));
     let _ = std::fs::remove_dir_all(&work);
     result
 }
@@ -405,11 +405,29 @@ fn fetch(src: &str, work: &Path) -> Result<PathBuf> {
     Ok(local)
 }
 
-fn import_dump(ctx: &Ctx, dump: &Path, from: Option<String>) -> Result<()> {
+fn import_dump(home: Option<&str>, ctx: &Ctx, dump: &Path, from: Option<String>) -> Result<()> {
     let dump_s = dump.to_string_lossy().into_owned();
     // The database must exist; `wp db create` is only tried when a query fails.
     if ctx.capture(&["db", "query", "SELECT 1"]).is_err() {
         ctx.run(&["db", "create"]).context("the database does not exist and could not be created: run `paddock wire <site> database --apply` and check the service is running")?;
+    } else {
+        // The import overwrites the live database: export it first, or stop.
+        let dir = paddock_core::paths::private_backup_dir(home, "auto")?;
+        let kept = dir.join(format!(
+            "wp-{}-{}.sql",
+            ctx.name,
+            paddock_core::snapshot::now_unix()
+        ));
+        // Created 0600 first: the export writes into it and keeps its mode.
+        paddock_core::paths::create_private(&kept)?;
+        ctx.run(&["db", "export", &kept.to_string_lossy()])
+            .context("backing up the database failed, so nothing was imported")?;
+        println!(
+            "Backup of the current database: {}\nTo get it back: paddock wp {} db import '{}'",
+            kept.display(),
+            ctx.name,
+            kept.display()
+        );
     }
     ctx.run(&["db", "import", &dump_s])?;
     // Read the imported URL straight from the table: with WP_HOME defined in

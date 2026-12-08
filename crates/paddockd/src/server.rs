@@ -393,6 +393,12 @@ pub(crate) async fn dispatch(
         Request::SetEnvProfile { site, profile } => {
             mutate(state, |r| r.set_env_profile(&site, profile)).await
         }
+        Request::SetPhpIni { site, key, value } => {
+            mutate(state, |r| {
+                r.set_php_ini(site.as_deref(), &key, value.as_deref())
+            })
+            .await
+        }
         Request::SetSitePhpExt {
             site,
             name,
@@ -580,6 +586,8 @@ pub(crate) async fn dispatch(
                 "load" => svc.load(&name, &need(&db, "a database")?, &need(&file, "a file")?),
                 "backup" => svc.backup(&name, arg.as_deref()),
                 "restore" => svc.restore(&name, arg.as_deref()),
+                "upgrade" => svc.upgrade(&name, &need(&arg, "a version")?),
+                "rollback" => svc.rollback(&name),
                 other => anyhow::bail!("unknown service action: {other}"),
             })();
             svc_result(Some(r))

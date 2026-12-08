@@ -10,7 +10,7 @@ import { deployJson, deployRun } from "./mock-deploy";
 import { smsJson, smsRun } from "./mock-sms";
 import { boxJson, boxRun } from "./mock-boxes";
 import { wpStatus, wpImportStream, ensureWp } from "./mock-wp";
-import { phpExtJson, phpExtRun } from "./mock-phpext";
+import { phpExtJson, phpExtRun, phpIni } from "./mock-phpext";
 import { runtimeJson, runtimeRun, RUNTIME_VERBS } from "./mock-runtimes";
 import { opsJson, opsRun, seedSites, decorateSites, serviceJson, serviceRun, shareJson, shareRun, OPS_NEED_DAEMON } from "./mock-ops";
 
@@ -284,7 +284,7 @@ export async function mockJson(args: string[]): Promise<any> {
   const [a, b] = args;
   switch (a) {
     case "sites": return decorateSites(params.get("nowp") === "1" ? sites.filter((s) => !/^WordPress/.test(s.framework ?? "")) : sites);
-    case "php": if (b === "ext") return phpExtJson(args, sites); if (b === "ext-available") return ["redis", "imagick", "swoole", "xdebug", "mongodb", "memcached"].map((name) => ({ name })); return b === "available" ? phpVersions : phpVersions.filter((p) => p.installed).map((p) => ({ binary: `/opt/homebrew/opt/php@${p.version}/bin/php`, default: p.active, source: "homebrew", version: p.version }));
+    case "php": if (b === "ini") return phpIni(args); if (b === "ext") return phpExtJson(args, sites); if (b === "ext-available") return ["redis", "imagick", "swoole", "xdebug", "mongodb", "memcached"].map((name) => ({ name })); return b === "available" ? phpVersions : phpVersions.filter((p) => p.installed).map((p) => ({ binary: `/opt/homebrew/opt/php@${p.version}/bin/php`, default: p.active, source: "homebrew", version: p.version }));
     case "new": return newPlan(args);
     case "import": return importPlan(b);
     case "adapters": return adapters;
@@ -392,6 +392,9 @@ export async function mockRun(args: string[]): Promise<string> {
     case "tags": { const x = s(c); if (x && b === "add") x.tags = [...new Set([...x.tags, ...args.slice(3)])]; if (x && b === "rm") x.tags = x.tags.filter((t: string) => !args.slice(3).includes(t)); return "ok"; }
     case "proxy": proxies.push({ name: b, host: `${b}.test`, target: c, secure: args.includes("--secure"), command: null }); return "ok";
     case "unproxy": proxies = proxies.filter((p) => p.name !== b); return "ok";
+    case "doctor": return "fixed   paddock service start postgres\n\nLeft for you to run:\n  sudo paddock setup";
+    case "bug-report": return "Wrote ~/.paddock/reports/bug-report-1.txt\nRead it before you share it.";
+    case "cleanup": return args.includes("--apply") ? "Freed 12.0 MB." : "delete    12288 KB  ~/.paddock/backups/auto/postgres-5432-shop-1.sql\nDry run: 12.0 MB can be freed. Run `paddock cleanup --apply` to do it.";
     case "xdebug": { const x = s(b === "mode" ? args[3] : c); if (x && (b === "on" || b === "off")) x.xdebug = b === "on" ? "debug" : "off"; if (x && b === "mode") x.xdebug = c; return "ok"; }
     case "profile": { const x = s(c); if (x && (b === "on" || b === "off")) x.profile = b === "on"; return "ok"; }
     case "preload": { const x = s(c); if (x && (b === "on" || b === "off")) x.preload = b === "on" ? "dpl-preload.php" : null; return "ok"; }
@@ -411,7 +414,7 @@ export async function mockRun(args: string[]): Promise<string> {
     }
     case "services": return `Created ${args[3]}`;
     case "service": return serviceRun(args, services, versions);
-    case "php": { if (b === "ext") { await sleep(args[2] === "install" && !args.includes("--dry-run") ? 700 : 150); return phpExtRun(args, sites); } if (b === "install") { const x = phpVersions.find((p) => p.version === c); if (x) x.installed = true; } if (b === "uninstall") { const x = phpVersions.find((p) => p.version === c); if (x) x.installed = false; } if (b === "repair" || b === "fix") phpVersions.forEach((p) => (p.broken = false)); return "ok"; }
+    case "php": { if (b === "ini") return phpIni(args); if (b === "ext") { await sleep(args[2] === "install" && !args.includes("--dry-run") ? 700 : 150); return phpExtRun(args, sites); } if (b === "install") { const x = phpVersions.find((p) => p.version === c); if (x) x.installed = true; } if (b === "uninstall") { const x = phpVersions.find((p) => p.version === c); if (x) x.installed = false; } if (b === "repair" || b === "fix") phpVersions.forEach((p) => (p.broken = false)); return "ok"; }
     case "node": return "ok";
     case "import": await sleep(700); if (args.includes("--apply")) { importedHerd = true; ["invoices", "portfolio"].forEach((n) => { if (!site(n)) sites.push(mk(n, { path: `/Users/tom/Code/${n}`, framework: "Laravel 12" })); }); } return "Imported 2 sites, 1 parked folder";
     case "valet": return "Imported 2 sites";

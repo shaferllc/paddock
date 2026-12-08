@@ -108,6 +108,12 @@ pub struct LocalConfig {
     /// `/etc/hosts` entries, which keep iCloud Private Relay working since no
     /// local DNS proxy is involved).
     pub resolution: Option<String>,
+    /// The user's php.ini settings for every site (`paddock php ini`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub php_ini: crate::phpini::Values,
+    /// Site name -> that site's own php.ini settings, which win over `php_ini`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub site_php_ini: BTreeMap<String, crate::phpini::Values>,
     /// Xdebug mode applied to sites with no explicit override. `None` means
     /// `off`, so Xdebug costs nothing until a site asks for it.
     pub default_xdebug: Option<String>,

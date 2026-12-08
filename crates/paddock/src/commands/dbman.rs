@@ -34,6 +34,8 @@ pub fn handles(action: &str) -> bool {
             | "backup"
             | "backups"
             | "restore"
+            | "upgrade"
+            | "rollback"
             | "models"
             | "pull"
     )
@@ -263,8 +265,7 @@ fn op(home: Option<&str>, a: &Args, name: &str) -> Result<()> {
                 let file = match &a.file {
                     Some(f) => abs(f),
                     None => {
-                        let dir = paddock_core::paths::paddock_dir(home)?.join("backups");
-                        std::fs::create_dir_all(&dir).ok();
+                        let dir = paddock_core::paths::private_backup_dir(home, "")?;
                         dir.join(format!("{name}-{db}.sql"))
                             .to_string_lossy()
                             .into_owned()
@@ -285,6 +286,17 @@ fn op(home: Option<&str>, a: &Args, name: &str) -> Result<()> {
             }
             "backup" => ("backup", a.arg.clone(), None, None),
             "restore" => ("restore", a.arg.clone(), None, None),
+            "upgrade" => (
+                "upgrade",
+                Some(
+                    a.arg
+                        .clone()
+                        .context("usage: paddock service upgrade <name> <version>")?,
+                ),
+                None,
+                None,
+            ),
+            "rollback" => ("rollback", None, None, None),
             other => bail!("unknown service action: {other}"),
         };
     let req = Request::ServiceOp {

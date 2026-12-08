@@ -397,7 +397,7 @@ export const snapState = () => ({ auto: snapAuto, schedule: snapSchedule });
  * mock.ts owns the `services` / `versions` arrays and hands them in, so the older Services screen
  * and the new Databases screen see the same instances. Old-daemon mode answers the new verbs
  * with the restart hint, like the real app does. */
-const DB_NEW_VERBS = new Set(["autostart", "port", "clone", "import", "purge", "dump", "load", "backup", "restore"]);
+const DB_NEW_VERBS = new Set(["autostart", "port", "clone", "import", "purge", "dump", "load", "backup", "restore", "upgrade", "rollback"]);
 const CATALOG: Record<string, { v: string[]; source: string; port: number }> = {
   postgres: { v: ["18", "17", "16", "15", "14"], source: "homebrew", port: 5432 },
   mysql: { v: ["9.4", "8.4", "8.0"], source: "homebrew", port: 3306 },
@@ -527,7 +527,7 @@ export async function serviceRun(args: string[], services: Row[], versions: Row[
       return `Created ${engine} instance \`${c}\` on port ${port} (healthy).`;
     }
     case "delete": { if (x) services.splice(services.indexOf(x), 1); return x?.adopted ? `Stopped tracking \`${c}\`. It is still running, untouched.` : `Deleted instance \`${c}\`.`; }
-    case "purge": { const m = managed(); await sleep(400); services.splice(services.indexOf(m), 1); return `Deleted \`${c}\` and its data.`; }
+    case "purge": { const m = managed(); await sleep(400); services.splice(services.indexOf(m), 1); return `Deleted \`${c}\`.\nIts data was moved to ~/.paddock/backups/purged/${c}.`; }
     case "autostart": { const m = managed(); m.autostart = d === "on"; return `\`${c}\` will ${m.autostart ? "start" : "no longer start"} when you log in.`; }
     case "port": {
       const m = managed(); const p = Number(d);
@@ -536,6 +536,8 @@ export async function serviceRun(args: string[], services: Row[], versions: Row[
       await sleep(m.running ? 1400 : 300); const old = m.port; m.port = p;
       return `\`${c}\` now uses port ${p}. Update the DB_PORT in any .env that pointed at ${old}.`;
     }
+    case "upgrade": { const m = managed(); await sleep(400); (m as any).previous = m.version; m.version = d!; return `Upgraded \`${c}\` to ${d}.`; }
+    case "rollback": { const m = managed(); const was = (m as any).previous; if (!was) throw fail(`\`${c}\` has no upgrade to roll back`); m.version = was; return `\`${c}\` is back on ${was}.`; }
     case "clone": {
       const m = managed(); const name = d ?? `${c}-copy`;
       if (services.some((s) => s.name === name)) throw fail(`an instance named \`${name}\` already exists`);
