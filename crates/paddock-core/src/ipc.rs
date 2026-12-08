@@ -405,6 +405,8 @@ pub enum Request {
         #[serde(default)]
         args: Vec<String>,
     },
+    /// `paddock pause` / `unpause`.
+    SetPaused { site: String, on: bool },
     /// Custom per-site workers. `action`: list, add, stripe, remove, on, off, restart.
     WorkerCtl {
         site: String,
@@ -759,6 +761,9 @@ pub struct SiteInfo {
     pub php: Option<String>,
     #[serde(default)]
     pub secure: bool,
+    /// `paddock pause`: answers 503 and runs nothing.
+    #[serde(default)]
+    pub paused: bool,
     /// True when a PHP backend is currently running for this site.
     #[serde(default)]
     pub serving: bool,

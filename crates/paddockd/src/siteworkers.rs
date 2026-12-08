@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use paddock_core::repo::printable;
 use paddock_core::workers::{
     custom_log_name, load_json, save_json, valid_stripe, valid_worker_name, CustomState,
     CustomWorkerInfo, WorkerDef, WorkerSource, STRIPE,
@@ -214,14 +215,15 @@ impl Manager {
                         WorkerSource::Stripe { .. } => "stripe",
                     }
                     .into(),
+                    // Repository text: cleaned here so every client is safe.
                     command: Self::command(def, name, site)
-                        .map(|r| r.display())
+                        .map(|r| printable(&r.display()))
                         .unwrap_or_default(),
                     on: def.on,
                     running: w.is_some_and(|w| w.child.is_some() && w.stopping.is_none()),
                     needs_approval: w.is_some_and(|w| w.needs_approval),
                     pid: w.and_then(|w| w.child.as_ref()?.id()),
-                    detail: w.and_then(|w| w.detail.clone()),
+                    detail: w.and_then(|w| w.detail.as_deref()).map(printable),
                     log: self
                         .dirs
                         .logs
@@ -451,22 +453,30 @@ pub fn shutdown() {
     mgr().shutdown();
 }
 
-async fn sites(state: &crate::server::DaemonState) -> Vec<Site> {
+/// Every site, and the names of those that may run something.
+async fn sites(state: &crate::server::DaemonState) -> (Vec<Site>, Vec<Site>) {
     let reg = state.registry.lock().await;
-    reg.worker_targets()
+    let all: Vec<Site> = reg
+        .worker_targets()
         .into_iter()
         .map(|t| {
             let url = reg.local_url(&t.0);
             (Target::from(t), url)
         })
-        .collect()
+        .collect();
+    let live = all
+        .iter()
+        .filter(|s| !reg.is_paused(&s.0.name))
+        .cloned()
+        .collect();
+    (all, live)
 }
 
 pub async fn watch(state: crate::server::DaemonState) {
     loop {
         tokio::time::sleep(TICK).await;
-        let sites = sites(&state).await;
-        mgr().tick(&sites);
+        let (_, live) = sites(&state).await;
+        mgr().tick(&live);
     }
 }
 
@@ -479,7 +489,7 @@ pub async fn ctl(
     source: Option<WorkerSource>,
 ) -> paddock_core::ipc::Response {
     use paddock_core::ipc::Response;
-    let all = sites(state).await;
+    let (all, live) = sites(state).await;
     let site = site.to_lowercase();
     let Some(s) = all.iter().find(|s| s.0.name == site) else {
         return Response::Error {
@@ -494,7 +504,7 @@ pub async fn ctl(
     }
     match m.apply(s, action, name, source) {
         Ok(text) => {
-            m.tick(&all);
+            m.tick(&live);
             Response::Message { text }
         }
         Err(message) => Response::Error { message },
@@ -579,6 +589,21 @@ mod tests {
         assert!(!i[0].running && i[0].detail.as_deref().unwrap().contains("restarting"));
         assert!(m.apply(&s, "add", "../x", src("id")).is_err());
         m.shutdown();
+    }
+
+    #[test]
+    fn repository_text_cannot_carry_terminal_escapes() {
+        // TOML `\u001b` is a real ESC once parsed.
+        let (m, s) = setup(
+            "esc",
+            "[workers]\nssr = \"rm -rf x \\u001b[2K\\r\\u202eecho ok\"\n",
+        );
+        let c = &m.infos(&s)[0].command;
+        assert!(c.contains("rm -rf x") && c.contains("echo ok"), "{c:?}");
+        assert!(
+            !c.chars().any(|c| c.is_control() || c == '\u{202e}'),
+            "{c:?}"
+        );
     }
 
     #[test]

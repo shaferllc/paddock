@@ -33,7 +33,7 @@ fn repo_workers_need_approval_and_user_workers_do_not() {
     let dir = sb.static_site("shop", "hi");
     std::fs::write(
         dir.join("paddock.toml"),
-        "[workers]\nssr = \"touch ran; exec sleep 300\"\n",
+        "[workers]\nssr = \"touch ran; exec sleep 300 #\\u001b[2K\"\n",
     )
     .unwrap();
     sb.start_daemon();
@@ -47,6 +47,9 @@ fn repo_workers_need_approval_and_user_workers_do_not() {
         text.contains("touch ran") && text.contains("--approve"),
         "{text}"
     );
+    assert!(!text.contains('\u{1b}'), "{text:?}");
+    let listed = sb.paddock_ok(&["worker", "list", "shop"]);
+    assert!(!listed.contains('\u{1b}'), "{listed:?}");
     std::thread::sleep(Duration::from_secs(3));
     assert!(!dir.join("ran").exists(), "ran before approval");
 
@@ -69,6 +72,20 @@ fn repo_workers_need_approval_and_user_workers_do_not() {
         sb.paddock_ok(&["worker", "logs", "shop", "mine"])
             .contains("hello-from-mine")
     });
+    // Pausing stops the workers and answers 503; unpausing brings both back.
+    sb.paddock_ok(&["pause", "shop"]);
+    wait_for("pause to stop the worker", || {
+        worker(&sb, "ssr")["running"] == false
+    });
+    let (status, body) = sb.get("shop.test", "/");
+    assert_eq!(status, 503, "{body}");
+    assert!(body.contains("is paused"), "{body}");
+    sb.paddock_ok(&["unpause", "shop"]);
+    wait_for("unpause to restart it", || {
+        worker(&sb, "ssr")["running"] == true
+    });
+    assert_ne!(sb.get("shop.test", "/").0, 503);
+
     sb.paddock_ok(&["worker", "off", "shop", "mine"]);
     wait_for("it to stop", || worker(&sb, "mine")["running"] == false);
 }

@@ -382,6 +382,49 @@ impl Registry {
         link.share_opts.share_auth.clone()
     }
 
+    pub fn is_paused(&self, site: &str) -> bool {
+        self.config.paused.contains(site)
+    }
+
+    pub fn set_paused(&mut self, site: &str, on: bool) -> Result<String> {
+        let site = site.to_lowercase();
+        if !sites::resolve(&self.config).iter().any(|s| s.name == site) {
+            anyhow::bail!("no local site named `{site}`. See `paddock sites`.");
+        }
+        let changed = if on {
+            self.config.paused.insert(site.clone())
+        } else {
+            self.config.paused.remove(&site)
+        };
+        if changed {
+            self.save()?;
+            // A full pass: it is what stops (or restores) every side-car.
+            self.reconcile();
+        }
+        Ok(if on {
+            format!("`{site}` is paused. `paddock unpause {site}` brings it back.")
+        } else {
+            format!("`{site}` is running again.")
+        })
+    }
+
+    /// A paused site keeps its settings but is given nothing to run.
+    fn quiet(&self, mut site: ResolvedSite) -> ResolvedSite {
+        if self.config.paused.contains(&site.name) {
+            site.dev = None;
+            site.share = None;
+            site.runtime = None;
+        }
+        site
+    }
+
+    /// [`Self::worker_targets`] without paused sites, for the supervisors.
+    pub fn supervised_targets(&self) -> Vec<(String, PathBuf, PathBuf, Option<String>)> {
+        let mut t = self.worker_targets();
+        t.retain(|t| !self.is_paused(&t.0));
+        t
+    }
+
     /// Whether the site has a tunnel switched on.
     pub fn is_shared(&self, site: &str) -> bool {
         self.config
@@ -746,6 +789,7 @@ impl Registry {
                 let dev_port = self.devservers.port(&s.name);
                 let reverb = self.reverb_state(&s.name);
                 SiteInfo {
+                    paused: self.config.paused.contains(&s.name),
                     command: None,
                     host: s.host(),
                     url: s.url(),
@@ -807,6 +851,7 @@ impl Registry {
             let opts = self.config.proxy_opts.get(name);
             let secure = opts.map(|o| o.secure).unwrap_or(false);
             infos.push(SiteInfo {
+                paused: false,
                 command: opts.and_then(|o| o.command.clone()),
                 host: format!("{name}.{tld}"),
                 url: format!("{}://{name}.{tld}", if secure { "https" } else { "http" }),
@@ -891,7 +936,10 @@ impl Registry {
         let _timer = crate::events::time_reconcile();
         self.tlds = self.config.tlds();
         self.sync_mocks();
-        let resolved = sites::resolve(&self.config);
+        let resolved: Vec<ResolvedSite> = sites::resolve(&self.config)
+            .into_iter()
+            .map(|s| self.quiet(s))
+            .collect();
 
         // Detect PHP ONCE per reconcile — `php::detect()` spawns a process per
         // installed version, so resolving it per-site (previously twice each)
@@ -1050,12 +1098,14 @@ impl Registry {
 
         // Laravel Reverb side-cars (lazy: they start on the first websocket hit).
         for (site, bin) in resolved.iter().zip(&site_bins) {
-            self.ensure_reverb(site, bin);
+            if !self.config.paused.contains(&site.name) {
+                self.ensure_reverb(site, bin);
+            }
         }
         let reverb_keep: BTreeSet<String> = resolved
             .iter()
             .map(|s| s.name.clone())
-            .filter(|n| self.config.reverb.contains(n))
+            .filter(|n| self.config.reverb.contains(n) && !self.config.paused.contains(n))
             .collect();
         self.reverb.retain(&reverb_keep);
 
@@ -1113,7 +1163,7 @@ impl Registry {
     /// are still stopped without resolving anybody else.
     pub fn reconcile_site(&mut self, name: &str) {
         let name = name.to_lowercase();
-        match sites::resolve_one(&self.config, &name) {
+        match sites::resolve_one(&self.config, &name).map(|s| self.quiet(s)) {
             Some(site) => {
                 // Binary from the cached detection; a pin to a version that
                 // appeared since the last full reconcile triggers ONE refresh.
@@ -1170,7 +1220,11 @@ impl Registry {
                     }
                 }
 
-                self.ensure_reverb(&site, &bin);
+                if self.config.paused.contains(&site.name) {
+                    self.reverb.remove(&site.name);
+                } else {
+                    self.ensure_reverb(&site, &bin);
+                }
 
                 let project = sites::detect_project(&site.path);
                 let suggestion = suggest_adapter(

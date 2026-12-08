@@ -61,3 +61,11 @@ test("a worker from paddock.toml asks for approval; your own and Stripe do not",
   await side.getByRole("button", { name: "Listen for Stripe webhooks" }).click();
   await expect(side.getByRole("switch", { name: "Worker stripe" })).toBeChecked();
 });
+
+test("a site can be paused and unpaused", async ({ page }) => {
+  await openApp(page, "sites");
+  await page.getByRole("button", { name: "beacon", exact: true }).first().click();
+  const side = page.locator("dialog.side");
+  await side.getByRole("switch", { name: "Pause beacon" }).click();
+  await expect(side).toContainText("Not served.");
+});

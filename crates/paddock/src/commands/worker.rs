@@ -25,6 +25,17 @@ pub fn run(home: Option<&str>, json: bool, cmd: WorkerCmd) -> Result<()> {
     result
 }
 
+/// `paddock pause` / `unpause`.
+pub fn pause(home: Option<&str>, site: Option<String>, on: bool) -> Result<()> {
+    let site = super::queue::site_or_cwd(site)?;
+    match daemon::call(Request::SetPaused { site, on }, home)? {
+        Response::Message { text } => println!("{text}"),
+        Response::Error { message } => bail!(message),
+        _ => bail!("unexpected response from the daemon"),
+    }
+    Ok(())
+}
+
 fn ctl(
     home: Option<&str>,
     site: &str,

@@ -654,6 +654,17 @@ async fn targets(state: &crate::server::DaemonState) -> Vec<Target> {
         .collect()
 }
 
+async fn supervised(state: &crate::server::DaemonState) -> Vec<Target> {
+    state
+        .registry
+        .lock()
+        .await
+        .supervised_targets()
+        .into_iter()
+        .map(Target::from)
+        .collect()
+}
+
 /// Statuses for every PHP site that could have a worker.
 pub fn infos(targets: &[Target]) -> Vec<QueueInfo> {
     let mut m = mgr();
@@ -664,7 +675,7 @@ pub fn infos(targets: &[Target]) -> Vec<QueueInfo> {
 pub async fn watch(state: crate::server::DaemonState) {
     loop {
         tokio::time::sleep(TICK).await;
-        let targets = targets(&state).await;
+        let targets = supervised(&state).await;
         let watch = mgr().watch_targets();
         let scans = if watch.is_empty() {
             Vec::new()
@@ -699,8 +710,8 @@ pub async fn ctl(
     use paddock_core::ipc::Response;
     let site = site.to_lowercase();
     let res: anyhow::Result<String> = async {
-        let ts = targets(state).await;
-        let t = find(&ts, &site)?.clone();
+        let t = find(&targets(state).await, &site)?.clone();
+        let ts = supervised(state).await;
         let kind = detect_kind(&t.path, t.runtime.as_deref());
         match kind {
             WorkerKind::None => {

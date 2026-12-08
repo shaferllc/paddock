@@ -88,6 +88,13 @@ The management API, dashboard and MCP run these too, behind the same approval; s
 - Stop leaves databases and Redis running (other sites use them) unless
   `--services`.
 
+## Pause
+
+`paddock pause shop` keeps the site registered but answers 503 and stops its
+queue worker, scheduler, custom workers, dev server, app server, Reverb and
+tunnel. `paddock unpause shop` restores whatever was switched on. Shared
+services (databases, Redis) keep running.
+
 ## Workers
 
 A worker is a long-running command Paddock keeps up for one site: it starts in

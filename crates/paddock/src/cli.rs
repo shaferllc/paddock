@@ -453,6 +453,17 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<QueueCmd>,
     },
+    /// Pause a site: it answers "paused" and its workers, dev server and tunnel
+    /// stop. Settings are kept.
+    Pause {
+        /// Site name (default: current directory's name).
+        name: Option<String>,
+    },
+    /// Undo `paddock pause`.
+    Unpause {
+        /// Site name (default: current directory's name).
+        name: Option<String>,
+    },
     /// Custom supervised workers per site (any long-running command), from
     /// `[workers]` in `paddock.toml` or added here, plus a Stripe webhook listener.
     Worker {

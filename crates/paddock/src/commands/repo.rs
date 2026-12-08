@@ -206,15 +206,17 @@ fn need_daemon(c: &Ctx) -> Result<()> {
 
 // ------------------------------------------------------------------ trust UI
 
+/// Repository text reaches the terminal here, so it is cleaned.
 fn command_line(s: &Step) -> String {
-    match &s.action {
+    let line = match &s.action {
         Action::Run => std::iter::once(&s.command)
             .chain(&s.args)
             .map(String::as_str)
             .collect::<Vec<_>>()
             .join(" "),
         _ => s.label.clone(),
-    }
+    };
+    repo::printable(&line)
 }
 
 fn steps_json(plan: &Plan) -> Value {
@@ -876,7 +878,7 @@ fn actions(c: &Ctx, target: Option<String>) -> Result<()> {
         println!("No actions. Add them under [actions] in paddock.toml.");
     } else {
         for (n, cmd) in &spec.actions {
-            println!("{n}: {cmd}");
+            println!("{}", repo::printable(&format!("{n}: {cmd}")));
         }
     }
     Ok(())

@@ -147,6 +147,9 @@ pub(crate) async fn handle_boxed(
     let (site_name, proxy, route, interim, proxy_secure, reverb, gate, shared, root) = {
         let mut reg = registry.lock().await;
         match reg.site_for_host(&host) {
+            Some(name) if reg.is_paused(&name) => {
+                return Ok(paused_page(&name));
+            }
             Some(name) => {
                 let gate = reg.share_gate(&name);
                 // A shared site is reached through a tunnel whose edge already
@@ -1177,6 +1180,16 @@ fn error_page(status: StatusCode, message: &str) -> Response<ProxyBody> {
         )
         .into_bytes(),
     )
+}
+
+fn paused_page(site: &str) -> Response<ProxyBody> {
+    // Site names are DNS labels, so there is nothing to escape.
+    let body = format!(
+        "<!doctype html><meta charset=utf-8><title>Paused</title>\
+         <body style=\"font:16px system-ui;margin:20vh auto;max-width:32rem;text-align:center\">\
+         <h1>{site} is paused</h1><p><code>paddock unpause {site}</code> brings it back.</p>"
+    );
+    html(StatusCode::SERVICE_UNAVAILABLE, body.into_bytes())
 }
 
 fn html(status: StatusCode, body: Vec<u8>) -> Response<ProxyBody> {

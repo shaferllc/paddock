@@ -116,7 +116,7 @@ pub struct RepoCommand {
 }
 
 /// A control or bidi character could repaint the screen and hide text.
-pub(crate) fn printable(s: &str) -> String {
+pub fn printable(s: &str) -> String {
     s.chars()
         .map(|c| {
             if c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {

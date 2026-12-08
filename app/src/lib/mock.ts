@@ -396,6 +396,7 @@ export async function mockRun(args: string[]): Promise<string> {
     case "preload": { const x = s(c); if (x && (b === "on" || b === "off")) x.preload = b === "on" ? "dpl-preload.php" : null; return "ok"; }
     case "dev": { const x = s(c); if (x) { x.dev_running = b !== "off"; x.dev_port = b === "off" ? null : 5173; } return "ok"; }
     case "worker": return workerRun(args);
+    case "pause": case "unpause": { const x = s(b); if (x) x.paused = a === "pause"; return "ok"; }
     case "share": return shareRun(args);
     case "deploy": return deployRun(args);
     case "logs": return Array.from({ length: Number(args[args.indexOf("-n") + 1]) || 50 }, (_, i) => logLine(i)).join("\n");

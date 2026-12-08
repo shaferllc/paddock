@@ -73,6 +73,8 @@ Commands:
   fpm           php-fpm pools: how loaded they are, and reloading or restarting them
   octane        Laravel Octane sites: install one, see what's running, reload the workers holding your application in memory, and control the file watching that reloads them for you. `paddock octane` with no subcommand lists them
   queue         Laravel queue workers and Horizon, supervised per site with the site's own PHP: `on`/`off`, `restart`, `status`, and the failed-jobs table (`failed`/`retry`/`flush`). `paddock queue` alone shows every site
+  pause         Pause a site: it answers "paused" and its workers, dev server and tunnel stop. Settings are kept
+  unpause       Undo `paddock pause`
   worker        Custom supervised workers per site (any long-running command), from `[workers]` in `paddock.toml` or added here, plus a Stripe webhook listener
   schedule      The Laravel scheduler per site: the daemon runs `schedule:run` every minute, on the minute. `on`/`off`/`status`/`run-now`
   profile       SPX flame-graph profiler per site. `paddock profile` with no subcommand shows each site's status; `on`/`off` toggle it; `open` launches the flame graphs
@@ -4306,6 +4308,40 @@ Options:
       --host <HOST>              Target a specific dply host for this invocation (else the stored default)
       --lines <LINES>            [default: 50]
       --follow
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock pause`
+
+```text
+Pause a site: it answers "paused" and its workers, dev server and tunnel stop. Settings are kept
+
+Usage: paddock pause [OPTIONS] [NAME]
+
+Arguments:
+  [NAME]  Site name (default: current directory's name)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
+      --json                     Emit raw JSON instead of tables (dply commands)
+      --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
+  -h, --help                     Print help
+```
+
+### `paddock unpause`
+
+```text
+Undo `paddock pause`
+
+Usage: paddock unpause [OPTIONS] [NAME]
+
+Arguments:
+  [NAME]  Site name (default: current directory's name)
+
+Options:
+      --host <HOST>              Target a specific dply host for this invocation (else the stored default)
       --json                     Emit raw JSON instead of tables (dply commands)
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
   -h, --help                     Print help

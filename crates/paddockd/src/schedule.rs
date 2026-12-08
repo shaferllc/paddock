@@ -373,7 +373,7 @@ pub async fn watch(state: crate::server::DaemonState) {
             .registry
             .lock()
             .await
-            .worker_targets()
+            .supervised_targets()
             .into_iter()
             .map(Target::from)
             .collect();
