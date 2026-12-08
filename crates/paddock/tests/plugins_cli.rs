@@ -81,6 +81,26 @@ fn example_plugins_work_and_the_marker_blocks_trust() {
     ]);
     assert!(new.join("index.html").is_file());
 
+    // Approved without --read-only-mcp: a read-only client is not offered the
+    // tool, and naming it anyway runs nothing.
+    let mut mcp = Command::new(env!("CARGO_BIN_EXE_paddock"))
+        .arg("--config-dir")
+        .arg(&home)
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let call = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "plugin_env-check_missing", "arguments": {"args": proj}}});
+    std::io::Write::write_all(
+        &mut mcp.stdin.take().unwrap(),
+        format!("{call}\n").as_bytes(),
+    )
+    .unwrap();
+    let reply = String::from_utf8(mcp.wait_with_output().unwrap().stdout).unwrap();
+    assert!(reply.contains("unknown tool"), "{reply}");
+
     let script = home.join(".paddock/plugins/env-check/check.sh");
     std::fs::write(script, "echo changed\n").unwrap();
     refused(&["env-check:check", proj], false, "not approved");
