@@ -162,6 +162,9 @@ impl Sandbox {
             .env("PADDOCK_SMS_PORT", self.ports.sms.to_string())
             .env("PADDOCK_DUMPS_PORT", self.ports.dumps.to_string())
             .env("PADDOCK_DEVICE_PORT", free_tcp().to_string())
+            // Unset, these fall back to 4318 and 9913: the ports of the user's own daemon.
+            .env("PADDOCK_TRACES_PORT", free_tcp().to_string())
+            .env("PADDOCK_HOOKS_PORT", free_tcp().to_string())
             .env("PADDOCKD_LOG", "info");
         for (k, v) in self.extra_env.lock().unwrap().iter() {
             cmd.env(k, v);
