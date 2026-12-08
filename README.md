@@ -1,13 +1,83 @@
-# Paddock (`paddock`, alias `pdk`)
+<div align="center">
 
-A **local development platform**: serve `.test` sites over HTTP/HTTPS, run
-multiple PHP versions, run Go/Rust/Node/Python/Ruby apps next to them, and manage
-local databases and services. It is not a hosting service. It is written in Rust
-in the mold of [yerd](https://github.com/forjedio/yerd), and it **can also talk
-to the [dply](https://dply.app) deployment platform** so you can push and manage
-a local project from the same cockpit.
+<img src="docs/images/icon.png" width="128" alt="Paddock icon">
 
-Rootless for daily use; elevates once at setup. macOS + Linux.
+# Paddock
+
+**Your whole local development environment, in one app.**
+
+`.test` sites with HTTPS, databases and services, debugging tools, and sandboxes for AI coding agents.
+
+[Features](#features) · [Get started](#get-started) · [Documentation](#documentation)
+
+<img src="docs/images/sites.png" width="900" alt="The Sites screen: projects with their .test address, PHP version, HTTPS switch and staging and production links">
+
+</div>
+
+## Features
+
+**Sites and languages**
+- Every project gets a `.test` address with trusted HTTPS.
+- PHP with a version, extensions and Xdebug per site; Node, Python, Ruby, Go and Rust apps run next to it and start on the first visit.
+- New projects from templates, one-click repo setup, and WordPress management.
+- Projects and groups, with staging and production links for each site.
+
+**Databases and services**
+- Postgres, MySQL, MariaDB, Redis, MongoDB, ClickHouse, search, queues, object storage and more.
+- Snapshots, a built-in browser, backups before destructive actions, and version upgrades with rollback.
+- Open any site or database in your editor, terminal or database app.
+
+**Debugging**
+- Tinker (a live code console) for many languages, locally or over SSH, Docker, Podman and Kubernetes.
+- Dumps, queries, mail, exceptions, logs, webhooks, outgoing requests, performance and profiling.
+
+**AI agents and automation**
+- Boxes: isolated, throwaway copies of a site, or empty workspaces, for coding agents. See the [limits of that isolation](docs/boxes.md).
+- An MCP server (read-only unless you allow more), a REST API and a web dashboard.
+- [Plugins](docs/plugins.md) add commands, scheduled jobs, AI tools, pages and templates.
+
+It is a local tool, not a hosting service. It can optionally deploy to and manage the [dply](https://dply.app) platform.
+
+| Services | Boxes |
+|---|---|
+| ![Services screen](docs/images/services.png) | ![Boxes screen](docs/images/boxes.png) |
+
+<sub>Screenshots use sample data.</sub>
+
+## Get started
+
+macOS on Apple Silicon is the main target. Linux support is partial and Windows is experimental.
+
+Build the app from source (needs Rust and Node):
+
+```bash
+git clone https://github.com/shaferllc/paddock.git
+cd paddock/app
+npm install
+npm run tauri build -- --bundles app
+```
+
+Move the built `Paddock.app` to `/Applications` and open it. The app walks you through the one-time setup, which asks for your password to trust the local certificate and bind ports 80 and 443. Then:
+
+```bash
+paddock park ~/Code        # every folder in it becomes name.test
+paddock secure my-app      # HTTPS
+paddock doctor             # check that everything is healthy
+```
+
+## Documentation
+
+| Topic | Guide |
+|---|---|
+| Every command | [docs/cli.md](docs/cli.md) |
+| Languages, frameworks and site types | [docs/site-types.md](docs/site-types.md), [docs/runtimes.md](docs/runtimes.md) |
+| Starting and setting up projects | [docs/new-project.md](docs/new-project.md), [docs/repo-commands.md](docs/repo-commands.md) |
+| Databases and backups | [docs/engines.md](docs/engines.md), [docs/backups.md](docs/backups.md) |
+| Boxes for AI agents | [docs/boxes.md](docs/boxes.md) |
+| MCP and API | [docs/mcp.md](docs/mcp.md), [docs/api.md](docs/api.md) |
+| Plugins | [docs/plugins.md](docs/plugins.md) |
+| WordPress | [docs/wordpress.md](docs/wordpress.md) |
+| Sharing a local site | [docs/sharing.md](docs/sharing.md) |
 
 ## Upgrading from `dpl` / dply local
 
@@ -40,99 +110,18 @@ the move on demand and lists old services still installed; `sudo paddock setup`
 | `paddockd`       | `paddockd`       | Per-user daemon: proxy + DNS + PHP-FPM + services (built out over phases). |
 | `paddock-helper` | `paddock-helper` | One-shot privileged helper: CA trust, resolver config, low-port binding. |
 
-## Status
-
-**Phases 0–6 are in.** paddock is a working local dev environment.
-
-- **dply integration** — `paddock dply …` mirrors the whole dply CLI surface
-  (`edge:*`, `sites:*`, `site:env`, `servers:*`, `insights:*`, `imports:*`,
-  `operator:*`) with `--host`/`--json`; `paddock login` uses the device-auth flow and
-  shares `~/.dply/config.json` with the PHP `dply` CLI both ways.
-- **Local serving** — `.test` sites over an HTTP/HTTPS proxy to per-site php-fpm
-  pools, wildcard DNS responder, and a local CA for trusted HTTPS. `:80`/`:443`
-  are handed to `paddockd` by a launchd-activated socket (installed via
-  `paddock setup`); the daemon runs as the login user, never root.
-- **PHP** — multi-version management and per-site pinning, an extension manager,
-  and per-site Xdebug modes (one php-fpm pool per mode).
-- **Services** — database engines, mail capture (SMTP sink with per-site
-  mailboxes + a MIME/HTML viewer), a debug-dump receiver, and Cloudflare tunnels.
-- **Node** — per-site version pins (`.nvmrc`, driven by fnm/nvm) plus a
-  package-manager fan-out: `paddock node deps` / `paddock node run <script>` across every
-  site with a `package.json`, each through its own agent (npm/pnpm/yarn/bun) and
-  its own Node pin.
-- **Tooling** — `paddock doctor` health checks with one-click fixes, `paddock parity`,
-  and Valet import.
-- **GUI** — `Paddock.app` (Tauri, in [`app/`](app/)), a front-end that drives the
-  same `paddock` binary the terminal uses and bundles it with `paddockd`.
-  Download `Paddock.dmg` from the
-  [releases page](https://github.com/shaferllc/paddock/releases).
-
-Not yet: using `SMAppService` for a resident helper (setup is a `sudo` command).
-
-## Go and Rust frameworks
-
-Besides PHP, paddock runs any project that has a *site type* (`paddock adapters`): it
-starts the project's own command on the first visit, waits for the port, proxies
-`name.test` to it, and stops it when idle. Linking a project that looks like one
-**suggests** a type (`paddock link` prints the `paddock adapter set <site> <type>` line,
-and `paddock sites --json` has `suggested_type`); it is never enabled for you,
-because a site type runs the repository's own commands.
-
-| Type | Framework | Status | Runs |
-|---|---|---|---|
-| `laravel-go` | [Laravel for Go](https://laravel.com/go/docs) (official, beta) | docs-verified | `~/.laravel/bin/laravel dev` (else `go run .`) |
-| `laravel-rust` | [Laravel for Rust](https://laravel.com/rust/docs) (official, beta) | docs-verified | `~/.laravel/bin/laravel dev` (else `cargo run`) |
-| `goravel` | [Goravel](https://www.goravel.dev) (community) | docs-verified | `air` when installed and `.air.toml` exists, else `go run .` |
-| `ruskit` | [Ruskit](https://ruskit.rs) (community) | `cargo kit dev` verified; port handling not | `cargo kit dev` |
-| `renox` | [Renox](https://docs.rs/renox) (community, Axum) | `rnx serve` verified; port pinned to its default 3000 | `rnx serve` |
-| `go`, `rust` | any Go module / Cargo package | generic | `go run .` / `cargo run` |
-
-Both official frameworks are pre-1.0 and may change. paddock gives them
-`SERVER_HOST`/`SERVER_PORT` per site, probes `/up` for readiness, shows Go and
-cargo build progress and compiler errors on the interim page, and, unless the
-project's `.env` already chose a database, points `DATABASE_URL` at a running
-local Postgres or MySQL service. Laravel Rust's dev server honouring
-`SERVER_PORT` is taken from its deployment docs and is untested.
-
-```bash
-paddock laravel install              # shows the official installer command, asks first
-paddock laravel new blog --go        # or --rust; shells out to the real `laravel new`
-paddock laravel console route:list   # --site <name> from anywhere
-paddock laravel status               # which `laravel` wins on PATH (Herd/Composer can shadow it)
-paddock go install                   # checks Go, installs air with `go install`
-paddock goravel artisan list         # go run . artisan list
-paddock rust install [--with ruskit|renox]
-paddock rust kit migrate             # cargo kit ...   (Ruskit)
-paddock rust rnx route:list          # rnx ...         (Renox)
-```
-
-The desktop app shows each site's type, offers the detected type with a
-confirmation, and has a console runner, database creation and install helpers
-for these frameworks in the site drawer. Note: Laravel Rust apps share a build
-directory across projects, so use `cargo clean --workspace`, not `cargo clean`.
-
-## Build & run
+## Development
 
 ```bash
 cargo build
-cargo test -p paddock-dply          # client + config-store tests
+cargo test --workspace
+cd app && npx tsc --noEmit && npx playwright test
 
-# no dply account needed: build the CLI without the platform integration
-# (drops `paddock login/logout/whoami`, `paddock dply ...` and `paddock parity`)
+# without the dply integration
 cargo build -p paddock --no-default-features
-
-# start the daemon (foreground for now)
-./target/debug/paddockd &
-
-./target/debug/paddock ping                 # -> pong
-./target/debug/paddock login                # device-flow login to dply
-./target/debug/paddock dply edge:sites      # list your edge sites
-./target/debug/paddock dply sites:show my-site
-./target/debug/paddock dply edge:logs my-site --tail
 ```
 
-Target a non-default dply host per invocation with `--host`, e.g.
-`--host=https://dplyi.test` for a local instance.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 ## License
 
