@@ -615,6 +615,10 @@ fn scan_with(
             continue;
         }
         let t = line.trim_start();
+        // The first line of every recent mariadb-dump, exactly.
+        if !copy_blocks && i == 0 && t.trim_end() == "/*M!999999\\- enable the sandbox mode */" {
+            continue;
+        }
         if st == St::Normal && stmt.trim().is_empty() && is_restrict_line(t.trim_end()) {
             continue;
         }
@@ -648,6 +652,16 @@ fn scan_with(
                         st = St::Line;
                         keep = false;
                         k += 1;
+                    }
+                    // MySQL/MariaDB run the body of `/*! ... */` and `/*M! ... */`,
+                    // so for them it is code, not a comment.
+                    '/' if !copy_blocks
+                        && ch.get(k + 1) == Some(&'*')
+                        && (ch.get(k + 2) == Some(&'!')
+                            || (ch.get(k + 2) == Some(&'M') && ch.get(k + 3) == Some(&'!'))) =>
+                    {
+                        keep = false;
+                        k += if ch[k + 2] == 'M' { 3 } else { 2 };
                     }
                     '/' if ch.get(k + 1) == Some(&'*') => {
                         st = St::Block;
@@ -1294,6 +1308,11 @@ mod tests {
         assert!(my("INSERT INTO t VALUES ('it\\'s C:\\\\x');\n").is_ok());
         assert!(my("SELECT 1; \\! id\n").is_err());
         assert!(my("system id\n").is_err());
+        assert!(my("SELECT 1 /*!99999 \\! id */;\n").is_err());
+        assert!(my("/*M!100100 \\! id */;\n").is_err());
+        assert!(my("/*!40101 SET NAMES utf8mb4 */;\n").is_ok());
+        // mariadb-dump's own first line.
+        assert!(my("/*M!999999\\- enable the sandbox mode */ \n").is_ok());
         assert!(my("copy x from stdin;\n\\! id\n").is_err());
         let ok = |s: &str| scan_dump(s.as_bytes());
         assert!(ok("-- dump\nCREATE TABLE t (a int);\nINSERT INTO t VALUES (1);\n").is_ok());

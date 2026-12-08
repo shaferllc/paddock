@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Sharing through ngrok, Expose or Pinggy (`paddock share on <site> --provider ...`, and the Sharing screen), next to Jetty and Cloudflare.
-- `paddock import sail` (and **Import from Sail** in the app) links a Laravel Sail / docker compose project and copies its MySQL, MariaDB or PostgreSQL data into a Paddock service, reading the source only.
+- `paddock import sail` (and **Import from Sail** in the app) links a Laravel Sail / docker compose project and copies its MySQL, MariaDB or PostgreSQL data into a Paddock service, reading the source only. The compose file is untrusted: you approve the plan first (`--approve` in scripts), only official database images run, and the `.env` gets a new `pdk_…` database user with a generated password, never `postgres`/`root`. Pinggy sharing runs `ssh` with no keys, agent or ssh config.
 - Browser logs (`paddock browser-logs on <site>`, opt-in): console messages and JavaScript errors reach the debug stream, from local requests only.
 - Worktree auto-start (`paddock worktree auto on <site>`, opt-in): a `git worktree add` is served as `<branch>.<site>.test` and gets the site's workers; repository-defined workers still wait for approval.
 - Pause a site (`paddock pause` / `unpause`, or the switch in its panel): it answers 503 and everything Paddock runs for it stops, with settings kept.
