@@ -42,6 +42,81 @@ pub fn run(home: Option<&str>, json: bool) -> Result<()> {
     Ok(())
 }
 
+/// The only commands `--fix` runs unattended: both are harmless to repeat,
+/// install nothing, remove nothing and change no project file.
+fn safe_fix(command: &str) -> Option<Vec<String>> {
+    let argv: Vec<String> = command.split_whitespace().map(str::to_string).collect();
+    let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let safe = match words[..] {
+        ["paddock", "reload"] => true,
+        ["paddock", "service", "start", name] => {
+            name.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        }
+        _ => false,
+    };
+    safe.then_some(argv)
+}
+
+/// `paddock doctor [site] --fix`: apply the safe fixes, list the rest.
+pub fn fix(home: Option<&str>, name: Option<&str>, json: bool) -> Result<()> {
+    let name = name.map(str::to_lowercase);
+    let health = crate::commands::health::collect(home, name.as_deref())?;
+    // (command, safe to run)
+    let mut commands: Vec<String> = match &name {
+        Some(_) => Vec::new(),
+        None => build(home)
+            .checks
+            .iter()
+            .filter(|c| matches!(c.status, Status::Warn | Status::Fail))
+            .filter_map(|c| c.fix.as_ref().map(|f| f.command.clone()))
+            .collect(),
+    };
+    commands.extend(
+        health
+            .iter()
+            .flat_map(|h| &h.findings)
+            .filter_map(|f| f.fix.as_ref().map(|x| x.display())),
+    );
+    commands.sort();
+    commands.dedup();
+    let (mut applied, mut left, mut failed) = (Vec::new(), Vec::new(), Vec::new());
+    for command in commands.into_iter().filter(|c| !c.is_empty()) {
+        match safe_fix(&command) {
+            Some(argv) => match crate::commands::health::run_fix(&argv, home)? {
+                (true, _) => applied.push(command),
+                (false, why) => failed.push(format!("{command}: {why}")),
+            },
+            None => left.push(command),
+        }
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({"applied": applied, "failed": failed, "manual": left})
+        );
+        return Ok(());
+    }
+    for c in &applied {
+        println!("fixed   {c}");
+    }
+    for c in &failed {
+        println!("failed  {c}");
+    }
+    if applied.is_empty() && failed.is_empty() {
+        println!("Nothing that is safe to fix automatically.");
+    }
+    if !left.is_empty() {
+        println!("\nLeft for you to run:");
+        for c in &left {
+            println!("  {c}");
+        }
+    }
+    Ok(())
+}
+
 /// `paddock doctor <site>`: why that site won't start, with offered fixes.
 pub fn site(home: Option<&str>, name: &str, json: bool) -> Result<()> {
     let name = name.to_lowercase();
@@ -2040,5 +2115,28 @@ mod tests {
         assert_eq!(humanize_secs(42), "42s");
         assert_eq!(humanize_secs(3 * 3600 + 120), "3h 2m");
         assert_eq!(humanize_secs(50 * 3600), "2d 2h");
+    }
+}
+
+#[cfg(test)]
+mod safe_fix_tests {
+    #[test]
+    fn only_reload_and_service_start_run_unattended() {
+        use super::safe_fix;
+        assert!(safe_fix("paddock reload").is_some());
+        assert!(safe_fix("paddock service start pg-17").is_some());
+        for no in [
+            "sudo paddock setup",
+            "brew install php",
+            "paddock restart",
+            "paddock unlink --missing",
+            "paddock php repair 8.3",
+            "paddock php ext-install 8.3 redis",
+            "paddock service purge pg",
+            "paddock service start --all",
+            "paddock service start pg; rm -rf /",
+        ] {
+            assert!(safe_fix(no).is_none(), "{no}");
+        }
     }
 }

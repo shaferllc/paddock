@@ -76,7 +76,12 @@ fn drop_load_and_purge_back_up_first_and_can_be_undone() {
     let ok = |args: &[&str]| sb.paddock_ok(&[args, &target[..]].concat());
 
     ok(&["db", "create", "shop"]);
-    psql(&bin, port, "shop", "CREATE TABLE t(x int); INSERT INTO t VALUES (1),(2)");
+    psql(
+        &bin,
+        port,
+        "shop",
+        "CREATE TABLE t(x int); INSERT INTO t VALUES (1),(2)",
+    );
 
     // A backup that can't be written stops the drop.
     let auto = sb.paddock_dir().join("backups/auto");
@@ -109,7 +114,12 @@ fn drop_load_and_purge_back_up_first_and_can_be_undone() {
 
     // Restore over a live database keeps a copy of what was there.
     let kept = hint(&out).split('\'').nth(1).unwrap().to_string();
-    psql(&bin, port, "shop", "DROP TABLE t; CREATE TABLE newer(x int)");
+    psql(
+        &bin,
+        port,
+        "shop",
+        "DROP TABLE t; CREATE TABLE newer(x int)",
+    );
     let out = ok(&["db", "restore", "shop", "--file", &kept]);
     let before = hint(&out).split('\'').nth(1).unwrap();
     assert!(std::fs::read_to_string(before).unwrap().contains("newer"));
@@ -143,16 +153,21 @@ fn drop_load_and_purge_back_up_first_and_can_be_undone() {
 /// The MySQL tool arguments (`--`, `--database=`) against a real MariaDB.
 #[test]
 fn mariadb_drop_backs_up_and_restores() {
-    let have_server = ["/opt/homebrew/opt/mariadb/bin", "/usr/local/opt/mariadb/bin"]
-        .iter()
-        .any(|d| PathBuf::from(d).join("mariadbd").is_file());
+    let have_server = [
+        "/opt/homebrew/opt/mariadb/bin",
+        "/usr/local/opt/mariadb/bin",
+    ]
+    .iter()
+    .any(|d| PathBuf::from(d).join("mariadbd").is_file());
     if !have_server {
         return skip("no Homebrew MariaDB");
     }
     let sb = Sandbox::new("safemy");
     sb.start_daemon();
     let p = free_port().to_string();
-    sb.paddock_ok(&["service", "create", "my", "--engine", "mariadb", "--port", &p]);
+    sb.paddock_ok(&[
+        "service", "create", "my", "--engine", "mariadb", "--port", &p,
+    ]);
     let target = ["--engine", "mariadb", "--port", &p];
     let ok = |args: &[&str]| sb.paddock_ok(&[args, &target[..]].concat());
     ok(&["db", "create", "shop"]);
@@ -181,13 +196,27 @@ fn postgres_upgrade_verifies_then_rolls_back() {
     let port = free_port();
     let p = port.to_string();
     sb.paddock_ok(&[
-        "service", "create", "pg", "--engine", "postgres", "--version", "16", "--port", &p,
+        "service",
+        "create",
+        "pg",
+        "--engine",
+        "postgres",
+        "--version",
+        "16",
+        "--port",
+        &p,
     ]);
     let q = |db: &str, sql: &str| psql(&bin("17"), port, db, sql);
     q("postgres", "CREATE ROLE shopper LOGIN");
     q("postgres", "CREATE DATABASE shop OWNER shopper");
-    q("shop", "CREATE TABLE t(id serial primary key, x text); INSERT INTO t(x) VALUES ('a'),('b')");
-    q("postgres", "CREATE TABLE kept(x int); INSERT INTO kept VALUES (7)");
+    q(
+        "shop",
+        "CREATE TABLE t(id serial primary key, x text); INSERT INTO t(x) VALUES ('a'),('b')",
+    );
+    q(
+        "postgres",
+        "CREATE TABLE kept(x int); INSERT INTO kept VALUES (7)",
+    );
     let major = || q("postgres", "SHOW server_version_num")[..2].to_string();
 
     let out = sb.paddock_ok(&["service", "upgrade", "pg", "17"]);
@@ -219,9 +248,8 @@ fn postgres_upgrade_verifies_then_rolls_back() {
 /// version labels may be Homebrew aliases of one binary, so no version is checked.
 #[test]
 fn mariadb_upgrade_carries_the_data() {
-    let have = |v: &str| {
-        PathBuf::from(format!("/opt/homebrew/opt/mariadb@{v}/bin/mariadbd")).is_file()
-    };
+    let have =
+        |v: &str| PathBuf::from(format!("/opt/homebrew/opt/mariadb@{v}/bin/mariadbd")).is_file();
     if !(have("11.7") && have("12.3")) {
         return skip("needs Homebrew mariadb@11.7 and @12.3");
     }
@@ -229,7 +257,15 @@ fn mariadb_upgrade_carries_the_data() {
     sb.start_daemon();
     let p = free_port().to_string();
     sb.paddock_ok(&[
-        "service", "create", "my", "--engine", "mariadb", "--version", "11.7", "--port", &p,
+        "service",
+        "create",
+        "my",
+        "--engine",
+        "mariadb",
+        "--version",
+        "11.7",
+        "--port",
+        &p,
     ]);
     sb.paddock_ok(&["db", "create", "shop", "--engine", "mariadb", "--port", &p]);
     let q = |sql: &str| sb.paddock_ok(&["db", "--write", "browse", "my", "shop", "query", sql]);
@@ -241,4 +277,36 @@ fn mariadb_upgrade_carries_the_data() {
     sb.paddock_ok(&["service", "rollback", "my"]);
     assert!(q("SELECT x FROM v").contains("42"));
     sb.paddock_ok(&["service", "stop", "my"]);
+}
+
+/// `doctor <site> --fix` starts the stopped database the site's .env points at.
+#[test]
+fn doctor_fix_starts_a_stopped_service() {
+    let Some((version, _)) = pg() else {
+        return skip("no Homebrew Postgres");
+    };
+    let sb = Sandbox::new("docfix");
+    sb.start_daemon();
+    let port = free_port();
+    let p = port.to_string();
+    sb.paddock_ok(&[
+        "service",
+        "create",
+        "pg",
+        "--engine",
+        "postgres",
+        "--version",
+        version,
+        "--port",
+        &p,
+    ]);
+    sb.paddock_ok(&["service", "stop", "pg"]);
+    let dir = sb.static_site("shop", "hi");
+    let env = format!("DB_CONNECTION=pgsql\nDB_HOST=127.0.0.1\nDB_PORT={port}\n");
+    std::fs::write(dir.join(".env"), env).unwrap();
+    sb.paddock_ok(&["link", dir.to_str().unwrap(), "--name", "shop"]);
+    let out = sb.paddock_ok(&["doctor", "shop", "--fix"]);
+    assert!(out.contains("fixed   paddock service start pg"), "{out}");
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_ok());
+    sb.paddock_ok(&["service", "stop", "pg"]);
 }

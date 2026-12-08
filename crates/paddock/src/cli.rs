@@ -272,7 +272,26 @@ pub enum Command {
     Paths,
     /// Check the local environment and report problems (`--json` for a report).
     /// With a site: why that site won't start, with fixes.
-    Doctor { site: Option<String> },
+    Doctor {
+        site: Option<String>,
+        /// Apply the safe fixes (reload the daemon, start stopped services); nothing is installed or removed.
+        #[arg(long)]
+        fix: bool,
+    },
+    /// Write a redacted text report to attach to a bug: no .env values, tokens or site names.
+    BugReport {
+        /// Where to write it (default: ~/.paddock/reports/).
+        #[arg(long)]
+        file: Option<std::path::PathBuf>,
+    },
+    /// Free disk space: old automatic backups and oversized logs. Only lists them unless --apply.
+    Cleanup {
+        #[arg(long)]
+        apply: bool,
+        /// Keep backups newer than this many days.
+        #[arg(long, default_value_t = 30)]
+        older_than: u32,
+    },
     /// One-click project commands: clone, set up, start, stop, update, reset.
     Repo {
         #[command(subcommand)]

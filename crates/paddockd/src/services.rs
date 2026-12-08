@@ -2109,7 +2109,8 @@ fn safety_backup(
 fn set_aside(name: &str, dir: &Path, inst: Option<&ServiceInstance>) -> Result<String> {
     let nothing = "so nothing was deleted";
     let dest = unique_in(
-        &backups_subdir("purged").with_context(|| format!("backing up `{name}` failed, {nothing}"))?,
+        &backups_subdir("purged")
+            .with_context(|| format!("backing up `{name}` failed, {nothing}"))?,
         name,
         "",
     );

@@ -297,9 +297,16 @@ fn run() -> Result<()> {
         Command::Audit { site } => commands::audit::run(home.as_deref(), site, args.json),
         Command::Minio { cmd } => commands::minio::run(home.as_deref(), cmd, args.json),
         Command::Redis { cmd } => commands::redis::run(home.as_deref(), cmd, args.json),
-        Command::Doctor { site: None } => commands::doctor::run(home.as_deref(), args.json),
-        Command::Doctor { site: Some(site) } => {
-            commands::doctor::site(home.as_deref(), &site, args.json)
+        Command::Doctor { site, fix: true } => {
+            commands::doctor::fix(home.as_deref(), site.as_deref(), args.json)
+        }
+        Command::Doctor { site: None, .. } => commands::doctor::run(home.as_deref(), args.json),
+        Command::Doctor {
+            site: Some(site), ..
+        } => commands::doctor::site(home.as_deref(), &site, args.json),
+        Command::BugReport { file } => commands::support::bug_report(home.as_deref(), file),
+        Command::Cleanup { apply, older_than } => {
+            commands::support::cleanup(home.as_deref(), apply, older_than, args.json)
         }
         Command::Repo { cmd } => commands::repo::run(home.as_deref(), args.json, cmd),
         Command::Env { cmd } => match cmd {

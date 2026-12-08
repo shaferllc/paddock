@@ -28,7 +28,11 @@ fn list(home: Option<&str>, site: Option<String>, json: bool) -> Result<()> {
     let site = site.map(|s| s.to_lowercase());
     let own = site.as_ref().and_then(|s| cfg.site_php_ini.get(s));
     let mut all = cfg.php_ini.clone();
-    all.extend(own.into_iter().flatten().map(|(k, v)| (k.clone(), v.clone())));
+    all.extend(
+        own.into_iter()
+            .flatten()
+            .map(|(k, v)| (k.clone(), v.clone())),
+    );
     let scope = |k: &str| {
         if own.is_some_and(|o| o.contains_key(k)) {
             "site"

@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Your own php.ini settings for web requests, for every site or one: `paddock php ini list|set|unset [--site]`, and in the app under Runtimes -> PHP and each site's Server tab. See `docs/php-ini.md`.
 - `paddock db shell [database] --engine --port` opens psql or mysql on a running server, and `paddock completions bash|zsh|fish` prints shell completions.
 - `paddock service upgrade <name> <version>` (and Databases -> Upgrade version) moves a Postgres, MySQL or MariaDB instance to a newer installed version by dump and restore, checks every row count before switching, and keeps the old data for `paddock service rollback <name>`.
+- `paddock doctor --fix` applies only the safe fixes; `paddock bug-report` writes a redacted report (no .env values, tokens or site names); `paddock cleanup` lists old automatic backups and oversized logs and removes them with `--apply`. All three are on the app's Health check screen. See `docs/support.md`.
 
 ### Changed
 

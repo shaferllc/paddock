@@ -389,6 +389,9 @@ export async function mockRun(args: string[]): Promise<string> {
     case "tags": { const x = s(c); if (x && b === "add") x.tags = [...new Set([...x.tags, ...args.slice(3)])]; if (x && b === "rm") x.tags = x.tags.filter((t: string) => !args.slice(3).includes(t)); return "ok"; }
     case "proxy": proxies.push({ name: b, host: `${b}.test`, target: c, secure: args.includes("--secure"), command: null }); return "ok";
     case "unproxy": proxies = proxies.filter((p) => p.name !== b); return "ok";
+    case "doctor": return "fixed   paddock service start postgres\n\nLeft for you to run:\n  sudo paddock setup";
+    case "bug-report": return "Wrote ~/.paddock/reports/bug-report-1.txt\nRead it before you share it.";
+    case "cleanup": return args.includes("--apply") ? "Freed 12.0 MB." : "delete    12288 KB  ~/.paddock/backups/auto/postgres-5432-shop-1.sql\nDry run: 12.0 MB can be freed. Run `paddock cleanup --apply` to do it.";
     case "xdebug": { const x = s(b === "mode" ? args[3] : c); if (x && (b === "on" || b === "off")) x.xdebug = b === "on" ? "debug" : "off"; if (x && b === "mode") x.xdebug = c; return "ok"; }
     case "profile": { const x = s(c); if (x && (b === "on" || b === "off")) x.profile = b === "on"; return "ok"; }
     case "preload": { const x = s(c); if (x && (b === "on" || b === "off")) x.preload = b === "on" ? "dpl-preload.php" : null; return "ok"; }

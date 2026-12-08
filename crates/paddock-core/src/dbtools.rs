@@ -274,9 +274,7 @@ pub fn shell_args(def: &ServiceDef, port: u16, database: Option<&str>) -> Vec<St
         ["-u", "root"]
     };
     args.extend(user.map(String::from));
-    args.extend(database.map(|d| {
-        format!("--{}={d}", if pg { "dbname" } else { "database" })
-    }));
+    args.extend(database.map(|d| format!("--{}={d}", if pg { "dbname" } else { "database" })));
     args
 }
 
@@ -392,7 +390,11 @@ mod tests {
         ] {
             assert!(!ok(bad), "{bad}");
         }
-        assert!(!super::trusted_client(Path::new("/usr/local/bin/mysql"), pg, root));
+        assert!(!super::trusted_client(
+            Path::new("/usr/local/bin/mysql"),
+            pg,
+            root
+        ));
         let args = super::shell_args(pg, 5433, Some("shop"));
         assert_eq!(args.last().unwrap(), "--dbname=shop");
         assert_eq!(args.len(), 7);

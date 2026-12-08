@@ -64,6 +64,7 @@ pub mod reverb;
 pub mod runtimes;
 pub mod runtimes_plans;
 pub mod s3;
+pub mod scrub;
 pub mod seams;
 pub mod secrets;
 pub mod setup;

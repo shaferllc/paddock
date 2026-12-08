@@ -17,7 +17,10 @@ pub fn validate(key: &str, value: &str) -> Result<(), String> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.');
     if !ok_key {
-        return Err(format!("`{}` is not a php.ini setting name", key.escape_debug()));
+        return Err(format!(
+            "`{}` is not a php.ini setting name",
+            key.escape_debug()
+        ));
     }
     if matches!(
         key.to_ascii_lowercase().as_str(),
@@ -35,7 +38,11 @@ pub fn validate(key: &str, value: &str) -> Result<(), String> {
 /// Global settings overlaid with the site's, as sorted `=key=value` tokens.
 pub fn tokens(global: &Values, site: Option<&Values>) -> Vec<String> {
     let mut all = global.clone();
-    all.extend(site.into_iter().flatten().map(|(k, v)| (k.clone(), v.clone())));
+    all.extend(
+        site.into_iter()
+            .flatten()
+            .map(|(k, v)| (k.clone(), v.clone())),
+    );
     all.iter()
         .filter(|(k, v)| validate(k, v).is_ok())
         .map(|(k, v)| format!("={k}={v}"))
@@ -49,8 +56,7 @@ pub fn render(tokens: &[String]) -> Option<String> {
         .filter_map(|t| t.strip_prefix('=')?.split_once('='))
         .map(|(k, v)| format!("{k} = {v}\n"))
         .collect();
-    (!lines.is_empty())
-        .then(|| format!("; Managed by paddock (`paddock php ini`).\n{lines}"))
+    (!lines.is_empty()).then(|| format!("; Managed by paddock (`paddock php ini`).\n{lines}"))
 }
 
 /// `defaults` (`key=value` lines) without the keys the user has set themselves.
@@ -87,7 +93,9 @@ mod tests {
     #[test]
     fn site_beats_global_and_renders() {
         let m = |p: &[(&str, &str)]| -> Values {
-            p.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+            p.iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
         };
         let global = m(&[("memory_limit", "256M"), ("max_execution_time", "60")]);
         let t = tokens(&global, Some(&m(&[("memory_limit", "1G")])));

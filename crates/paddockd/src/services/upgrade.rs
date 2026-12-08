@@ -58,7 +58,10 @@ impl Server<'_> {
         }
         let out = c.output().context("running the database client")?;
         if !out.status.success() {
-            bail!("query failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+            bail!(
+                "query failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
         }
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
@@ -137,7 +140,10 @@ fn dump_into(mut cmd: std::process::Command, file: &Path) -> Result<()> {
         .output()
         .context("running the dump tool")?;
     if !out.status.success() {
-        bail!("dump failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "dump failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     Ok(())
 }
@@ -300,7 +306,10 @@ impl Services {
             bail!("the old data at {} is gone", previous.data.display());
         }
         bin_dir_for(engine, &previous.version).with_context(|| {
-            format!("{} {} is no longer installed", engine.name, previous.version)
+            format!(
+                "{} {} is no longer installed",
+                engine.name, previous.version
+            )
         })?;
         self.stop_and_wait(name, inst.port);
         if left_running(&inst).is_some() {

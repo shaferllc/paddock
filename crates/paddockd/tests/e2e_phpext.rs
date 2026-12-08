@@ -138,7 +138,13 @@ fn user_ini_settings_apply_globally_and_per_site() {
     sb.paddock_ok(&["php", "ini", "set", "memory_limit", "321M"]);
     wait("inione.test", "m=321M");
     sb.paddock_ok(&[
-        "php", "ini", "set", "memory_limit", "777M", "--site", "initwo",
+        "php",
+        "ini",
+        "set",
+        "memory_limit",
+        "777M",
+        "--site",
+        "initwo",
     ]);
     wait("initwo.test", "m=777M");
     wait("inione.test", "m=321M");

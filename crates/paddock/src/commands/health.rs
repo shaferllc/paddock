@@ -179,7 +179,7 @@ fn mark(s: Severity) -> &'static str {
 
 /// Run a fix as a child `paddock`, forwarding `--config-dir`. The argv is
 /// exec'd directly, never through a shell.
-fn run_fix(argv: &[String], home: Option<&str>) -> Result<(bool, String)> {
+pub(crate) fn run_fix(argv: &[String], home: Option<&str>) -> Result<(bool, String)> {
     let exe = std::env::current_exe()?;
     let mut cmd = Command::new(exe);
     cmd.args(&argv[1..]);
