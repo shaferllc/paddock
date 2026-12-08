@@ -17,6 +17,12 @@
 
 Stops live in `app/src/screens/tour-stops.ts`. A new route, tab or daemon page without one fails `tests/tour.spec.ts` or `cargo test`.
 
+## Dashboard and the Sites list
+
+The app opens on the **Dashboard**. Each card loads and fails on its own, and looking changes nothing. It never contacts GitHub by itself: the Updates card shows the last check you ran.
+
+**Sites** sorts by *Recently used* or *Name*, with pinned sites first. "Recently used" is the later of the site's last request (the modification time of `~/.paddock/logs/<site>.log`, so health checks and load tests count too) and the last time you opened its panel in the app. Sites with neither follow by name.
+
 ## Debug tools checklist
 
 Goal: try every tool once, say what's good, bad or missing. About 45 minutes.

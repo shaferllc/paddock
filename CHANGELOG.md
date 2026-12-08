@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A Dashboard, now the app's first screen (⌘0): what is running, what needs attention with the safe fixes, pinned and recently used sites, services with their switches, exceptions, mail and requests, running boxes and the last update check.
+- Sites can be sorted by **Recently used** (the default: when each last served a request, from its access log, or was opened in the app) or **Name**, and pinned to the top. `paddock sites --json` gains `last_used`, and `--no-health` returns the list without checking health.
+- The Sites screen shows the last known list at once and refreshes it in place; health, PHP versions and the setup check follow. Its three stacked cards are now one header with a "need a look" filter; the "You're all set" card is gone.
+- `paddock sites --json` and `paddock health` no longer re-ask every installed PHP for its extensions every ten minutes: the answer is kept until the PHP binary or its ini files change.
 - Podman next to Docker and OrbStack: `docker` and `sail` Tinker connections take `--engine podman`; `paddock podman status|start|ps|images|volumes` and a Podman tab under Services show the machine and what is on it; `paddock doctor` reports it. Containers can send dumps through `host.containers.internal`.
 - Boxes run on Podman: `--backend podman` (app, API and MCP too), or `[boxes] backend = "podman"`; it is picked by itself only when it is the only engine. Needs a rootful Podman 6 machine on macOS. See `docs/boxes.md`.
 - Guided tour (Debug > Walkthrough > Guided tour): Paddock opens every screen, tab, site panel, important dialog and daemon web page in turn, with a docked panel for marks (Good, Don't like, Missing, Broken) and comments. It resumes where you left off, only reads while it drives, and writes `~/.paddock/walkthrough-feedback.md`. Comment on any page with ⌘⇧M / Ctrl+Shift+M. See `docs/walkthrough.md`.

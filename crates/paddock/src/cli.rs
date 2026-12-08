@@ -70,7 +70,11 @@ pub enum Command {
     Version,
 
     /// List the local `.test` sites the daemon is serving.
-    Sites,
+    Sites {
+        /// With --json, leave out the per-site health check (much quicker).
+        #[arg(long)]
+        no_health: bool,
+    },
     /// Park a directory: each subdirectory becomes a `<name>.test` site.
     Park {
         /// Directory to park (default: current directory).

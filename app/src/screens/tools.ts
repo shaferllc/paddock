@@ -116,6 +116,14 @@ export function importSetup() {
 }
 
 /* ========================== Updates & what's new ========================== */
+const LAST_CHECK = "paddock.update.last";
+/** The last answer, so the Dashboard can mention an update without contacting anyone itself. */
+export const lastUpdate = (): Row | null => { try { return JSON.parse(localStorage.getItem(LAST_CHECK) ?? "null"); } catch { return null; } };
+export async function checkUpdate(): Promise<Row> {
+  const r = await json<Row>(["update", "check"]);
+  try { localStorage.setItem(LAST_CHECK, JSON.stringify(r)); } catch { /* private mode */ }
+  return r;
+}
 const CHANNELS: [string, string][] = [["stable", "Stable"], ["beta", "Beta"]];
 async function updatesScreen(): Promise<Node> {
   const [ch, log] = await Promise.all([json(["update", "channel"]).catch(() => ({ channel: "stable" })), json("changelog").then(toArray).catch(() => [] as Row[])]);
@@ -124,7 +132,7 @@ async function updatesScreen(): Promise<Node> {
   const check = async () => {
     result.replaceChildren(h("div", { class: "skel skel-row" }));
     let r: Row;
-    try { r = await json(["update", "check"]); } catch (e) { result.replaceChildren(failureRow(e, check)); return; }
+    try { r = await checkUpdate(); } catch (e) { result.replaceChildren(failureRow(e, check)); return; }
     if (r.status === "up_to_date") result.replaceChildren(listCard(listRow({ icon: "check", tone: "ok", title: "You're up to date", desc: `Paddock ${r.current} is the latest on the ${r.channel} channel.` })));
     else if (r.status === "update_available") {
       result.replaceChildren(listCard(listRow({ icon: "download", tone: "warn", title: `${r.latest} is available`, badge: pill(`you have ${r.current}`, "dim"), desc: r.published_at ? `Published ${ago(r.published_at)}. Paddock never downloads or installs anything by itself.` : "Paddock never downloads or installs anything by itself." }),

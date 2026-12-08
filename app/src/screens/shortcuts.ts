@@ -10,7 +10,8 @@ const MOD = isMac ? "⌘" : "Ctrl";
 const IN_APP: [string[], string][] = [
   [[MOD, "K"], "Search anything, or run an action"],
   [[MOD, "N"], "Add a site"],
-  [[MOD, "1-8"], "Jump to a section in the sidebar"],
+  [[MOD, "0"], "Open the Dashboard"],
+  [[MOD, "1-9"], "Jump to a section in the sidebar"],
   [[MOD, ","], "Open Settings"],
   [["←", "→"], "Switch tabs on a page"],
   [["Tab"], "Move between buttons and switches"],

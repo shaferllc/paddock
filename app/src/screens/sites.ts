@@ -1,9 +1,9 @@
-import { h, btn, pill, toggle, select, input, field, card, empty, tabs, dialog, confirmDialog, promptDialog, toast, copy, sectionTitle, mono, heroHead, listRow, listCard, footerCard, advanced, type Kid } from "../lib/dom";
+import { h, btn, pill, toggle, select, input, field, card, empty, tabs, dialog, confirmDialog, promptDialog, toast, copy, sectionTitle, mono, heroHead, slimHead, menu, skeleton, listRow, listCard, advanced, type Kid } from "../lib/dom";
 import { sitePages, pluginTab } from "./plugins";
 import { icon } from "../lib/icons";
 import { json, run, toArray, lines, has, IN_TAURI, type Row, friendly } from "../lib/api";
 import { act, app } from "../lib/ctx";
-import { setupState, welcome, allSet, welcomeState, setWelcome, toolsState, detectImports } from "../lib/onboarding";
+import { setupState, welcome, welcomeState, setWelcome, toolsState, detectImports } from "../lib/onboarding";
 import { openNewSite } from "../lib/newsite";
 import { openClone, openSailImport, repoRun, repoSection } from "../lib/repo";
 import { APP_NAME } from "../lib/brand";
@@ -15,10 +15,11 @@ import { sharingScreen } from "./sharing";
 import { isWordPress } from "./wordpress";
 import { envBadges, groupedList, projectChips, viewPref, setViewPref, linksSection, type View } from "./organize";
 import { openInButton } from "./openin";
+import { cachedSites, cachedPhp, loadSites, loadHealth, loadPhp, unhealthy, pins, togglePin, sortPref, setSortPref, sortSites, noteOpened, type Sort } from "../lib/sites-data";
 
 let cache: Row[] = [];
 export const sitesCache = () => cache;
-export const primeSites = () => json("sites").then((l) => { cache = toArray(l); }).catch(() => {});
+export const primeSites = () => loadSites().then((l) => { cache = l; }).catch(() => {});
 
 const PHP_MODES = [{ value: "off", label: "Off" }, { value: "debug", label: "Step debugging" }, { value: "debug,develop", label: "Debugging + develop" }, { value: "profile", label: "Profiling" }, { value: "trace", label: "Tracing" }];
 const RUNTIMES = [{ value: "fpm", label: "Standard (PHP-FPM)" }, { value: "octane-swoole", label: "Laravel Octane (Swoole)" }, { value: "octane-roadrunner", label: "Laravel Octane (RoadRunner)" }, { value: "octane-frankenphp", label: "Laravel Octane (FrankenPHP)" }];
@@ -33,14 +34,13 @@ const describe = (s: Row) => {
 };
 
 /* ---- site health: a badge per site, and a one-click fix for what is safe ---- */
-const unhealthy = (s: Row) => !!s.health && s.health.ok === false && (s.health.warnings + s.health.errors) > 0;
 /** `paddock health [site] --fix` runs only the remedies marked safe, then reports what is left. */
 async function fixHealth(site?: string): Promise<{ fixed: number; left: number }> {
   const r = await json(["health", ...(site ? [site] : []), "--fix"]);
   const left = toArray(r.sites).flatMap((x) => toArray(x.findings)).filter((f) => f.severity !== "info").length;
   return { fixed: toArray(r.applied).filter((a) => a.ok).length, left };
 }
-async function quickFix(name: string) {
+export async function quickFix(name: string) {
   try {
     const { fixed, left } = await fixHealth(name);
     if (!fixed) { toast("Nothing here is safe to fix automatically. Here's what's wrong.", "info"); openSite(name, "overview"); return; }
@@ -54,80 +54,126 @@ export async function fixAllSites() {
   try { const { fixed, left } = await fixHealth(); toast(fixed ? `Fixed ${fixed}.${left ? ` ${left} still need you.` : " All clear."}` : "Nothing was safe to fix automatically.", fixed ? "ok" : "info"); app.reload(); }
   catch (e) { toast(friendly(e).message, "bad"); }
 }
-function healthBanner(n: number) {
-  return listCard(listRow({ icon: "alert", tone: "warn", title: `${n} ${n === 1 ? "site needs" : "sites need"} a look`, desc: "Something a project asks for isn't set up. Open a site to see what.",
-    trailing: [btn("Fix what's safe", fixAllSites, { small: true, kind: "soft", icon: "wrench" })] }));
-}
-
 /* ========================== Sites list ========================== */
+const SEARCH = (s: Row) => `${s.name} ${s.host} ${s.framework ?? ""} ${(s.tags ?? []).join(" ")} ${s.project ?? ""} ${s.group ?? ""} ${s.links?.owner ?? ""}`.toLowerCase();
+
+/** Paints the last known list at once, then refreshes it in place: sites, PHP versions, health, setup. */
 async function sitesScreen(): Promise<Node> {
-  const [setup, listRes, phps] = await Promise.all([setupState(), json("sites").then(toArray).catch((e) => e as Error), json("php").then(toArray).catch(() => [] as Row[])]);
-  const down = listRes instanceof Error;
-  const list: Row[] = down ? [] : (listRes as Row[]);
-  if (!down) cache = list;
-  // Welcome: while setup is unfinished or there are no sites yet. The celebration only follows a welcome that was actually shown.
-  const ws = welcomeState();
-  const showWelcome = (!!setup && !setup.complete) || (!down && list.length === 0 && ws !== "done");
-  const celebrate = !showWelcome && ws === "active" && !down && list.length > 0;
-  if (showWelcome && ws !== "active") setWelcome("active");
-  const [tools, imports] = showWelcome ? await Promise.all([toolsState(), detectImports()]) : [null, []];
-  const versions: string[] = phps.map((p) => p.version);
-  let q = "";
+  let list: Row[] | null = cachedSites();
+  let versions = cachedPhp();
+  let down = false, q = "", proj: string | null = null /* "" = no project */, onlyBad = false;
   let view: View = viewPref();
-  let proj: string | null = null; // project filter; "" = no project
-  const rowsEl = h("div", {});
-  const row = (s: Row) => listRow({
-    icon: h("div", { class: `row-ico ${s.serving ? "on" : ""}` }, initials(s.name)),
-    title: s.name, desc: describe(s), label: s.name, go: () => openSite(s.name),
-    badge: [s.project && view !== "project" ? pill(s.project, "accent") : null, s.group && view !== "group" ? pill(s.group, "dim") : null, s.dev_running ? pill(s.dev_port ? `running :${s.dev_port}` : "running", "ok", true) : null, unhealthy(s) ? pill(`${s.health.warnings + s.health.errors} to look at`, s.health.errors ? "bad" : "warn", true) : null],
-    trailing: [
-      isWordPress(s) ? btn("WordPress", () => app.go("wordpress"), { small: true, kind: "soft", icon: "pen", title: "Manage this site in the WordPress screen" }) : null,
-      ...envBadges(s),
-      btn(null, () => repoRun(["repo", "start", s.name], `Start ${s.name}`), { small: true, kind: "ghost", icon: "play", aria: `Start ${s.name}'s services and workers` }),
-      openInButton(s.name, true),
-      unhealthy(s) ? btn("Fix", () => quickFix(s.name), { small: true, kind: "soft", icon: "wrench", title: "Apply the safe fixes. If there are none, opens the details." }) : null,
-      isPhp(s) && versions.length ? select({ aria: `PHP version for ${s.name}`, value: s.php, options: versions.map((v) => ({ value: v, label: `PHP ${v}` })), onchange: (v) => act(() => run(["use", v, s.name]), `${s.name} now uses PHP ${v}`, { reload: false }) }) : null,
-      h("label", { class: "mini" }, "HTTPS", toggle(!!s.secure, `Secure ${s.name} with HTTPS`, (on) => act(() => run([on ? "secure" : "unsecure", s.name]), on ? "HTTPS is on" : "HTTPS is off", { reload: false }).then((ok) => { if (!ok) throw new Error("x"); }))),
-    ],
-  });
-  const paint = () => {
-    const rows = list.filter((s) => (proj === null || (s.project ?? "") === proj)
-      && (!q || `${s.name} ${s.host} ${s.framework ?? ""} ${(s.tags ?? []).join(" ")} ${s.project ?? ""} ${s.group ?? ""} ${s.links?.owner ?? ""}`.toLowerCase().includes(q)));
-    chipsEl.replaceChildren(...[projectChips(list, proj, (p) => { proj = p; paint(); })].filter(Boolean) as Node[]);
-    rowsEl.replaceChildren(rows.length ? groupedList(rows, view, row, paint) : card(empty("search", "No sites match", "Try a different word.", btn("Clear search", () => { q = ""; search.value = ""; paint(); }))));
+  let sort: Sort = sortPref();
+  let alive = true;
+  app.onLeave(() => { alive = false; });
+  if (list) cache = list;
+
+  const welcomeEl = h("div", {}), headEl = h("div", {}), chipsEl = h("div", {}), rowsEl = h("div", { class: "site-rows" });
+
+  const row = (s: Row) => {
+    const pinned = pins().includes(s.name);
+    return listRow({
+      icon: h("div", { class: `row-ico ${s.serving ? "on" : ""}` }, initials(s.name)),
+      title: s.name, desc: describe(s), label: s.name, go: () => openSite(s.name),
+      badge: [s.project && view !== "project" ? pill(s.project, "accent") : null, s.group && view !== "group" ? pill(s.group, "dim") : null, s.dev_running ? pill(s.dev_port ? `running :${s.dev_port}` : "running", "ok", true) : null, unhealthy(s) ? pill(`${s.health.warnings + s.health.errors} to look at`, s.health.errors ? "bad" : "warn", true) : null],
+      trailing: [
+        btn(null, () => { togglePin(s.name); paintRows(); }, { small: true, kind: "ghost", icon: pinned ? "starred" : "star", aria: `${pinned ? "Unpin" : "Pin"} ${s.name}` }),
+        isWordPress(s) ? btn("WordPress", () => app.go("wordpress"), { small: true, kind: "soft", icon: "pen", title: "Manage this site in the WordPress screen" }) : null,
+        ...envBadges(s),
+        btn(null, () => repoRun(["repo", "start", s.name], `Start ${s.name}`), { small: true, kind: "ghost", icon: "play", aria: `Start ${s.name}'s services and workers` }),
+        openInButton(s.name, true),
+        unhealthy(s) ? btn("Fix", () => quickFix(s.name), { small: true, kind: "soft", icon: "wrench", title: "Apply the safe fixes. If there are none, opens the details." }) : null,
+        isPhp(s) && versions.length ? select({ aria: `PHP version for ${s.name}`, value: s.php, options: versions.map((v) => ({ value: v, label: `PHP ${v}` })), onchange: (v) => act(() => run(["use", v, s.name]), `${s.name} now uses PHP ${v}`, { reload: false }) }) : null,
+        h("label", { class: "mini" }, "HTTPS", toggle(!!s.secure, `Secure ${s.name} with HTTPS`, (on) => act(() => run([on ? "secure" : "unsecure", s.name]), on ? "HTTPS is on" : "HTTPS is off", { reload: false }).then((ok) => { if (!ok) throw new Error("x"); }))),
+      ],
+    });
   };
-  const chipsEl = h("div", {});
-  const organized = list.some((s) => s.project || s.group);
+
+  const paintRows = () => {
+    if (!list) return;
+    if (!list.length) {
+      rowsEl.replaceChildren(card(empty("globe", down ? "Your sites will show up here" : "No sites yet",
+        down ? `Finish the setup above and ${APP_NAME} starts serving your projects.` : "Start a new project in one click, or point Paddock at a folder you already have. Laravel, WordPress, Node and plain HTML all work.",
+        down ? null : btn("New site", () => openNewSite(), { kind: "primary", icon: "plus" }), down ? null : btn("Use an existing folder", () => openNewSite("existing"), { icon: "folder" }))));
+      return;
+    }
+    const rows = sortSites(list.filter((s) => (proj === null || (s.project ?? "") === proj) && (!onlyBad || unhealthy(s)) && (!q || SEARCH(s).includes(q))), sort);
+    chipsEl.replaceChildren(...[projectChips(list, proj, (p) => { proj = p; paintRows(); })].filter(Boolean) as Node[]);
+    const pinned = pins();
+    const top = rows.filter((s) => pinned.includes(s.name)), rest = rows.filter((s) => !pinned.includes(s.name));
+    rowsEl.replaceChildren(...(rows.length ? [
+      ...(top.length ? [h("section", { class: "pinned", "aria-label": "Pinned sites" }, sectionTitle("Pinned"), listCard(...top.map(row)))] : []),
+      ...(rest.length ? [groupedList(rest, view, row, paintRows)] : []),
+    ] : [card(empty("search", "No sites match", "Try a different word.", btn("Clear search", () => { q = ""; search.value = ""; onlyBad = false; paintHead(); paintRows(); })))]));
+  };
+
+  const addMenu = menu("Add", "folder", [
+    ["Add existing", "folder", () => openNewSite("existing")],
+    ["Clone repo", "download", openClone],
+    ["Import from Sail", "download", openSailImport],
+  ]);
+  const paintHead = () => {
+    const n = list?.length ?? 0, up = list?.filter((s) => s.serving).length ?? 0, bad = list?.filter(unhealthy).length ?? 0;
+    if (!bad) onlyBad = false;
+    headEl.replaceChildren(slimHead("Sites", !n ? "" : up === n ? `${n} ${n === 1 ? "site" : "sites"} up` : `${up} of ${n} sites up`,
+      bad ? h("button", { type: "button", class: "chip-btn warn", "aria-pressed": String(onlyBad), title: "Show only these", onclick: () => { onlyBad = !onlyBad; paintHead(); paintRows(); } }, icon("alert", 13), `${bad} ${bad === 1 ? "needs" : "need"} a look`) : null,
+      bad ? btn("Fix what's safe", fixAllSites, { small: true, kind: "soft", icon: "wrench" }) : null,
+      h("span", { class: "grow" }), addMenu, btn("New site", () => openNewSite(), { kind: "primary", icon: "plus" })));
+  };
+
+  const search = input({ aria: "Search sites", placeholder: "Find a site", oninput: (v) => { q = v.trim().toLowerCase(); paintRows(); } });
   const viewSeg = h("div", { class: "seg", role: "group", "aria-label": "Group sites by" }, ...([["project", "By project"], ["group", "By group"], ["flat", "All"]] as [View, string][]).map(([v, l]) =>
-    h("button", { type: "button", "aria-pressed": String(view === v), onclick: (e: Event) => { view = v; setViewPref(v); viewSeg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget))); paint(); } }, l)));
-  const search = input({ aria: "Search sites", placeholder: "Find a site", oninput: (v) => { q = v.trim().toLowerCase(); paint(); } });
+    h("button", { type: "button", "aria-pressed": String(view === v), onclick: (e: Event) => { view = v; setViewPref(v); viewSeg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget))); paintRows(); } }, l)));
+  const sortSel = select({ aria: "Sort sites", value: sort, options: [{ value: "recent", label: "Recently used" }, { value: "name", label: "Name" }], onchange: (v) => { sort = v as Sort; setSortPref(sort); paintRows(); } });
+  const toolbar = h("div", { class: "toolbar" }, h("div", { class: "search-wrap grow" }, icon("search", 14), search), sortSel, viewSeg);
+
+  const paint = () => {
+    toolbar.hidden = !list?.length;
+    viewSeg.hidden = !list?.some((s) => s.project || s.group);
+    paintHead();
+    if (list) paintRows(); else rowsEl.replaceChildren(skeleton(8));
+  };
   paint();
 
-  const add = () => openNewSite();
+  // Repaint only when something visible changed, so a refresh never yanks the row you're using.
+  let seen = JSON.stringify([list, versions]);
+  const update = () => {
+    if (!alive) return;
+    const next = JSON.stringify([list, versions]);
+    if (next !== seen) { seen = next; paint(); }
+  };
+  const fetched = loadSites().then((l) => { list = cache = l; update(); }).catch((e) => {
+    down = true;
+    list ??= [];
+    paint();
+    if (list.length && alive) toast(friendly(e).message, "bad");
+  });
+  loadPhp().then((v) => { versions = v; update(); }).catch(() => {});
+  fetched.then(() => (down || !list?.length ? null : loadHealth().then(() => { list = cache = cachedSites() ?? cache; update(); }))).catch(() => {});
+  // Welcome: while setup is unfinished or there are no sites yet. `doctor` takes seconds, so it never holds up the list.
+  fetched.then(async () => {
+    const setup = await setupState();
+    const ws = welcomeState();
+    const showWelcome = (!!setup && !setup.complete) || (!down && list!.length === 0 && ws !== "done");
+    if (!showWelcome) { if (ws === "active" && list!.length) setWelcome("done"); return; }
+    if (ws !== "active") setWelcome("active");
+    const [tools, imports] = await Promise.all([toolsState(), detectImports()]);
+    if (alive) welcomeEl.replaceChildren(welcome({ setup, sites: list!.length, tools, imports }));
+  }).catch(() => {});
 
-  const serving = list.filter((s) => s.serving).length;
-  return h("div", {},
-    showWelcome ? welcome({ setup, sites: list.length, tools, imports }) : celebrate ? allSet(list.length, list[0]?.name) : null,
-    heroHead("globe", "Sites", "Every project you add gets its own address ending in .test. Turn on HTTPS and pick a PHP version right here.",
-      btn("Clone repo", openClone, { icon: "download" }), btn("Import from Sail", openSailImport, { icon: "download" }), btn("Add existing", () => openNewSite("existing"), { icon: "folder" }), btn("New site", add, { kind: "primary", icon: "plus", big: true })),
-    list.some(unhealthy) ? healthBanner(list.filter(unhealthy).length) : null,
-    list.length > 6 || organized ? h("div", { class: "toolbar" }, h("div", { class: "search-wrap grow" }, icon("search", 14), search), organized ? viewSeg : null) : null,
-    organized ? chipsEl : null,
-    list.length ? rowsEl : card(empty("globe", down ? "Your sites will show up here" : "No sites yet",
-      down ? `Finish the setup above and ${APP_NAME} starts serving your projects.` : "Start a new project in one click, or point Paddock at a folder you already have. Laravel, WordPress, Node and plain HTML all work.",
-      down ? null : btn("New site", add, { kind: "primary", icon: "plus" }), down ? null : btn("Use an existing folder", () => openNewSite("existing"), { icon: "folder" }))),
-    list.length ? footerCard(icon("check", 16), h("span", { class: "grow" }, `${serving} of ${list.length} sites are up.`), h("span", { class: "dim" }, "Click a site for more options.")) : null);
+  return h("div", {}, welcomeEl, headEl, toolbar, chipsEl, rowsEl);
 }
 
 /* ========================== Site detail drawer ========================== */
 export function openSite(name: string, startTab = "overview") {
+  noteOpened(name);
   let tab = startTab;
   const body = h("div", { class: "grid" });
   const dlg = dialog({ title: name, side: true, body });
   const titleEl = dlg.el.querySelector(".dlg-head > div") as HTMLElement;
   const paint = async () => {
     let s: Row | undefined;
-    try { s = toArray(await json(["sites"])).find((x) => x.name === name); }
+    try { s = (await loadSites()).find((x) => x.name === name); }
     catch (e) { const err = friendly(e); body.replaceChildren(empty("alert", "Couldn't load this site", err.down ? `${APP_NAME} isn't running yet. Start it from the Sites page.` : err.message, btn("Try again", paint))); return; }
     if (!s) { body.replaceChildren(empty("globe", "Site not found", "It may have been removed.", btn("Close", () => dlg.close()))); return; }
     titleEl.replaceChildren(h("h2", {}, s.name), h("p", { class: "sub mono" }, s.url));
@@ -351,10 +397,10 @@ async function importScreen(): Promise<Node> {
   const body: Kid[] = [];
   const found = valet?.installed;
   const parked: string[] = valet?.parked ?? [], linked: Row[] = valet?.linked ?? [];
-  body.push(heroHead("download", "Import", found ? "Bring the sites you already set up in Laravel Valet over to " + APP_NAME + ". Valet itself isn't changed." : "Moving from another tool? Existing sites can come along.",
+  body.push(heroHead("download", "Import", found ? `Laravel Valet found: ${parked.length} parked ${parked.length === 1 ? "folder" : "folders"} and ${linked.length} linked ${linked.length === 1 ? "site" : "sites"}. Importing doesn't change Valet.` : "Moving from another tool? Existing sites can come along.",
     found ? btn("Import everything", async () => { if (await confirmDialog({ title: "Import from Valet?", message: `Parked folders and linked sites are added to ${APP_NAME}. Valet itself isn't changed.`, confirm: "Import" })) act(() => run(["valet", "import"]), "Imported from Valet"); }, { kind: "primary", icon: "download", big: true }) : null));
   if (found) {
-    body.push(listCard(listRow({ icon: "check", tone: "ok", title: "Laravel Valet found", desc: `${parked.length} parked ${parked.length === 1 ? "folder" : "folders"} and ${linked.length} linked ${linked.length === 1 ? "site" : "sites"}.` })),
+    body.push(
       linked.length ? [sectionTitle("Linked sites"), listCard(...linked.slice(0, 40).map((l) => listRow({ icon: "link", title: l.name, badge: l.exists ? null : pill("folder missing", "warn"), desc: l.path })))] : null,
       advanced("Advanced", h("div", { class: "toolbar", style: "margin:0" }, btn("Import links only", () => act(() => run(["valet", "import", "--links-only"]), "Linked sites imported")), btn("Import parked folders only", () => act(() => run(["valet", "import", "--parks-only"]), "Parked folders imported")))));
   } else body.push(card(empty("download", "Nothing to import", "If you used Laravel Valet before, its sites show up here automatically.", btn("Add a site instead", () => app.go("sites"), { icon: "plus" }))));

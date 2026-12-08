@@ -17,17 +17,17 @@ test.describe("every screen renders without console errors", () => {
   test("sidebar buttons navigate to each section", async ({ page }) => {
     await openApp(page, "sites");
     const items = page.locator(".nav-item");
-    await expect(items).toHaveCount(12);
-    for (const name of ["Runtimes", "Services", "Databases", "WordPress", "Tinker", "Sharing", "Debug", "AI", "Boxes", "Shortcuts", "Settings", "Sites"]) {
+    await expect(items).toHaveCount(13);
+    for (const name of ["Runtimes", "Services", "Databases", "WordPress", "Tinker", "Sharing", "Debug", "AI", "Boxes", "Shortcuts", "Settings", "Sites", "Dashboard"]) {
       await page.locator(".nav-item", { hasText: name }).click();
       await expect(page.locator(".nav-item[aria-current=page]")).toContainText(name);
       await expect(page.locator("main .view")).toBeVisible();
     }
   });
 
-  test("unknown route falls back to Sites", async ({ page }) => {
+  test("unknown route falls back to the Dashboard", async ({ page }) => {
     await openApp(page, "nope");
-    await expect(page.locator(".nav-item[aria-current=page]")).toContainText("Sites");
+    await expect(page.locator(".nav-item[aria-current=page]")).toContainText("Dashboard");
   });
 });
 

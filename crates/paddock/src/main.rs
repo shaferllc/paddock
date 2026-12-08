@@ -77,7 +77,9 @@ fn dispatch(args: Cli) -> Result<()> {
         Command::Status => daemon_status(home.as_deref()),
 
         // Local .test site management (talks to paddockd).
-        Command::Sites => commands::local::sites(home.as_deref(), args.json),
+        Command::Sites { no_health } => {
+            commands::local::sites(home.as_deref(), args.json, no_health)
+        }
         Command::Park { path } => commands::local::park(home.as_deref(), path),
         Command::Unpark { path } => commands::local::unpark(home.as_deref(), path),
         Command::Link { path, name } => commands::local::link(home.as_deref(), path, name),
