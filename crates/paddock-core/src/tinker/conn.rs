@@ -1079,7 +1079,7 @@ pub struct RunOutput {
 #[cfg(unix)]
 fn kill_group(pid: u32) {
     let _ = Command::new("kill")
-        .args(["-KILL", &format!("-{pid}")])
+        .args(["-KILL", "--", &format!("-{pid}")])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
