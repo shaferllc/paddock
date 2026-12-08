@@ -105,9 +105,16 @@ fn run(c: Case) {
     // The official images restart once after initialising.
     std::thread::sleep(Duration::from_secs(8));
     wait("the source database", || sql("SELECT 1").0);
-    let (ok, out) =
-        sql("CREATE TABLE notes(body VARCHAR(40)); INSERT INTO notes VALUES ('from-sail')");
+    let (ok, out) = sql(
+        "CREATE TABLE notes(body VARCHAR(40)); INSERT INTO notes VALUES ('from-sail'), ('it''s'); CREATE VIEW v AS SELECT body FROM notes",
+    );
     assert!(ok, "{out}");
+    // A trigger carries a DEFINER the limited loading user may not claim.
+    if c.engine == "mariadb" {
+        let (ok, out) =
+            sql("CREATE TRIGGER tg BEFORE INSERT ON notes FOR EACH ROW SET NEW.body = NEW.body");
+        assert!(ok, "{out}");
+    }
 
     sb.start_daemon();
     let versions = sb.json(&["service", "versions", c.engine]);
@@ -140,7 +147,23 @@ fn run(c: Case) {
         TcpStream::connect(("127.0.0.1", port)).is_ok()
     });
     let path = dir.to_string_lossy().into_owned();
-    let args = ["import", "sail", "--path", &path, "--apply", "--write-env"];
+    let unapproved = sb.paddock(&["import", "sail", "--path", &path, "--apply"]);
+    assert!(!unapproved.status.success());
+    assert!(String::from_utf8_lossy(&unapproved.stderr).contains("--approve"));
+    let token = sb.json(&["import", "sail", "--path", &path])["approve"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let args = [
+        "import",
+        "sail",
+        "--path",
+        &path,
+        "--apply",
+        "--write-env",
+        "--approve",
+        &token,
+    ];
 
     let refused = sb.paddock(&args);
     let text = String::from_utf8_lossy(&refused.stdout).into_owned();

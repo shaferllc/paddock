@@ -249,6 +249,7 @@ fn run() -> Result<()> {
             path,
             into,
             write_env,
+            approve,
             match_tld: _,
         } if matches!(tool.as_str(), "sail" | "compose") => commands::sail::run(
             home.as_deref(),
@@ -258,6 +259,7 @@ fn run() -> Result<()> {
                 into: into.as_deref(),
                 write_env,
                 json: args.json,
+                approve: approve.as_deref(),
             },
         ),
         Command::Import {

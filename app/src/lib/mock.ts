@@ -287,7 +287,7 @@ export async function mockJson(args: string[]): Promise<any> {
     case "sites": return decorateSites(params.get("nowp") === "1" ? sites.filter((s) => !/^WordPress/.test(s.framework ?? "")) : sites);
     case "php": if (b === "ext") return phpExtJson(args, sites); if (b === "ext-available") return ["redis", "imagick", "swoole", "xdebug", "mongodb", "memcached"].map((name) => ({ name })); return b === "available" ? phpVersions : phpVersions.filter((p) => p.installed).map((p) => ({ binary: `/opt/homebrew/opt/php@${p.version}/bin/php`, default: p.active, source: "homebrew", version: p.version }));
     case "new": return newPlan(args);
-    case "import": return importPlan(b);
+    case "import": return b === "sail" ? { site: "shop", approve: "tok", databases: [{ database: "shop", engine: "postgres", source: "shop_sail-pgsql", image: "postgres:17" }] } : importPlan(b);
     case "adapters": return adapters;
     case "services": return services;
     case "service": return b === "versions" ? versions : (await serviceJson(args, services, versions)) ?? services;

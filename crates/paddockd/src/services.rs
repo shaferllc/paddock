@@ -445,6 +445,12 @@ impl Services {
                 name.context("database name required")?,
                 file.context("--file required")?,
             ),
+            "restore-limited" => db_restore_limited(
+                e,
+                port,
+                name.context("database name required")?,
+                file.context("--file required")?,
+            ),
             "restore-swap" => db_restore_swap(
                 e,
                 port,
@@ -2051,6 +2057,148 @@ fn db_restore(engine: Engine, port: u16, db: &str, file: &str) -> Result<String>
     db_restore_in(engine, port, db, file, None)
 }
 
+/// `DEFINER=` clauses name accounts a limited user may not impersonate. Only
+/// schema lines are touched, never data.
+fn strip_definers(sql: &str) -> String {
+    sql.split_inclusive('\n')
+        .map(|line| {
+            if !(line.starts_with("CREATE ") || line.starts_with("/*!5")) {
+                return line.to_string();
+            }
+            let Some(i) = line.find("DEFINER=`") else {
+                return line.to_string();
+            };
+            // DEFINER=`user`@`host`: four backticks.
+            match line[i..].match_indices('`').nth(3) {
+                Some((end, _)) => format!("{}{}", &line[..i], &line[i + end + 1..]),
+                None => line.to_string(),
+            }
+        })
+        .collect()
+}
+
+/// Load a dump that came from outside: screened for client commands, into a
+/// database that must not exist yet, by a user that owns only that database.
+/// The user stays (locked) because views and triggers run as it.
+fn db_restore_limited(engine: Engine, port: u16, db: &str, file: &str) -> Result<String> {
+    valid_db_name(db)?;
+    let sql = std::fs::read_to_string(file).with_context(|| format!("reading {file}"))?;
+    let pg = match engine.sql {
+        Some(Sql::Postgres) => true,
+        Some(Sql::Mysql) => false,
+        None => bail!("restore not supported for this service"),
+    };
+    let screened = if pg {
+        paddock_core::dbshare::scan_dump(sql.as_bytes())
+    } else {
+        paddock_core::dbshare::scan_mysql_dump(sql.as_bytes())
+    };
+    if let Err(why) = screened {
+        bail!("refusing to load this dump: {why}");
+    }
+    let user: String = format!("pdk_{db}").chars().take(32).collect();
+    let tool = client(engine, if pg { "psql" } else { "mysql" })?;
+    let port_s = port.to_string();
+    let feed = |args: &[&str], input: &str| -> Result<()> {
+        use std::io::Write;
+        let mut child = std::process::Command::new(&tool)
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()?;
+        let mut stdin = child.stdin.take().context("no stdin")?;
+        let out = std::thread::scope(|s| {
+            // The client may stop reading at its first error.
+            s.spawn(move || stdin.write_all(input.as_bytes()));
+            child.wait_with_output()
+        })?;
+        if !out.status.success() {
+            bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+        }
+        Ok(())
+    };
+    if pg {
+        let admin = |q: &str| pg_admin(port, q);
+        if pg_db_exists(port, db)? {
+            bail!("`{db}` already exists");
+        }
+        admin(&format!(
+            "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{user}') THEN CREATE ROLE \"{user}\"; END IF; END $$"
+        ))?;
+        admin(&format!(
+            "ALTER ROLE \"{user}\" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+        ))?;
+        admin(&format!("CREATE DATABASE \"{db}\" OWNER \"{user}\""))?;
+        let loaded = feed(
+            &[
+                "-X",
+                "-q",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-h",
+                "127.0.0.1",
+                "-p",
+                &port_s,
+                "-U",
+                &user,
+                "-d",
+                db,
+            ],
+            &sql,
+        );
+        if loaded.is_err() {
+            let _ = admin(&format!("DROP DATABASE \"{db}\""));
+        }
+        let _ = admin(&format!("ALTER ROLE \"{user}\" NOLOGIN"));
+        loaded?;
+    } else {
+        let admin = |q: &str| feed(&["-h", "127.0.0.1", "-P", &port_s, "-uroot"], q);
+        // Without `IF NOT EXISTS`: an existing database stops us here.
+        admin(&format!("CREATE DATABASE `{db}`;"))?;
+        let grant = db.replace('_', "\\_");
+        let account = format!("'{user}'@'127.0.0.1', '{user}'@'localhost'");
+        let loaded = admin(&format!(
+            "CREATE USER IF NOT EXISTS {account}; ALTER USER {account} ACCOUNT UNLOCK; GRANT ALL ON `{grant}`.* TO {account};"
+        ))
+        .and_then(|()| {
+            // Triggers from a non-SUPER user need this when binary logging is on.
+            // Server-wide, so it is put back afterwards.
+            let was = std::process::Command::new(&tool)
+                .args(["-h", "127.0.0.1", "-P", &port_s, "-uroot", "-N", "-B", "-e"])
+                .arg("SELECT @@GLOBAL.log_bin_trust_function_creators")
+                .output()
+                .is_ok_and(|o| o.stdout.starts_with(b"1"));
+            let _ = admin("SET GLOBAL log_bin_trust_function_creators = 1;");
+            let loaded = feed(
+                &[
+                    "--binary-mode",
+                    "--local-infile=0",
+                    "--protocol=TCP",
+                    "-h",
+                    "127.0.0.1",
+                    "-P",
+                    &port_s,
+                    "-u",
+                    &user,
+                    db,
+                ],
+                &strip_definers(&sql),
+            );
+            if !was {
+                let _ = admin("SET GLOBAL log_bin_trust_function_creators = 0;");
+            }
+            loaded
+        });
+        if loaded.is_err() {
+            let _ = admin(&format!("DROP DATABASE `{db}`;"));
+        }
+        let _ = admin(&format!("ALTER USER {account} ACCOUNT LOCK;"));
+        loaded?;
+    }
+    Ok(format!("Restored `{db}` from {file}."))
+}
+
 /// Restore a dump so a bad dump can't leave a half-loaded live database.
 ///
 /// Postgres: load into `<db>_pdk_tmp` with `ON_ERROR_STOP`, then swap by catalog
@@ -3098,5 +3246,16 @@ mod branch_db_tests {
             .collect();
         assert_eq!(bdb_branch_prune(port, "bt", &keep).unwrap(), ["bt@main"]);
         q("DROP DATABASE bt");
+    }
+}
+
+#[cfg(test)]
+mod definer_tests {
+    #[test]
+    fn definers_are_removed_from_schema_lines_only() {
+        let sql = "CREATE DEFINER=`root`@`%` PROCEDURE p()\n/*!50003 CREATE*/ /*!50017 DEFINER=`a`@`b`*/ /*!50003 TRIGGER t\nINSERT INTO x VALUES ('DEFINER=`root`@`%`');\n";
+        let out = super::strip_definers(sql);
+        assert_eq!(out.matches("DEFINER=").count(), 1, "{out}");
+        assert!(out.contains("CREATE  PROCEDURE p()"));
     }
 }

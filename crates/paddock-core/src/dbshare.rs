@@ -426,7 +426,18 @@ pub fn engine_family(engine: &str) -> Option<&'static str> {
 /// server-side program/file access, file import/export. Dumps from a trusted
 /// colleague never contain them; a hostile bundle could. Returns the first
 /// offending line number and why.
-pub fn scan_dump(mut r: impl BufRead) -> Result<(), String> {
+pub fn scan_dump(r: impl BufRead) -> Result<(), String> {
+    scan(r, false)
+}
+
+/// The same screening for a dump only the `mysql` client will read: one lexer
+/// (backslash escapes, `#` comments, backticks) and no `COPY` data blocks, so
+/// quoted data in a real `mysqldump` is not mistaken for a command.
+pub fn scan_mysql_dump(r: impl BufRead) -> Result<(), String> {
+    scan(r, true)
+}
+
+fn scan(mut r: impl BufRead, mysql: bool) -> Result<(), String> {
     let mut buf = Vec::new();
     r.read_to_end(&mut buf)
         .map_err(|e| format!("reading dump: {e}"))?;
@@ -513,6 +524,10 @@ pub fn scan_dump(mut r: impl BufRead) -> Result<(), String> {
     //    disagree on (backslash escapes, dollar quotes, `#` comments, `--` needing a space,
     //    backtick identifiers). A dump is refused if ANY reading finds a command in normal state,
     //    so a differential cannot hide one.
+    if mysql {
+        // escapes, no dollar quotes, `#`, `-- `, backticks.
+        return scan_with(&buf, true, false, true, true, true, false);
+    }
     for bits in 0..32u8 {
         scan_with(
             &buf,
@@ -521,6 +536,7 @@ pub fn scan_dump(mut r: impl BufRead) -> Result<(), String> {
             bits & 4 != 0,
             bits & 8 != 0,
             bits & 16 != 0,
+            true,
         )?;
     }
     Ok(())
@@ -573,6 +589,7 @@ fn scan_with(
     hash: bool,
     dash_space: bool,
     backtick: bool,
+    copy_blocks: bool,
 ) -> Result<(), String> {
     #[derive(PartialEq)]
     enum St {
@@ -653,7 +670,7 @@ fn scan_with(
                     }
                     ';' => {
                         let s = stmt.trim();
-                        if s.starts_with("copy ") && s.ends_with("from stdin") {
+                        if copy_blocks && s.starts_with("copy ") && s.ends_with("from stdin") {
                             in_copy = true;
                         }
                         stmt.clear();
@@ -1273,6 +1290,11 @@ mod tests {
 
     #[test]
     fn dump_scanner() {
+        let my = |s: &str| scan_mysql_dump(s.as_bytes());
+        assert!(my("INSERT INTO t VALUES ('it\\'s C:\\\\x');\n").is_ok());
+        assert!(my("SELECT 1; \\! id\n").is_err());
+        assert!(my("system id\n").is_err());
+        assert!(my("copy x from stdin;\n\\! id\n").is_err());
         let ok = |s: &str| scan_dump(s.as_bytes());
         assert!(ok("-- dump\nCREATE TABLE t (a int);\nINSERT INTO t VALUES (1);\n").is_ok());
         // Postgres COPY data may start with a backslash.

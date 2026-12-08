@@ -87,5 +87,8 @@ test("a Sail project is previewed before it is imported", async ({ page }) => {
   await d.getByRole("button", { name: "Preview" }).click();
   await expect(d.getByLabel("Import plan")).toContainText("read-only");
   await d.getByRole("button", { name: "Import", exact: true }).click();
+  const confirm = dlg(page, "Import shop?");
+  await expect(confirm).toContainText("official postgres:17 image");
+  await confirm.getByRole("button", { name: "Trust and import" }).click();
   await expect(d.getByLabel("Import plan")).toContainText("Imported");
 });

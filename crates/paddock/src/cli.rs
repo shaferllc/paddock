@@ -907,6 +907,9 @@ pub enum Command {
         /// sail: the Paddock database service to load the data into.
         #[arg(long)]
         into: Option<String>,
+        /// sail: the token printed by a refused or --json run.
+        #[arg(long)]
+        approve: Option<String>,
         /// sail: point the project's .env at Paddock (a backup is kept).
         #[arg(long)]
         write_env: bool,

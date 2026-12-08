@@ -8047,6 +8047,7 @@ Options:
       --path <PATH>              Install/config directory of the other tool, if not in the usual place
       --config-dir <CONFIG_DIR>  Override $HOME for config/socket resolution (testing / sandboxes)
       --into <INTO>              sail: the Paddock database service to load the data into
+      --approve <APPROVE>        sail: the token printed by a refused or --json run
       --write-env                sail: point the project's .env at Paddock (a backup is kept)
       --match-tld                Also adopt the other tool's TLD as paddock's primary domain (with --apply)
   -h, --help                     Print help

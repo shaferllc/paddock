@@ -77,6 +77,17 @@ The folder is linked as a site with Sail's PHP version, and each MySQL, MariaDB
 or PostgreSQL database named in the compose file is copied into a running
 Paddock service of the same engine (`--into <service>` picks one).
 
+The compose file is treated as untrusted. `--apply` shows the images and data
+sources and asks first (scripts pass the printed `--approve` token). Paddock
+never runs the image the project names, only the official `postgres`, `mysql`
+or `mariadb` image matching the data (so data needing extensions such as
+pgvector or PostGIS cannot be dumped). Data folders must resolve inside the
+project; external volumes, and volumes created from another folder, are
+refused. A dump containing client commands or file/program access is refused,
+and it is loaded by a locked-afterwards user (`pdk_<database>`) that owns only
+that database. Triggers and functions in the data still run with the rights of
+whoever uses them, as with any imported database.
+
 The source is only read: its volume is mounted read-only and copied into a
 temporary volume, a temporary server with no network dumps that copy, and both
 are removed afterwards (they carry the label `dev.paddock.import=1` if an

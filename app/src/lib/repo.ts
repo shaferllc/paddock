@@ -98,9 +98,17 @@ export function openSailImport() {
   const go = async (apply: boolean) => {
     const path = dir.value.trim();
     if (!path) { toast("Enter the project folder.", "bad"); return; }
-    out.textContent = apply ? "Importing…" : "Reading…";
     try {
-      out.textContent = await run(["import", "sail", "--path", path, ...(apply ? ["--apply", ...(writeEnv ? ["--write-env"] : [])] : [])]);
+      let approve = "";
+      if (apply) {
+        const plan = await json<Row>(["import", "sail", "--path", path]);
+        const dbs = (plan.databases as Row[]).map((db) => `${db.database}: ${db.engine} data from ${db.source}, opened with the official ${db.image} image`);
+        const ok = await confirmDialog({ title: `Import ${plan.site}?`, message: `${dbs.join(". ") || "No database data."} Only continue if you trust this project.`, confirm: "Trust and import" });
+        if (!ok) return;
+        approve = plan.approve;
+      }
+      out.textContent = apply ? "Importing…" : "Reading…";
+      out.textContent = await run(["import", "sail", "--path", path, ...(apply ? ["--apply", "--approve", approve, ...(writeEnv ? ["--write-env"] : [])] : [])]);
       if (apply) { invalidate(); app.reload(); }
     } catch (e) { out.textContent = friendly(e).message; }
   };
