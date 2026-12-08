@@ -4,6 +4,7 @@ import { icon } from "../lib/icons";
 import { openTool, friendly } from "../lib/api";
 import { app } from "../lib/ctx";
 import { registerCommands, type Cmd } from "../lib/palette";
+import { startTour } from "./tour";
 import { walkAction, walkCheck, type ActionResult, type CheckResult } from "../lib/walkthrough-api";
 import type { Screen } from "../lib/types";
 import { SECTIONS, STEPS, type Step, type StepAction } from "./walkthrough-steps";
@@ -197,6 +198,7 @@ async function walkthroughScreen(): Promise<Node> {
   paintRail(); paintCard();
   root.append(
     heroHead("bug", "Walkthrough", "Try every debug tool once, with a check that the data really arrived. Your results are saved as you go.",
+      btn("Guided tour", () => startTour(), { icon: "arrow", kind: "primary", title: "Go through every screen and comment on each. Resumes where you left off." }),
       btn("Set up demo data", link, { icon: "play", kind: "soft", title: "Link every demo-* app under ~/Projects/Apps/paddock-demos" }),
       btn("Set up + run all", () => runAll(true), { icon: "play", kind: "primary", title: "Runs every step's setup button, then every check" }),
       btn("Run all checks", () => runAll(false), { icon: "refresh" }),

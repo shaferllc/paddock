@@ -682,6 +682,59 @@ async fn open_tool(app: tauri::AppHandle, tool: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || open_tool_window(&app, &tool)).await.map_err(|e| e.to_string())?
 }
 
+/// Daemon pages only the guided tour opens: the front page and the dashboard (which asks for its own token).
+const TOUR_PAGES: &[(&str, &str, &str)] = &[("hub", "Tool hub", "/"), ("dashboard", "Dashboard", "/dashboard")];
+
+fn tour_url(tool: &str, token: Option<&str>) -> Result<(&'static str, String), String> {
+    match TOUR_PAGES.iter().find(|p| p.0 == tool) {
+        Some(&(_, title, path)) => Ok((title, format!("http://{DUMPS_ADDR}{path}"))),
+        None => tool_url(tool, token),
+    }
+}
+
+/// The part of the main window (logical x, y, width, height) that the tour panel leaves free.
+fn beside_panel((x, y, w, h): (f64, f64, f64, f64), side: &str, panel: f64) -> (f64, f64, f64, f64) {
+    match side {
+        "left" => (x + panel, y, (w - panel).max(200.0), h),
+        "bottom" => (x, y, w, (h - panel).max(200.0)),
+        _ => (x, y, (w - panel).max(200.0), h),
+    }
+}
+
+/// Close the tour's window and, when `tool` is given, open that page over the app but beside the panel.
+/// A child of the main window, so it stays in front while the person types in the panel.
+#[tauri::command]
+async fn tour_window(app: tauri::AppHandle, tool: Option<String>, side: String, panel: f64) -> Result<(), String> {
+    for (label, w) in app.webview_windows() {
+        if label.starts_with("tour-") {
+            let _ = w.destroy();
+        }
+    }
+    let Some(tool) = tool else { return Ok(()) };
+    if !daemon_up() {
+        return Err("paddockd isn't running, so this page can't be shown.".into());
+    }
+    let (title, url) = tour_url(&tool, read_token().as_deref())?;
+    let main = app.get_webview_window("main").ok_or("no main window")?;
+    let scale = main.scale_factor().map_err(|e| e.to_string())?;
+    let at = main.inner_position().map_err(|e| e.to_string())?.to_logical::<f64>(scale);
+    let size = main.inner_size().map_err(|e| e.to_string())?.to_logical::<f64>(scale);
+    let (x, y, w, h) = beside_panel((at.x, at.y, size.width, size.height), &side, panel);
+    // A fresh label each time: the destroyed window may not be gone yet.
+    let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let url = url.parse().map_err(|_| "bad tool url".to_string())?;
+    WebviewWindowBuilder::new(&app, format!("tour-{tool}-{stamp}"), WebviewUrl::External(url))
+        .title(format!("Paddock · {title}"))
+        .inner_size(w, h)
+        .position(x, y)
+        .focused(false)
+        .parent(&main)
+        .map_err(|e| e.to_string())?
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// Item count of a JSON array body; anything else is `None`.
 fn count_json(body: &str) -> Option<usize> {
     serde_json::from_str::<Value>(body.trim()).ok()?.as_array().map(Vec::len)
@@ -755,7 +808,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             paddock_json, paddock_run, paddock_stream, paddock_cancel, pick_folder, open_path, run_fix, paddock_has, paddock_path, dumps_snapshot, open_tool, tool_counts,
             dpl_json, dpl_run, dpl_has, dpl_path, wp_read, wp_act, wp_import, open_wp_admin, pick_dump,
-            walkthrough::walkthrough_action, walkthrough::walkthrough_check, walkthrough::walkthrough_save, walkthrough::walkthrough_load
+            walkthrough::walkthrough_action, walkthrough::walkthrough_check, walkthrough::walkthrough_save, walkthrough::walkthrough_load,
+            walkthrough::tour_save, walkthrough::tour_load, tour_window
         ])
         .setup(|app| {
             spawn_alert_notifier();
@@ -821,6 +875,33 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tour_covers_every_daemon_page() {
+        let stops = include_str!("../../src/screens/tour-stops.ts");
+        for id in TOOLS.iter().map(|t| t.0).chain(TOUR_PAGES.iter().map(|p| p.0)) {
+            assert!(stops.contains(&format!("tool(\"{id}\"")), "no tour stop for the daemon page `{id}`");
+        }
+        // A new page in the daemon needs a way for the tour to open it.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/paddockd/src");
+        for f in std::fs::read_dir(dir).unwrap() {
+            let path = f.unwrap().path();
+            if path.extension().is_some_and(|e| e == "html") {
+                let name = path.file_stem().unwrap().to_str().unwrap();
+                let id = if name == "dumpview" { "dumps-view" } else { name };
+                assert!(tour_url(id, Some("ab")).is_ok(), "daemon page {name}.html isn't in TOOLS or TOUR_PAGES");
+            }
+        }
+    }
+
+    #[test]
+    fn tour_window_leaves_the_panel_uncovered() {
+        let main = (10.0, 20.0, 900.0, 560.0);
+        assert_eq!(beside_panel(main, "right", 300.0), (10.0, 20.0, 600.0, 560.0));
+        assert_eq!(beside_panel(main, "left", 300.0), (310.0, 20.0, 600.0, 560.0));
+        assert_eq!(beside_panel(main, "bottom", 230.0), (10.0, 20.0, 900.0, 330.0));
+    }
+
 
     #[test]
     fn tool_urls() {

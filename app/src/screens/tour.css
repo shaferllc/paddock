@@ -1,0 +1,52 @@
+/* The panel never overlaps the app: the shell, dialogs and toasts give up its strip. */
+body { --tour-l: 0px; --tour-r: 0px; --tour-b: 0px; }
+body.tour-right { --tour-r: 300px; }
+body.tour-left { --tour-l: 300px; }
+body.tour-bottom { --tour-b: 230px; }
+body.tour-collapsed.tour-right { --tour-r: 44px; }
+body.tour-collapsed.tour-left { --tour-l: 44px; }
+body.tour-collapsed.tour-bottom { --tour-b: 44px; }
+body.tour-on .shell { margin-left: var(--tour-l); margin-right: var(--tour-r); height: calc(100vh - var(--tour-b)); }
+
+body.tour-on dialog.dlg, body.tour-on dialog.palette { position: fixed; z-index: 100; top: 0; bottom: var(--tour-b); left: var(--tour-l); right: var(--tour-r); margin: auto; height: fit-content;
+  max-width: calc(100vw - var(--tour-l) - var(--tour-r) - 16px); max-height: calc(100vh - var(--tour-b) - 16px); box-shadow: 0 0 0 1px var(--line), var(--shadow-3); }
+body.tour-on dialog.dlg.side { margin: 0 0 0 auto; height: auto; max-height: none; max-width: calc(100vw - var(--tour-l) - var(--tour-r)); }
+body.tour-on dialog.palette { top: 12px; bottom: auto; }
+body.tour-on .toasts { right: calc(16px + var(--tour-r)); bottom: calc(16px + var(--tour-b)); width: min(380px, calc(100vw - 32px - var(--tour-l) - var(--tour-r))); }
+
+.tour { position: fixed; z-index: 150; display: flex; flex-direction: column; gap: 8px; padding: 10px; overflow-y: auto; background: var(--surface-2); color: var(--text); border: 0 solid var(--line); outline: none; }
+.tour-right .tour { top: 0; bottom: 0; right: 0; width: var(--tour-r); border-left-width: 1px; }
+.tour-left .tour { top: 0; bottom: 0; left: 0; width: var(--tour-l); border-right-width: 1px; }
+.tour-bottom .tour { left: 0; right: 0; bottom: 0; height: var(--tour-b); border-top-width: 1px; }
+.tour-collapsed .tour { padding: 6px; align-items: center; overflow: hidden; }
+.tour-head, .tour-nav, .tour-marks { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.tour .grow { flex: 1; }
+.tour-jump { width: 100%; flex: none; }
+.tour h2 { font-size: var(--fs-md); margin: 0 0 4px; overflow-wrap: anywhere; }
+.tour p { margin: 0; font-size: var(--fs-sm); }
+.tour-note { margin-top: 6px !important; color: var(--warn); }
+.tour-marks .btn { flex: 1; justify-content: center; white-space: nowrap; }
+.tour-marks .btn[aria-pressed="true"] { background: var(--accent-soft); outline: 2px solid var(--accent); }
+.tour-text { flex: 1; min-height: 80px; width: 100%; resize: none; padding: 8px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.tour-where, .tour-keys { font-size: 11px !important; overflow-wrap: anywhere; }
+
+/* Docked along the bottom: two columns. */
+.tour-bottom:not(.tour-collapsed) .tour { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto minmax(0, 1fr) auto; grid-auto-flow: row; column-gap: 12px; }
+.tour-bottom:not(.tour-collapsed) .tour-head { grid-area: 1 / 1; }
+.tour-bottom:not(.tour-collapsed) .tour-jump { grid-area: 2 / 1; }
+.tour-bottom:not(.tour-collapsed) .tour-about { grid-area: 3 / 1; overflow-y: auto; }
+.tour-bottom:not(.tour-collapsed) .tour-nav { grid-area: 4 / 1; }
+.tour-bottom:not(.tour-collapsed) .tour-marks { grid-area: 1 / 2; }
+.tour-bottom:not(.tour-collapsed) .tour-text { grid-area: 2 / 2 / span 2; min-height: 0; }
+.tour-bottom:not(.tour-collapsed) .tour-where { grid-area: 4 / 2; }
+.tour-bottom:not(.tour-collapsed) .tour-keys { display: none; }
+
+/* Less room for the app: the sidebar goes icon-only and wide grids fold. */
+@media (max-width: 1200px) {
+  body.tour-right, body.tour-left { --sidebar-w: 64px; }
+  body:is(.tour-right, .tour-left) :is(.brand-name, .search-trigger .grow, .search-trigger .kbds, .nav-item span, .health .txt) { display: none; }
+  body:is(.tour-right, .tour-left) .nav-item { justify-content: center; padding: 0; }
+  body:is(.tour-right, .tour-left) .split { grid-template-columns: 1fr; }
+  body:is(.tour-right, .tour-left) .grid.cols-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  body:is(.tour-right, .tour-left) .hero { flex-wrap: wrap; }
+}
