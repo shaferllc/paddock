@@ -3498,8 +3498,9 @@ pub struct BoxCreate {
     pub cpus: String,
     #[arg(long, default_value = "4g")]
     pub memory: String,
-    #[arg(long, default_value = "docker", value_parser = ["docker", "apple"])]
-    pub backend: String,
+    /// Engine (default: `[boxes] backend` in config.toml, else Docker, else Podman).
+    #[arg(long, value_parser = ["docker", "podman", "apple"])]
+    pub backend: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]

@@ -480,11 +480,12 @@ fn names_hosts_paths_and_ports() {
 #[test]
 fn the_box_is_run_without_mounts_capabilities_or_secrets() {
     let docker = Docker {
+        engine: crate::containers::Engine::Docker,
         bin: "docker".into(),
         label: None,
     };
     let m = meta(Path::new("/tmp/x"), "abc");
-    let args = docker.box_args(&m, "img").join(" ");
+    let args = docker.box_args(&m, "img", None).join(" ");
     for want in [
         "--cap-drop ALL",
         "no-new-privileges",
@@ -544,7 +545,9 @@ fn box_databases_load_and_roll_back_on_a_real_engine() {
             version: None,
             redacted: true,
         });
-        let be = Docker::default();
+        let engine_name = std::env::var("PADDOCK_BOX_ENGINE").unwrap_or_else(|_| "docker".into());
+        let be = Docker::new(engine_name.parse().unwrap());
+        m.backend = engine_name;
         let req = Create {
             meta: m,
             seed: Some(seed),
@@ -571,7 +574,17 @@ fn box_databases_load_and_roll_back_on_a_real_engine() {
         sql("drop table t");
         let reset = be.db_load(&m, &dir(Some(home), name).unwrap().join("seed.sql"));
         let after = sql("select sum(v) from t");
+        // The database server runs what the box tells it to: on Podman its IPv6
+        // must be off like the box's (see `PODMAN_SEALED`).
+        let ipv6_off = Command::new(&be.bin)
+            .args(["exec", &format!("{}-db", m.id()), "cat"])
+            .arg("/proc/sys/net/ipv6/conf/all/disable_ipv6")
+            .output()
+            .unwrap();
         discard(Some(home), &be, &m).unwrap();
+        if m.backend == "podman" {
+            assert_eq!(ipv6_off.stdout, b"1\n", "{engine}");
+        }
         reset.unwrap();
         assert_eq!((first.as_str(), after.as_str()), ("7", "7"), "{engine}");
     }

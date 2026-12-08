@@ -24,7 +24,7 @@ async function boxesScreen(): Promise<Node> {
   return h("div", {},
     heroHead("box", "Boxes", "A throwaway, isolated copy of a site for a coding agent. Keep its work as a branch, or discard it.", add),
     boxes.length ? listCard(...boxes.map(row))
-      : card(empty("box", "No boxes yet", "A box gets a copy of the code and database and cannot see your other files or services. Needs Docker or OrbStack.", btn("New box", () => createDialog(), { kind: "primary", icon: "plus" }))));
+      : card(empty("box", "No boxes yet", "A box gets a copy of the code and database and cannot see your other files or services. Needs Docker, OrbStack or Podman.", btn("New box", () => createDialog(), { kind: "primary", icon: "plus" }))));
 }
 
 async function createDialog() {
@@ -35,20 +35,21 @@ async function createDialog() {
   const db = select({ aria: "Database", options: [{ value: "copy", label: "A copy with passwords, tokens and emails redacted" }, { value: "raw", label: "An exact copy, including real data" }, { value: "none", label: "No database" }] });
   const runtime = select({ aria: "Runtime", options: ["base", "php", "node", "python", "ruby", "go", "rust"] });
   const agent = select({ aria: "Agent", options: [{ value: "", label: "None (install it yourself)" }, { value: "claude", label: "Claude Code" }, { value: "codex", label: "Codex" }] });
+  const engine = select({ aria: "Engine", options: [{ value: "", label: "Default" }, { value: "docker", label: "Docker or OrbStack" }, { value: "podman", label: "Podman" }] });
   const dbField = field("Database", db), runtimeField = field("Runtime", runtime);
   // "" is the empty box.
   const paint = () => { dbField.style.display = site.value ? "" : "none"; runtimeField.style.display = site.value ? "none" : ""; };
   const create = async () => {
     const t = task.value.trim();
     if (!t) { task.focus(); return; }
-    const args = ["box", "create", `--net=${net.value}`, ...(agent.value ? [`--agent=${agent.value}`] : []),
+    const args = ["box", "create", `--net=${net.value}`, ...(agent.value ? [`--agent=${agent.value}`] : []), ...(engine.value ? [`--backend=${engine.value}`] : []),
       ...(site.value ? [`--db=${db.value}`, "--site-only", "--", site.value, t] : ["--empty", `--runtime=${runtime.value}`, "--", t])];
     d.close();
     toast("Building the box. The first one for a runtime takes a few minutes.");
     await act(() => run(args), "Box is up");
   };
   const d = dialog({ title: "New box", sub: "Secrets in .env are left out. Nothing of your Mac is mounted.",
-    body: h("div", { class: "grid" }, field("Site", site), field("Task", task), field("Network", net), dbField, runtimeField, field("Agent", agent)),
+    body: h("div", { class: "grid" }, field("Site", site), field("Task", task), field("Network", net), dbField, runtimeField, field("Agent", agent), field("Engine", engine)),
     actions: [btn("Cancel", () => d.close(), { kind: "ghost" }), btn("Create", create, { kind: "primary" })] });
   paint();
 }

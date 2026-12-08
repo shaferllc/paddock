@@ -174,6 +174,22 @@ pub struct LocalConfig {
     /// N+1 / slow query / slow route thresholds (`[detector]`).
     #[serde(skip_serializing_if = "DetectorConfig::is_default")]
     pub detector: DetectorConfig,
+    /// `[boxes]`: preferences for `paddock box`.
+    #[serde(skip_serializing_if = "BoxesConfig::is_default")]
+    pub boxes: BoxesConfig,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BoxesConfig {
+    /// `"docker"` or `"podman"`: the engine for new boxes without `--backend`.
+    pub backend: Option<String>,
+}
+
+impl BoxesConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// `[detector]` in the config file. Every key is optional; out-of-range values

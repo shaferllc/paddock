@@ -466,7 +466,7 @@ Options:
       --memory <MEMORY>
           [default: 4g]
       --backend <BACKEND>
-          [default: docker] [possible values: docker, apple]
+          Engine (default: `[boxes] backend` in config.toml, else Docker, else Podman) [possible values: docker, podman, apple]
   -h, --help
           Print help
 ```

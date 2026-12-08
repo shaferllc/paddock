@@ -132,7 +132,7 @@ pub fn run_agent(home: Option<&str>, id: &str, cmd: BoxCmd) -> Result<()> {
                     || !a.agent.is_empty()
                     || a.serve.is_some()
                     || a.runtime_version.is_some()
-                    || a.backend != "docker"
+                    || a.backend.as_deref() == Some("apple")
                 {
                     bail!("an agent's box is off or allow-list, with a redacted or no database, and nothing of yours");
                 }
@@ -352,7 +352,11 @@ fn check_pass(names: &[String]) -> Result<()> {
             bail!("--pass takes a variable name, not `NAME=value`");
         }
         let upper = n.to_ascii_uppercase();
-        if upper.starts_with("PADDOCK") || upper.starts_with("DOCKER") || upper == "SSH_AUTH_SOCK" {
+        if upper.starts_with("PADDOCK") || upper.starts_with("DOCKER")
+            // CONTAINER_HOST, _SSHKEY, _CONNECTION, _PASSPHRASE: Podman's.
+            || upper.starts_with("CONTAINER_")
+            || upper == "SSH_AUTH_SOCK"
+        {
             bail!("`{n}` controls this machine and is never passed into a box");
         }
         if std::env::var_os(n).is_none() {
@@ -626,7 +630,11 @@ fn create(home: Option<&str>, a: BoxCreate, as_json: bool, creator: Option<Strin
         );
     }
     let net = Net::parse(&a.net)?;
-    let be = boxes::backend(&a.backend)?;
+    let be = boxes::backend(
+        a.backend
+            .as_deref()
+            .unwrap_or_else(|| boxes::default_backend(config.boxes.backend.as_deref())),
+    )?;
     // Before any copying: a mode that can't be enforced is refused.
     be.supports(net)?;
     let mut allow: Vec<String> = boxes::DEFAULT_ALLOW.iter().map(|s| s.to_string()).collect();
@@ -1140,6 +1148,10 @@ mod tests {
         for n in [
             "PADDOCK_API_TOKEN",
             "DOCKER_HOST",
+            "CONTAINER_HOST",
+            "CONTAINER_SSHKEY",
+            "CONTAINER_CONNECTION",
+            "CONTAINER_PASSPHRASE",
             "SSH_AUTH_SOCK",
             "A=b",
             "",

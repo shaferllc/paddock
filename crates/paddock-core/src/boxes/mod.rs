@@ -9,7 +9,7 @@ pub mod agent;
 pub mod code;
 mod engine;
 
-pub use engine::{backend, dockerfile, Apple, Backend, Docker};
+pub use engine::{backend, default_backend, dockerfile, Apple, Backend, Docker};
 
 use std::path::{Path, PathBuf};
 
