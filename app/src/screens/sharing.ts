@@ -14,8 +14,8 @@ import { act, app } from "../lib/ctx";
 import { pre } from "../lib/ui";
 import { registerCommands, type Cmd } from "../lib/palette";
 
-type Mode = "jetty" | "cf-quick" | "cf-named";
-const MODES: { id: Mode; label: string }[] = [{ id: "jetty", label: "Jetty" }, { id: "cf-quick", label: "Cloudflare quick" }, { id: "cf-named", label: "Cloudflare named" }];
+type Mode = "jetty" | "cf-quick" | "cf-named" | "ngrok" | "expose" | "pinggy";
+const MODES: { id: Mode; label: string }[] = [{ id: "jetty", label: "Jetty" }, { id: "cf-quick", label: "Cloudflare quick" }, { id: "cf-named", label: "Cloudflare named" }, { id: "ngrok", label: "ngrok" }, { id: "expose", label: "Expose" }, { id: "pinggy", label: "Pinggy" }];
 const EXPIRY = [{ value: "", label: "Never" }, { value: "30m", label: "In 30 minutes" }, { value: "2h", label: "In 2 hours" }, { value: "8h", label: "In 8 hours" }, { value: "1d", label: "In a day" }];
 
 const INSTALL_CF = "brew install cloudflared";
@@ -38,7 +38,8 @@ registerCommands((): Cmd[] => [
 
 const stateTone = (s: string): Tone => (s === "live" ? "ok" : s === "failed" ? "bad" : "warn");
 const stateLabel = (s: string) => ({ live: "Live", connecting: "Connecting", reconnecting: "Reconnecting", failed: "Gave up" } as Record<string, string>)[s] ?? s;
-const providerLabel = (s: Row) => (s.provider === "jetty" ? "Jetty" : s.mode === "named" ? "Cloudflare named" : "Cloudflare quick");
+const AGENTS: Record<string, string> = { ngrok: "ngrok", expose: "Expose", pinggy: "Pinggy" };
+const providerLabel = (s: Row) => AGENTS[s.provider] ?? (s.provider === "jetty" ? "Jetty" : s.mode === "named" ? "Cloudflare named" : "Cloudflare quick");
 
 /** "1h 59m" until a unix-seconds time, or "" if it has passed. */
 export function until(at: number | null | undefined, nowMs = Date.now()): string {
@@ -169,7 +170,8 @@ export async function sharingScreen(): Promise<Node> {
     ...(wantAuth ? [field("Username", authUser)] : []), field("Stop sharing automatically", expiry, "Off by default."));
 
   const paint = () => {
-    const blocked = (mode !== "jetty" && cfMissing) || (mode === "cf-named" && tokenMissing) || (mode === "jetty" && jettyMissing);
+    const agent = AGENTS[mode] ? providers.find((p) => p.id === mode) : undefined;
+    const blocked = (agent && !agent.installed) || (mode.startsWith("cf-") && cfMissing) || (mode === "cf-named" && tokenMissing) || (mode === "jetty" && jettyMissing);
     fields.replaceChildren(field("Which site", site, linked.length ? undefined : "Only linked sites can be shared."),
       ...(mode === "jetty" ? [field("Link name", label, "Becomes name.tunnels.usejetty.online. The name must be reserved for your crew.")]
         : mode === "cf-named" ? [field("Public hostname", hostname, "The hostname you mapped to the tunnel in Cloudflare.")] : []));
@@ -177,6 +179,9 @@ export async function sharingScreen(): Promise<Node> {
     if (mode === "jetty") {
       notes.push(callout("info", "A link that never changes", "Jetty serves the name your crew reserved, so what you shared last week still works."));
       if (jettyMissing) notes.push(callout("warn", "Jetty isn't installed", jetty?.hint ?? "Install cpx or the jetty CLI.", "composer global require cpx/cpx"));
+    } else if (AGENTS[mode]) {
+      notes.push(callout("info", `Shared with ${AGENTS[mode]}`, mode === "pinggy" ? "No account needed. Free links change on every restart and expire after an hour." : `Uses your own ${AGENTS[mode]} login. Paddock stores no token for it.`));
+      if (agent && !agent.installed) notes.push(callout("warn", `${AGENTS[mode]} isn't installed`, agent.hint ?? "Install it, then come back."));
     } else {
       if (cfMissing) notes.push(callout("warn", "cloudflared isn't installed", "Install it, then come back. Paddock never installs it for you.", INSTALL_CF));
       if (mode === "cf-quick") notes.push(callout("info", "The link changes every time it restarts", "No account needed. Good for a quick look; share the new link whenever the tunnel reconnects."));
@@ -194,7 +199,7 @@ export async function sharingScreen(): Promise<Node> {
     if (!linked.length) return;
     if (mode === "jetty" && !label.value.trim()) { toast("Pick a name for the link first.", "bad"); label.focus(); return; }
     if (mode === "cf-named" && !hostname.value.trim()) { toast("Enter the hostname you set up in Cloudflare.", "bad"); hostname.focus(); return; }
-    const args = ["share", "on", site.value, ...(mode === "jetty" ? ["--provider", "jetty", "--label", label.value.trim()] : ["--provider", "cloudflare", ...(mode === "cf-named" ? ["--hostname", hostname.value.trim()] : [])])];
+    const args = ["share", "on", site.value, ...(AGENTS[mode] ? ["--provider", mode] : mode === "jetty" ? ["--provider", "jetty", "--label", label.value.trim()] : ["--provider", "cloudflare", ...(mode === "cf-named" ? ["--hostname", hostname.value.trim()] : [])])];
     const user = authUser.value.trim() || "paddock";
     if (wantAuth) args.push("--auth", user);
     if (expiry.value) args.push("--expires", expiry.value);

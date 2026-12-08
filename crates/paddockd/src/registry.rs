@@ -598,7 +598,34 @@ impl Registry {
                     None => (sh::QUICK_MARKER.to_string(), sh::PROVIDER_CLOUDFLARE),
                 }
             }
-            other => anyhow::bail!("unknown provider `{other}` — use `jetty` or `cloudflare`"),
+            other => {
+                let Some(tool) = sh::AGENTS.into_iter().find(|a| *a == other) else {
+                    anyhow::bail!(
+                        "unknown provider `{other}` — use jetty, cloudflare, ngrok, expose or pinggy"
+                    )
+                };
+                if crate::jetty::agent_bin(tool).is_none() {
+                    anyhow::bail!("{}", crate::jetty::install_hint(tool));
+                }
+                let given =
+                    |v: Option<&str>| v.map(|v| v.trim().to_lowercase()).filter(|v| !v.is_empty());
+                let name = match (tool, given(label), given(hostname)) {
+                    (_, None, None) => None,
+                    (sh::PROVIDER_NGROK, None, Some(h)) if sh::valid_hostname(&h) => Some(h),
+                    (sh::PROVIDER_EXPOSE, Some(l), None)
+                        if l.len() <= 63
+                            && !l.starts_with('-')
+                            && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') =>
+                    {
+                        Some(l)
+                    }
+                    _ => anyhow::bail!(
+                        "ngrok takes --hostname (a domain on your account), Expose takes --label \
+                         (a subdomain), Pinggy takes neither"
+                    ),
+                };
+                (name.unwrap_or_else(|| sh::QUICK_MARKER.to_string()), tool)
+            }
         };
 
         let (new_auth, password) = match auth {
@@ -625,6 +652,13 @@ impl Registry {
         self.reconcile();
 
         let (message, url) = match (provider, share.as_str()) {
+            (p, _) if sh::AGENTS.contains(&p) => (
+                format!(
+                    "`{site}` is being shared through {p}. The URL appears in `paddock share` in \
+                     a few seconds."
+                ),
+                None,
+            ),
             (sh::PROVIDER_JETTY, l) => {
                 let url = format!("https://{l}.tunnels.usejetty.online");
                 (format!("`{site}` is shared at {url}"), Some(url))

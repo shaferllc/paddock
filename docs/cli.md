@@ -3140,7 +3140,7 @@ Options:
       --provider <PROVIDER>
           Tunnel provider (default: jetty)
 
-          [possible values: jetty, cloudflare]
+          [possible values: jetty, cloudflare, ngrok, expose, pinggy]
 
       --json
           Emit raw JSON instead of tables (dply commands)

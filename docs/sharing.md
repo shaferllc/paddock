@@ -42,3 +42,20 @@ hostname's service in Cloudflare at `http://127.0.0.1:<paddock http port>`.
   untouched.
 * Sites marked secure are not redirected to `https://<site>.test` while shared:
   the tunnel edge already terminates TLS.
+
+## ngrok, Expose and Pinggy
+
+```bash
+paddock share on shop --provider ngrok                      # random URL
+paddock share on shop --provider ngrok --hostname me.ngrok.app
+paddock share on shop --provider expose --label shop-demo
+paddock share on shop --provider pinggy
+```
+
+Each uses its own login (`ngrok config add-authtoken`, `expose token`); Paddock
+stores no credential for them. `--auth`, `--expires`, `share off`, `restart`
+and `logs` work as for the other providers.
+
+Pinggy is used without a token (a token would sit in `ssh`'s arguments, where
+other processes can read it). Its free tunnels end after an hour and come back
+with a new URL.

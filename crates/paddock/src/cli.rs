@@ -1859,7 +1859,7 @@ pub enum ShareCmd {
         #[arg(value_name = "LABEL")]
         label_pos: Option<String>,
         /// Tunnel provider (default: jetty).
-        #[arg(long, value_parser = ["jetty", "cloudflare"])]
+        #[arg(long, value_parser = ["jetty", "cloudflare", "ngrok", "expose", "pinggy"])]
         provider: Option<String>,
         /// Jetty reserved subdomain label. See `jetty domains`.
         #[arg(long)]

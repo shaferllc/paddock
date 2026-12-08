@@ -21,6 +21,13 @@ use serde::{Deserialize, Serialize};
 
 pub const PROVIDER_JETTY: &str = "jetty";
 pub const PROVIDER_CLOUDFLARE: &str = "cloudflare";
+pub const PROVIDER_NGROK: &str = "ngrok";
+pub const PROVIDER_EXPOSE: &str = "expose";
+pub const PROVIDER_PINGGY: &str = "pinggy";
+
+/// The providers that are one agent process announcing its own URL, and that
+/// keep their own login (Paddock stores no credential for them).
+pub const AGENTS: [&str; 3] = [PROVIDER_NGROK, PROVIDER_EXPOSE, PROVIDER_PINGGY];
 
 /// Keychain service name for the Cloudflare connector token.
 pub const KEYCHAIN_SERVICE: &str = "paddock-cloudflared";
