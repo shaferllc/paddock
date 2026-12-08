@@ -205,6 +205,75 @@ pub fn is_system_db(name: &str) -> bool {
     )
 }
 
+// ------------------------------------------------------------- db shell
+
+/// Whether `program` is a database client `paddock db shell` may run: an
+/// absolute path to this engine's client, directly inside a folder engines are
+/// installed in. The path comes from the daemon over its socket, so the CLI
+/// never runs whatever it happens to be told.
+pub fn trusted_client(program: &Path, def: &ServiceDef, engines_root: &Path) -> bool {
+    use std::path::Component;
+    let names: &[&str] = match def.conn {
+        Conn::Pgsql => &["psql"],
+        Conn::Mysql(_) => &["mysql", "mariadb"],
+        _ => return false,
+    };
+    let plain = program
+        .components()
+        .all(|c| !matches!(c, Component::ParentDir | Component::CurDir));
+    let (Some(name), Some(dir)) = (
+        program.file_name().and_then(|n| n.to_str()),
+        program.parent(),
+    ) else {
+        return false;
+    };
+    if !program.is_absolute() || !plain || !names.contains(&name) {
+        return false;
+    }
+    if ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
+        .iter()
+        .any(|d| dir == Path::new(d))
+    {
+        return true;
+    }
+    // `<root>/<version or keg>/bin`
+    let versioned = |root: &Path| {
+        dir.file_name().is_some_and(|n| n == "bin")
+            && dir.parent().and_then(Path::parent) == Some(root)
+    };
+    let keg = dir
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|n| n.to_str())
+        .is_some_and(|k| k.starts_with(def.keg_prefix));
+    versioned(&engines_root.join(def.name))
+        || (keg
+            && ["/opt/homebrew/opt", "/usr/local/opt"]
+                .iter()
+                .any(|r| versioned(Path::new(r))))
+        || def
+            .dbngin_dirs
+            .iter()
+            .any(|s| versioned(&Path::new("/Users/Shared/DBngin").join(s)))
+        // Debian and Ubuntu: /usr/lib/postgresql/<version>/bin
+        || versioned(Path::new("/usr/lib/postgresql"))
+}
+
+/// The client's arguments. Built here, never taken from the daemon, and the
+/// database only as `--x=name`, so it can't become an option of its own.
+pub fn shell_args(def: &ServiceDef, port: u16, database: Option<&str>) -> Vec<String> {
+    let pg = matches!(def.conn, Conn::Pgsql);
+    let mut args: Vec<String> = ["-h", "127.0.0.1", if pg { "-p" } else { "-P" }]
+        .map(String::from)
+        .to_vec();
+    args.push(port.to_string());
+    args.extend(["-U", if pg { "postgres" } else { "root" }].map(String::from));
+    args.extend(database.map(|d| {
+        format!("--{}={d}", if pg { "dbname" } else { "database" })
+    }));
+    args
+}
+
 // ------------------------------------------------------- names and sizes
 
 /// A free instance name for a clone of `base`: `base-copy`, `base-copy-2`, ...
@@ -292,6 +361,37 @@ pub fn external_name(def: &ServiceDef, port: u16) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn db_shell_runs_only_known_clients_with_our_own_arguments() {
+        let pg = def("postgres");
+        let root = Path::new("/h/.paddock/engines");
+        let ok = |p: &str| super::trusted_client(Path::new(p), pg, root);
+        for good in [
+            "/opt/homebrew/opt/postgresql@17/bin/psql",
+            "/h/.paddock/engines/postgres/17/bin/psql",
+            "/Users/Shared/DBngin/postgresql/17.0/bin/psql",
+            "/usr/local/bin/psql",
+        ] {
+            assert!(ok(good), "{good}");
+        }
+        for bad in [
+            "/bin/sh",
+            "psql",
+            "./psql",
+            "/tmp/psql",
+            "/opt/homebrew/opt/evil/bin/psql",
+            "/opt/homebrew/opt/postgresql@17/bin/pg_ctl",
+            "/opt/homebrew/opt/postgresql@17/bin/../../../../tmp/psql",
+            "/h/.paddock/engines/postgres/17/bin/psql -c",
+        ] {
+            assert!(!ok(bad), "{bad}");
+        }
+        assert!(!super::trusted_client(Path::new("/usr/local/bin/mysql"), pg, root));
+        let args = super::shell_args(pg, 5433, Some("shop"));
+        assert_eq!(args.last().unwrap(), "--dbname=shop");
+        assert_eq!(args.len(), 7);
+    }
+
     use super::*;
 
     fn def(n: &str) -> &'static ServiceDef {
