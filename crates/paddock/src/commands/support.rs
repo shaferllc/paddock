@@ -59,15 +59,23 @@ fn report_text(home: Option<&str>) -> Result<String> {
             s.engine, s.version, s.port
         ));
     }
-    for log in ["paddockd.out.log", "paddockd.err.log"] {
+    let paths_of: Vec<PathBuf> = sites.iter().map(|s| s.path.clone()).collect();
+    let secrets = scrub::secret_words(home, &paths_of)
+        .map_err(|e| anyhow::anyhow!("no report written: can't check for credentials: {e}"))?;
+    if secrets.incomplete {
+        out.push_str("\n== Logs ==\n(left out: some Paddock state files were too large or unreadable to check for credentials)\n");
+    }
+    for log in ["paddockd.out.log", "paddockd.err.log"]
+        .into_iter()
+        .filter(|_| !secrets.incomplete)
+    {
         out.push_str(&format!(
             "\n== {log} (last lines) ==\n{}\n",
             tail(&paths::logs_dir(home)?.join(log), 150)
         ));
     }
 
-    let paths_of: Vec<PathBuf> = sites.iter().map(|s| s.path.clone()).collect();
-    let mut known = scrub::secret_words(home, &paths_of);
+    let mut known = secrets.words;
     // Site names can be client names; hide them too.
     known.extend(sites.iter().map(|s| s.name.clone()));
     let user_home = paths::home(home)?;
