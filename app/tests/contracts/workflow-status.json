@@ -2,11 +2,13 @@
   "env_plan": {
     "changes": [],
     "diff": "",
-    "notes": []
+    "notes": [
+      "Redis is running; switch with QUEUE_CONNECTION=redis if you want it (not changed)."
+    ]
   },
   "path": "<SANDBOX>/sites/shop",
   "pending_migrations": null,
-  "redis_running": false,
+  "redis_running": true,
   "report": {
     "categories": [],
     "checks": [],

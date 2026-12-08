@@ -2,19 +2,19 @@
   "events": [
     {
       "kind": "daemon.start",
-      "msg": "paddockd 0.6.0",
+      "msg": "paddockd 0.5.3",
       "ts": 0
     },
     {
       "kind": "reconcile",
       "ms": 0,
-      "msg": "reconciled in 930 ms",
+      "msg": "reconciled in 866 ms",
       "ts": 0
     },
     {
       "kind": "reconcile",
       "ms": 0,
-      "msg": "reconciled in 138 ms",
+      "msg": "reconciled in 36 ms",
       "ts": 0
     }
   ],

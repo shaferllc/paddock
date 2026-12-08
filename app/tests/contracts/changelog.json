@@ -4,37 +4,9 @@
     "sections": [
       {
         "items": [
-          "Worktree auto-start (`paddock worktree auto on <site>`, opt-in): a `git worktree add` is served as `<branch>.<site>.test` and gets the site's workers; repository-defined workers still wait for approval.",
-          "Pause a site (`paddock pause` / `unpause`, or the switch in its panel): it answers 503 and everything Paddock runs for it stops, with settings kept.",
-          "Workers: `paddock worker` and the site's Server tab keep any long-running command up per site, from `[workers]` in `paddock.toml` (same approval as repo actions) or typed by you, with a Stripe webhook listener preset (`paddock worker stripe`). See `docs/repo-commands.md`."
-        ],
-        "name": "Added"
-      },
-      {
-        "items": [
-          "**Security change for MCP:** `start_service`, `stop_service` and `restart_service` are no longer available by default; they need `--allow-manage` or `--allow-actions`. The `api_site_set_runtime`, `api_site_dev_start`, `api_site_dev_restart`, `api_site_queue`, `api_site_schedule` and `api_site_reverb` tools are gone: they start project code without approval (use `api_repo_start`).",
-          "Tinker: running the same Go, Rust, Java or Swift code again reuses the build (from about 0.6-1 s to 0.04 s; Java about 0.12 s). Project-linked builds are always rebuilt.",
-          "Tinker: autocomplete for Python, JavaScript/TypeScript and Ruby, from runtime introspection that never evaluates your code; project imports and framework boot only once the project is trusted. `paddock tinker complete --lang`."
-        ],
-        "name": "Changed"
-      },
-      {
-        "items": [
-          "Tinker's build caches are capped (30 days unused, 5 GiB in total)."
-        ],
-        "name": "Changed"
-      }
-    ],
-    "version": "Unreleased"
-  },
-  {
-    "date": "2026-12-07",
-    "sections": [
-      {
-        "items": [
-          "Tinker speaks more than PHP: Python (Django, Flask, FastAPI), JavaScript and TypeScript (node, bun, deno), Ruby (Rails, Sinatra), Go, Rust, Java, Swift, Lua, Perl, Bash, SQL and (untested) Elixir, with the same structured results. `paddock tinker run --lang`, `paddock tinker languages`, a language picker in the app and on the web page. SQL is read-only unless writes are allowed (`--write`). Non-PHP code only touches a project after `paddock tinker trust <site>`. `docs/tinker-protocol.md` section 12, `docs/manual-tests/tinker-languages.md`.",
-          "`paddock export` / `import-setup` carry each site's project, group and links. Import re-validates everything (http/https only, length caps, normalised names), skips and reports bad entries instead of failing, and never overwrites a project, group or link you already have. Old setup files still import.",
-          "Real staging and production sites for three more tools (`docs/environments.md`, `docs/manual-tests/environments.md`): the page-speed audit (`paddock lighthouse <site> --env staging|production --i-own-this`, or `--url`; the page has an Environment menu and shows the target and its badge; `--full` runs the real Lighthouse with Chrome pinned to the checked address), webhook replay (`paddock webhooks replay <id> --env ... --preview`, then `--confirm-host <host>`; exact-request preview, the host typed back, cookies/authorization/forwarding headers always dropped, signatures only with `--keep-signatures`, 10 a minute, one audit line in the daemon log) and Live logs from a real app (`POST /ingest/logs` on the token-authenticated remote listener, masked and capped, shown with the environment badge and filter). The site's staging/production link or a typed URL is used; the name is resolved once, only public addresses are used and the connection goes to that address, so loopback, private and link-local targets are refused. Local stays the default for all three. Audit results are filed as `site@environment` and never keep a query string."
+          "`paddock wire <site> [mail|s3|redis|cache|search|database|all]`: preview (default) or apply (`--apply`) the `.env` keys that point a site at the running local services and the mail catcher, with secrets masked and a `.env.paddock.bak` backup.",
+          "`paddock changelog [--json] [--since VERSION]` and `paddock update [check|channel stable|beta]`. Update checks only read the GitHub Releases API; nothing is downloaded or run.",
+          "`[[services.custom]]` in `~/.paddock/config.toml`: declare your own service (name, versions, port, start command, health check, env keys). Validated and listed by `paddock services custom`; supervision by the daemon is not wired up yet."
         ],
         "name": "Added"
       },
@@ -48,14 +20,14 @@
       },
       {
         "items": [
-          "Sites that configure only `DATABASE_URL` (mysql://, postgres://, postgresql://, percent-encoded passwords, query params) are now seen by branch-aware databases, `db share`/`unshare` (only that key is rewritten) and `db test` (prints the site's own URL pointed at the test database).",
-          "Postgres `db export --redact` and its row counts now cover every user schema (schema-qualified, both parts quoted), plus citext/varchar/text/char columns; the refuse-if-a-secret-column-is-unscrubbed guard also looks across schemas.",
-          "The app refreshes daemon health on focus and while hidden, closes the site drawer on navigation, and ignores empty placeholder binaries when locating the CLI."
+          "The app refreshes daemon health on focus and while hidden, closes the site drawer on navigation, and ignores empty placeholder binaries when locating the CLI.",
+          "Windows: the php-cgi pool's semaphore is closed on kill and the real DNS port is shown in the resolver hint.",
+          "Typesense no longer enables CORS."
         ],
         "name": "Fixed"
       }
     ],
-    "version": "0.6.0"
+    "version": "Unreleased"
   },
   {
     "date": "2026-08-08",
@@ -68,5 +40,17 @@
       }
     ],
     "version": "0.5.3"
+  },
+  {
+    "date": "2026-08-08",
+    "sections": [
+      {
+        "items": [
+          "Repaired the GUI Share button and made `doctor` findings actionable."
+        ],
+        "name": "Fixed"
+      }
+    ],
+    "version": "0.5.2"
   }
 ]

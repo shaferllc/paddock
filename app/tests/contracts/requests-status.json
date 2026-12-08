@@ -1,6 +1,6 @@
 {
   "body_cap_bytes": 65536,
-  "ring_cap": 500,
+  "ring_cap": 100,
   "sites": [
     {
       "captured": 1,
