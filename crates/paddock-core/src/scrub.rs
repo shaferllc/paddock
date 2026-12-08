@@ -265,6 +265,8 @@ fn url(scheme: &str, rest: &str) -> String {
     if !rfc3986 {
         return MASK.to_string();
     }
+    // A key can be shaped like a scheme too.
+    let scheme = &mask_runs(scheme);
     let hidden = || format!("{scheme}://{MASK}");
     let (login, after) = match rest.rsplit_once('@') {
         Some((before, after)) if !before.contains(['/', '?', '#']) => (true, after),
@@ -496,5 +498,14 @@ from person@example.com
             scrub("git+ssh://h.example", &[], "/h/x"),
             "git+ssh://h.example"
         );
+    }
+}
+
+#[cfg(test)]
+mod scheme_shaped_key {
+    #[test]
+    fn is_masked() {
+        let out = super::url("Ab12Cd34Ef56Gh78", "h.example");
+        assert!(!out.contains("Ab12Cd34"), "{out}");
     }
 }
