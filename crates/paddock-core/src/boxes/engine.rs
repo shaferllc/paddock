@@ -109,6 +109,22 @@ impl Backend for Apple {
     }
 }
 
+/// Does `{{json .Mounts}}` list only what we expect? That is nothing, except for
+/// a database: the anonymous volume its image declares at its data folder.
+fn mounts_ok(json: &str, data: &[&str]) -> bool {
+    let Ok(serde_json::Value::Array(mounts)) = serde_json::from_str(json) else {
+        return false;
+    };
+    mounts.len() <= usize::from(!data.is_empty())
+        && mounts.iter().all(|m| {
+            m["Type"] == "volume"
+                && m["Destination"].as_str().is_some_and(|d| data.contains(&d))
+                && m["Name"]
+                    .as_str()
+                    .is_some_and(|n| n.len() == 64 && n.bytes().all(|b| b.is_ascii_hexdigit()))
+        })
+}
+
 /// Docker (or OrbStack) and Podman share a command line; `engine` says which, and
 /// the few places they differ look at it.
 pub struct Docker {
@@ -254,6 +270,22 @@ impl Docker {
             }
         }
         c
+    }
+
+    /// `containers.conf` can add mounts to every Podman container: checked on
+    /// each one after `create` and before it first runs.
+    fn check_mounts(&self, container: &str, data: &[&str]) -> Result<()> {
+        if self.engine != Engine::Podman {
+            return Ok(());
+        }
+        let mounts = self.run(&s(&["inspect", "-f", "{{json .Mounts}}", container]))?;
+        if !mounts_ok(&mounts, data) {
+            bail!(
+                "your Podman configuration mounts folders into every container ({container}); \
+                 boxes refuse that"
+            );
+        }
+        Ok(())
     }
 
     /// Short image names need a terminal to resolve on Podman.
@@ -518,8 +550,7 @@ impl Docker {
             other => bail!("no box database for engine `{other}`"),
         };
         let mut a = s(&[
-            "run",
-            "-d",
+            "create",
             "--name",
             &name,
             "--security-opt",
@@ -538,6 +569,13 @@ impl Docker {
         }
         a.push(self.image_name(image));
         self.run(&a)?;
+        let data: &[&str] = match db.engine.as_str() {
+            // Postgres 18 moved the volume up a level.
+            "postgres" => &["/var/lib/postgresql/data", "/var/lib/postgresql"],
+            _ => &["/var/lib/mysql"],
+        };
+        self.check_mounts(&name, data)?;
+        self.run(&s(&["start", &name]))?;
         self.db_load(m, seed)
     }
 
@@ -593,6 +631,7 @@ impl Docker {
         a.push(self.image_name(GATEWAY_IMAGE));
         a.extend(s(&["python", "-u", "-c", GATEWAY]));
         self.run(&a)?;
+        self.check_mounts(&name, &[])?;
         let int = format!("{}-int", m.id());
         let mut connect = s(&["network", "connect"]);
         match base {
@@ -659,14 +698,7 @@ impl Backend for Docker {
             self.db_up(m, &dir.join(db.seed_name()), base)?;
         }
         self.run(&self.box_args(m, &image, base))?;
-        // `containers.conf` can add mounts to every container; a box has none.
-        if self.engine == Engine::Podman
-            && self.run(&s(&["inspect", "-f", "{{len .Mounts}}", &m.id()]))? != "0"
-        {
-            bail!(
-                "your Podman configuration mounts folders into every container; boxes refuse that"
-            );
-        }
+        self.check_mounts(&m.id(), &[])?;
         self.copy_in(&m.id(), &dir.join("stage"))?;
         self.run(&s(&["start", &m.id()]))?;
         self.gateway_up(m, ingest, base)?;
@@ -902,6 +934,77 @@ mod podman_tests {
             assert!(all.contains("net.ipv6.conf.all.disable_ipv6=1"), "{all}");
             assert!(all.contains("--http-proxy=false"), "{all}");
             assert!(!all.contains("--network-alias"), "{all}");
+        }
+    }
+
+    #[test]
+    fn only_a_database_may_have_its_own_anonymous_volume() {
+        let name = "a".repeat(64);
+        let volume = |dest: &str, name: &str| {
+            format!(r#"{{"Type":"volume","Name":"{name}","Destination":"{dest}"}}"#)
+        };
+        let data = ["/var/lib/mysql"];
+        let own = volume("/var/lib/mysql", &name);
+        assert!(mounts_ok("[]", &[]));
+        assert!(mounts_ok("[]", &data));
+        assert!(mounts_ok(&format!("[{own}]"), &data));
+        assert!(!mounts_ok(&format!("[{own}]"), &[]));
+        assert!(!mounts_ok(&format!("[{own},{own}]"), &data));
+        for bad in [
+            volume("/root", &name),
+            volume("/var/lib/mysql", "shared"),
+            r#"{"Type":"bind","Source":"/Users","Destination":"/var/lib/mysql"}"#.into(),
+        ] {
+            assert!(!mounts_ok(&format!("[{bad}]"), &data), "{bad}");
+        }
+        assert!(!mounts_ok("null", &[]));
+        assert!(!mounts_ok("", &data));
+    }
+
+    /// A stand-in `podman` that reports a mount on one container of the box.
+    #[cfg(unix)]
+    #[test]
+    fn a_mount_on_any_of_the_three_containers_stops_it_before_it_runs() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        std::fs::create_dir(dir.join("stage")).unwrap();
+        std::fs::write(dir.join("seed.sql"), "").unwrap();
+        let m: Meta = serde_json::from_value(serde_json::json!({
+            "name": "shop--a", "scope": "t", "root": "/x", "backend": "podman", "net": "off",
+            "allow": [], "runtime": "base", "version": "", "agents": [], "cpus": "1",
+            "memory": "1g", "created": 0,
+            "db": { "engine": "postgres", "redacted": true }
+        }))
+        .unwrap();
+        for bad in ["-db", "", "-gw"] {
+            let bad = format!("{}{bad}", m.id());
+            let log = dir.join(format!("{bad}.log"));
+            let bin = dir.join(format!("{bad}.sh"));
+            let script = format!(
+                r#"#!/bin/sh
+echo "$@" >> '{log}'
+case "$1 $2" in
+"network inspect") echo '[{{"internal":true,"dns_enabled":false,"ipv6_enabled":false,"subnets":[{{"subnet":"10.89.0.0/24"}}]}}]' ;;
+"inspect -f") for last; do :; done
+  if [ "$last" = '{bad}' ]; then echo '[{{"Type":"bind","Source":"/Users","Destination":"/mnt"}}]'; else echo '[]'; fi ;;
+"cp -a") cat >/dev/null ;;
+esac
+"#,
+                log = log.display()
+            );
+            std::fs::write(&bin, script).unwrap();
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let be = Docker {
+                engine: Engine::Podman,
+                bin: bin.display().to_string(),
+                label: None,
+            };
+            let e = be.up(&m, dir, None).unwrap_err().to_string();
+            assert!(e.contains("mounts folders") && e.contains(&bad), "{e}");
+            let calls = std::fs::read_to_string(&log).unwrap();
+            let started = format!("start {bad}");
+            assert!(!calls.lines().any(|l| l == started), "{calls}");
         }
     }
 }
