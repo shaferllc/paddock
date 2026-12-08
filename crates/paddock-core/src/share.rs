@@ -14,6 +14,7 @@
 //! file, is read only by the daemon when it spawns `cloudflared`, and is handed
 //! to the child through the environment — never argv, config, logs or errors.
 
+#[cfg(unix)]
 use std::io::Write;
 use std::path::PathBuf;
 

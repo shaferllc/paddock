@@ -28,7 +28,7 @@ pub fn home(override_home: Option<&str>) -> Result<PathBuf> {
 /// (machine-local, not roamed) unless an explicit home override pins it.
 pub fn paddock_dir(override_home: Option<&str>) -> Result<PathBuf> {
     #[cfg(windows)]
-    if override_home.map_or(true, str::is_empty) {
+    if override_home.is_none_or(str::is_empty) {
         if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
             return Ok(PathBuf::from(local).join("paddock"));
         }
@@ -40,7 +40,7 @@ pub fn paddock_dir(override_home: Option<&str>) -> Result<PathBuf> {
 /// Only the migration and `doctor` look here; see [`crate::migrate`].
 pub fn legacy_dir(override_home: Option<&str>) -> Result<PathBuf> {
     #[cfg(windows)]
-    if override_home.map_or(true, str::is_empty) {
+    if override_home.is_none_or(str::is_empty) {
         if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
             return Ok(PathBuf::from(local).join("dpl"));
         }

@@ -34,8 +34,10 @@ pub fn own_group(cmd: &mut Command) -> &mut Command {
 pub fn signal_group(pid: u32, sig: &str) {
     #[cfg(unix)]
     {
+        // `--` is required: without it procps-ng 4.0.4 reads `-12345` as `-1`, which
+        // signals every process the user owns.
         let _ = std::process::Command::new("/bin/kill")
-            .arg(sig)
+            .args([sig, "--"])
             .arg(format!("-{pid}"))
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())

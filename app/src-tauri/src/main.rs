@@ -186,7 +186,7 @@ static STREAMS: std::sync::Mutex<std::collections::BTreeMap<String, u32>> = std:
 fn paddock_cancel(id: String) {
     let pid = STREAMS.lock().unwrap().get(&id).copied();
     if let Some(pid) = pid {
-        let _ = Command::new("kill").args(["-TERM", &format!("-{pid}")]).status();
+        let _ = Command::new("kill").args(["-TERM", "--", &format!("-{pid}")]).status();
     }
 }
 

@@ -318,15 +318,8 @@ fn schedule_on_off_run_now_and_status() {
     assert_eq!(st["schedule"]["enabled"], false, "{st}");
     assert_eq!(st["schedule"]["last"], Value::Null, "never run yet: {st}");
 
-    sb.paddock_ok(&["schedule", "on", "sapp"]);
-    let st = sb.json(&["schedule", "status", "sapp"]);
-    assert_eq!(st["schedule"]["enabled"], true, "{st}");
-    // `schedule:list` is how status shows the defined tasks.
-    assert!(
-        st["tasks"].to_string().contains("fake-task"),
-        "task list missing: {st}"
-    );
-
+    // The scheduler stays off while runs are counted: once on, its wall-clock
+    // minute tick would add a run whenever the test crosses a minute boundary.
     // run-now invokes schedule:run exactly once and reports what it printed.
     let runs = |app: &Fake| {
         app.artisan_log()
@@ -369,11 +362,6 @@ fn schedule_on_off_run_now_and_status() {
     );
     let (_, body) = viewer_req(&sb, "GET", "/cron/runs.json?job=sched%3Asapp", None, "");
     assert!(body.contains("fake-task"), "{body}");
-    assert!(
-        wait_until(30, || job()["tasks"].to_string().contains("fake-task")),
-        "tasks never listed: {}",
-        job()
-    );
     assert_eq!(
         viewer_req(&sb, "POST", "/cron/run", None, r#"{"site":"sapp"}"#).0,
         403
@@ -397,6 +385,21 @@ fn schedule_on_off_run_now_and_status() {
         job()
     );
     assert_eq!(runs(&app), before + 2, "{:?}", app.artisan_log());
+    // A disabled site is listed when the page asks for it, as that run did.
+    assert!(
+        wait_until(30, || job()["tasks"].to_string().contains("fake-task")),
+        "tasks never listed: {}",
+        job()
+    );
+
+    sb.paddock_ok(&["schedule", "on", "sapp"]);
+    let st = sb.json(&["schedule", "status", "sapp"]);
+    assert_eq!(st["schedule"]["enabled"], true, "{st}");
+    // `schedule:list` is how status shows the defined tasks.
+    assert!(
+        st["tasks"].to_string().contains("fake-task"),
+        "task list missing: {st}"
+    );
 
     sb.paddock_ok(&["schedule", "off", "sapp"]);
     let st = sb.json(&["schedule", "status", "sapp"]);

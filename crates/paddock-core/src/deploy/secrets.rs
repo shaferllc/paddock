@@ -6,6 +6,7 @@
 //! dply is the exception: its token lives in the `~/.dply/config.json` that the
 //! PHP `dply` CLI shares, and `paddock-dply` reads it from there.
 
+#[cfg(unix)]
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
